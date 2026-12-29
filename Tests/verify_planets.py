@@ -11,7 +11,10 @@ import time
 
 from journey_logs import read_log
 from journey_session import wait_for_tests
-from verify_journey import ROOT, workspace
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Scripts"))
+import workspace
+
+ROOT = workspace.ROOT
 
 
 # 星球用例在 UE 内等待 300 秒，另给进程启动和结果写入留出时间。
@@ -140,7 +143,7 @@ def collect(folder, names, case, serial):
           "join_bytes", [r["out_bytes"] for r in server["join"]], flush=True)
 
 
-def run(editor, case, args):
+def run(editor, case, port, *, restore=False, serial=False):
     planet, size, template, seed = CASES[case]
     folder = Path(tempfile.mkdtemp(prefix=f"Planet-{case}-", dir=workspace.log_directory()))
     print(folder, flush=True)
@@ -168,28 +171,28 @@ def run(editor, case, args):
     try:
         test = "GalaxyHaven.Server.ResourceRace"
         options = [f"-GHPlanetTemplate={template}"] if template == "Arid" else []
-        if args.restore:
+        if restore:
             options.append("-GHResourceRestore")
-        if not args.serial:
+        if not serial:
             options.append("-useperfthreads")
         log = start("Server", f"/Engine/Maps/Entry?GalaxySeed={seed}", "-server", "-nullrhi",
-                    "-MULTIHOME=127.0.0.1", f"-port={args.port}", "-GHWildPeace", *options,
+                    "-MULTIHOME=127.0.0.1", f"-port={port}", "-GHWildPeace", *options,
                     f"-GHPlanet={planet}", f"-GHPlanetDiameter={size}", f"-ExecCmds=Automation Now;RunTests ^{test}$")
         server = processes["Server"]
         address = workspace.wait_for_server(server, log)
         tests = [client(n, "GalaxyHaven.Network.ResourceRace") for n in ("Client1", "Client2")]
         # 重开模式下专服要等新玩家站稳才结束测试，先让竞采双端自动退出。
-        if not args.restore:
+        if not restore:
             tests.append((log, test))
         require(wait_for_tests(tests, [server], timeout=PLANET_TIMEOUT), "双端竞采未通过")
-        if args.restore:
+        if restore:
             deadline = time.monotonic() + 90
             while "GalaxyHaven home close terrain=2" not in read_log(log):
                 require(time.monotonic() < deadline and server.poll() is None, "未等到空服卸载")
                 time.sleep(.25)
             require(wait_for_tests([(log, test), client("Reopen", "GalaxyHaven.Network.ResourceRestore")],
                                    [server], timeout=PLANET_TIMEOUT), "空服重开后未追平")
-        collect(folder, processes, case, args.serial)
+        collect(folder, processes, case, serial)
     finally:
         for process in reversed(processes.values()):
             if process.poll() is None:
@@ -214,4 +217,4 @@ if __name__ == "__main__":
     for case in args.cases or CASES:
         if case not in CASES:
             parser.error("未知场景 " + case)
-        run(editor, case, args)
+        run(editor, case, args.port, restore=args.restore, serial=args.serial)

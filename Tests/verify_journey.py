@@ -17,10 +17,10 @@ from journey_building import BUILDING, BUILDING_SERVER, GROUPS, SINGLE_BUILDER
 from journey_logs import read_log
 from journey_peers import verify_results
 from journey_plan import EFFECT_CASES, SUITES, select_cases, sessions
-from journey_session import run_batch, wait_for_tests
+from journey_session import run_batch, wait_for_marker, wait_for_tests
 
 QUICK_CASES = ("Server", "JourneyIsolation", "Catalog", "TransactionReplay")
-JOURNEY = ("AirCombo", "HitFeedback", "HitControl", "HitRace", "MeleeInput", "MeleeCancel", "ArcheryInput", "Firearms", "ArcheryParty", "WildArchery", "ArcheryQuiver", "Archery", "ArcheryInterrupt", "WeaponArt", "PoseMix", "ProductionPose", "CraftAndWear", "HarvestRace", "FightAndLoot", "QuestTradeSkill", "TransactionReplay", "Mill",
+JOURNEY = ("AirCombo", "HitFeedback", "HitControl", "HitRace", "MeleeInput", "MeleeCancel", "ArcheryInput", "Firearms", "ArcheryParty", "WildArchery", "ArcheryQuiver", "Archery", "ArcheryInterrupt", "WeaponArt", "PoseMix", "ProductionPose", "CraftAndWear", "HarvestRace", "FightAndLoot", "QuestTradeSkill", "TransactionReplay", "Mill", "BridgeWorkshop",
            "Actions", "Mount", "BeastAI", "PackHunt", "FieldHunt", "GatherQuest", "GatherOff", "WorkOrder", "Guard", "MultiHit", "JourneyIsolation", "Catalog", "CatalogReject")
 PREVIOUS = ("PlayerSettings", "PoseFallback", "WorkPose", "ToolPose", "Traversal", "Climb", "PackActions", "Terrain", "FieldPack", "Hotbar", "Wildlife")
 ITEM_RULES = ("Inventory.ItemCatalog", "Inventory.ItemReferences", "Inventory.EquipmentCraft")
@@ -56,6 +56,14 @@ SERVER_CASES = {
 def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traffic=False, quick=False, baseline=None,
              following=()):
     args = (port, lag_ms, variance_ms, max_fps, build_traffic, quick, baseline)
+    if case == "A2Restore":
+        from verify_planets import run as run_planet
+        try:
+            run_planet(editor, "a2", port, restore=True)
+            return True
+        except (ValueError, OSError) as error:
+            print(case, error)
+            return False
     if case in ("Catalog", "CatalogLateJoin"):
         # 容量覆盖最大单笔用料 4。晚加入后通过交易占用空间，验证第二单的领取边界。
         tuning = secrets.token_hex(16).upper()
@@ -143,6 +151,8 @@ def server_flags(case, automation, server_tests, build_traffic):
         flags.append("-GHJourneyCatalogTest")
     if case == "Catalog":
         flags.append("-GHExpandedCatalog")
+    if case == "BridgeWorkshop":
+        flags.extend(["-GHAllItems", f"-ExecCmds={automation} ^GalaxyHaven.Server.BridgeWorkshop$"])
     if case == "FacilityVariant":
         flags.extend(["-GHFacilityVariantTest", "-GHJourneyTest", "-GHWildPeace"])
     if case in JOURNEY or case in ("CatalogLateJoin", "SkillVariant", "QuestVariant", "PoisonArchery"):
@@ -233,6 +243,8 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
     if case == "FireArchery":
         clients += ("Client3",)
     players = workspace.player_tickets(len(clients))
+    if case == "BridgeWorkshop":
+        clients += ("Client1Return",)
     batch = [case, *following]
 
     def start(name, *flags):
@@ -267,7 +279,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
                 args.append("-LogCmds=LogGHMelee Verbose")
         if case == "HitRace" and name == "Client2":
             args.append("-GHHitLateJoin")
-        if case in ("Catalog", "CatalogReject", "SkillVariant", "FacilityVariant") and name == "Client2":
+        if case in ("Catalog", "CatalogReject", "SkillVariant", "FacilityVariant", "BridgeWorkshop") and name == "Client2":
             args.append("-GHJourneyObserver")
         if case == "PoseFallback" and name == "Client2":
             args.append("-GHNoPoseClips")
@@ -284,7 +296,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
             args.extend(["-trace=cpu,frame,bookmark,slate", f"-tracefile={session / name}.utrace"])
         if case in ("DebugDisabled", "DebugInspect", "DebugLocal", "DebugPlacement"):
             args.append("-LogCmds=LogNetTraffic Log")
-        if case in BUILDING or case in ("BuildingServer", "HomeReopen", "Terrain"):
+        if case in BUILDING or case in ("BuildingServer", "HomeReopen", "Terrain", "BridgeWorkshop"):
             args.append("-GHTraceBuildSync")
             if baseline and (case in BUILDING or case == "BuildingServer"):
                 args.append("-GHBuildBaseline")
@@ -312,7 +324,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
                     env["GH_DEBUG_TICKET_2"] = second
                     args.append("-GHDebugRace")
         else:
-            env = workspace.player_env(name, players)
+            env = workspace.player_env("Client1" if name == "Client1Return" else name, players)
         process = subprocess.Popen(args, cwd=ROOT, env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         processes.append(process)
         return process, path
@@ -326,30 +338,38 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
         server, log = start("Server", "/Engine/Maps/Entry?GalaxySeed=2026", "-server", "-nullrhi",
                             f"-port={port}", "-MULTIHOME=127.0.0.1", *flags)
         address = workspace.wait_for_server(server, log)
-        if case == "HomeReopen":
-            deadline = time.monotonic() + 130
-            while time.monotonic() < deadline and server.poll() is None:
-                data = read_log(log)
-                if "ServerReopen ready" in data:
-                    break
-                if "Test Completed. Result={Fail" in data:
-                    return False
-                time.sleep(.5)
-            else:
-                print(case, "专服现场未准备好")
-                return False
+        if case == "HomeReopen" and not wait_for_marker(log, "ServerReopen ready", processes):
+            return False
         if server_tests:
             tests = [(log, "GalaxyHaven." + t) for t in server_tests]
         else:
             test = "GalaxyHaven.Network." + case
             server_case = {"ArcheryInterrupt": "Archery", "ArcheryQuiver": "ArcheryQuiver",
                            "FieldHunt": "FieldHunt", "PackHunt": "PackHunt", "WorkOrder": "WorkBoard",
-                           "HomeReopen": "HomeScene"}.get(case)
+                           "HomeReopen": "HomeScene", "BridgeWorkshop": "BridgeWorkshop"}.get(case)
             tests = [(log, "GalaxyHaven.Server." + server_case)] if server_case else []
             limit = f"t.MaxFPS {max_fps}," if max_fps else ""
             late_terrain = case == "Terrain" and os.environ.get("GH_TERRAIN_LATE_JOIN") == "1"
             for client in clients:
                 display = ["-ResX=1000", "-ResY=720"]
+                if case == "BridgeWorkshop" and client == "Client1":
+                    display.append("-TestExit=Automation Test Queue Empty")
+                if client == "Client1Return":
+                    # 旧进程退出与权威会话解绑缺一不可。乙、专服继续运行，甲复用原凭据。
+                    owner_test = (session / "Client1.log", test)
+                    if not wait_for_tests([owner_test], [p for p in processes if p is not owner], timeout=150):
+                        return False
+                    tests.remove(owner_test)
+                    try:
+                        if owner.wait(timeout=30) != 0:
+                            return False
+                    except subprocess.TimeoutExpired:
+                        print("原客户端未退出")
+                        return False
+                    processes.remove(owner)
+                    if not wait_for_marker(log, "ServerBridgeWorkshop offline", processes):
+                        return False
+                    display.append("-GHWorkshopReturn")
                 if client == "Client3":
                     # 脱落后才连接，独立核对没有收到逐跳增量的客户端。
                     if not wait_for_tests(tests, processes):
@@ -384,26 +404,16 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
                                ["-ResX=1920", "-ResY=1080", "-GHDebugTools"])
                 if late_terrain and client == "Client1":
                     display.append("-TerrainFirst")
-                _, path = start(client, address, "-game", "-d3d11" if sys.platform == "win32" else "-vulkan",
+                process, path = start(client, address, "-game", "-d3d11" if sys.platform == "win32" else "-vulkan",
                                 "-windowed", "-RenderOffscreen", *display,
                                 f"-GameUserSettingsIni={session / client}.ini", f"-ExecCmds={limit}{automation} ^{test}$")
                 tests.append((path, test))
-                if (late_terrain or case in ("Wildlife", "DebugLateJoin", "DebugAnimationJoin",
-                            "HitRace", "CatalogLateJoin", "FacilityVariant")) and client == "Client1":
-                    deadline = time.monotonic() + 130
-                    while time.monotonic() < deadline:
-                        progress = read_log(path) if path.exists() else ""
-                        if f"Network{case} ready" in progress:
-                            break
-                        if "No automation tests matched" in progress or "Test Completed. Result={Fail" in progress:
-                            print(client, case, "准备晚加入现场失败")
+                if client == "Client1":
+                    owner = process
+                    if late_terrain or case in ("Wildlife", "DebugLateJoin", "DebugAnimationJoin", "HitRace",
+                                               "CatalogLateJoin", "FacilityVariant", "BridgeWorkshop"):
+                        if not wait_for_marker(path, f"Network{case} ready", processes):
                             return False
-                        if any(p.poll() is not None for p in processes):
-                            return False
-                        time.sleep(.5)
-                    else:
-                        print("等待晚加入现场超时")
-                        return False
         if following:
             return run_batch(session, batch, clients, processes)
         if not wait_for_tests(tests, processes):
@@ -517,13 +527,17 @@ if __name__ == "__main__":
         cases = args.cases or (sorted(GROUPS) if args.build_replay else ("BuildingServer", *BUILDING))
     else:
         cases = args.cases or (QUICK_CASES if args.quick else scenarios)
+    if "A2Restore" in cases and (args.lag_ms or args.max_fps or args.build_traffic):
+        parser.error("A2Restore 沿用星球固定验收参数，不接受延迟、限帧或建造流量参数")
     for case in cases:
-        if case not in (*scenarios, *DEBUG_CASES, *BUILDING, *SERVER_CASES, "ItemVariant", "AllItems", "SkillVariant",
+        if case not in (*scenarios, "A2Restore", *DEBUG_CASES, *BUILDING, *SERVER_CASES, "ItemVariant", "AllItems", "SkillVariant",
                         "QuestVariant", "FacilityVariant", "HomeReopen", "BlueprintLibrary", "SharedRules"):
             parser.error(f"未知测试 {case}")
     if args.build_baseline:
         from building_baseline import SWITCHES, load, report
         supported = ("BuildingServer", *BUILDING)
+        if args.suite == "building":
+            cases = [case for case in cases if case in supported]
         if not set(cases).issubset(supported) or len(set(cases)) != len(cases):
             parser.error("建造基线仅接受不重复的用例 " + " ".join(supported))
         rays = {}

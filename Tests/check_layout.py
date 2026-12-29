@@ -15,6 +15,53 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "Source"
 sys.path.insert(0, str(ROOT / "Scripts"))
 import workspace
+sys.path.insert(0, str(ROOT / "Tests"))
+from module_boundaries import ALLOWED, MODULES, PLAY, CLIENT, SERVER, ToolsBoundaryTest, game_violations, tools_violations, without_comments
+
+
+class BoundaryTest(unittest.TestCase):
+    def test_module_dependencies(self):
+        project = json.loads((ROOT / "GalaxyHaven.uproject").read_text())
+        for module in project["Modules"]:
+            name = module["Name"]
+            with self.subTest(module=name):
+                rules = without_comments((SOURCE / name / f"{name}.Build.cs").read_text(encoding="utf-8-sig"))
+                calls = re.findall(r"\b(?:Public|Private)DependencyModuleNames\.Add(?:Range)?\s*\(([^)]*)\)", rules)
+                dependencies = set(re.findall(r'"(\w+)"', "\n".join(calls)))
+                self.assertEqual(dependencies & set(MODULES.values()), ALLOWED[name])
+                # 额外依赖、动态加载和 IncludePathModuleNames 也不能绕过普通依赖检查。
+                references = re.findall(r'"([^"\n]+)"', rules) + module.get("AdditionalDependencies", [])
+                for ref in references:
+                    for part in re.split(r"[/\\]", ref):
+                        target = MODULES.get(part.lower())
+                        if target and target != name:
+                            self.assertIn(target, ALLOWED[name], ref)
+
+    def test_game_sources(self):
+        self.assertEqual([], game_violations(SOURCE))
+
+    def test_tools_headers(self):
+        tools = json.loads((ROOT / "dependencies.yaml").read_text())["gametools"]
+        self.assertEqual([], tools_violations(workspace.resolve(tools, "GAMETOOLS_ROOT")))
+
+    def test_forbidden_includes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            def write(module, path, code=""):
+                file = root / module / path
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(code, encoding="utf-8")
+            write(PLAY, "Public/GHCommon.h", '#include "Remote/GHMenu.h"\nLoadModule(TEXT("GalaxyHavenServer"));')
+            write(PLAY, "Private/GHInternal.h", '#include <gametools/math/grid.hpp>')
+            write(CLIENT, "Private/Remote/GHMenu.h", '#include "GHCommon.h"\n # include <GHHost.h>')
+            write(SERVER, "Private/GHHost.h", '// #include "GHMenu.h"\n#include "GHInternal.h"')
+            write(SERVER, "Private/Tests/Example.inl",
+                  '/* #include "GHMenu.h" */\n#include "../../../GalaxyHavenClient/Private/New.h"\n'
+                  'class GALAXYHAVENCLIENT_API FBad;\n#include <gametools/math/grid.hpp>')
+            errors = game_violations(root)
+            self.assertEqual(len(errors), 7, errors)
+            for key in ("GHCommon.h:1", "GHCommon.h:2", "GHMenu.h:2", "GHHost.h:2", "Example.inl:2", "Example.inl:3", "Example.inl:4"):
+                self.assertTrue(any(key in error for error in errors), key)
 
 
 class LayoutTest(unittest.TestCase):
@@ -52,17 +99,6 @@ class LayoutTest(unittest.TestCase):
             rules = (SOURCE / f"GalaxyHaven{suffix}.Target.cs").read_text(encoding="utf-8")
             self.assertIn("TargetType." + kind + ";", rules)
             self.assertEqual(set(re.findall(r'"(GalaxyHaven\w*)"', rules)), expected)
-
-    def test_module_dependencies(self):
-        gameplay = "GalaxyHavenGameplay"
-        expected = {gameplay: set(), "GalaxyHavenClient": {gameplay}, "GalaxyHavenServer": {gameplay}}
-        for name, required in expected.items():
-            with self.subTest(module=name):
-                rules = (SOURCE / name / f"{name}.Build.cs").read_text(encoding="utf-8")
-                rules = re.sub(r"//[^\n]*|/\*.*?\*/", "", rules, flags=re.S)
-                calls = re.findall(r"\b(?:Public|Private)DependencyModuleNames\.Add(?:Range)?\s*\(([^)]*)\)", rules)
-                dependencies = set(re.findall(r'"(\w+)"', "\n".join(calls)))
-                self.assertEqual(dependencies & expected.keys(), required)
 
     def test_dependencies(self):
         config = json.loads((ROOT / "dependencies.yaml").read_text())

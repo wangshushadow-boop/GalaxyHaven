@@ -18,23 +18,28 @@ class _Suite(NamedTuple):
 
 
 SUITES = {
+    "extensions": _Suite(
+        ("Skill", "Equipment", "Inventory", "Crafting", "Planet", "Terrain", "Voxel", "Quest", "Resource"),
+        ("SkillServer", "ItemServer", "QuestServer"),
+        ("SkillVariant", "CraftAndWear", "A2Restore", "GatherQuest", "GatherOff"),
+        ("TransactionReplay", "ItemVariant", "PackActions", "FieldPack")),
     "building": _Suite(
         ("Building", "Destruction", "Math", "Voxel"),
         ("BuildingServer",),
         ("PlacementInput", "BatchPlacement", "StockGroup128", "StockGroup129", "StockEdit"),
-        tuple(BUILDING)),
+        (*BUILDING, "BridgeWorkshop")),
     "combat": _Suite(
         ("Combat", "Action", "Attributes", "Skill"),
         ("TrainingServer", "ContactServer"),
         ("MeleeInput", "ArcheryInput"),
-        ("SkillServer", "WildServer", "AirCombo", "MeleeCancel", "Guard", "MultiHit", "HitControl",
+        ("SkillServer", "SkillVariant", "WildServer", "AirCombo", "MeleeCancel", "Guard", "MultiHit", "HitControl",
          "HitFeedback", "HitRace", "Actions", "WeaponArt", "Archery", "ArcheryParty", "ArcheryQuiver",
          "ArcheryInterrupt", "Firearms", "WildArchery", "WildCombat", *EFFECT_CASES)),
     "inventory": _Suite(
         ("Inventory", "Equipment", "Crafting", "Economy"),
         ("Server", "ItemServer"),
         ("Hotbar", "FieldPack"),
-        ("PackActions", "ItemVariant", "AllItems", "CraftAndWear", "TransactionReplay", "Mill", "Catalog")),
+        ("PackActions", "ItemVariant", "AllItems", "CraftAndWear", "TransactionReplay", "Mill", "Catalog", "BridgeWorkshop")),
 }
 
 # 仅登记启动条件相同、不读写跨场次档案、能在新世界独立开始的用例。

@@ -652,7 +652,11 @@ python Tests/verify_journey.py --suite building --level 0
 python Tests/verify_journey.py --suite combat --level 1
 python Tests/verify_journey.py --suite inventory --level 2
 python Tests/verify_journey.py --suite building --level 3
+python Tests/verify_journey.py --suite extensions
+python Tests/verify_journey.py --quick UnifiedRace StockFall BridgeWorkshop
 ```
+
+[模块边界与组合验收](docs/module-boundaries.md#p6-日常回归)可先用 `python Tests/check_layout.py` 和 `python Tests/test_extension_examples.py` 离线检查。覆盖技能、背包、星球、采集委托的 `extensions` 套件沿用各自的测试数据。建造与库存 L3 均包含 `BridgeWorkshop`，它在同一台专服上完成晚加入、失厂退料、换装和原账号重连。建造性能基线只采集原有建造场景。
 
 | 级别 | 本次范围 |
 | --- | --- |

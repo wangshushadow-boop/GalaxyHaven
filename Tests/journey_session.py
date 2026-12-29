@@ -3,11 +3,25 @@ from collections import defaultdict
 import re
 import time
 
-from journey_logs import log_window
+from journey_logs import log_window, read_log
 from journey_peers import verify_results
 
 
 _RESULT = re.compile(r"Test Completed\. Result=\{(\w+)\}.*?Path=\{([^}]+)\}")
+
+
+def wait_for_marker(path, marker, processes, timeout=130):
+    """等负责该阶段的进程确认现场，失败或提前退出时禁止启动下一端。"""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline and all(p.poll() is None for p in processes):
+        data = read_log(path) if path.exists() else ""
+        if "No automation tests matched" in data or "Test Completed. Result={Fail" in data:
+            break
+        if marker in data:
+            return True
+        time.sleep(.5)
+    print(path.name, "未等到", marker)
+    return False
 
 
 def wait_for_tests(tests, processes, *, starts=None, timeout=190):

@@ -583,6 +583,9 @@ def verify_replay(log):
 def verify_results(session, case, clients, *, ticket=None, second=None, build_traffic=False):
     """自动化本身通过后，再核对业务日志。仅启动专服的用例没有客户端日志。"""
     log = session / "Server.log"
+    if case == "BridgeWorkshop":
+        from journey_workshop import verify_workshop
+        return verify_workshop(session)
     if case == "ProductionPose":
         pairs = []
         for client in clients:

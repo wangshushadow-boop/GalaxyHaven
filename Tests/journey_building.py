@@ -61,39 +61,50 @@ def verify_race(session):
     return sorted(roles.values()) == [0, 1]
 
 
-def verify_building(session, case):
-    actors = ["Server", "Client1"]
-    if case not in SINGLE_BUILDER:
-        actors.append("Client2")
-    logs = [read_log(session / f"{actor}.log") for actor in actors]
-    revision = BUILDING[case]
+def check_structures(logs, revision, *, first=None):
+    """核对已安装的每一版构件和姿态。晚加入者从当前快照开始，不要求补齐历史。"""
     scenes, tuning, expected = set(), set(), {}
-    for actor, text in zip(actors, logs):
+    for actor, text in logs.items():
         scene = re.search(r"GalaxyHaven home ready: (radius=\d+m chunks=\d+ crc=\w+ mesh=\w+)", text)
         settings = re.search(r"GalaxyHaven placement tuning (.+)", text)
         if not scene or not settings:
             print(actor, "缺少场景或选位参数")
-            return False
+            return {}
         scenes.add(scene[1])
         tuning.add(settings[1].strip())
         rows = re.findall(r"building state rev=(\d+) parts=(\d+) crc=(\w+) pose=(\w+)(?: voxel=(\w+))?", text)
         trace = [(int(r), int(n), crc, pose, voxel) for r,n,crc,pose,voxel in rows if int(r)]
         if not trace or trace[-1][0] != revision or any(a[0] > b[0] for a,b in zip(trace, trace[1:])):
             print(actor, "版本序列不符", trace)
-            return False
+            return {}
         for row in trace:
             if expected.setdefault(row[0], row) != row:
                 print(actor, "几何或记录校验值不符", row, expected[row[0]])
-                return False
-        if actor == "Server" and set(expected) != set(range(1, revision+1)):
-            return False
-        if case == "StockHouseFull" and {r: n for r, n, *_ in trace} != {1: 265, 2: 265, 3: 266}:
-            print(actor, "整屋拆补前后记录应含一条已拆记录和一条新件", trace)
-            return False
+                return {}
+        start = first[actor] if first else 1 if actor == "Server" else None
+        if start and {r for r, *_ in trace} != set(range(start, revision + 1)):
+            print(actor, "施工记录不完整", trace)
+            return {}
     if len(scenes)!=1 or len(tuning)!=1:
         print("场景或选位参数不同", scenes, tuning)
+        return {}
+    return {r: row[1] for r, row in expected.items()}
+
+
+def verify_building(session, case):
+    actors = ["Server", "Client1"]
+    if case not in SINGLE_BUILDER:
+        actors.append("Client2")
+    logs = [read_log(session / f"{actor}.log") for actor in actors]
+    revision = BUILDING[case]
+    first = dict.fromkeys(actors, 1) if case == "StockHouseFull" else None
+    counts = check_structures(dict(zip(actors, logs)), revision, first=first)
+    if not counts:
         return False
-    parts = expected[revision][1]
+    if case == "StockHouseFull" and counts != {1: 265, 2: 265, 3: 266}:
+        print("整屋拆补前后记录应含一条已拆记录和一条新件", counts)
+        return False
+    parts = counts[revision]
     if case in SINGLE_BUILDER:
         return f"NetworkStockUI OK case={case} rev={revision}" in logs[1]
     if case == "UnifiedRace":
