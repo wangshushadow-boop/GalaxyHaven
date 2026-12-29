@@ -1,5 +1,6 @@
 #include "Production/GHProductionService.h"
 #include "Facility/GHFieldStation.h"
+#include "Data/GHOfferCatalog.h"
 #include "Facility/GHMillPlacement.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
@@ -9,25 +10,14 @@
 #include "Players/GHPlayerSession.h"
 #include "Production/GHProductionPlans.h"
 
-AGHFieldStation* FGHProductionService::SelectOrderStation(const FGHJournal& Journal, EGHAction Action)
-{
-    // 营地工单仍在营地领取。失厂时保留工单的设施编号，改在营地取件或退料。
-    if (Action == EGHAction::Collect)
-        return Journal.Order.FacilityId && Journal.Mill ? Journal.Mill.Get() : Journal.Camp.Get();
-    if (Action == EGHAction::StartRecipe)
-        return IsValid(Journal.Mill) ? Journal.Mill.Get() : Journal.Camp.Get();
-    return nullptr;
-}
-
-EGHResult FGHProductionService::CheckOrderAccess(const AGHPlanetCharacter& Actor, const AGHFieldStation* Station,
+EGHResult FGHProductionService::CheckOrderAccess(const GH::Interaction::FOption& Option,
     const UGHPlayerSession& Session, int32 OrderId, EGHOrder Stage)
 {
-    if (!IsValid(Station)) return EGHResult::TooFar;
-    const auto Access = Station->CheckWorkAccess(Actor);
-    if (Access != EGHResult::Success) return Access;
     const auto& Order = Session.State().Order;
-    if (!Station->Serves(Session) || OrderId != Order.Id || Stage != Order.Stage) return EGHResult::Stale;
-    return EGHResult::Success;
+    if (OrderId != Order.Id || Stage != Order.Stage) return EGHResult::Stale;
+    if (!Option.Available()) return Option.Status();
+    const auto* Station = Option.Selected<AGHFieldStation>();
+    return Station && Station->Serves(Session) ? EGHResult::Success : EGHResult::Stale;
 }
 
 EGHResult FGHProductionService::CommitOrder(UGHPlayerSession& Session, UGHInventoryComponent& Inventory,
@@ -72,10 +62,12 @@ EGHResult FGHProductionService::Execute(UGHPlayerSession& Session, const GH::Jou
     const auto& J = Session.State();
     if (Intent.Action != EGHAction::BuildMill)
     {
-        const auto* Station = SelectOrderStation(J, Intent.Action);
-        const auto Access = CheckOrderAccess(C.Player, Station, Session, Intent.OrderId, Intent.OrderStage);
+        const auto Option = GH::Production::WorkOption(&C.Player, J, Intent.Action,
+            C.Selection.Line ? C.Selection.Line->FacilityId : 0);
+        const auto Access = CheckOrderAccess(Option, Session, Intent.OrderId, Intent.OrderStage);
         if (Access != R::Success) return Access;
-        return CommitOrder(Session, *Inventory, *Station, Intent.Action, C.Selection.Line, Intent.Inventory, Intent.Layout);
+        return CommitOrder(Session, *Inventory, *Option.Selected<AGHFieldStation>(), Intent.Action,
+            C.Selection.Line, Intent.Inventory, Intent.Layout);
     }
 
     if (J.Mill) return R::Already;

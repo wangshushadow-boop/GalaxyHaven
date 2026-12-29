@@ -10,6 +10,7 @@
 #include "Mount/GHMountComponent.h"
 #include "Building/GHConstructionComponent.h"
 #include "Building/GHWinchComponent.h"
+#include "Shared/GHResult.h"
 #include "GHPlanetCharacter.generated.h"
 
 UENUM()
@@ -70,6 +71,8 @@ public:
     void CancelActions();
     UFUNCTION(Server, Reliable)
     void ServerPickUp(AGHGroundItem* Item, int32 DrawRequest = 0);
+    UFUNCTION(Client, Reliable)
+    void ClientPickupFailed(EGHResult Result);
     EGHHeldItem HeldItem() const { return Equipment->HeldItem(); }
     UGHEquipmentComponent& Hands() const { return *Equipment; }
     UGHRangedComponent& Ranged() const { return *RangedWeapons; }

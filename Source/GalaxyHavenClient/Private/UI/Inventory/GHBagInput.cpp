@@ -90,7 +90,13 @@ namespace GH::Pack
             ResetDrag();
             FillGrid();
         }
-        if (bChest && (!Bag.IsValid() || !Bag->CanAccessChest())) bChest = false;
+        if (bChest && Bag.IsValid())
+        {
+            const auto Option = Bag->ChestOption();
+            bChest = Option.Available();
+            if (!bChest) Message = Interaction::Failure(Option.Verb, Option.Status());
+        }
+        else bChest = false;
         if (HandPreview != Held())
         {
             HandPreview = Held();
@@ -296,8 +302,9 @@ namespace GH::Pack
         }
         if (Item == EEntry::Chest)
         {
-            if (Bag->CanAccessChest()) bChest = true;
-            else if (Bag->HasChest()) Message = INVTEXT("请靠近已建造的私人箱子");
+            const auto Option = Bag->ChestOption();
+            if (Option.Available()) bChest = true;
+            else if (Bag->HasChest()) Message = Interaction::Failure(Option.Verb, Option.Status());
             else
             {
                 SelectSlot(From);

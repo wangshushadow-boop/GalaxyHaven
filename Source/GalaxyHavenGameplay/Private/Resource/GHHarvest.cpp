@@ -1,5 +1,6 @@
 #include "Resource/GHHarvest.h"
 #include "Inventory/GHInventoryComponent.h"
+#include "GameFramework/Actor.h"
 #include "Debug/GHDebug.h"
 #include <gametools/resource/harvest.hpp>
 
@@ -8,7 +9,18 @@ namespace GH::Resource
     using namespace GH::Inventory;
     using P = EGHParam;
 
-    EGHResult Harvest(bool bWood, int32 Remaining, FGHInventorySnapshot& Bag, int32& After, const UWorld* World)
+    FHarvestReceipt::FConfirmed FHarvestReceipt::Confirmed;
+
+    void FHarvestReceipt::Publish(AActor& Player, int32 Previous, const FAmounts& Gains)
+    {
+        if (!Player.HasAuthority() || Player.GetNetMode() != NM_DedicatedServer ||
+            Previous <= 0 || Previous >= MAX_int32 || Gains == FAmounts{}) return;
+        const auto* Bag = Player.FindComponentByClass<UGHInventoryComponent>();
+        if (!Bag || Bag->GetSnapshot().Revision != Previous + 1) return;
+        Confirmed.Broadcast(FHarvestReceipt{Player, Bag->GetSnapshot().Revision, Gains});
+    }
+
+    EGHResult PlanHarvest(bool bWood, int32 Remaining, FGHInventorySnapshot& Bag, FHarvestPlan& Out, const UWorld* World)
     {
         const EResource Item = bWood ? Wood : Metal;
         const int32 Requested = int32(Debug::Read(World, bWood ? P::WoodYield : P::MetalYield));
@@ -18,7 +30,7 @@ namespace GH::Resource
         FAmounts Changes{};
         Changes[Item] = Plan.produced;
         const auto Result = InventoryResult(Bag.PlanMaterials(Changes));
-        if (Result == EGHResult::Success) After = Plan.remaining_after;
+        if (Result == EGHResult::Success) Out = {Plan.remaining_after, Changes};
         return Result;
     }
 }

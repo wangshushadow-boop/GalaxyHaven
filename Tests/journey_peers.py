@@ -13,6 +13,10 @@ ROLES = {
     "CraftAndWear": (r"NetworkCraftAndWear OK first=(\d)\b", ["0", "1"]),
     "FacilityVariant": (r"NetworkFacilityVariant OK first=(\d) facility=8091 recipe=2097 brick=(\d+)\b", [("0", "0"), ("1", "2")]),
     "QuestVariant": (r"NetworkQuestVariant OK first=(\d) hits=2 quest=5091 monster=6091 table=7091 brick=2 balance=137\b", ["0", "1"]),
+    "GatherQuest": (r"NetworkGatherQuest OK first=(\d) quest=5291 progress=(\d+) metal=(\d+) stored=0 balance=(\d+)\b",
+                    [("0", "0", "0", "0"), ("1", "5", "6", "75")]),
+    "GatherOff": (r"NetworkGatherOff OK first=(\d) quest=0 progress=0 metal=0 stored=(\d+) balance=(\d+)\b",
+                  [("0", "0", "0"), ("1", "1", "20")]),
     "SkillVariant": (r"NetworkSkillVariant OK driver=(\d) balance=(\d+) skill=3091", [("0", "0"), ("1", "8")]),
     "ItemVariant": (r"NetworkItemVariant OK driver=(\d) entry=128 window=110-230 healed=4\+6\b", ["0", "1"]),
     "RiposteKill": (r"NetworkRiposteKill OK driver=(\d) health=52 applied=12 healed=4\+2 loot=(\d)", [("0", "0"), ("1", "1")]),
@@ -416,6 +420,9 @@ def verify_peers(session, case):
                     return False
             elif not verify_version(case, actor, data, serial):
                 return False
+        if actor == "Server" and case in ("GatherQuest", "GatherOff") and not verify_gather(data, case == "GatherQuest"):
+            print(case, "专服采集、重放或结算归属异常")
+            return False
         if case == "JourneyIsolation" and actor == "Server":
             ready = re.search(r"Journey ready owner=(\S+) order=1 revision=(\d+) ", data)
             if not ready:
@@ -503,6 +510,25 @@ def verify_peers(session, case):
             actual.append(matches[-1])
     print(case, actual, scenes[0] if len(set(scenes)) == 1 else scenes, flush=True)
     return sorted(actual) == expected and len(set(scenes)) == 1
+
+
+def verify_gather(log, enabled):
+    # 双方分别采矿和伐木。核对专服实际裁决，尤其是同号重放与新号旧代次的区别。
+    actions, mines = {}, []
+    for key, action, owner, result, replay, versions, definition in re.findall(
+            r"Journey id=(\d+) action=(1|2|9|12|27) owner=(\S+) result=(\d+) replay=(\d) "
+            r"(revision=\d+ inventory=\d+ layout=\d+) .*?definition=(\d+)\b", log):
+        actions.setdefault(owner, []).append((int(action), int(result), int(replay), int(definition)))
+        if action == "2":
+            mines.append((key, versions))
+    wood, metal = (1, 0, 0, 0), (2, 0, 0, 0)
+    if not enabled:
+        return sorted(actions.values()) == [[wood], [metal, (27, 0, 0, 1001)]]
+    accept = (9, 0, 0, 5291)
+    observer = [accept, wood, (12, 7, 0, 0)]
+    miner = [accept, metal, (2, 0, 1, 0), (2, 2, 0, 0), (12, 1, 0, 0), metal, (12, 0, 0, 0), (12, 10, 0, 0), wood]
+    return (sorted(actions.values()) == [observer, miner] and mines[0] == mines[1] and
+            mines[0][1] == mines[2][1] and len({key for key, _ in mines}) == 3)
 
 
 def verify_pack_orders(log):

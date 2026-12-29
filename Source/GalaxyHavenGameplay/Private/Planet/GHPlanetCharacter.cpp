@@ -281,11 +281,18 @@ void AGHPlanetCharacter::OnRep_Controller()
 void AGHPlanetCharacter::ServerPickUp_Implementation(AGHGroundItem* Item, int32 DrawRequest)
 {
     // 旧拾取请求不能取消之后才开始的拉弓。
-    if (Ranged().DrawingBow() && Ranged().BowRequest() != DrawRequest) return;
+    if (Ranged().DrawingBow() && Ranged().BowRequest() != DrawRequest) return ClientPickupFailed(EGHResult::Stale);
     auto* Bag = GetController() ? GetController()->FindComponentByClass<UGHInventoryComponent>() : nullptr;
-    if (!Bag || !Bag->PickUp(Item)) return;
+    if (!Bag || GetController()->GetPawn() != this) return ClientPickupFailed(EGHResult::Stale);
+    const auto Result = Bag->PickUp(Item);
+    if (Result != EGHResult::Success) return ClientPickupFailed(Result);
     Ranged().CancelBow();
     Hands().ShowGesture(EGHWorkGesture::Pickup);
+}
+
+void AGHPlanetCharacter::ClientPickupFailed_Implementation(EGHResult Result)
+{
+    ShowToolFeedback(false, GH::Interaction::Failure(GH::Interaction::EVerb::PickUp, Result), 2.);
 }
 
 void AGHPlanetCharacter::UnPossessed()

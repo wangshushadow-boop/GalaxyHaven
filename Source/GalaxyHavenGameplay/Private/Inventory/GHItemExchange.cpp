@@ -1,5 +1,4 @@
 #include "Inventory/GHInventoryComponent.h"
-#include "Debug/GHDebug.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "EngineUtils.h"
 #include <gametools/inventory/transfer.hpp>
@@ -12,33 +11,84 @@ int32 FGHInventorySnapshot::StockPickupQuantity(int32 Slot, int32 Count) const
     return plan_transfer(Count,Stock[Slot],GH::Stock::Capacity,Count,TransferPolicy::AllowPartial).quantity;
 }
 
-AGHGroundItem* UGHInventoryComponent::NearestItem() const
+namespace
 {
-    const auto* Pawn = OwnerCharacter();
-    if (!Pawn || !Pawn->Actions().Allows(EGHMotion::Pickup)) return nullptr;
-    double Best = FMath::Square(GH::Debug::Read(GetWorld(),EGHParam::PickupReach));
-    AGHGroundItem* Found = nullptr;
-    for (auto* Item : TActorRange<AGHGroundItem>(GetWorld()))
+    // 选择和执行使用同一份可收纳性判断。实际提交只消耗通过本轮试算的数量。
+    struct FPickupPlan
     {
-        const double D = FVector::DistSquared(Pawn->GetActorLocation(),Item->GetActorLocation());
-        if (D > Best || !Item->Contents.Count || !Item->InReach(*Pawn)) continue;
-        const auto& Slot = Item->Contents;
-        if (Slot.Item() == GH::Pack::EEntry::Stock)
+        int32 Count = 0;
+        int32 Stock = INDEX_NONE;
+        int32 Gear = INDEX_NONE;
+        uint8 Material = GH::Inventory::ResourceCount;
+
+        EGHResult Prepare(const AGHGroundItem& Item, const FGHInventorySnapshot& Bag)
         {
-            const int32 Index = GH::Stock::Index(Item->StockMaterial,Item->StockShape);
-            if (!Snapshot.StockPickupQuantity(Index,Slot.Count)) continue;
+            using namespace GH::Pack;
+            using namespace GH::Inventory;
+            using namespace gametools::inventory;
+            const auto& Stack = Item.Contents;
+            if (Stack.Count <= 0) return EGHResult::Stale;
+            if (Stack.Item() == EEntry::Stock)
+            {
+                if (Bag.Revision >= LastRegularVersion) return EGHResult::InventoryLimit;
+                Stock = GH::Stock::Index(Item.StockMaterial, Item.StockShape);
+                Count = Bag.StockPickupQuantity(Stock, Stack.Count);
+            }
+            else
+            {
+                if (!CanDrop(Stack.Item())) return EGHResult::Invalid;
+                if (Bag.Layout.Version >= LastRegularVersion) return EGHResult::InventoryLimit;
+                Material = MaterialIndex(Stack.Item());
+                if (Material != ResourceCount)
+                {
+                    if (Bag.Revision >= LastRegularVersion) return EGHResult::InventoryLimit;
+                    if (!Bag.CanReceiveMaterial(Material)) return EGHResult::NoRoom;
+                    Count = plan_transfer(Stack.Count, Bag.Quantity(Material), Bag.Limit(Material),
+                        Stack.Count, TransferPolicy::AllowPartial).quantity;
+                }
+                else
+                {
+                    if (Bag.Layout.Has(Stack.Item())) return EGHResult::Already;
+                    Gear = Bag.Layout.FreeSlot();
+                    if (Gear != INDEX_NONE) Count = Stack.Count;
+                }
+            }
+            return Count > 0 ? EGHResult::Success : EGHResult::NoRoom;
         }
-        else
+
+        GH::Inventory::EChange Apply(FGHInventorySnapshot& Bag, const FGHBagSlot& Stack) const
         {
-            const auto Material = GH::Pack::MaterialIndex(Slot.Item());
-            if (Material != GH::Inventory::ResourceCount ?
-                !Snapshot.CanReceiveMaterial(Material) :
-                (Snapshot.Layout.Has(Slot.Item()) || Snapshot.Layout.FreeSlot() == INDEX_NONE)) continue;
+            using namespace GH::Inventory;
+            if (Stock != INDEX_NONE)
+            {
+                Bag.Stock[Stock] += Count;
+                ++Bag.Revision;
+            }
+            else if (Gear != INDEX_NONE)
+            {
+                Bag.Layout.Slots[Gear] = Stack;
+                ++Bag.Layout.Version;
+            }
+            else
+            {
+                FAmounts Delta{};
+                Delta[Material] = Count;
+                return Bag.PlanMaterials(Delta);
+            }
+            return EChange::Success;
         }
-        Found = Item;
-        Best = D;
-    }
-    return Found;
+    };
+}
+
+GH::Interaction::FOption UGHInventoryComponent::PickupOption() const
+{
+    GH::Interaction::FOption Option(GH::Interaction::EVerb::PickUp);
+    const auto* Pawn = OwnerCharacter();
+    if (Pawn)
+        for (auto* Item : TActorRange<AGHGroundItem>(GetWorld()))
+            if (Item->Contents.Count > 0)
+                Option.Consider(*Pawn, Item, {EGHParam::PickupReach}, [&]{ return FPickupPlan{}.Prepare(*Item, Snapshot); });
+    return Option;
 }
 
 void UGHInventoryComponent::ServerDrop_Implementation(int32 Index, int32 Count, int32 LayoutVersion, bool bDiscard)
@@ -126,53 +176,21 @@ void UGHInventoryComponent::ClientDropResult_Implementation(EGHDropSource Source
     else DropFailures.Add(Source);
 }
 
-bool UGHInventoryComponent::PickUp(AGHGroundItem* Item)
+EGHResult UGHInventoryComponent::PickUp(AGHGroundItem* Item)
 {
-    using namespace GH::Pack;
     auto* Pawn = OwnerCharacter();
-    if (!GetOwner()->HasAuthority() || !Pawn || !Pawn->Actions().Allows(EGHMotion::Pickup) || !IsValid(Item) ||
-        Item->IsActorBeingDestroyed() || !Item->InReach(*Pawn)) return false;
+    if (!GetOwner()->HasAuthority() || !Pawn || !IsValid(Item)) return EGHResult::Stale;
+    // 只复核请求指定的包裹。若它已被拿走，不能改捡附近的另一个包裹。
+    FPickupPlan Plan;
+    GH::Interaction::FOption Option(GH::Interaction::EVerb::PickUp);
+    Option.Consider(*Pawn, Item, {EGHParam::PickupReach}, [&]{ return Plan.Prepare(*Item, Snapshot); });
+    if (!Option.Available()) return Option.Status();
     auto& Stack = Item->Contents;
-    auto& Layout = Snapshot.Layout;
-    if (Stack.Count <= 0) return false;
-    const auto Material = MaterialIndex(Stack.Item());
-    if (Stack.Item() == EEntry::Stock)
-    {
-        const int32 Index = GH::Stock::Index(Item->StockMaterial,Item->StockShape);
-        const int32 Count = Snapshot.StockPickupQuantity(Index,Stack.Count);
-        if (!Count) return false;
-        if (ChangeInventory([&]
-        {
-            Snapshot.Stock[Index] += Count;
-            ++Snapshot.Revision;
-            return GH::Inventory::EChange::Success;
-        }) != GH::Inventory::EChange::Success) return false;
-        Stack.Count -= Count;
-        GetOwner()->ForceNetUpdate();
-    }
-    else if (!CanDrop(Stack.Item()) || Layout.Version >= GH::Inventory::LastRegularVersion) return false;
-    else if (Material != GH::Inventory::ResourceCount)
-    {
-        using namespace gametools::inventory;
-        const auto Plan = plan_transfer(Stack.Count, Snapshot.Quantity(Material), Snapshot.Limit(Material),
-            Stack.Count, TransferPolicy::AllowPartial);
-        if (Plan.status != TransferStatus::Success || !ApplyMaterial(Material, Plan.quantity, Snapshot.Revision)) return false;
-        Stack.Count -= Plan.quantity;
-    }
-    else
-    {
-        const int32 Into = Layout.FreeSlot();
-        if (Into == INDEX_NONE || Layout.Has(Stack.Item())) return false;
-        if (ChangeInventory([&]
-        {
-            Layout.Slots[Into] = Stack;
-            ++Layout.Version;
-            return GH::Inventory::EChange::Success;
-        }) != GH::Inventory::EChange::Success) return false;
-        Stack.Count = 0;
-        GetOwner()->ForceNetUpdate();
-    }
+    const auto Changed = ChangeInventory([&]{ return Plan.Apply(Snapshot, Stack); });
+    if (Changed != GH::Inventory::EChange::Success) return GH::Inventory::InventoryResult(Changed);
+    Stack.Count -= Plan.Count;
+    GetOwner()->ForceNetUpdate();
     if (!Stack.Count) Item->Destroy();
     else Item->ForceNetUpdate();
-    return true;
+    return EGHResult::Success;
 }

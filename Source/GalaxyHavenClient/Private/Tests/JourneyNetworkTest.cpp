@@ -25,6 +25,7 @@
 #include "Inventory/GHInventoryComponent.h"
 #include "Inventory/GHItemCatalog.h"
 #include "Inventory/GHStock.h"
+#include "Inventory/GHStorageChest.h"
 #include "Misc/AutomationTest.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Tests/AutomationCommon.h"
@@ -39,7 +40,7 @@ namespace GH::JourneyTests
     using Action = EGHAction;
     using Result = EGHResult;
     using Item = Pack::EEntry;
-    enum class ECase { CraftAndWear, HarvestRace, FightAndLoot, QuestTradeSkill, QuestVariant, TransactionReplay, Mill, FacilityVariant, Actions };
+    enum class ECase { CraftAndWear, HarvestRace, GatherQuest, GatherOff, FightAndLoot, QuestTradeSkill, QuestVariant, TransactionReplay, Mill, FacilityVariant, Actions };
     enum class EExpect { Success, Refusal, Full, Replay, Conflict, ResourceRace, Stale, Blocked, NotReady, Busy };
 
     // 两个客户端各自运行。用公开点位版本和怪物生命同步，只读取自己的背包和委托。
@@ -322,6 +323,8 @@ namespace GH::JourneyTests
             {
             case ECase::CraftAndWear: return Craft(*Journey, *PackComponent);
             case ECase::HarvestRace: return Race(*Journey, Bag);
+            case ECase::GatherQuest:
+            case ECase::GatherOff: return Gather(*Journey, *PackComponent);
             case ECase::TransactionReplay: return Replay(*Journey, Bag);
             case ECase::Mill: return Mill(*Journey, Bag, *Local);
             case ECase::FacilityVariant: return FacilityVariant(*Journey, Bag, *Local);
@@ -919,6 +922,119 @@ namespace GH::JourneyTests
             return Fail(TEXT("工单阶段无效"));
         }
 
+        // 以新编号提交旧点位代次，背包和个人日志版本均保持最新。
+        bool RetryStale(UGHJourney& Journey, const FGHInventorySnapshot& Bag, int32 Next)
+        {
+            auto Stale = Request;
+            ++Stale.Id;
+            Stale.Inventory = Bag.Revision;
+            Stale.Layout = Bag.Layout.Version;
+            Stale.Journal = Journey.State().Revision;
+            return Resend(Journey, Stale, Next, EExpect::Stale);
+        }
+
+        bool Gather(UGHJourney& Journey, UGHInventoryComponent& PackComponent)
+        {
+            constexpr int32 Offer = 5291;
+            const bool bEnabled = Scenario == ECase::GatherQuest;
+            const auto& State = Journey.State();
+            const auto& Quest = State.Quest;
+            const auto& Camp = *State.Camp;
+            const auto& Bag = PackComponent.GetSnapshot();
+            const int32 Metal = Bag.Quantity(Inventory::Metal);
+            const int32 Stored = Bag.Quantity(Inventory::Metal, false);
+            const int32 Wood = Bag.Quantity(Inventory::Wood);
+            if (Step == 1)
+            {
+                const auto* Game = Journey.GetWorld()->GetGameState<AGHGalaxyGameState>();
+                if (!Game || !Game->Catalogs().Quests().Version || !Game->Catalogs().Offers().Shops.Version) return false;
+                if ((Game->Catalogs().Quests().Find(Offer) != nullptr) != bEnabled || Quest.Id || State.Wallet.Balance || Metal || Stored)
+                    return Fail(TEXT("采集委托目录或初始资产异常"));
+                if (bEnabled) return Wait(Journey, Journey.SendDefinition(Action::Accept, Offer), 2);
+                Step = 2;
+            }
+            if (bEnabled && (Quest.Id != Offer || Quest.Kind != EGHQuestKind::Gather || Quest.MonsterId ||
+                Quest.Material != Inventory::Metal || Quest.Target != 5 || Quest.Reward != 75))
+                return Fail(TEXT("接单未锁定金属目标和奖励"));
+            if (!bEnabled && (Quest.Id || Quest.Progress || Quest.Stage != EGHQuest::Available || !Quest.Claimed.IsEmpty()))
+                return Fail(TEXT("未启用委托却产生了任务状态"));
+
+            // 乙先采木，甲等到木材刷新再采矿。以公共代次同步，避免依赖短暂的耗尽画面。
+            if (!bFirst)
+            {
+                if (Metal || Stored || State.Wallet.Balance || PackComponent.HasChest() ||
+                    (bEnabled && (Quest.Progress || Quest.Stage != EGHQuest::Active)))
+                    return Fail(TEXT("非目标材料或他人的采集改变了乙的权益"));
+                if (Step == 2) return Send(Journey, Action::Harvest, 3);
+                if (Wood != InitialWood + 1) return Fail(TEXT("乙采木结算异常"));
+                if (bEnabled)
+                {
+                    if (Camp.Revision < 8) return false;
+                    if (Step == 3) return Send(Journey, Action::TurnIn, 4, EExpect::NotReady);
+                }
+                // 箱体公开，存取权限和库存仍归建造者。
+                else if (!TActorIterator<AGHStorageChest>(Journey.GetWorld())) return false;
+            }
+            else switch (Step)
+            {
+            case 2:
+                if (bEnabled && (Quest.Progress || Quest.Stage != EGHQuest::Active)) return Fail(TEXT("接单进度异常"));
+                if (Camp.Revision < 3) return false;
+                return Send(Journey, Action::Mine, 3);
+            case 3:
+                if (Metal != 3 || State.Wallet.Balance || (bEnabled && (Quest.Progress != 3 || Quest.Stage != EGHQuest::Active)))
+                    return Fail(TEXT("首次采矿未按实得数量计入进度"));
+                if (!bEnabled) return Wait(Journey, Journey.SendDefinition(Action::Trade, 1001), 11);
+                return Resend(Journey, Request, 4, EExpect::Replay);
+            case 4:
+                if (Camp.Revision < 5) return false;
+                return RetryStale(Journey, Bag, 5);
+            case 5:
+                // 手工发出的过期请求占用了下一个编号，同号改成交单也必须拒绝。
+                return Send(Journey, Action::TurnIn, 6, EExpect::Conflict);
+            case 6:
+                if (Metal != 3 || Quest.Progress != 3 || Quest.Stage != EGHQuest::Active || State.Wallet.Balance ||
+                    State.Revision != Request.Journal || Bag.Revision != Request.Inventory || Bag.Layout.Version != Request.Layout)
+                    return Fail(TEXT("重放或拒绝改变了采集进度和资产"));
+                return Send(Journey, Action::Mine, 7);
+            case 7:
+                if (Metal != 6 || Quest.Progress != 5 || Quest.Stage != EGHQuest::Ready || State.Wallet.Balance)
+                    return Fail(TEXT("再次采集未保留超额材料或未封顶进度"));
+                return Send(Journey, Action::TurnIn, 8);
+            case 8: return Send(Journey, Action::TurnIn, 9, EExpect::Refusal);
+            case 9:
+                // 采矿消耗、刷新两轮后是第七代。领款完成再采木，乙看到第八代才核对隔离。
+                if (Camp.Revision < 7) return false;
+                return Send(Journey, Action::Harvest, 10);
+            case 10:
+                if (Metal != 6 || Quest.Stage != EGHQuest::Claimed || Quest.Progress != 5 || Quest.Claimed.Num() != 1 ||
+                    !Quest.Claimed.Contains(Offer) || State.Wallet.Balance != 75 || Wood != InitialWood + 1)
+                    return Fail(TEXT("采集奖励未按个人委托发放一次"));
+                break;
+            case 11:
+                if (Metal != 1 || State.Wallet.Balance != 20 || Wood != InitialWood || Wood < PackComponent.ChestCost())
+                    return Fail(TEXT("关闭委托后出售金属或初始木材异常"));
+                PackComponent.ServerBuildChest(Bag.Revision, PackComponent.ChestCost());
+                Step = 12;
+                return false;
+            case 12:
+                if (Wood != InitialWood - PackComponent.ChestCost() || !PackComponent.HasChest() ||
+                    PackComponent.PreviewTransfer(Inventory::Metal, true) != 1) return false;
+                PackComponent.RequestTransfer(Inventory::Metal, true);
+                Step = 13;
+                return false;
+            case 13:
+                if (PackComponent.IsPending()) return false;
+                if (Metal || Stored != 1 || Wood != InitialWood - PackComponent.ChestCost() || State.Wallet.Balance != 20)
+                    return Fail(TEXT("关闭委托后私人箱存入或造箱扣费异常"));
+                break;
+            default: return Fail(TEXT("采集委托阶段无效"));
+            }
+            UE_LOG(LogTemp, Display, TEXT("Network%s OK first=%d quest=%d progress=%d metal=%d stored=%d balance=%lld"),
+                Name, bFirst, Quest.Id, Quest.Progress, Metal, Stored, State.Wallet.Balance);
+            return true;
+        }
+
         bool Race(UGHJourney& Journey, const FGHInventorySnapshot& Bag)
         {
             const auto& State = Journey.State();
@@ -937,16 +1053,9 @@ namespace GH::JourneyTests
                 Step = 3;
                 return false;
             case 3:
-            {
                 if (!Camp.Wood) return false;
                 if (Camp.Wood != 1 || Camp.Revision != 3) return Fail(TEXT("刷新数量或代次不符"));
-                auto Stale = Request;
-                ++Stale.Id;
-                Stale.Inventory = Bag.Revision;
-                Stale.Layout = Bag.Layout.Version;
-                Stale.Journal = State.Revision;
-                return Resend(Journey, Stale, 4, EExpect::Stale);
-            }
+                return RetryStale(Journey, Bag, 4);
             case 4:
                 if (Camp.Wood != 1 || Camp.Revision != 3 || Bag.Quantity(Inventory::Wood) != InitialWood + int32(bWon))
                     return Fail(TEXT("旧代次请求消耗了新资源"));
@@ -1536,6 +1645,10 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHFacilityVariantTest, "GalaxyHaven.Network.Fa
     EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHHarvestRaceTest, "GalaxyHaven.Network.HarvestRace",
     EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHGatherQuestTest, "GalaxyHaven.Network.GatherQuest",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHGatherOffTest, "GalaxyHaven.Network.GatherOff",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHFightAndLootTest, "GalaxyHaven.Network.FightAndLoot",
     EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHQuestTradeSkillTest, "GalaxyHaven.Network.QuestTradeSkill",
@@ -1568,6 +1681,16 @@ bool FGHCraftAndWearTest::RunTest(const FString&)
 bool FGHHarvestRaceTest::RunTest(const FString&)
 {
     return GH::JourneyTests::Begin(*this, TEXT("HarvestRace"), GH::JourneyTests::ECase::HarvestRace);
+}
+
+bool FGHGatherQuestTest::RunTest(const FString&)
+{
+    return GH::JourneyTests::Begin(*this, TEXT("GatherQuest"), GH::JourneyTests::ECase::GatherQuest);
+}
+
+bool FGHGatherOffTest::RunTest(const FString&)
+{
+    return GH::JourneyTests::Begin(*this, TEXT("GatherOff"), GH::JourneyTests::ECase::GatherOff);
 }
 
 bool FGHFightAndLootTest::RunTest(const FString&)

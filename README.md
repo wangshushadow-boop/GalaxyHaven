@@ -463,6 +463,8 @@ StockHouse 检查普通开局两人各自在工作台加工并接力拖建。Sto
 
 [营地面板](Source/GalaxyHavenClient/Private/UI/Journey/GHCampPanel.cpp)和专服共用[方材加工报价](Source/GalaxyHavenGameplay/Private/Inventory/GHStock.cpp)，按原料和对应规格的剩余仓位计算最大根数。`--all-items` 开局建材仓已满，先消耗该规格方材才能继续加工。[专服提交前](Source/GalaxyHavenServer/Private/Players/GHPlayerTransactions.cpp)复核报价和库存版本，再按当前库存重算用料。
 
+拾取、开箱和工坊使用[相同的交互查询](Source/GalaxyHavenGameplay/Public/Interaction/GHInteraction.h)。按键或点击时重新选择可用目标，专服复核距离、遮挡、权限和当前状态。目标消失时拒绝原请求，不会自动拾取另一件物品。
+
 [营地请求处理](Source/GalaxyHavenGameplay/Private/Journey/GHJourney.cpp)按连接缓存最近 32 次操作结果，重放原请求不会再次扣料。采集点、设施与训练兽状态公开，钱包、工单和个人奖励只发给本人。重复请求、对同一工单再次领取、超出回执窗口分别检查。当前不含跨进程存档、旅途切服、购星、玩家市场或离线生产。
 
 #### CSV 配置与 DataTable 导入
@@ -547,11 +549,17 @@ python Scripts/workspace.py data --check
 
 使用默认配置运行 `python Tests/verify_journey.py FacilityServer FacilityVariant Mill CatalogLateJoin`。
 
+#### 增加采集委托
+
+按[采集样例](Tests/GameData/GatherQuest/Quests.csv)配置 `Gather`，将 `MonsterId` 设为 0，`Material` 填可采集的材料键。营地采木、采矿、地表挖掘和伐木按入包实得量记账。拾取、取箱、交易和制作都不增加进度。切换角色或同服重连保留进度，交单只发奖励，材料仍归玩家。
+
+专服开发参数 `-GHGatherQuest` 追加测试委托 5291，采集 5 份金属后交单获得 75 星币。默认关闭。运行 `python Tests/verify_journey.py --quick GatherQuest GatherOff` 分别验证启用后的结算和关闭后的采矿、出售与存箱。
+
 #### 增加狩猎委托、怪物和掉落表
 
 按[巡猎测试配置](Tests/GameData/QuestVariant/)分别向 Quests、Monsters、LootTables、LootEntries 加入对应行。按 **J** 接取「巡猎」，召唤巡猎兽。两名玩家若各命中两次普通攻击并在击败时仍有贡献资格，就能各领 2 份砖块并交单获得 137 星币。
 
-- `Quests` 在行名后填写编号、开关、目标类型、名称、怪物编号、击败次数和星币奖励。正式表使用 `Defeat`，野外 `FieldHunt` 仅在[专用测试配置](Tests/GameData/FieldHunt/Quests.csv)中启用。面板和专服共用[接单条件](Source/GalaxyHavenGameplay/Private/Quest/GHQuestPlans.cpp)。进行中或待交单时均不能接新单，交单后可接其他委托，同一编号本局只领奖一次。怪物编号、目标次数和报酬沿用接单时的值。
+- `Quests` 在行名后填写编号、开关、目标类型、名称、怪物编号、材料键、目标数量和星币奖励。狩猎委托的材料键填 `-`。正式表使用 `Defeat`，野外 `FieldHunt` 仅在[专用测试配置](Tests/GameData/FieldHunt/Quests.csv)中启用。面板和专服共用[接单条件](Source/GalaxyHavenGameplay/Private/Quest/GHQuestPlans.cpp)。进行中或待交单时均不能接新单，交单后可接其他委托，同一编号本局只领奖一次。怪物编号、目标次数和报酬沿用接单时的值。
 - `Monsters` 用 `Site` 区分营地 `Camp` 和野外 `Field`，用 `Brain` 指定行为。营地同时只保留一只训练兽。接到不同目标的委托后，可在原目标未受伤、无人参战且没有在途箭矢时重新召唤。切换会更新遭遇编号，旧攻击不能命中新目标。两类怪物共用怪物表和掉落表。野外物种按开阔地、林地、岸带、高地填写 1～100 的整数偏好，营地四项均为 0。详见[配置说明](GameData/README.md)。
 - `LootTables` 定义编号。`LootEntries` 每行指定表编号、顺序、材料、数量和整数权重。每张表至少一项权重大于零，按 `SortOrder` 分配票号。例如三行分别配置 1、2、3 份金属，权重设为 6、3、1 时对应概率为 60%、30%、10%。抽取或结算失败的击败事件按营地和野外分别排队，使用原资格与种子重试。已抽中的结果随同服会话恢复。专服只向本人同步待领结果。满包时队列保留原材料、数量和表版本。
 - 保留默认委托 5001 和训练兽 6001，可用 `Off` 停用委托。三类编号必须为互不重复的正整数。启用的委托和怪物各不超过 128 条，掉落表最多 256 张，每张最多 64 项。加载时允许先写引用，再写定义。专服依次验证掉落表、怪物和委托并分别发布。委托加载失败不影响已载入的怪物和掉落。修改掉落权重或怪物强度不会影响在途接单。
@@ -872,7 +880,8 @@ Item_129,129,练习头盔,Helmet,-,-,-,true,练习同槽换装
 | [战斗贡献](Source/GalaxyHavenGameplay/Private/Rewards/GHContribution.cpp) | 核对生命代次、时限与距离 | 按训练兽、野兽各自规则确定进度和掉落归属 |
 | [方材加工](Source/GalaxyHavenGameplay/Private/Inventory/GHStock.cpp) | 按原料与剩余仓位计算最大制作批数 | 材质、形状、用料和库存提交 |
 | [生产工单](Source/GalaxyHavenGameplay/Private/Production/GHProductionPlans.cpp) | 按开工时的用量决定完工领成品或中途失厂退原料 | 设施支撑复核、计时和库存提交，整单成功入包后确认领取 |
-| [任务进度](Source/GalaxyHavenGameplay/Private/Quest/GHQuestPlans.cpp) | 接单、累计进度、达标与交单的阶段转换 | 委托目录、接单资格、领取历史、奖励和日志提交 |
+| [交互目标](Source/GalaxyHavenGameplay/Private/Interaction/GHInteraction.cpp) | 优先选择可执行的操作，再比较距离 | UE 碰撞与视线、目标权限、玩法约束、反馈和提交 |
+| [任务进度](Source/GalaxyHavenGameplay/Private/Quest/GHQuestPlans.cpp) | 接单、进度、达标、交单与按确认操作号去重 | 委托目录、接单资格、领取历史、奖励和日志提交 |
 
 GameTools 的锁定提交见[依赖锁](dependencies.yaml)中的 `gametools.revision`。首次运行 `python Scripts/workspace.py setup` 时，若平级目录没有 GameTools，脚本会克隆仓库并检出锁定提交。已有工作树会保留原来的提交和改动。
 

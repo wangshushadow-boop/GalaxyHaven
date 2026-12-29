@@ -198,12 +198,12 @@ flowchart LR
 | 能力 | 库负责 | GalaxyHaven 保留 |
 |---|---|---|
 | Math、Building、Destruction | 包围盒与格网查询、轮廓裁剪、旋转、弹簧张力、方材择料、刚体放置、拖建投影、[单次命中后的耐久](../Source/GalaxyHavenGameplay/Private/Building/GHBlockMaterial.cpp)、载荷、坍塌和连通分组 | [接面与断口](../Source/GalaxyHavenGameplay/Private/Building/GHStockContacts.cpp)、[设施覆盖](../Source/GalaxyHavenGameplay/Private/Facility/GHMillSupport.cpp)、[绞盘约束](../Source/GalaxyHavenGameplay/Private/Building/GHWinch.cpp)、材料规格、强度与物理移交 |
-| Action、Combat、Attributes、Skill、Equipment | 动作时序、连招、命中窗口、弹匣、拉弓与松弦、数值与资格计算 | 输入和预测、权威角色帧、命中对象、物品目录、GAS 与表现 |
-| Inventory、Crafting、Resource、Economy、Quest、Loot | 批量数量和格位运算、合成与工单阶段、采集、交易、进度和抽样 | 所有权、容量配置、工位、计时器、随机票号、真实入账与重放 |
+| Action、Combat、Attributes、Skill、Equipment | 交互目标排序、动作时序、连招、命中窗口、弹匣、拉弓与松弦、数值与资格计算 | 输入和预测、权威角色帧、命中对象、物品目录、GAS 与表现 |
+| Inventory、Crafting、Resource、Economy、Quest、Loot | 批量数量和格位运算、合成与工单阶段、采集、交易、进度与操作去重、抽样 | 所有权、容量配置、工位、计时器、随机票号、真实入账与重放 |
 | Planet、Terrain | 球网、短弧与空间路径、[选点与间距](../Source/GalaxyHavenGameplay/Private/Planet/GHSurfaceSites.cpp)、顶点面积与汇流、密度及挖填 | 星球模板、随机种子、[降雨与湖泊](../Source/GalaxyHavenGameplay/Private/Planet/GHHomeClimate.cpp)、河床、矿层和采集结算 |
 | Voxel | 单元分块、格点采样、受影响块反查、多观察者需求合并、排序和订阅判定 | [区块加载](../Source/GalaxyHavenGameplay/Private/Planet/GHChunkStreaming.cpp)、[地形编辑](../Source/GalaxyHavenGameplay/Private/Planet/GHHomeTerrain.cpp)、碰撞和同步 |
 
-[依赖锁](../dependencies.yaml)指向 GameTools `ee46fd7`。已验证 Linux 独立安装包及游戏侧的安装消费测试。UE 链接仍需对应平台的引擎工具链。
+[依赖锁](../dependencies.yaml)指向 GameTools `57d0ffe`。已验证 Linux 独立安装包及游戏侧的安装消费测试。UE 链接仍需对应平台的引擎工具链。
 
 [UE 外部模块](../Source/ThirdParty/GameTools/GameTools.Build.cs)读取游戏侧 `BuildArtifacts/GameTools/<平台>` 中的安装头和静态库。开发构建允许使用平级工作树。锁定构建要求干净的指定提交，需先确认包含所需接口的 GameTools 版本已发布，再更新锁并从干净环境验证[安装消费](../Tests/gametools_install_test.cpp)。仅有本机头文件或旧安装包不足以证明可以复现。
 
@@ -328,6 +328,22 @@ Linux 独立测试通过 GameTools 110 项、GalaxyHaven 5 项。用临时 C++ �
 python3 Scripts/workspace.py build all --locked
 python3 Tests/verify_journey.py --quick Terrain HomeReopen TrainingServer ContactServer WildServer
 python3 Tests/verify_planets.py home 500 a2 --restore
+```
+
+### P4 交互与可选采集委托
+
+- **P4.1**　拾取、开箱、工坊共用[交互选项](../Source/GalaxyHavenGameplay/Public/Interaction/GHInteraction.h)。GameTools 按可执行性和距离排序。UE 复核角色动作、距离和遮挡。各玩法提供候选与业务条件，专服在实际执行时检查包裹余量、私人箱归属、工位支撑和工单阶段。新玩法沿用查询和失败提示，自行持有状态。
+- **P4.2**　[关联交易](../Source/GalaxyHavenServer/Private/Players/GHPlayerTransactions.cpp)先试算，再核对会话、日志、库存和布局版本。采集点或地形与背包都提交后才广播[采集结果](../Source/GalaxyHavenGameplay/Public/Resource/GHHarvest.h)。一次采集携带玩家、该玩家的库存版本和各材料实得量。失败和请求重放都不会生成新通知。
+- **P4.3**　[任务监听器](../Source/GalaxyHavenServer/Private/Quest/GHGatherCredit.cpp)只匹配已接取的材料。专服同步按提交顺序通知，接单时记录当前库存版本，GameTools 忽略重复和更早的操作号，允许交易等操作占用中间版本。同服重连保留该值。[测试配置](../Tests/GameData/GatherQuest/Quests.csv)只在专服开发参数 `-GHGatherQuest` 下追加，资源模块无需配置或引用任务编号。
+
+Linux 离线通过 GameTools 111 项、游戏侧独立 C++ 5 项、布局与调试隔离 34 项、Python 单测 52 项。使用 UE 接口替身执行实际 C++ 规则，覆盖 120 种候选顺序、目标失效、背包容量不足、采集重放、重连、交易及存取箱。启用和关闭任务的两组结算均剩 4 份金属、20 星币，进度分别为 5 和 0。另修复星图不存在的星位可登记、箱子锁扣超出订阅范围和野兽感知重复定义玩家视点的问题。
+
+本机缺少可选动作资源、UE 5.9 和 Linux v26 SDK。动作烘焙报告、引擎编译、DataTable 比对和以下联调场景未实跑。
+
+```bash
+python3 Scripts/workspace.py build all --locked
+python3 Scripts/workspace.py data --check
+python3 Tests/verify_journey.py --quick Hotbar MeleeCancel FacilityVariant QuestServer GatherQuest GatherOff
 ```
 
 ### 一服双端必须覆盖的场景

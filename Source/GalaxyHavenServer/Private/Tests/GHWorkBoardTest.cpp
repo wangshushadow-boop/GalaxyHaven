@@ -134,6 +134,11 @@ bool FGHWorkBoardTest::RunTest(const FString&)
                 Camp.InReach(*Run->First.Get()) && Camp.InReach(*Run->Second.Get()))) return true;
             auto& First = *Run->First.Get();
             auto& Second = *Run->Second.Get();
+            if (!TestTrue(TEXT("玩家与工人共用开工查询，营地不能代替指定工坊或领取空单"),
+                GH::Production::WorkOption(Owner.Pawn, J, A::StartRecipe).Selected<AGHFieldStation>() == &Camp &&
+                GH::Production::WorkOption(&First, J, A::StartRecipe).Selected<AGHFieldStation>() == &Camp &&
+                GH::Production::WorkOption(&First, J, A::StartRecipe, 123).Status() == R::Invalid &&
+                GH::Production::WorkOption(&First, J, A::Collect).Status() == R::NotReady)) return true;
             if (!TestTrue(TEXT("不能将玩家或非工单操作授权给工作板"),
                 !Board.Authorize(Session, *Owner.Pawn, Camp, A::StartRecipe, SawPlank) &&
                 !Board.Authorize(Session, First, Camp, A::Harvest, SawPlank))) return true;
@@ -171,7 +176,9 @@ bool FGHWorkBoardTest::RunTest(const FString&)
                 !Board.Release(Held->Claim))) return true;
             const auto Here = First.GetActorLocation();
             First.SetActorLocation(Here + Camp.GetActorUpVector() * 10000.);
-            if (!TestTrue(TEXT("工人离开后不能借用玩家位置"), Execute(*Moving) == R::TooFar &&
+            if (!TestTrue(TEXT("工人离开后不能借用玩家位置"),
+                GH::Production::WorkOption(&First, J, A::StartRecipe).Status() == R::TooFar &&
+                Execute(*Moving) == R::TooFar &&
                 J.Revision == Run->Journal && Bag.Revision == Run->Inventory && !J.Order.Id)) return true;
             First.SetActorLocation(Here);
 

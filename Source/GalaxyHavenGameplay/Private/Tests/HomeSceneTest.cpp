@@ -63,15 +63,23 @@ namespace GH::Building
         Expected[Middle] = {};
         const int32 Revision = Stock.Revision, Version = Layout.Version;
         Bag.ServerDrop(Middle,2,Version,false);
-        auto* Parcel = Bag.NearestItem();
+        const auto Option = Bag.PickupOption();
+        auto* Parcel = Option.Selected<AGHGroundItem>();
         if (!Test.TestTrue(TEXT("只丢中间堆，两侧数量和实例不变"), Layout.Slots == Expected &&
             Stock.Quantity(Stone) == Limit-2 && Stock.Revision == Revision+1 && Layout.Version == Version+1 &&
             Parcel && Parcel->Contents.Count == 2)) return false;
-        if (!Test.TestTrue(TEXT("只拾取一份，满包重试不扣地面余量"), AddStone(1) && Bag.PickUp(Parcel) &&
-            Stock.Quantity(Stone) == Limit && IsValid(Parcel) && !Bag.PickUp(Parcel) && Parcel->Contents.Count == 1 &&
-            Stock.Revision == Revision+3 && Layout.Version == Version+3)) return false;
-        return Test.TestTrue(TEXT("腾出空间后拾完才销毁包裹"), AddStone(-1) && Bag.PickUp(Parcel) &&
-            !IsValid(Parcel) && Stock.Quantity(Stone) == Limit && AddStone(-Limit));
+        const FVector Origin = Parcel->GetActorLocation();
+        Parcel->SetActorLocation(Origin + FVector(0.,0.,100000.));
+        if (!Test.TestTrue(TEXT("提示后包裹移远，执行重新检查距离"), Bag.PickUp(Parcel) == EGHResult::TooFar &&
+            Parcel->Contents.Count == 2 && Stock.Revision == Revision+1)) return false;
+        Parcel->SetActorLocation(Origin);
+        if (!Test.TestTrue(TEXT("只拾取一份，满包提示与执行一致且不扣余量"), AddStone(1) &&
+            Bag.PickUp(Parcel) == EGHResult::Success && Stock.Quantity(Stone) == Limit && IsValid(Parcel) &&
+            Bag.PickupOption().Status() == EGHResult::NoRoom && Bag.PickUp(Parcel) == EGHResult::NoRoom &&
+            Parcel->Contents.Count == 1 && Stock.Revision == Revision+3 && Layout.Version == Version+3)) return false;
+        return Test.TestTrue(TEXT("腾出空间后拾完才销毁包裹，原提示同时失效"), AddStone(-1) &&
+            Bag.PickUp(Parcel) == EGHResult::Success && !IsValid(Parcel) && Option.Status() == EGHResult::Stale &&
+            Stock.Quantity(Stone) == Limit && AddStone(-Limit));
     }
 
     // 两名玩家各自以同一份旧目标报价，按服务器实际处理顺序串行提交。

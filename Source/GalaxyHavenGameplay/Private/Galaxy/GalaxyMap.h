@@ -56,6 +56,7 @@ namespace GH::Galaxy
     [[nodiscard]] std::uint32_t Sample(std::uint32_t Seed, std::string_view Key);
     [[nodiscard]] std::optional<int> SampleDiameter(std::uint32_t Seed, const std::string& Id, int Low, int High);
     [[nodiscard]] std::optional<std::uint32_t> ParseSeed(std::string_view Text);
+    [[nodiscard]] bool IsPublicSite(std::string_view Id);
     [[nodiscard]] std::optional<FMap> Generate(std::uint32_t Seed);
 
     // 在公共星图副本上依次追加获准显示的家园。编号为零、重复或空间不足时不修改星图。

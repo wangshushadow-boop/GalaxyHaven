@@ -33,6 +33,9 @@ bool FGHPlanetCatalogTest::RunTest(const FString&)
         Draft->StartSite({}, false) == &Draft->Planets[1] && Draft->StartSite({}, true) == &Draft->Planets[0]);
     TestNull(TEXT("预设不允许同时指定公共星"), Draft->StartSite(TEXT("A2"), true));
     auto& PublicSite = Draft->Planets[1];
+    PublicSite.Id = Draft->DefaultId = TEXT("A9");
+    TestTrue(TEXT("公共节点不存在时目录预检失败"), !Draft->StartSite({}, false) && !Draft->Validate(Names).IsEmpty());
+    PublicSite.Id = Draft->DefaultId = Site->Id;
     TestTrue(TEXT("苔谷默认直径与原星图一致"), PublicSite.DiameterFor(2026) == 535);
     PublicSite.MinDiameterM = PublicSite.MaxDiameterM = 500;
     TestTrue(TEXT("固定直径不受银河种子影响"), Draft->Validate(Names).IsEmpty() &&

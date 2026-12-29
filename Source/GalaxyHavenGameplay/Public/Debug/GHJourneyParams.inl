@@ -2,7 +2,7 @@ GH_PARAM(CampReach, TEXT("Journey.CampReach"), TEXT("营地与工坊交互距离
 GH_PARAM(MillReach, TEXT("Journey.MillReach"), TEXT("锯木厂选址距离"), TEXT("Journey"), TEXT("cm"), 600, 10, 5000, 1, true, TEXT("下次交互"))
 GH_PARAM(LearnPrice, TEXT("Journey.LearnPrice"), TEXT("学习疾步消耗"), TEXT("Journey"), TEXT("星币"), GH_CSV, 0, 100000, 1, true, TEXT("下次交互"))
 
-GH_PARAM(QuestTarget, TEXT("Quest.QuestTarget"), TEXT("委托击败目标数"), TEXT("Quest"), TEXT("次"), GH_CSV, 1, 100, 1, true, TEXT("下次接单"))
+GH_PARAM(QuestTarget, TEXT("Quest.QuestTarget"), TEXT("委托目标数量"), TEXT("Quest"), TEXT("个"), GH_CSV, 1, 100, 1, true, TEXT("下次接单"))
 GH_PARAM(QuestReward, TEXT("Quest.QuestReward"), TEXT("委托奖励"), TEXT("Quest"), TEXT("星币"), GH_CSV, 1, 1000000, 1, true, TEXT("下次接单"))
 
 GH_PARAM(WoodYield, TEXT("Harvest.WoodYield"), TEXT("采木产量"), TEXT("Harvest"), TEXT("份"), 1, 1, 2048, 1, true, TEXT("下次采集"))

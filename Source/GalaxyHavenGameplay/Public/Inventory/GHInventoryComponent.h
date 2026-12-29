@@ -6,6 +6,7 @@
 #include "Inventory/GHStock.h"
 #include "Inventory/GHStorageChest.h"
 #include "Inventory/GHGroundItem.h"
+#include "Interaction/GHInteraction.h"
 #include "Settings/GHRuleDefaults.h"
 #include "GHInventoryComponent.generated.h"
 
@@ -163,8 +164,8 @@ public:
         return Failure;
     }
     bool ConsumeDropFailure(EGHDropSource Source) { return DropFailures.Remove(Source) != 0; }
-    bool PickUp(AGHGroundItem* Item);
-    AGHGroundItem* NearestItem() const;
+    GH::Interaction::FOption PickupOption() const;
+    EGHResult PickUp(AGHGroundItem* Item);
     int32 ArrowCount() const { return Ammo.Arrows; }
     bool SpendArrow();
     // 一次扣除整批木材，按箭袋余量入袋。返回零时材料和箭数都不变。
@@ -173,7 +174,7 @@ public:
     const FGHAmmunition& Ammunition() const { return Ammo; }
     bool CommitMagazine(int32 Index, int32 Spent, int32 Loaded = 0);
     bool HasChest() const { return IsValid(Storage); }
-    bool CanAccessChest() const;
+    GH::Interaction::FOption ChestOption() const;
     int32 ChestCost() const;
     UFUNCTION(Server, Reliable)
     void ServerBuildChest(int32 ExpectedRevision, int32 ExpectedWoodCost);
@@ -226,7 +227,7 @@ public:
     void ServerTransfer(uint8 Item, bool bToChest, int32 ExpectedRevision);
 
     UFUNCTION(Client, Reliable)
-    void ClientTransferResult(uint8 Item, int32 Moved, int32 ServerRevision);
+    void ClientTransferResult(uint8 Item, int32 Moved, int32 ServerRevision, EGHResult Result);
 
     bool bPending = false;
     FText TransferFeedback;

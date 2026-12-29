@@ -1,5 +1,4 @@
 #include "Inventory/GHStorageChest.h"
-#include "Debug/GHDebug.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -20,7 +19,7 @@ AGHStorageChest::AGHStorageChest()
 void AGHStorageChest::BeginPlay()
 {
     Super::BeginPlay();
-    Presence->Watch(GetRootComponent()->Bounds.GetBox(),
+    Presence->Watch(LocalRegionBounds().TransformBy(GetActorTransform()),
         UGHRegionPresence::FChanged::CreateUObject(this, &ThisClass::OnRegionChanged));
 }
 
@@ -67,18 +66,4 @@ AGHStorageChest* AGHStorageChest::Build(AGHPlanetCharacter& Builder)
         return World->SpawnActor<AGHStorageChest>(Center,Pose.Rotator(),Params);
     }
     return nullptr;
-}
-
-bool AGHStorageChest::InReach(const AGHPlanetCharacter& Character) const
-{
-    if (Character.GetWorld() != GetWorld() || !GetOwner() || GetOwner() != Character.GetController()) return false;
-    const FVector Start = Character.GetActorLocation();
-    if (FVector::DistSquared(Start,GetActorLocation()) > FMath::Square(GH::Debug::Read(GetWorld(),EGHParam::ChestReach))) return false;
-    const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    if (auto* Scene = State ? State->Planet().Scene() : nullptr;
-        !Scene || !Scene->IsReady() || !Scene->EnsureMovement(Start, GetActorLocation(), 1.)) return false;
-    if (!GetRootComponent()->IsCollisionEnabled()) return false;
-    FCollisionQueryParams Query(SCENE_QUERY_STAT(ChestAccess),false,&Character);
-    Query.AddIgnoredActor(this);
-    return !GetWorld()->LineTraceTestByChannel(Start,GetActorLocation(),ECC_Visibility,Query);
 }

@@ -2,6 +2,7 @@
 #include "Data/GHOfferCatalog.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Planet/GHPlanetCharacter.h"
+#include "GameFramework/Controller.h"
 
 namespace GH::Players
 {
@@ -52,13 +53,19 @@ namespace GH::Players
     EGHResult WithInventory(UGHPlayerSession& Session, const GH::Journey::Server::FContext& C, bool bRequireReach,
         TFunctionRef<EGHResult(FGHInventorySnapshot&)> Plan, TFunctionRef<void()> Commit)
     {
-        auto* Inventory = Session.GetOwner()->FindComponentByClass<UGHInventoryComponent>();
+        auto* Owner = Session.GetOwner();
+        if (!Owner || !Session.IsBound() || Owner != C.Player.GetController() || &Session.State() != &C.Journal)
+            return R::Invalid;
+        auto* Inventory = Owner->FindComponentByClass<UGHInventoryComponent>();
         if (!Inventory) return R::Invalid;
         const auto Status = CheckTransaction(C, &Inventory->GetSnapshot(), bRequireReach);
         if (Status != R::Success) return Status;
+        const int32 Revision = C.Journal.Revision;
         auto Bag = Inventory->GetSnapshot();
         const auto Result = Plan(Bag);
         if (Result != R::Success) return Result;
+        // 库存提交会核对物品和格位版本，关联权益也必须仍是试算时的那份。
+        if (!Session.IsBound() || C.Journal.Revision != Revision || C.Player.GetController() != Owner) return R::Stale;
         return Inventory->CommitSnapshot(MoveTemp(Bag), C.Intent.Inventory, C.Intent.Layout, Commit);
     }
 }

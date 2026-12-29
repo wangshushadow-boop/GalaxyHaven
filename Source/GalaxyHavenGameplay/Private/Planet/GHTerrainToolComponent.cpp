@@ -11,6 +11,7 @@
 #include "Galaxy/GHGalaxyGameState.h"
 #include "GameFramework/Controller.h"
 #include "Inventory/GHInventoryComponent.h"
+#include "Resource/GHHarvest.h"
 
 namespace
 {
@@ -309,6 +310,8 @@ TArray<FIntVector> UGHTerrainToolComponent::EditTerrain(GH::Planet::FTerrainBrus
         if (Feedback && !Error.IsEmpty()) *Feedback = Error;
         return {};
     }
+    if (!bFreeFill && Brush.Harvest > 0)
+        GH::Resource::FHarvestReceipt::Publish(*Bag->GetOwner(), InventoryRevision, Plan.Amounts);
     if (Feedback && bFreeFill) *Feedback = NSLOCTEXT("GHPlanet","FreeFill","已填充 · 不消耗材料");
     else if (Feedback)
     {
@@ -342,6 +345,7 @@ bool UGHTerrainToolComponent::DrillObject(const FHitResult& Hit, const FGHTerrai
         Reward[GH::Inventory::Wood] = State->Planet().Terrain()->TreeWood();
         if (!State->Planet().ChopTree(Request.TreeId, [&]
             { return Bag->ApplyMaterials(Reward, Request.InventoryRevision, Feedback); })) return false;
+        GH::Resource::FHarvestReceipt::Publish(*Bag->GetOwner(), Request.InventoryRevision, Reward);
         Feedback = FText::Format(INVTEXT("木材 +{0}"), FText::AsNumber(Reward[GH::Inventory::Wood]));
         return true;
     }

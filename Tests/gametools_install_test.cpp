@@ -1,4 +1,6 @@
 #include <gametools/action/combo.hpp>
+#include <gametools/action/interaction.hpp>
+#include <gametools/quest/progress.hpp>
 #include <gametools/building/snap.hpp>
 #include <gametools/building/stock.hpp>
 #include <gametools/combat/draw.hpp>
@@ -32,6 +34,14 @@
 int main()
 {
     using namespace gametools;
+    const auto Credit = quest::credit_once(5, {quest::Stage::Active, 0}, 1, 2, 3);
+    const auto Replay = quest::credit_once(5, Credit.next, 2, 2, 3);
+    if (!action::prefer_interaction({true, 9.}, action::InteractionRank{false, 1.}) ||
+        Credit.next.current != 3 || Replay.status != quest::QuestStatus::Duplicate || Replay.next != Credit.next)
+    {
+        std::fputs("interaction or confirmed quest credit failed\n", stderr);
+        return 1;
+    }
     constexpr std::int64_t Price = 3;
     const auto Wallet = economy::plan_balance(10, -Price);
     if (skill::check_learn(false, true, Price) != skill::LearnStatus::Success ||

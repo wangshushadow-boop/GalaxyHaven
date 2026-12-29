@@ -2,6 +2,7 @@
 #include "Economy/GHTradePlans.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "Journey/GHCampActions.h"
+#include "Production/GHProductionPlans.h"
 #include "Abilities/GHSkillCatalog.h"
 #include "Combat/GHTrainingBeast.h"
 #include "Debug/GHDebug.h"
@@ -63,7 +64,6 @@ namespace GH::Camp
         case EGHResult::NotReady:
             if (Command == A::Hunt) return TEXT("营地暂时无法召唤训练兽，请稍后再试");
             if (Command == A::Dash) return TEXT("请先在营地学习此技能");
-            if (Command == A::Collect) return TEXT("暂无已完成的工单");
             if (Command == A::Loot) return TEXT("暂无可领取的战利品");
             return TEXT("尚未满足条件");
         case EGHResult::Depleted: return TEXT("资源已采完，等待刷新");
@@ -99,6 +99,14 @@ namespace GH::Camp
         const auto* Game = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
         const auto* Monster = Game ? Game->Catalogs().Monsters().Find(Id) : nullptr;
         return Monster ? Monster->Label : TEXT("目标");
+    }
+
+    static FString QuestTarget(const UWorld* World, const auto& Quest)
+    {
+        if (Quest.Kind == EGHQuestKind::Gather)
+            return FString(TEXT("采集")) + Inventory::MaterialName(Quest.Material);
+        const auto Name = MonsterName(World, Quest.MonsterId);
+        return Quest.Kind == EGHQuestKind::FieldHunt ? TEXT("野外 · ") + Name : Name;
     }
 
     static FText Label(A Command, const UGHJourney& Journal, int32 Id = 0)
@@ -141,7 +149,7 @@ namespace GH::Camp
         case A::Hunt:
             if (!Quest.CanSummon()) return INVTEXT("前往野外");
             return FText::FromString(TEXT("召唤") + MonsterName(World,
-                Quest.Stage == EGHQuest::Active ? Quest.MonsterId : Monsters::DefaultMonster));
+                Quest.CampHunt() ? Quest.MonsterId : Monsters::DefaultMonster));
         case A::Guard: return INVTEXT("举盾");
         case A::MultiHit: return INVTEXT("双段攻击");
         case A::TurnIn:
@@ -163,7 +171,11 @@ namespace GH::Camp
         const auto& Request = Journal.LastRequest();
         if (Request.Id > Reply.Id) return FText::Format(INVTEXT("{0}    ·    等待确认"),Label(Request.Action,Journal,Request.DefinitionId));
         if (!Reply.Id) return INVTEXT("靠近公共营地进行采集、交易和交单");
-        return FText::Format(INVTEXT("{0}    ·    {1}"),Label(Reply.Action,Journal,Reply.DefinitionId),FText::FromString(ResultName(Reply.Result,Reply.Action)));
+        const bool bWork = Reply.Action == A::StartRecipe || Reply.Action == A::Collect;
+        const auto Message = bWork && Reply.Result != EGHResult::Success ?
+            Interaction::Failure(Production::WorkVerb(Reply.Action), Reply.Result) :
+            FText::FromString(ResultName(Reply.Result, Reply.Action));
+        return FText::Format(INVTEXT("{0}    ·    {1}"), Label(Reply.Action, Journal, Reply.DefinitionId), Message);
     }
 
     static bool ShowActionFailure(A Command)
@@ -269,7 +281,7 @@ namespace GH::Camp
                 .Text_Lambda([Journal,Command]{return Journal.IsValid() ? Label(Command,*Journal.Get()) : FText::GetEmpty();})
                 .IsEnabled_Lambda([Journal,Command]{ return CanCommand(Journal, Command); })
                 .OnClicked_Lambda([Journal,Command]{
-                    if (Journal.IsValid()) Journal->Send(Command);
+                    if (CanCommand(Journal, Command)) Journal->Send(Command);
                     return FReply::Handled();
                 })
             ];
@@ -520,10 +532,8 @@ namespace GH::Camp
     static TSharedRef<SWidget> QuestRow(TWeakObjectPtr<UGHJourney> Owner, const FGHQuestDefinition& Quest, int32 Version)
     {
         const FEntryAction Entry{Owner, A::Accept, Quest.Id, Version};
-        const FString Target = MonsterName(Owner->GetWorld(), Quest.MonsterId);
-        const TCHAR* Place = Quest.Kind == EGHQuestKind::FieldHunt ? TEXT("野外 · ") : TEXT("");
-        const FText Offer = FText::FromString(FString::Printf(TEXT("接取%s   ·   %s%s ×%d   +%d 星币"),
-            *Quest.Label, Place, *Target, Quest.Target, Quest.Reward));
+        const FText Offer = FText::FromString(FString::Printf(TEXT("接取%s   ·   %s ×%d   +%d 星币"),
+            *Quest.Label, *QuestTarget(Owner->GetWorld(), Quest), Quest.Target, Quest.Reward));
         const auto Caption = [Owner, Id = Quest.Id, Label = Quest.Label, Offer]
         {
             if (!Owner.IsValid()) return FText::GetEmpty();
@@ -570,6 +580,7 @@ namespace GH::Camp
         int64 Quote = 0;
         int32 InventoryRevision = 0;
         TWeakObjectPtr<UGHInventoryComponent> Bag;
+        TSharedPtr<Interaction::FOption> WorkPreview;
         TWeakPtr<SScrollBox> Scroll;
         static constexpr int32 PageSize = 16;
         int32 Page = 0;
@@ -625,7 +636,7 @@ namespace GH::Camp
             return SNew(SButton).Tag(DefinitionTag(Choice.Command, Entry.Id)).IsFocusable(false).HAlign(HAlign_Center)
                 .TextStyle(Action()).ButtonStyle(Button()).ContentPadding(FMargin(4, 5))
                 .ButtonColorAndOpacity(Trade ? Ink : Cyan).ForegroundColor(Trade ? Light : Ink)
-                .ToolTipText(Text).IsEnabled_Lambda([Choice]{ return Choice.Enabled(); })
+                .ToolTipText(Text).IsEnabled_Lambda([Choice, Preview = WorkPreview]{ return Choice.Enabled(Preview.Get()); })
                 .OnClicked_Static(&ClickEntry, Choice)
                 [
                     SNew(STextBlock).TextStyle(Action()).Text(Text).Justification(ETextJustify::Center)
@@ -637,6 +648,12 @@ namespace GH::Camp
         {
             const auto* World = Journal.IsValid() ? Journal->GetWorld() : nullptr;
             const auto* Game = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
+            // 一页配方共用一次射线和支撑检查。点击时 Submit 不使用预览，重新查询。
+            if (Command == A::StartRecipe && Journal.IsValid())
+            {
+                if (!WorkPreview) WorkPreview = MakeShared<Interaction::FOption>(Interaction::EVerb::StartWork);
+                *WorkPreview = WorkOption(*Journal.Get(), Command);
+            }
             const bool bSkills = Command == A::Learn;
             const bool bQuests = Command == A::Accept;
             const int32 Current = CatalogVersion(Command, Game);
@@ -837,10 +854,20 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
     const auto StationText = [this,Journal]
     {
         if (!Journal.IsValid() || !Walker.IsValid()) return FText::GetEmpty();
-        const auto* Mill = Journal->State().Mill.Get();
-        const auto* Entry = IsValid(Mill) ? GH::Offers::ResolveDefinition(A::BuildMill, Mill->FacilityId, Journal->GetWorld()) : nullptr;
-        const FString Station = Entry ? Entry->Label + TEXT("  ") + Distance(*Walker.Get(),*Mill) : FString(TEXT("公共营地"));
-        return FText::FromString(Station + TEXT("    ·    ") + OrderText(*Journal.Get()));
+        const auto& State = Journal->State();
+        const auto Command = GH::Production::CanStartOrder(State.Order.Stage) ? A::StartRecipe : A::Collect;
+        const auto* Target = GH::Production::OrderStation(State, Command);
+        const auto* Entry = IsValid(Target) && Target->FacilityId ?
+            GH::Offers::ResolveDefinition(A::BuildMill, Target->FacilityId, Journal->GetWorld()) : nullptr;
+        FString Text = Entry ? Entry->Label : FString(TEXT("公共营地"));
+        if (IsValid(Target)) Text += TEXT("  ") + Distance(*Walker.Get(), *Target);
+        Text += TEXT("    ·    ") + OrderText(*Journal.Get());
+        if (State.Order.Stage != EGHOrder::Running)
+        {
+            const auto Option = WorkOption(*Journal.Get(), Command);
+            if (!Option.Available()) Text += TEXT("    ·    ") + GH::Interaction::Failure(Option.Verb, Option.Status()).ToString();
+        }
+        return FText::FromString(Text);
     };
     auto Resources = SNew(SVerticalBox)
         + SVerticalBox::Slot().VAlign(VAlign_Center)
@@ -869,9 +896,9 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
             Line([Journal]{
                 if (!Journal.IsValid()) return FText::GetEmpty();
                 const auto& Quest = Journal->State().Quest;
-                if (Quest.Stage == EGHQuest::Available) return INVTEXT("选择一份委托，参与击败对应目标");
+                if (Quest.Stage == EGHQuest::Available) return INVTEXT("选择一份委托，完成目标后回营地交单");
                 return FText::FromString(FString::Printf(TEXT("%s   ·   %s   %s %d/%d"),
-                    *Quest.Label, QuestText(Quest.Stage), *MonsterName(Journal->GetWorld(), Quest.MonsterId),
+                    *Quest.Label, QuestText(Quest.Stage), *QuestTarget(Journal->GetWorld(), Quest),
                     Quest.Progress, Quest.Target));
             },Gold)
         ]
@@ -883,7 +910,11 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
         + SVerticalBox::Slot().AutoHeight()
         [
             Line([Journal]{
-                const auto* Camp = Journal.IsValid() ? Journal->State().Camp.Get() : nullptr;
+                if (!Journal.IsValid()) return FText::GetEmpty();
+                const auto& Quest = Journal->State().Quest;
+                if (Quest.Kind == EGHQuestKind::Gather && Quest.Stage == EGHQuest::Active)
+                    return INVTEXT("只计接单后亲自采集的数量，交单保留材料");
+                const auto* Camp = Journal->State().Camp.Get();
                 const auto* Beast = IsValid(Camp) ? Camp->Beast.Get() : nullptr;
                 if (!IsValid(Beast)) return INVTEXT("同场接单并参战，每人各计一次");
                 return FText::Format(INVTEXT("{0}  {1} / {2}    ·    {3} 米内无遮挡可攻击"),

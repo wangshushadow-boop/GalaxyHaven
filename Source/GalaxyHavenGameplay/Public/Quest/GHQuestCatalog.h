@@ -2,14 +2,15 @@
 
 #include "CoreMinimal.h"
 #include "Combat/GHMonsterDefinition.h"
+#include "Inventory/GHMaterials.h"
 #include "GHQuestCatalog.generated.h"
 
 struct FGHMonsterCatalog;
 struct FGHLootCatalog;
 
-// 固定值参与目录版本，接单后按锁定的类型和怪物编号共同匹配。
+// 固定值参与目录版本，接单时锁定目标类型和对应的怪物或材料。
 UENUM()
-enum class EGHQuestKind : uint8 { None = 0, Defeat = 1, FieldHunt = 2 };
+enum class EGHQuestKind : uint8 { None = 0, Defeat = 1, FieldHunt = 2, Gather = 3 };
 
 USTRUCT()
 struct GALAXYHAVENGAMEPLAY_API FGHQuestDefinition
@@ -19,6 +20,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHQuestDefinition
     UPROPERTY() EGHQuestKind Kind = EGHQuestKind::None;
     UPROPERTY() FString Label;
     UPROPERTY() int32 MonsterId = 0;
+    UPROPERTY() uint8 Material = GH::Inventory::ResourceCount;
     UPROPERTY() int32 Target = 0;
     UPROPERTY() int32 Reward = 0;
     UPROPERTY(NotReplicated) uint8 Bindings = 0;

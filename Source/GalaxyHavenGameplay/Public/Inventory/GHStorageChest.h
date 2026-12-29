@@ -16,8 +16,10 @@ public:
     virtual void BeginPlay() override;
     DECLARE_DELEGATE_OneParam(FOnDisplay, AGHStorageChest&);
     FOnDisplay Display;
+    // 金属条及锁扣伸出物理箱体，订阅完整外观，碰撞仍取箱体尺寸。
+    static FBox LocalRegionBounds() { return FBox(FVector(-34,-50,-31.5), FVector(30.5,50,31.5)); }
+    bool IsAreaActive() const { return Presence->IsPresent(); }
     static AGHStorageChest* Build(AGHPlanetCharacter& Builder);
-    bool InReach(const AGHPlanetCharacter& Character) const;
 
 private:
     UPROPERTY() TObjectPtr<UGHRegionPresence> Presence;

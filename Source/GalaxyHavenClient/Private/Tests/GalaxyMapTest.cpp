@@ -782,7 +782,7 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
                 Run->Next = Now + .15;
                 return false;
             }
-            if (!Bag->HasChest() || !Bag->CanAccessChest())
+            if (!Bag->HasChest() || !Bag->ChestOption().Available())
             {
                 if (Now - Run->Next < 3.) return false;
                 AddError(FString::Printf(TEXT("无法开箱：建造=%d 木材=%d 反馈=%s"),Bag->HasChest(),Stock.Quantity(Wood),
@@ -794,7 +794,18 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
                 int32 Visuals = 0;
                 for (const auto* Chest : TActorRange<AGHStorageChest>(World))
                     if (Chest->GetOwner() == PC)
-                        Visuals += TInlineComponentArray<UStaticMeshComponent*>(Chest).Num();
+                    {
+                        TestTrue(TEXT("开箱目标必须是已激活的自有箱子"),
+                            Chest->IsAreaActive() && Bag->ChestOption().Selected<AGHStorageChest>() == Chest);
+                        const auto Region = Chest->LocalRegionBounds();
+                        for (const auto* Part : TInlineComponentArray<UStaticMeshComponent*>(Chest))
+                        {
+                            const auto Center = Part->GetRelativeLocation(), Half = Part->GetRelativeScale3D() * 50.;
+                            TestTrue(TEXT("订阅范围覆盖箱体、金属条和锁扣"),
+                                Region.IsInsideOrOn(Center - Half) && Region.IsInsideOrOn(Center + Half));
+                            ++Visuals;
+                        }
+                    }
                 TestEqual(TEXT("本人的箱子只有一套外观"),Visuals,6);
                 if (!TestTrue(TEXT("关闭背包后从场景开箱"),ClickButton(TEXT("CloseMaterials")))) return true;
                 SendWalkKey(EKeys::E,true);
@@ -1900,11 +1911,14 @@ bool FGHPackActionsTest::RunTest(const FString&)
             if (!TestTrue(TEXT("木材可拆分，默认丢下一份"),!Center("BagSplit").IsZero() && ClickButton("BagDrop"))) return true;
             break;
         case 9:
-            if (Stock.Quantity(0)!=4 || !Bag->NearestItem()) return false;
-            TestTrue(TEXT("包裹只带有一份木材"),Bag->NearestItem()->Contents.Count==1);
+        {
+            const auto* Parcel = Bag->PickupOption().Selected<AGHGroundItem>();
+            if (Stock.Quantity(0) != 4 || !Parcel) return false;
+            TestTrue(TEXT("包裹只带有一份木材"), Parcel->Contents.Count == 1);
             Key(EKeys::Tab);
             Key(EKeys::F);
             break;
+        }
         case 10:
             if (Stock.Quantity(0)!=5) return false;
             Key(EKeys::Tab);
@@ -2424,7 +2438,7 @@ bool FGHWorkPoseTest::RunTest(const FString&)
                 }
             break;
         case 1:
-            if (auto* Item = Bag->NearestItem())
+            if (auto* Item = Bag->PickupOption().Selected<AGHGroundItem>())
             {
                 TestEqual(TEXT("新掉落的包裹只有一套外观"),TInlineComponentArray<UStaticMeshComponent*>(Item).Num(),3);
                 TestEqual(TEXT("扔出一份木材"),Stock.Quantity(GH::Inventory::Wood),Run->Wood-1);

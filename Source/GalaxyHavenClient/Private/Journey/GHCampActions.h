@@ -6,6 +6,7 @@ class AGHGalaxyGameState;
 
 namespace GH::Camp
 {
+    Interaction::FOption WorkOption(const UGHJourney& Journal, EGHAction Command);
     bool CanCommand(TWeakObjectPtr<UGHJourney> Journal, EGHAction Command);
     int32 CatalogVersion(EGHAction Command, const AGHGalaxyGameState* Game);
 
@@ -19,7 +20,7 @@ namespace GH::Camp
         int64 Quote = 0;
         int32 FacilityId = 0;
 
-        bool Enabled() const;
+        bool Enabled(const Interaction::FOption* Preview = nullptr) const;
         void Submit() const;
     };
 }

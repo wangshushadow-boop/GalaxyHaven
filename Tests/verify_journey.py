@@ -21,7 +21,7 @@ from journey_session import run_batch, wait_for_tests
 
 QUICK_CASES = ("Server", "JourneyIsolation", "Catalog", "TransactionReplay")
 JOURNEY = ("AirCombo", "HitFeedback", "HitControl", "HitRace", "MeleeInput", "MeleeCancel", "ArcheryInput", "Firearms", "ArcheryParty", "WildArchery", "ArcheryQuiver", "Archery", "ArcheryInterrupt", "WeaponArt", "PoseMix", "ProductionPose", "CraftAndWear", "HarvestRace", "FightAndLoot", "QuestTradeSkill", "TransactionReplay", "Mill",
-           "Actions", "Mount", "BeastAI", "PackHunt", "FieldHunt", "WorkOrder", "Guard", "MultiHit", "JourneyIsolation", "Catalog", "CatalogReject")
+           "Actions", "Mount", "BeastAI", "PackHunt", "FieldHunt", "GatherQuest", "GatherOff", "WorkOrder", "Guard", "MultiHit", "JourneyIsolation", "Catalog", "CatalogReject")
 PREVIOUS = ("PlayerSettings", "PoseFallback", "WorkPose", "ToolPose", "Traversal", "Climb", "PackActions", "Terrain", "FieldPack", "Hotbar", "Wildlife")
 ITEM_RULES = ("Inventory.ItemCatalog", "Inventory.ItemReferences", "Inventory.EquipmentCraft")
 SERVER = (*ITEM_RULES, "Inventory.Layout", "Inventory.EquipmentSlots", "Server.Philox", "Server.TrainingFight", "Server.OrderLoss",
@@ -45,7 +45,7 @@ SERVER_CASES = {
                        "GameTools.Blast", "GameTools.BlockMaterial", "GameTools.BlueprintRules", "Journey.CatalogRules",
                        "Server.OrderLoss", "Server.JourneyRoutes", "Debug.JourneyRules", "Server.ProductionPose"),
     "QuestServer": ("Quests.Catalog", "Progress.Settlement", "Progress.RewardDelivery", "Server.QuestRewards", "Debug.JourneyRules",
-                    "Server.TrainingFight", "Server.Philox", "Server.JourneyRoutes", "Journey.CatalogRules"),
+                    "Server.GatherCredit", "Server.TrainingFight", "Server.Philox", "Server.JourneyRoutes", "Journey.CatalogRules"),
     "WildServer": ("Server.WildFight", "Server.WildTacticTree", "Server.WildTacticSimulation", "Server.SurfacePath",
                    "Server.PackCoordinator", "Planet.SurfaceSites", "Server.WildDistribution", "Server.WildPopulation"),
     "FieldHuntServer": ("Quests.Catalog", "Server.QuestRewards"),
@@ -137,6 +137,8 @@ def server_flags(case, automation, server_tests, build_traffic):
         flags.append("-GHSkillVariantTest")
     if case in ("QuestServer", "QuestVariant"):
         flags.append("-GHQuestVariantTest")
+    if case == "GatherQuest":
+        flags.append("-GHGatherQuest")
     if case in ("Catalog", "CatalogReject", "CatalogLateJoin"):
         flags.append("-GHJourneyCatalogTest")
     if case == "Catalog":

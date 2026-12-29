@@ -5,6 +5,7 @@
 #include <charconv>
 #include <cmath>
 #include <numbers>
+#include <iterator>
 #include <utility>
 
 namespace GH::Galaxy
@@ -116,16 +117,24 @@ namespace GH::Galaxy
         return Seed;
     }
 
+    bool IsPublicSite(std::string_view Id)
+    {
+        // 节点编号取自旋臂和星位表，不需要为目录校验生成随机坐标。
+        static_assert(std::size(Arms[0].Sites) <= 9);
+        return Id == CentralId || (Id.size() == 2 && Id[0] >= 'A' && Id[0] < 'A' + std::ssize(Arms) &&
+            Id[1] >= '1' && Id[1] < '1' + std::ssize(Arms[0].Sites));
+    }
+
     std::optional<FMap> Generate(std::uint32_t Seed)
     {
         FMap Map{Seed, {}, {}};
         Map.Planets.push_back(MakePlanet(Seed, CentralId, "银河中心", EKind::Central, 1000, 0, 0));
-        for (int Arm = 0; Arm < 4; ++Arm)
+        for (int Arm = 0; Arm < std::ssize(Arms); ++Arm)
         {
             std::string Previous = CentralId;
-            for (int Slot = 0; Slot < 6; ++Slot)
+            for (int Slot = 0; Slot < std::ssize(Arms[Arm].Sites); ++Slot)
             {
-                const std::string Id = std::string(1, "ABCD"[Arm]) + std::to_string(Slot + 1);
+                const std::string Id = std::string(1, static_cast<char>('A' + Arm)) + std::to_string(Slot + 1);
                 auto Planet = MakePlanet(Seed, Id, Arms[Arm].Sites[Slot], EKind::Resource, 500, 0, 0);
                 Planet.Arm = Arms[Arm].Name;
                 Planet.Resources = Arms[Arm].Resources;

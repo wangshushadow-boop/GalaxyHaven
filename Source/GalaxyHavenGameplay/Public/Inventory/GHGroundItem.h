@@ -14,7 +14,6 @@ class GALAXYHAVENGAMEPLAY_API AGHGroundItem : public AActor
 public:
     AGHGroundItem();
     static AGHGroundItem* Drop(AGHPlanetCharacter& Character, FGHBagSlot Stack);
-    bool InReach(const AGHPlanetCharacter& Character) const;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
 
     UPROPERTY(Replicated)

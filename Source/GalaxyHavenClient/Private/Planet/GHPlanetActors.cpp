@@ -8,9 +8,10 @@
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInstanceDynamic.h"
 
-static void DrawPickup(AActor* Actor, bool bChest)
+static void DrawPickup(AActor* Actor)
 {
-    if (bChest && !Actor->GetRootComponent()->IsCollisionEnabled())
+    const auto* Chest = Cast<AGHStorageChest>(Actor);
+    if (Chest && !Chest->IsAreaActive())
     {
         TInlineComponentArray<UStaticMeshComponent*> Parts(Actor);
         for (auto* Part : Parts)
@@ -23,8 +24,10 @@ static void DrawPickup(AActor* Actor, bool bChest)
     if (!Cube) return;
     const auto Piece = [&](FVector Size, FColor Color, FVector Offset = FVector::ZeroVector)
     {
+        checkSlow(!Chest || (AGHStorageChest::LocalRegionBounds().IsInsideOrOn(Offset - Size * .5) &&
+            AGHStorageChest::LocalRegionBounds().IsInsideOrOn(Offset + Size * .5)));
         auto* Part = NewObject<UStaticMeshComponent>(Actor);
-        if (bChest) Part->ComponentTags.Add(TEXT("ChestView"));
+        if (Chest) Part->ComponentTags.Add(TEXT("ChestView"));
         Part->SetStaticMesh(Cube);
         Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
         Part->SetupAttachment(Actor->GetRootComponent());
@@ -34,7 +37,7 @@ static void DrawPickup(AActor* Actor, bool bChest)
             Material->SetVectorParameterValue(TEXT("Color"),FLinearColor(Color));
         Part->RegisterComponent();
     };
-    if (!bChest)
+    if (!Chest)
     {
         Piece({29,32,27},FColor(27,73,91));
         Piece({30,6,28},FColor(44,247,225));
@@ -58,8 +61,8 @@ void SGHPlanetView::DecorateActor(AActor* Actor)
     else if (auto* Chest = Cast<AGHStorageChest>(Actor))
     {
         if (Chest->Display.IsBound()) return;
-        Chest->Display.BindLambda([](AGHStorageChest& Source) { DrawPickup(&Source, true); });
-        if (Chest->HasActorBegunPlay()) DrawPickup(Chest, true);
+        Chest->Display.BindLambda([](AGHStorageChest& Source) { DrawPickup(&Source); });
+        if (Chest->HasActorBegunPlay()) DrawPickup(Chest);
     }
     else if (auto* Station = Cast<AGHFieldStation>(Actor))
     {
@@ -67,5 +70,5 @@ void SGHPlanetView::DecorateActor(AActor* Actor)
         Station->Display.BindStatic(&GH::Camp::DrawStation);
         if (Station->HasActorBegunPlay()) GH::Camp::DrawStation(*Station, false);
     }
-    else if (Actor->IsA<AGHGroundItem>()) DrawPickup(Actor, false);
+    else if (Actor->IsA<AGHGroundItem>()) DrawPickup(Actor);
 }

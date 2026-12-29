@@ -3,12 +3,14 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "Planet/GHRegionPresence.h"
-#include "Shared/GHResult.h"
+#include "Interaction/GHInteraction.h"
+#include "Shared/GHAction.h"
 #include "GHFieldStation.generated.h"
 
 class AGHPlanetCharacter;
 class AGHTrainingBeast;
 class UGHPlayerSession;
+struct FGHJournal;
 namespace GH::Building { struct FPiece; }
 
 // 同一地表的公共营地与个人设施。库存、工单明细和掉落不在公共 Actor 上。
@@ -47,7 +49,7 @@ public:
     bool IsOperating() const { return OperatingSince >= 0.; }
     double OperationStart() const { return OperatingSince; }
     bool InReach(const APawn& Player) const;
-    EGHResult CheckWorkAccess(const APawn& Player) const;
+    bool SupportsRecipe(int32 RequiredFacility) const { return !RequiredFacility || RequiredFacility == FacilityId; }
     bool Serves(const UGHPlayerSession& Session) const;
     void BindOperator(UGHPlayerSession& Session, bool bProtected);
     void ReleaseOperator(UGHPlayerSession& Session);
@@ -86,3 +88,14 @@ private:
     void OnRegionChanged(EGHRegionState State);
     UPROPERTY() TObjectPtr<class UBoxComponent> WorkArea;
 };
+
+namespace GH::Production
+{
+    inline Interaction::EVerb WorkVerb(EGHAction Action)
+    {
+        return Action == EGHAction::StartRecipe ? Interaction::EVerb::StartWork : Interaction::EVerb::Collect;
+    }
+    GALAXYHAVENGAMEPLAY_API AGHFieldStation* OrderStation(const FGHJournal& Journal, EGHAction Action);
+    GALAXYHAVENGAMEPLAY_API Interaction::FOption WorkOption(const AGHPlanetCharacter* Actor,
+        const FGHJournal& Journal, EGHAction Action, int32 RequiredFacility = 0);
+}

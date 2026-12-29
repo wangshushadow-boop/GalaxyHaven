@@ -9,7 +9,7 @@
 #include "Building/GHPlacementSequence.h"
 #include "Building/GHConstructionTool.h"
 #include "Planet/GHExplorerSuit.h"
-#include "Planet/GHNearbyPickup.h"
+#include "Interaction/GHInteraction.h"
 #include "Planet/GHSurfaceInteraction.h"
 #include "Camera/GHCamera.h"
 #include "Camera/GHCameraProjection.h"
@@ -179,7 +179,9 @@ private:
     void AimEntry(FVector2D Point);
     GH::Pack::EEntry ActiveEntry() const;
     FText ActiveTool() const;
-    GH::Planet::FNearbyPickup Pickup;
+    GH::Interaction::FOption Pickup{GH::Interaction::EVerb::PickUp};
+    double NextPickupScan = 0.;
+    void RefreshPickup();
     FText SelectionNotice;
     double SelectionNoticeUntil = 0.;
     struct FBuildAdjustment

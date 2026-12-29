@@ -6,7 +6,7 @@
 #include "Players/GHPlayerSession.h"
 #include "Journey/GHJourneyPlans.h"
 #include "Inventory/GHInventoryComponent.h"
-#include "Production/GHProductionService.h"
+#include "Facility/GHFieldStation.h"
 #include "Production/GHProductionPlans.h"
 #include "Players/GHOnlineSession.h"
 #include "Planet/GHHomeScene.h"
@@ -55,7 +55,7 @@ bool FGHWorkBoard::IsAuthorized(const FWorkTicket& Ticket) const
 
     const auto& J = Session->State();
     if (!IsValid(J.Camp) || J.Order.Id != Ticket.OrderId ||
-        FGHProductionService::SelectOrderStation(J, Ticket.Action) != Station) return false;
+        GH::Production::OrderStation(J, Ticket.Action) != Station) return false;
     if (Ticket.Action == EGHAction::Collect)
         return GH::Production::CanCollectOrder(J.Order.Stage) && Ticket.DefinitionId == J.Order.DefinitionId;
     return Ticket.Action == EGHAction::StartRecipe && GH::Production::CanStartOrder(J.Order.Stage);

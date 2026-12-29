@@ -103,7 +103,7 @@ namespace GH::QuiverTests
                     Step = EStep::Drop;
                     return false;
                 case EStep::Drop:
-                    if (Arrows!=1 || !Bag->NearestItem()) return false;
+                    if (Arrows!=1 || !Bag->PickupOption().Available()) return false;
                     if (!Mouse(EKeys::LeftMouseButton,true) || !Ranged.DrawingBow()) return Fail(TEXT("无法开始拉弓"));
                     Step = EStep::Pickup;
                     Wait = Now+.4;

@@ -11,6 +11,7 @@
 #include "Journey/GHJourneyPlans.h"
 #include "Misc/ScopeExit.h"
 #include "Inventory/GHMaterials.h"
+#include "Players/GHProgressPlans.h"
 #include "Data/GHOfferCatalog.h"
 #include "Misc/AutomationTest.h"
 
@@ -159,6 +160,50 @@ bool FGHQuestCatalogTest::RunTest(const FString&)
             Changed.WildMonsterIds == Monsters.WildMonsterIds && Cautious->Bindings == Wolf->Bindings &&
             Cautious->TableId == Wolf->TableId && Catalog.Version == DefaultVersion && Loot.Version == DefaultLoot)) return false;
     }
+    {
+        FQuestRows GatherRows;
+        FGHQuestCatalog Offers;
+        const auto Publish = [&]{ return BuildCatalog(GatherRows, Offers, Monsters, Loot); };
+        if (!TestTrue(TEXT("启用采集委托仅追加一份委托"),
+            GatherRows.Read(EFixture::GatherQuest).IsEmpty() && Publish().IsEmpty() && !Catalog.Find(5291) &&
+            Offers.Entries.Num() == Catalog.Entries.Num() + 1 && Offers.Version != DefaultVersion)) return false;
+        const auto* Offer = Offers.Find(5291);
+        FGHQuestProgress Task;
+        FGHWallet Purse;
+        if (!TestTrue(TEXT("接单锁定金属、数量、奖励和当前库存修订，不占用召唤目标"),
+            Offer && Offer->Kind == Kind::Gather && Offer->Material == Metal && !Offer->MonsterId &&
+            Offer->Target == 5 && Offer->Reward == 75 && AcceptQuest(Task, Offer) == EGHResult::Invalid &&
+            AcceptQuest(Task, Offer, 10) == EGHResult::Success && Task.LastGatherOperation == 10 &&
+            Task.CanSummon() && !Task.CampHunt())) return false;
+        FAmounts Amounts{};
+        Amounts[Wood] = 2;
+        TestTrue(TEXT("击杀和其他材料均不推进采集"), !CreditDefeat(Task, Kind::Defeat, DefaultMonster) &&
+            !CreditGather(Task, Amounts, 11) && !Task.Progress && Task.LastGatherOperation == 10);
+        Amounts[Metal] = -1;
+        TestTrue(TEXT("非正收益无效"), !CreditGather(Task, Amounts, 11) && Task.LastGatherOperation == 10);
+        Amounts[Metal] = 3;
+        TestTrue(TEXT("只记本次入包的目标数量，拒绝接单前、重复和过期操作"),
+            !CreditGather(Task, Amounts, -1) && !CreditGather(Task, Amounts, 10) &&
+            CreditGather(Task, Amounts, 12) && !CreditGather(Task, Amounts, 12) && !CreditGather(Task, Amounts, 11) &&
+            Task.Progress == 3 && Task.LastGatherOperation == 12 && GH::Players::TurnIn(Task, Purse) == EGHResult::NotReady);
+        auto& Row = GatherRows.Quests.Last();
+        const int32 MetalVersion = Offers.Version;
+        Row.Material = TEXT("Wood");
+        TestTrue(TEXT("单改材料更新目录版本"), Publish().IsEmpty() && Offers.Version != MetalVersion);
+        Row.Material = TEXT("Plank");
+        TestTrue(TEXT("不能指定无法采集的加工品"), Publish().Contains(TEXT("Material")));
+        Row.Material = TEXT("Metal");
+        Row.MonsterId = DefaultMonster;
+        TestTrue(TEXT("采集不能同时指定怪物"), Publish().Contains(TEXT("MonsterId")));
+        Row.MonsterId = 0;
+        Row.Enabled = TEXT("Off");
+        TestTrue(TEXT("停用恢复默认目录，已接目标不变"), Publish().IsEmpty() && !Offers.Find(5291) &&
+            Offers.Version == DefaultVersion && Task.Material == Metal && Task.Progress == 3);
+        TestTrue(TEXT("进度封顶，报酬只能领取一次"), CreditGather(Task, Amounts, 14) &&
+            Task.Stage == EGHQuest::Ready && Task.Progress == 5 && !CreditGather(Task, Amounts, 15) &&
+            GH::Players::TurnIn(Task, Purse) == EGHResult::Success && GH::Players::TurnIn(Task, Purse) == EGHResult::Already &&
+            Purse.Balance == 75 && CheckAcceptQuest(Task, 5291) == EGHResult::Already);
+    }
     const int32 Expected = Catalog.Entries.Num() + 1;
     const int32 QuestCount = Rows.Quests.Num(), MonsterCount = MonsterRows.Num();
     const int32 TableCount = LootRows.Tables.Num(), EntryCount = LootRows.Entries.Num();
@@ -245,6 +290,7 @@ bool FGHQuestCatalogTest::RunTest(const FString&)
     BadMonster(TEXT("重复"), [](auto& Bad){ Bad.Last().Id = 7092; });
     BadQuest(TEXT("Enabled"), [](auto& Bad){ Bad.Quests[0].Enabled = TEXT("Yes"); });
     BadQuest(TEXT("Behavior"), [](auto& Bad){ Bad.Quests[0].Behavior = TEXT("Talk"); });
+    BadQuest(TEXT("Material"), [](auto& Bad){ Bad.Quests[0].Material = TEXT("Wood"); });
     BadQuest(TEXT("MonsterId"), [](auto& Bad){ Bad.Quests.Last().MonsterId = 9999; });
     BadQuest(TEXT("MonsterId"), [](auto& Bad){ Bad.Quests[0].MonsterId = 7001; });
     BadQuest(TEXT("MonsterId"), [](auto& Bad){ Bad.Quests[0].MonsterId = 6101; });

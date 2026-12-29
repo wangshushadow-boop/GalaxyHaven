@@ -34,6 +34,9 @@ const FGHPlanetDefinition* UGHPlanetCatalog::Find(const FString& Id) const
     if (!D || D->Templates.IsEmpty() || D->MinDiameterM <= 0 || D->MaxDiameterM < D->MinDiameterM ||
         (D->DefaultDiameterM && !FMath::IsWithinInclusive(D->DefaultDiameterM, D->MinDiameterM, D->MaxDiameterM)))
         return nullptr;
+    if (D->HomeSlot < 0 || (D->HomeSlot
+        ? !D->Id.Equals(TEXT("H") + LexToString(D->HomeSlot), ESearchCase::CaseSensitive)
+        : !GH::Galaxy::IsPublicSite(TCHAR_TO_UTF8(*D->Id)))) return nullptr;
     const auto* Radii = Policy(D->Streaming);
     return Radii && Radii->Valid() ? D : nullptr;
 }
@@ -63,8 +66,7 @@ FString UGHPlanetCatalog::Validate(const TSet<FString>& TemplateIds) const
     Keys.Reset();
     for (const auto& D : Planets)
     {
-        if (D.Id.IsEmpty() || Keys.Contains(D.Id) || D.HomeSlot < 0 || !Find(D.Id) ||
-            (D.HomeSlot && !D.Id.Equals(TEXT("H") + LexToString(D.HomeSlot), ESearchCase::CaseSensitive)))
+        if (Keys.Contains(D.Id) || !Find(D.Id))
             return TEXT("登陆定义无效或重复 ") + D.Id;
         Keys.Add(D.Id);
         TSet<FString> Used;

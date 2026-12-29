@@ -7,7 +7,7 @@ class AGHFieldStation;
 class AGHPlanetCharacter;
 class UGHInventoryComponent;
 class UGHPlayerSession;
-struct FGHJournal;
+namespace GH::Interaction { struct FOption; }
 struct FGHOffer;
 struct FWorkTicket;
 struct FWorkClaim;
@@ -19,13 +19,12 @@ class FGHProductionService
 {
 public:
     static EGHResult Execute(UGHPlayerSession& Session, const GH::Journey::Server::FContext& C);
-    static AGHFieldStation* SelectOrderStation(const FGHJournal& Journal, EGHAction Action);
     static EGHResult PerformWork(uint64 JobId, AGHPlanetCharacter& Worker);
     static EGHResult ExecuteWork(const FWorkTicket& Ticket, const FWorkSnapshot& Snapshot, const FWorkClaim& Claim);
 
 private:
     static EGHResult ProcessWork(UGHPlayerSession& Session, const FWorkTicket& Ticket, const FWorkSnapshot& Snapshot);
-    static EGHResult CheckOrderAccess(const AGHPlanetCharacter& Actor, const AGHFieldStation* Station,
+    static EGHResult CheckOrderAccess(const GH::Interaction::FOption& Option,
         const UGHPlayerSession& Session, int32 OrderId, EGHOrder Stage);
     static EGHResult CommitOrder(UGHPlayerSession& Session, UGHInventoryComponent& Inventory,
         const AGHFieldStation& Station, EGHAction Action, const FGHOffer* Recipe,

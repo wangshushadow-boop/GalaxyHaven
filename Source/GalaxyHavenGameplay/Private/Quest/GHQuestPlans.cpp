@@ -1,21 +1,22 @@
 #include "Quest/GHQuestPlans.h"
+#include "Resource/GHHarvest.h"
 #include <gametools/quest/progress.hpp>
 
 namespace GH::Quests
 {
     using namespace gametools;
 
-    static TOptional<EGHQuest> QuestStage(const quest::QuestResult& Plan)
+    static bool ApplyProgress(FGHQuestProgress& Quest, const quest::QuestResult& Plan)
     {
-        if (Plan.status != quest::QuestStatus::Success) return {};
+        if (Plan.status != quest::QuestStatus::Success) return false;
         switch (Plan.next.stage)
         {
-        case quest::Stage::Available: return EGHQuest::Available;
-        case quest::Stage::Active: return EGHQuest::Active;
-        case quest::Stage::Ready: return EGHQuest::Ready;
-        case quest::Stage::Claimed: return EGHQuest::Claimed;
+        case quest::Stage::Active: Quest.Stage = EGHQuest::Active; break;
+        case quest::Stage::Ready: Quest.Stage = EGHQuest::Ready; break;
+        default: return false;
         }
-        return {};
+        Quest.Progress = Plan.next.current;
+        return true;
     }
 
     static bool IsDefeatQuest(EGHQuestKind Kind)
@@ -33,23 +34,27 @@ namespace GH::Quests
         return EGHResult::Success;
     }
 
-    EGHResult AcceptQuest(FGHQuestProgress& Quest, const FGHQuestDefinition* Offer)
+    EGHResult AcceptQuest(FGHQuestProgress& Quest, const FGHQuestDefinition* Offer, int32 InventoryRevision)
     {
         using namespace quest;
-        if (!Offer || !IsDefeatQuest(Offer->Kind) || Offer->MonsterId <= 0 || Offer->Reward < 0)
+        if (!Offer || Offer->Reward < 0) return EGHResult::Invalid;
+        const bool bGather = Offer->Kind == EGHQuestKind::Gather;
+        if (bGather)
+        {
+            if (InventoryRevision <= 0 || Offer->MonsterId || !Resource::CanGather(Offer->Material)) return EGHResult::Invalid;
+        }
+        else if (!IsDefeatQuest(Offer->Kind) || Offer->MonsterId <= 0 || Offer->Material != Inventory::ResourceCount)
             return EGHResult::Invalid;
         if (const auto Result = CheckAcceptQuest(Quest, Offer->Id); Result != EGHResult::Success) return Result;
-        const auto Plan = advance(Offer->Target, {}, {EventKind::Accept});
-        const auto Next = QuestStage(Plan);
-        if (!Next) return EGHResult::Invalid;
+        if (!ApplyProgress(Quest, advance(Offer->Target, {}, {EventKind::Accept}))) return EGHResult::Invalid;
         Quest.Id = Offer->Id;
         Quest.Kind = Offer->Kind;
         Quest.Label = Offer->Label;
         Quest.MonsterId = Offer->MonsterId;
+        Quest.Material = Offer->Material;
+        Quest.LastGatherOperation = bGather ? InventoryRevision : 0;
         Quest.Target = Offer->Target;
         Quest.Reward = Offer->Reward;
-        Quest.Progress = Plan.next.current;
-        Quest.Stage = *Next;
         return EGHResult::Success;
     }
 
@@ -57,11 +62,17 @@ namespace GH::Quests
     {
         using namespace quest;
         if (!IsDefeatQuest(Kind) || !Quest.TracksDefeat(Kind, MonsterId)) return false;
-        const auto Plan = advance(Quest.Target, {Stage::Active, Quest.Progress}, {EventKind::Progress, 1});
-        const auto Next = QuestStage(Plan);
-        if (!Next) return false;
-        Quest.Progress = Plan.next.current;
-        Quest.Stage = *Next;
+        return ApplyProgress(Quest, advance(Quest.Target, {Stage::Active, Quest.Progress}, {EventKind::Progress, 1}));
+    }
+
+    bool CreditGather(FGHQuestProgress& Quest, const Inventory::FAmounts& Amounts, int32 Operation)
+    {
+        if (Quest.Kind != EGHQuestKind::Gather || Quest.Stage != EGHQuest::Active || Quest.Id <= 0 ||
+            Quest.Material >= Amounts.size() || Quest.LastGatherOperation <= 0 || Operation <= 0) return false;
+        const auto Plan = quest::credit_once(Quest.Target, {quest::Stage::Active, Quest.Progress},
+            Quest.LastGatherOperation, Operation, Amounts[Quest.Material]);
+        if (!ApplyProgress(Quest, Plan)) return false;
+        Quest.LastGatherOperation = Operation;
         return true;
     }
 

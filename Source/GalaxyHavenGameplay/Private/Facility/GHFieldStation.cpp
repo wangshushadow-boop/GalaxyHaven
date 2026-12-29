@@ -7,7 +7,7 @@
 #include "EngineUtils.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Net/UnrealNetwork.h"
-#include "Planet/GHHomeScene.h"
+#include "Production/GHProductionPlans.h"
 #include "Planet/GHPlanetCharacter.h"
 #include <gametools/resource/harvest.hpp>
 
@@ -161,27 +161,44 @@ void AGHFieldStation::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutL
     DOREPLIFETIME(AGHFieldStation, Beast);
 }
 
+static constexpr GH::Interaction::FReach StationReach{EGHParam::CampReach, 50., 95., true};
+
 bool AGHFieldStation::InReach(const APawn& Player) const
 {
-    if (Player.GetWorld() != GetWorld()) return false;
-    const FVector Eye = Player.GetActorLocation() + Player.GetActorUpVector() * 50;
-    const FVector Target = GetActorLocation() + GetActorUpVector() * 95;
-    if (FVector::DistSquared(Eye, Target) > FMath::Square(GH::Debug::Read(GetWorld(),EGHParam::CampReach))) return false;
-    const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    if (auto* Scene = State ? State->Planet().Scene() : nullptr;
-        !Scene || !Scene->IsReady() || !Scene->EnsureArea(FBox(ForceInit) + Eye + Target + GetActorLocation(), 1.)) return false;
-    if (!IsAreaActive()) return false;
-    return !GetWorld()->LineTraceTestByChannel(Eye, Target, ECC_Visibility,
-        FCollisionQueryParams(SCENE_QUERY_STAT(JourneyReach), true, &Player));
+    return GH::Interaction::CheckReach(Player, *this, StationReach) == EGHResult::Success && IsAreaActive();
 }
 
-EGHResult AGHFieldStation::CheckWorkAccess(const APawn& Player) const
+AGHFieldStation* GH::Production::OrderStation(const FGHJournal& Journal, EGHAction Action)
 {
-    if (!InReach(Player)) return EGHResult::TooFar;
-    if (!FloorId) return EGHResult::Success;
-    const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    if (!State || !State->Planet().Structures().FootingsReady()) return EGHResult::NotReady;
-    return HasSupport() ? EGHResult::Success : EGHResult::Stale;
+    // 营地工单仍在营地领取。失厂时保留工单的设施编号，改在营地取件或退料。
+    if (Action == EGHAction::Collect)
+        return Journal.Order.FacilityId && Journal.Mill ? Journal.Mill.Get() : Journal.Camp.Get();
+    if (Action == EGHAction::StartRecipe)
+        return IsValid(Journal.Mill) ? Journal.Mill.Get() : Journal.Camp.Get();
+    return nullptr;
+}
+
+GH::Interaction::FOption GH::Production::WorkOption(const AGHPlanetCharacter* Actor,
+    const FGHJournal& Journal, EGHAction Action, int32 RequiredFacility)
+{
+    using R = EGHResult;
+    Interaction::FOption Option(WorkVerb(Action));
+    auto* Station = OrderStation(Journal, Action);
+    if (Actor) Option.Consider(*Actor, Station, StationReach, [&]
+    {
+        if (!Station->IsAreaActive()) return R::NotReady;
+        if (Action == EGHAction::StartRecipe)
+        {
+            if (!CanStartOrder(Journal.Order.Stage) || Journal.Order.Id == MAX_int32) return R::Busy;
+            if (!Station->SupportsRecipe(RequiredFacility)) return R::Invalid;
+        }
+        else if (!CanCollectOrder(Journal.Order.Stage)) return R::NotReady;
+        if (!Station->FloorId) return R::Success;
+        const auto* State = Station->GetWorld()->GetGameState<AGHGalaxyGameState>();
+        if (!State || !State->Planet().Structures().FootingsReady()) return R::NotReady;
+        return Station->HasSupport() ? R::Success : R::Stale;
+    });
+    return Option;
 }
 
 void AGHFieldStation::SetInUse(bool bInUse)

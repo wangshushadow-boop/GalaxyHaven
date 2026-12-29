@@ -1,5 +1,4 @@
 #include "Inventory/GHGroundItem.h"
-#include "Debug/GHDebug.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -46,15 +45,4 @@ AGHGroundItem* AGHGroundItem::Drop(AGHPlanetCharacter& Character, FGHBagSlot Sta
         return Item;
     }
     return nullptr;
-}
-
-bool AGHGroundItem::InReach(const AGHPlanetCharacter& Character) const
-{
-    const FVector Start = Character.GetActorLocation();
-    if (FVector::DistSquared(Start,GetActorLocation()) > FMath::Square(GH::Debug::Read(GetWorld(),EGHParam::PickupReach))) return false;
-    const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    if (auto* Scene = State ? State->Planet().Scene() : nullptr;
-        Scene && !Scene->EnsureMovement(Start, GetActorLocation(), 1.)) return false;
-    return !GetWorld()->LineTraceTestByChannel(Start,GetActorLocation(),ECC_Visibility,
-        FCollisionQueryParams(SCENE_QUERY_STAT(PickUpItem),false,&Character));
 }
