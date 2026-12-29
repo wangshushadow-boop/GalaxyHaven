@@ -33,7 +33,7 @@ GH::Building::FLoadRules GH::Building::LoadRules(const UWorld& World)
 {
     FLoadRules Rules(CapacityScale(World));
     if (IsInGameThread())
-        if (const auto* Game = World.GetGameState<AGHGalaxyGameState>()) Rules.State = &Game->Structures();
+        if (const auto* Game = World.GetGameState<AGHGalaxyGameState>()) Rules.State = &Game->Planet().Structures();
     return Rules;
 }
 

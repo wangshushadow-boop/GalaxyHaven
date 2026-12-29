@@ -15,6 +15,73 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "Source"
 sys.path.insert(0, str(ROOT / "Scripts"))
 import workspace
+sys.path.insert(0, str(ROOT / "Tests"))
+from module_boundaries import PLAY, CLIENT, SERVER, ToolsBoundaryTest, build_violations, game_violations, tools_violations
+
+
+class BoundaryTest(unittest.TestCase):
+    def test_module_dependencies(self):
+        project = json.loads((ROOT / "GalaxyHaven.uproject").read_text())
+        for module in project["Modules"]:
+            name = module["Name"]
+            with self.subTest(module=name):
+                rules = (SOURCE / name / f"{name}.Build.cs").read_text(encoding="utf-8-sig")
+                self.assertEqual([], build_violations(name, rules, module.get("AdditionalDependencies", [])))
+
+    def test_dependency_scope(self):
+        private = 'PrivateDependencyModuleNames.Add("GameTools");'
+        self.assertEqual([], build_violations(PLAY, private))
+        self.assertTrue(build_violations(PLAY, private, [CLIENT]))
+        for line in ('PublicDependencyModuleNames.AddRange(new[] { "GameTools" });',
+                     'PublicIncludePathModuleNames.Add("GameTools");',
+                     'PublicIncludePaths.Add(Path.Combine(ModuleDirectory, "Private"));',
+                     'PrivateIncludePaths.Add("../GameTools/Private");',
+                     'DynamicallyLoadedModuleNames.Add("GalaxyHavenServer");'):
+            with self.subTest(line=line):
+                self.assertTrue(build_violations(PLAY, private + line))
+
+    def test_dynamic_and_public_references(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for scope in ("Public", "Private"):
+                (root / PLAY / scope).mkdir(parents=True)
+            (root / PLAY / "Private/OnlyHere.h").write_text('#include <gametools/math/grid.hpp>')
+            header = root / PLAY / "Public/Export.h"
+            header.write_text(
+                'const char* Label = "GalaxyHavenServer"; // /Script/GalaxyHavenClient.X\n'
+                'const auto Msg = TEXT("GALAXYHAVENCLIENT_API");\n'
+                'LoadObject<UClass>(nullptr, TEXT("/Script/GalaxyHavenGameplay.GHBag"));\n'
+                'FModuleManager::LoadModuleChecked<IModuleInterface>(\n  FName(TEXT("galaxyhavenserver")));\n'
+                'LoadObject<UClass>(nullptr, TEXT("/Script/GalaxyHavenClient.GHUISubsystem"));\n'
+                '#include <gametools/math/grid.hpp>\n#include "OnlyHere.h"\n')
+            errors = game_violations(root)
+            self.assertEqual([5, 6, 7, 8], sorted(int(e.split(":")[1].split()[0]) for e in errors), errors)
+
+    def test_game_sources(self):
+        self.assertEqual([], game_violations(SOURCE))
+
+    def test_tools_headers(self):
+        tools = json.loads((ROOT / "dependencies.yaml").read_text())["gametools"]
+        self.assertEqual([], tools_violations(workspace.resolve(tools, "GAMETOOLS_ROOT")))
+
+    def test_forbidden_includes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            def write(module, path, code=""):
+                file = root / module / path
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(code, encoding="utf-8")
+            write(PLAY, "Public/GHCommon.h", '#include "Remote/GHMenu.h"\nLoadModule(TEXT("GalaxyHavenServer"));')
+            write(PLAY, "Private/GHInternal.h", '#include <gametools/math/grid.hpp>')
+            write(CLIENT, "Private/Remote/GHMenu.h", '#include "GHCommon.h"\n # include <GHHost.h>')
+            write(SERVER, "Private/GHHost.h", '// #include "GHMenu.h"\n#include "GHInternal.h"')
+            write(SERVER, "Private/Tests/Example.inl",
+                  '/* #include "GHMenu.h" */\n#include "../../../GalaxyHavenClient/Private/New.h"\n'
+                  'class GALAXYHAVENCLIENT_API FBad;\n#include <gametools/math/grid.hpp>')
+            errors = game_violations(root)
+            self.assertEqual(len(errors), 7, errors)
+            for key in ("GHCommon.h:1", "GHCommon.h:2", "GHMenu.h:2", "GHHost.h:2", "Example.inl:2", "Example.inl:3", "Example.inl:4"):
+                self.assertTrue(any(key in error for error in errors), key)
 
 
 class LayoutTest(unittest.TestCase):
@@ -52,17 +119,6 @@ class LayoutTest(unittest.TestCase):
             rules = (SOURCE / f"GalaxyHaven{suffix}.Target.cs").read_text(encoding="utf-8")
             self.assertIn("TargetType." + kind + ";", rules)
             self.assertEqual(set(re.findall(r'"(GalaxyHaven\w*)"', rules)), expected)
-
-    def test_module_dependencies(self):
-        gameplay = "GalaxyHavenGameplay"
-        expected = {gameplay: set(), "GalaxyHavenClient": {gameplay}, "GalaxyHavenServer": {gameplay}}
-        for name, required in expected.items():
-            with self.subTest(module=name):
-                rules = (SOURCE / name / f"{name}.Build.cs").read_text(encoding="utf-8")
-                rules = re.sub(r"//[^\n]*|/\*.*?\*/", "", rules, flags=re.S)
-                calls = re.findall(r"\b(?:Public|Private)DependencyModuleNames\.Add(?:Range)?\s*\(([^)]*)\)", rules)
-                dependencies = set(re.findall(r'"(\w+)"', "\n".join(calls)))
-                self.assertEqual(dependencies & expected.keys(), required)
 
     def test_dependencies(self):
         config = json.loads((ROOT / "dependencies.yaml").read_text())
@@ -262,6 +318,43 @@ class WorkspaceTest(unittest.TestCase):
                     workspace.main()
                 self.assertIn("/Engine/Maps/Entry?GalaxySeed=0", run.call_args.args)
                 self.assertIn("-server", run.call_args.args)
+
+    @patch.object(workspace, "run")
+    @patch.object(workspace, "engine", return_value=ROOT / "Engine")
+    @patch.object(Path, "is_file", return_value=True)
+    def test_planet_launch(self, exists, engine, run):
+        def launch(mode, *args):
+            with patch.object(sys, "argv", ["workspace.py", "run", mode, *args]):
+                workspace.main()
+            return [arg for arg in run.call_args.args if str(arg).startswith("-GHPlanet")]
+
+        # 脚本只检查命令行格式。星球是否可登陆、允许的模板和直径由专服目录判断。
+        self.assertEqual(launch("server", "--diameter", "210"), ["-GHPlanetDiameter=210"])
+        self.assertEqual(launch("server", "--planet", "A2", "--planet-template", "Forest", "--diameter", "500"),
+                         ["-GHPlanet=A2", "-GHPlanetTemplate=Forest", "-GHPlanetDiameter=500"])
+        self.assertEqual(launch("server", "--planet", "D6"), ["-GHPlanet=D6"])
+        for args in (("client", "--planet", "A2"), ("server", "--diameter", "4294967496"),
+                     ("server", "--planet", "A2 -GHAllItems"), ("server", "--planet-template", ""),
+                     ("multiplayer", "--debug-world", "home", "--planet", "A2"),
+                     ("multiplayer", "--debug-world", "home", "--diameter", "205")):
+            with self.assertRaises(SystemExit), redirect_stderr(StringIO()):
+                launch(*args)
+
+    def test_preset_diameter_uses_server_catalog(self):
+        import debug_tools
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "Saved/DebugTools/Presets/home.json"
+            path.parent.mkdir(parents=True)
+
+            def launch(diameter):
+                group = {"domain": "World", "scope": "World", "values": {"World.DiameterM": diameter}}
+                path.write_text(json.dumps({"schemaVersion": 1, "groups": [group]}), encoding="utf-8")
+                return debug_tools.world_args(Path(root), "home")
+
+            self.assertEqual(launch(500), ["-GHDebugDiameter=500"])
+            for value in (0, -1, 200.5, True, 2 ** 31):
+                with self.subTest(value=value), self.assertRaises(ValueError):
+                    launch(value)
 
     def test_launch_builds_tools_before_editor(self):
         steps = []

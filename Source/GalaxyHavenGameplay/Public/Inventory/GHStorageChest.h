@@ -1,6 +1,7 @@
 #pragma once
 
 #include "GameFramework/Actor.h"
+#include "Planet/GHRegionPresence.h"
 #include "GHStorageChest.generated.h"
 
 class AGHPlanetCharacter;
@@ -13,7 +14,14 @@ class GALAXYHAVENGAMEPLAY_API AGHStorageChest : public AActor
 public:
     AGHStorageChest();
     virtual void BeginPlay() override;
-    void SyncArea(class AGHHomeScene& Scene);
-    static AGHStorageChest* Build(AGHPlanetCharacter& Builder);
-    bool InReach(const AGHPlanetCharacter& Character) const;
+    DECLARE_DELEGATE_OneParam(FOnDisplay, AGHStorageChest&);
+    FOnDisplay Display;
+    // 金属条及锁扣伸出物理箱体，订阅完整外观，碰撞仍取箱体尺寸。
+    static FBox LocalRegionBounds() { return FBox(FVector(-34,-50,-31.5), FVector(30.5,50,31.5)); }
+    bool IsAreaActive() const { return Presence->IsPresent(); }
+    static TOptional<FTransform> FindSite(AGHPlanetCharacter& Builder);
+
+private:
+    UPROPERTY() TObjectPtr<UGHRegionPresence> Presence;
+    void OnRegionChanged(EGHRegionState State);
 };

@@ -11,8 +11,8 @@ namespace GH::Facility
     // 先限定候选的距离，再检查整个工作台足迹。偶数根并排时允许落在两件的接缝上。
     EGHResult SelectMillSite(AGHPlanetCharacter& Player, const AGHGalaxyGameState& State, FMillSite& Site)
     {
-        if (!State.Structures().FootingsReady()) return EGHResult::NotReady;
-        auto* Scene = State.Home().Scene();
+        if (!State.Planet().Structures().FootingsReady()) return EGHResult::NotReady;
+        auto* Scene = State.Planet().Scene();
         double Distance = FMath::Square(GH::Debug::Read(Player.GetWorld(),EGHParam::MillReach));
         double MissingDistance = TNumericLimits<double>::Max();
         const FVector Eye = Player.GetActorLocation() + Player.GetActorUpVector() * 50;
@@ -24,7 +24,7 @@ namespace GH::Facility
         Objects.AddObjectTypesToQuery(ECC_PhysicsBody);
         Objects.AddObjectTypesToQuery(ECC_WorldDynamic);
         Objects.AddObjectTypesToQuery(ECC_WorldStatic);
-        for (const auto& Piece : State.Structures().Pieces())
+        for (const auto& Piece : State.Planet().Structures().Pieces())
         {
             const auto Surface = AGHFieldStation::MillPose(Piece);
             if (!Surface) continue;
@@ -47,7 +47,7 @@ namespace GH::Facility
                     World->LineTraceTestByChannel(Eye,Center,ECC_Visibility,
                         FCollisionQueryParams(SCENE_QUERY_STAT(ReachMill),true,&Player))) continue;
                 TArray<int32> Supports;
-                if (!AGHFieldStation::MillSupport(Pose,State.Structures().Pieces(),Supports) || !Supports.Contains(Piece.Id))
+                if (!AGHFieldStation::MillSupport(Pose,State.Planet().Structures().Pieces(),Supports) || !Supports.Contains(Piece.Id))
                     continue;
                 Site.FloorId = Piece.Id;
                 Distance = D;

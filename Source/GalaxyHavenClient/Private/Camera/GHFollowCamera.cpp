@@ -3,7 +3,7 @@
 #include "Camera/CameraComponent.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
-#include "Planet/GHHomeScene.h"
+#include "Planet/GHPlanetFrame.h"
 #include "Planet/GHHomeTerrain.h"
 #include "Settings/GHPlayerSettings.h"
 
@@ -11,8 +11,6 @@ using Setting = GH::Options::EId;
 
 namespace
 {
-    using GH::Planet::HomeCenter;
-
     double ClampElevation(const UWorld* World, double Degrees)
     {
         return FMath::Clamp(Degrees, GH::Debug::Read(World, EGHParam::PitchLow), GH::Debug::Read(World, EGHParam::PitchHigh));
@@ -216,9 +214,10 @@ void FGHCamera::ResolveCollision(const AActor& Walker, FFollowPose& Pose)
     const double Travel = FMath::Lerp(ArmFraction, 1., Pose.Focus);
     const double Pitch = FMath::Lerp(Pose.Pitch, Elevation, Pose.Focus * Travel);
     const FQuat Look = Pose.Frame * FRotator(Pitch,0,0).Quaternion();
-    const FVector Far = FMath::Lerp(Pose.Pivot, HomeCenter, Pose.Focus) - Look.GetForwardVector()*Pose.Distance;
+    const FVector Center = GH::Planet::FrameFor(Walker.GetWorld()).CenterCm;
+    const FVector Far = FMath::Lerp(Pose.Pivot, Center, Pose.Focus) - Look.GetForwardVector()*Pose.Distance;
     const FVector Eye = FMath::Lerp(Target, Far, Travel);
-    if (FVector::DistSquared(Eye, HomeCenter) <= FMath::Square(Terrain->OuterRadius()*100. + NearCameraCm) ||
+    if (FVector::DistSquared(Eye, Center) <= FMath::Square(Terrain->OuterRadius()*100. + NearCameraCm) ||
         (Pose.Focus < 1. && Walker.GetWorld()->OverlapBlockingTestByChannel(Eye, FQuat::Identity, ECC_Visibility, Probe, Query)))
         return;
     Pose.Look = Look;

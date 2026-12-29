@@ -148,7 +148,7 @@ namespace GH::Building
         }
         auto* Component = Service();
         const auto* Scene = State();
-        const bool bSceneReady = Scene && Scene->Home().LocalCoverage() && Scene->Structures().IsReady();
+        const bool bSceneReady = Scene && Scene->Planet().LocalCoverage() && Scene->Planet().Structures().IsReady();
         if (Session.Busy())
         {
             const bool bReady = Session.Submitted() && bSceneReady && Player->FindComponentByClass<UGHInventoryComponent>();
@@ -181,7 +181,7 @@ namespace GH::Building
     {
         const auto* Scene = State();
         const auto* Component = Service();
-        if (!Component || !HasBuilder() || !Scene || !Scene->Home().LocalCoverage() || !Scene->Structures().IsReady() ||
+        if (!Component || !HasBuilder() || !Scene || !Scene->Planet().LocalCoverage() || !Scene->Planet().Structures().IsReady() ||
             Walker->GetTraversal() != EGHTraversal::None ||
             !Walker->Actions().Allows(EGHMotion::Tool) || (Mode == EMode::Place && !Session.CanPreview(*Component)))
         {
@@ -246,7 +246,7 @@ namespace GH::Building
         Preview.AddPlacement(Parts,bReady);
         Preview.AddPieces(Plan.Updated,Color);
         Preview.AddPieces(Plan.Skipped,FLinearColor::Red);
-        const bool bRetired = Preview.AddRetired(Plan.Retired,Scene.Structures().Pieces(),FLinearColor::Red);
+        const bool bRetired = Preview.AddRetired(Plan.Retired,Scene.Planet().Structures().Pieces(),FLinearColor::Red);
         const int32 Total = Parts.Num() + Plan.Updated.Num();
         const bool bHasRed = (!bReady && Total > 0) || !Plan.Skipped.IsEmpty() || bRetired;
         Preview.ReportPreview(bHasRed,Session.RefitId() ? TEXT("Refit") : TEXT("Blueprint"),Check,Plan,Request);
@@ -257,7 +257,7 @@ namespace GH::Building
             const auto Facing = Module::PlacementRotation(Request.Turns,Request.Twist);
             const auto ViewRotation = Shown[0].Floor.GetRotation()*Facing;
             Session.Alignment.ObserveView(ViewRotation.UnrotateVector(Walker->GetActorLocation()-Request.Hit));
-            Preview.MarkSurface(Shown[0],Scene.Structures().Pieces(),Preferences->On(Options::EId::Grid),
+            Preview.MarkSurface(Shown[0],Scene.Planet().Structures().Pieces(),Preferences->On(Options::EId::Grid),
                 bGuides && !Plan.Snap,Color);
         }
         if (bGuides && Plan.Snap) Preview.MarkSnap(*Plan.Snap,View->BuildCamera());

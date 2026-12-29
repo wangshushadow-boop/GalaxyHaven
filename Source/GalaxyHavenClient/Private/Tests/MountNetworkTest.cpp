@@ -13,7 +13,7 @@
 #include "Inventory/GHInventoryComponent.h"
 #include "Journey/GHJourney.h"
 #include "Misc/AutomationTest.h"
-#include "Planet/GHHomeScene.h"
+#include "Planet/GHPlanetFrame.h"
 #include "Planet/GHToolPose.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Tests/AutomationCommon.h"
@@ -196,7 +196,7 @@ namespace GH::MountTest
                 const auto* Driver = bDriver ? Local : Remote;
                 if (!HasModel(*Driver,true)) return Fail(TEXT("移动中坐骑消失"));
                 const FVector P = Driver->GetActorLocation();
-                const FVector Up = (P - Planet::HomeCenter).GetSafeNormal();
+                const FVector Up = Planet::FrameFor(World).UpAt(P);
                 if (Driver->GetCharacterMovement()->GetGravityDirection().Dot(Up) > -.99 ||
                     Driver->GetActorUpVector().Dot(Up) < .99) return Fail(TEXT("球面重力或朝向错误"));
                 Peak = FMath::Max(Peak,FVector::VectorPlaneProject(Driver->GetVelocity(),Up).Size());

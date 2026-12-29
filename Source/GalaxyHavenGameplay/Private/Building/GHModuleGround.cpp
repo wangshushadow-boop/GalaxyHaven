@@ -6,7 +6,7 @@
 #include "Engine/OverlapResult.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
-#include "Planet/GHHomeTerrain.h"
+#include "Planet/GHPlanetFrame.h"
 #include "Planet/GHHomeScene.h"
 
 namespace GH::Building::Module
@@ -20,9 +20,7 @@ namespace GH::Building::Module
         bool InsideTerrain(const UWorld& World, FVector Center)
         {
             const auto* State = World.GetGameState<AGHGalaxyGameState>();
-            if (!State) return false;
-            const auto Terrain = State->Home().Terrain();
-            return Terrain && Terrain->IsSolid((Center - Planet::HomeCenter) * .01);
+            return State && State->Planet().IsSolidAt(Center);
         }
 
         // 单向投影以原材中心计，余料全部在中心一侧时支撑面可能落在负半轴。
@@ -76,11 +74,6 @@ namespace GH::Building::Module
         return FMath::RoundToInt(-SolidBounds(Part).Min.Z);
     }
 
-    FQuat GravityFrame(FVector Point)
-    {
-        return SurfaceFrame((Point-Planet::HomeCenter).GetSafeNormal(),FQuat::Identity);
-    }
-
     EPlacement Ground(const FHitResult& Hit, int32 Turns, FPiece& Part, FQuat Frame, FQuat Twist)
     {
         if (Part.Id <= 0 || !Part.BoxCount() || !ValidSpec(Part.Spec) || Turns < 0 || Turns >= 24 ||
@@ -88,7 +81,7 @@ namespace GH::Building::Module
             !Frame.IsNormalized() || !Twist.IsNormalized()) return EPlacement::Invalid;
         if (!Hit.bBlockingHit || Hit.bStartPenetrating || !Hit.GetComponent() ||
             !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface"))) return EPlacement::NeedFloor;
-        if (Hit.ImpactPoint.Equals(Planet::HomeCenter)) return EPlacement::Invalid;
+        if (Planet::FrameFor(Hit.GetComponent()->GetWorld()).UpAt(Hit.ImpactPoint).IsZero()) return EPlacement::Invalid;
         // 局部 Z 始终朝重力反方向。接触面确定落点与面内偏移，拖铺另行选面。
         Part.Floor = FTransform(Frame,Hit.ImpactPoint);
         Part.FloorId = Part.Id;
@@ -237,25 +230,23 @@ namespace GH::Building::Module
         return Seats.Items.IsEmpty() ? EPlacement::Invalid : EPlacement::Ready;
     }
 
-    static bool GroundChanged(const FPiece& Part, FVector Center, const TSet<FIntVector>& Points)
+    static bool GroundChanged(const FPiece& Part, const Planet::FPlanetFrame& Frame, const TSet<FIntVector>& Points)
     {
         // 一个采样点只改变共享它的八个一米单元。同块远处的编辑不能恢复已被冲击撤掉的地锚。
         const auto Pose = Part.Pose();
         for (int32 I = 0; I < Part.BoxCount(); ++I)
         {
-            const auto Bounds = Part.LocalBox(I).ExpandBy(TerrainSkinCm).TransformBy(Pose).ExpandBy(100.);
-            const FVector Low = (Bounds.Min-Center)*.01;
-            const FVector High = (Bounds.Max-Center)*.01;
-            for (int32 Z = FMath::CeilToInt32(Low.Z); Z <= High.Z; ++Z)
-            for (int32 Y = FMath::CeilToInt32(Low.Y); Y <= High.Y; ++Y)
-            for (int32 X = FMath::CeilToInt32(Low.X); X <= High.X; ++X)
+            const auto Bounds = Frame.ToLocal(Part.LocalBox(I).ExpandBy(TerrainSkinCm).TransformBy(Pose)).ExpandBy(1.);
+            for (int32 Z = FMath::CeilToInt32(Bounds.Min.Z); Z <= Bounds.Max.Z; ++Z)
+            for (int32 Y = FMath::CeilToInt32(Bounds.Min.Y); Y <= Bounds.Max.Y; ++Y)
+            for (int32 X = FMath::CeilToInt32(Bounds.Min.X); X <= Bounds.Max.X; ++X)
                 if (Points.Contains(FIntVector(X,Y,Z))) return true;
         }
         return false;
     }
 
-    TSet<int32> AffectedFootings(const FBuildingGrid* Grid, TConstArrayView<FPiece> Parts, FVector Center,
-        const TSet<FIntVector>& Points)
+    TSet<int32> AffectedFootings(const FBuildingGrid* Grid, TConstArrayView<FPiece> Parts,
+        const Planet::FPlanetFrame& Frame, const TSet<FIntVector>& Points)
     {
         TSet<int32> Slots;
         if (Points.IsEmpty() || Parts.IsEmpty()) return Slots;
@@ -265,13 +256,13 @@ namespace GH::Building::Module
             TSet<FIntVector> Visited;
             const FVector Extent(100. + 2.*TerrainSkinCm);
             for (const auto& Point : Points)
-                Grid->CollectCells(FBox::BuildAABB(Center+FVector(Point)*100.,Extent),Visited,Slots);
+                Grid->CollectCells(FBox::BuildAABB(Frame.ToWorld(FVector(Point)), Extent), Visited, Slots);
         }
         else
             for (int32 I = 0; I < Parts.Num(); ++I)
                 if (Parts[I].Fixed() && Parts[I].Kind == EPart::Module) Slots.Add(I);
         for (auto It = Slots.CreateIterator(); It; ++It)
-            if (!GroundChanged(Parts[*It],Center,Points)) It.RemoveCurrent();
+            if (!GroundChanged(Parts[*It], Frame, Points)) It.RemoveCurrent();
         return Slots;
     }
 

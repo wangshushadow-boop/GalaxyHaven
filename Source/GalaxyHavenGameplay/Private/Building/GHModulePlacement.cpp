@@ -9,6 +9,8 @@
 #include "Building/GHStockSolid.h"
 #include "GameToolsSpace.h"
 #include "Planet/GHPlanetCharacter.h"
+#include "Planet/GHPlanetFrame.h"
+#include "Components/PrimitiveComponent.h"
 #include <algorithm>
 
 FVector GH::Building::FGripFrame::Slide(FVector Start, FVector WorldDelta) const
@@ -41,7 +43,9 @@ namespace GH::Building::Module
         }
         else
         {
-            Floor = GravityFrame(Hit.ImpactPoint);
+            const auto* Body = Hit.GetComponent();
+            if (!Body) return EPlacement::NeedFloor;
+            Floor = SurfaceFrame(Planet::FrameFor(Body->GetWorld()).UpAt(Hit.ImpactPoint), FQuat::Identity);
             GroundBase = GroundAnchor(Scene,Hit.ImpactPoint,Floor.GetAxisZ(),Grid);
             if (GroundBase) Floor = GroundBase->Floor.GetRotation();
         }

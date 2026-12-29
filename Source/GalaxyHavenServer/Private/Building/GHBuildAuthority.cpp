@@ -26,7 +26,7 @@ EPlacement FGHBuildAuthority::Decide(AGHPlanetCharacter& Player, const FGHBuildR
 {
     const auto* Controller = Cast<APlayerController>(Player.GetController());
     auto* State = Player.GetWorld()->GetGameState<AGHGalaxyGameState>();
-    auto* Scene = State ? State->Home().Scene() : nullptr;
+    auto* Scene = State ? State->Planet().Scene() : nullptr;
     if (!Player.HasAuthority() || Player.GetNetMode() != NM_DedicatedServer ||
         !Controller || Controller->GetPawn() != &Player || !Scene || !Scene->IsReady() ||
         Request.Eye.ContainsNaN() || Request.Hit.ContainsNaN() || Request.ExpectedFloor.ContainsNaN() ||
@@ -41,14 +41,14 @@ EPlacement FGHBuildAuthority::Decide(AGHPlanetCharacter& Player, const FGHBuildR
     if (Request.Action == EGHBuildAction::Reel || Request.Action == EGHBuildAction::Release)
         return Player.WinchTool().Decide(Request, PieceId);
     // 旧火可能先烧断支撑。沿用下面的版本检查，拒绝基于旧结构的修复或施工。
-    State->Structures().AdvanceBurns();
+    State->Planet().Structures().AdvanceBurns();
     if (Request.PlacementRevision != PlacementVersion(*Player.GetWorld())) return EPlacement::Stale;
-    if (State->Structures().Revision() == MAX_int32) return EPlacement::Invalid;
+    if (State->Planet().Structures().Revision() == MAX_int32) return EPlacement::Invalid;
     // 先检查射线和作用半径。各工具仍要复核真实命中，组合和跨距在提交前再检查全部构件。
-    const double Radius = Request.Action == EGHBuildAction::Blast ? State->Structures().BlastRadius() :
+    const double Radius = Request.Action == EGHBuildAction::Blast ? State->Planet().Structures().BlastRadius() :
         Request.Action == EGHBuildAction::Block ? GH::Debug::Read(Player.GetWorld(), EGHParam::ShellRadiusCm) : 0.;
     const FBox Bounds = (FBox(ForceInit) + Request.Eye + Request.Hit).ExpandBy(Radius + 2.);
-    if (!State->Home().IsCurrentSite(Request.TerrainRevision, Request.Revision, Bounds)) return EPlacement::Stale;
+    if (!State->Planet().IsCurrentSite(Request.TerrainRevision, Request.Revision, Bounds)) return EPlacement::Stale;
     if (bBlueprint)
     {
         auto* Blueprints = Controller->FindComponentByClass<UGHBlueprintComponent>();
@@ -80,7 +80,7 @@ EPlacement FGHBuildAuthority::StrikeJoint(int32& PieceId) const
     if (Result != EPlacement::Ready) return Result;
     if (!SameBuildHit(Actual, Request) || Actual.LowerId != Request.LowerId ||
         Actual.Kind != Request.Kind || Actual.JointIndex != Request.JointIndex) return EPlacement::Stale;
-    const auto Status = State.Structures().BreakJoint(Actual.TargetId, Actual.LowerId, Actual.JointIndex);
+    const auto Status = State.Planet().Structures().BreakJoint(Actual.TargetId, Actual.LowerId, Actual.JointIndex);
     if (Status != EPlacement::Ready) return Status;
     PieceId = Actual.TargetId;
     return EPlacement::Ready;
@@ -94,7 +94,7 @@ EPlacement FGHBuildAuthority::Blast(int32& PieceId) const
     const auto Result = Player.Construction().PreviewBlast(Request.Eye, Request.Aim, Plan, Actual);
     if (Result != EPlacement::Ready) return Result;
     if (!SameBuildHit(Actual, Request) || Actual.Kind != Request.Kind) return EPlacement::Stale;
-    const auto Status = State.Structures().Blast(Actual.Hit);
+    const auto Status = State.Planet().Structures().Blast(Actual.Hit);
     if (Status != EPlacement::Ready) return Status;
     PieceId = Actual.TargetId;
     return EPlacement::Ready;

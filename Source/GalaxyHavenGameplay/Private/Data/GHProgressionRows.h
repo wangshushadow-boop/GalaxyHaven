@@ -48,6 +48,7 @@ struct FGHQuestRow : public FTableRowBase
     UPROPERTY(EditAnywhere) FString Behavior;
     UPROPERTY(EditAnywhere) FString Label;
     UPROPERTY(EditAnywhere) int32 MonsterId = 0;
+    UPROPERTY(EditAnywhere) FString Material = TEXT("-");
     UPROPERTY(EditAnywhere) FString Target;
     UPROPERTY(EditAnywhere) FString Reward;
     UPROPERTY(VisibleAnywhere) FString Comment;
@@ -105,7 +106,7 @@ namespace GH::Skills
 
 namespace GH::Data
 {
-    enum class EWorldFixture : uint8 { None, QuestVariant, FieldHunt, ItemVariant };
+    enum class EWorldFixture : uint8 { None, QuestVariant, FieldHunt, GatherQuest, ItemVariant };
     FString SelectWorldFixture(EWorldFixture& Out);
     bool ParseBoundInteger(const FString& Text, EGHParam Key, uint8 Bit, int32& Value, uint8& Bindings);
 }

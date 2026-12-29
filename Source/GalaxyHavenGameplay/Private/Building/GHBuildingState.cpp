@@ -12,7 +12,7 @@
 
 AGHHomeScene* UGHBuildingState::ActiveScene() const
 {
-    return CastChecked<AGHGalaxyGameState>(GetOwner())->Home().Scene();
+    return CastChecked<AGHGalaxyGameState>(GetOwner())->Planet().Scene();
 }
 
 double UGHBuildingState::BlastRadius() const
@@ -65,10 +65,11 @@ bool UGHBuildingState::SyncActiveBuildings(AGHHomeScene& Scene, TConstArrayView<
 {
     if (HomePieces.IsEmpty()) return true;
     // 只查进出安装集的块。一个编号只对应一个槽位，最终需求按新集合的全部覆盖块判定。
+    const auto& Frame = Scene.State->Planet().Frame();
     TSet<int32> Candidates;
     for (const auto Key : ChangedKeys)
     {
-        const FBox Region = GH::Planet::FHomeTerrain::ChunkBounds(GH::Planet::HomeCenter, Key);
+        const FBox Region = Frame.ToWorld(GH::Planet::FHomeTerrain::ChunkBoundsM(Key));
         GH::Building::FBuildingGrid::Visit(Grid(), HomePieces, Region, [&](const auto& Part)
         {
             if (Part.WorldBounds().Intersect(Region)) Candidates.Add(int32(&Part - HomePieces.GetData()));

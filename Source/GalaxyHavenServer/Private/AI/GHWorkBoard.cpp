@@ -6,7 +6,7 @@
 #include "Players/GHPlayerSession.h"
 #include "Journey/GHJourneyPlans.h"
 #include "Inventory/GHInventoryComponent.h"
-#include "Production/GHProductionService.h"
+#include "Facility/GHFieldStation.h"
 #include "Production/GHProductionPlans.h"
 #include "Players/GHOnlineSession.h"
 #include "Planet/GHHomeScene.h"
@@ -47,7 +47,7 @@ bool FGHWorkBoard::IsAuthorized(const FWorkTicket& Ticket) const
     auto* Station = Ticket.Station.Get();
     const auto* Session = Ticket.Session.Get();
     if (!State || Current->GetTimeSeconds() >= Ticket.ExpiresAt ||
-        !Ticket.Scene.IsValid() || State->Home().Scene() != Ticket.Scene.Get() || !Ticket.Scene->IsReady() ||
+        !Ticket.Scene.IsValid() || State->Planet().Scene() != Ticket.Scene.Get() || !Ticket.Scene->IsReady() ||
         Ticket.Scene->IsActorBeingDestroyed() || !GH::Players::IsOnlineSession(Session, Current) ||
         !IsLiveWorker(Ticket.Worker.Get(), Current, Ticket.WorkerLife) ||
         !Station || Station->IsActorBeingDestroyed() || Station->GetWorld() != Current || !Station->Serves(*Session))
@@ -55,7 +55,7 @@ bool FGHWorkBoard::IsAuthorized(const FWorkTicket& Ticket) const
 
     const auto& J = Session->State();
     if (!IsValid(J.Camp) || J.Order.Id != Ticket.OrderId ||
-        FGHProductionService::SelectOrderStation(J, Ticket.Action) != Station) return false;
+        GH::Production::OrderStation(J, Ticket.Action) != Station) return false;
     if (Ticket.Action == EGHAction::Collect)
         return GH::Production::CanCollectOrder(J.Order.Stage) && Ticket.DefinitionId == J.Order.DefinitionId;
     return Ticket.Action == EGHAction::StartRecipe && GH::Production::CanStartOrder(J.Order.Stage);
@@ -71,7 +71,7 @@ TOptional<FWorkTicket> FGHWorkBoard::Authorize(UGHPlayerSession& Session, AGHPla
 
     const double Until = Current->GetTimeSeconds() + LifetimeSeconds;
     FWorkTicket Ticket{LastJob + 1, &Session, &Worker, Worker.Actions().Life(), &Station,
-        State->Home().Scene(), Action, DefinitionId, Session.State().Order.Id, Until};
+        State->Planet().Scene(), Action, DefinitionId, Session.State().Order.Id, Until};
     if (!FMath::IsFinite(Until) || !IsAuthorized(Ticket)) return {};
     if (Action == EGHAction::StartRecipe)
     {
@@ -292,7 +292,7 @@ void UGHWorkSubsystem::ActorDestroyed(AActor* Actor)
     if (Actor->IsA<AGHHomeScene>())
     {
         const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-        if (!State || !State->Home().Scene() || State->Home().Scene() == Actor) Work.Reset();
+        if (!State || !State->Planet().Scene() || State->Planet().Scene() == Actor) Work.Reset();
         return;
     }
     auto* Station = Cast<AGHFieldStation>(Actor);

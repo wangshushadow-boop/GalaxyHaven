@@ -40,7 +40,8 @@ void AGHFallenRock::Start(TSharedRef<const GH::Planet::FFallenRock> Source, int3
     Release.TerrainRevision = TerrainRevision;
     Release.Cells = Rock->Cells;
     HashRelease();
-    SetActorTransform(Rock->Pose.Get(FTransform(GH::Planet::HomeCenter + FVector(Rock->Origin) * 100)));
+    const auto Origin = GH::Planet::FrameFor(GetWorld()).ToWorld(FVector(Rock->Origin));
+    SetActorTransform(Rock->Pose.Get(FTransform(Origin)));
     BuildShape();
 }
 
@@ -84,8 +85,8 @@ void AGHFallenRock::Reconcile()
     }
     if (Rock) return;
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    auto* Scene = State ? State->Home().Scene() : nullptr;
-    if (!Scene || !Scene->IsReady() || State->Home().Revision() < Release.TerrainRevision) return;
+    auto* Scene = State ? State->Planet().Scene() : nullptr;
+    if (!Scene || !Scene->IsReady() || State->Planet().Revision() < Release.TerrainRevision) return;
     auto Data = MakeShared<GH::Planet::FFallenRock>();
     Data->Cells = Release.Cells;
     Data->Origin = Data->Cells[0];
@@ -123,7 +124,7 @@ void AGHFallenRock::BuildShape()
     FKAggregateGeom Collision;
     GH::Planet::BuildRock(*Rock, Mesh, Collision);
     auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    if (auto* Scene = State ? State->Home().Scene() : nullptr)
+    if (auto* Scene = State ? State->Planet().Scene() : nullptr)
         Scene->OnSurfaceBuilt.Broadcast(Shape, Mesh, Rock->Origin);
     Shape.SetMesh(MoveTemp(Mesh));
     Shape.SetSimpleCollisionShapes(Collision, true);
@@ -145,7 +146,7 @@ void AGHFallenRock::Tick(float DeltaSeconds)
     if (!Rock) return Reconcile();
     auto* Body = CastChecked<UPrimitiveComponent>(GetRootComponent());
     if (!Motion.PrepareStep(*Body, DeltaSeconds)) return;
-    const FVector Down = (GH::Planet::HomeCenter - Body->GetCenterOfMass()).GetSafeNormal();
+    const FVector Down = GH::Planet::FrameFor(GetWorld()).GravityAt(Body->GetCenterOfMass());
     Body->AddForce(Down * FMath::Abs(GetWorld()->GetGravityZ()), NAME_None, true);
 }
 

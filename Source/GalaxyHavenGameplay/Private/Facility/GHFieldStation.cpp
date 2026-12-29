@@ -7,20 +7,18 @@
 #include "EngineUtils.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Net/UnrealNetwork.h"
-#include "Planet/GHHomeScene.h"
+#include "Production/GHProductionPlans.h"
 #include "Planet/GHPlanetCharacter.h"
 #include <gametools/resource/harvest.hpp>
 
-AGHFieldStation::FOnDisplay AGHFieldStation::Display;
-
 void AGHFieldStation::RefreshDisplay()
 {
-    if (GetNetMode() == NM_Client && HasActorBegunPlay()) Display.Broadcast(*this, false);
+    if (IsAreaActive() && HasActorBegunPlay()) Display.ExecuteIfBound(*this, false);
 }
 
 void AGHFieldStation::RefreshOperation()
 {
-    if (GetNetMode() == NM_Client && HasActorBegunPlay()) Display.Broadcast(*this, true);
+    if (IsAreaActive() && HasActorBegunPlay()) Display.ExecuteIfBound(*this, true);
 }
 
 void AGHFieldStation::SetOperating(UGHPlayerSession& Session, int32 Id, bool bRunning)
@@ -45,9 +43,9 @@ void AGHFieldStation::BeginPlay()
         Wood = int32(GH::Debug::Read(GetWorld(),EGHParam::WoodYield));
         Metal = int32(GH::Debug::Read(GetWorld(),EGHParam::MetalYield));
     }
-    const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    if (auto* Scene = State ? State->Home().Scene() : nullptr) SetAreaActive(Scene->WantsCollision(AreaBounds()));
-    if (bAreaActive) RefreshDisplay();
+    Presence->Watch(LocalRegionBounds().TransformBy(GetActorTransform()),
+        UGHRegionPresence::FChanged::CreateUObject(this, &ThisClass::OnRegionChanged));
+    RefreshWorkArea();
     if (!HasAuthority()) SetActorTickEnabled(false);
 }
 
@@ -91,6 +89,7 @@ void AGHFieldStation::OnBeastDestroyed(AActor* DestroyedBeast)
 AGHFieldStation::AGHFieldStation()
 {
     SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("Origin")));
+    Presence = CreateDefaultSubobject<UGHRegionPresence>(TEXT("Presence"));
     bReplicates = true;
     SetReplicateMovement(true);
     bAlwaysRelevant = true;
@@ -120,16 +119,15 @@ void AGHFieldStation::SetMillFloor(UGHPlayerSession& Session, int32 Id, int32 De
     FloorId = Id;
     MillMembers = MoveTemp(Supports);
     MillMount = GetActorTransform();
-    RefreshWorkArea();
+    if (HasActorBegunPlay()) RefreshWorkArea();
 }
 
-void AGHFieldStation::SetAreaActive(bool bActive)
+void AGHFieldStation::OnRegionChanged(EGHRegionState State)
 {
-    if (bAreaActive == bActive) return;
-    // 驻留只影响本机的占地碰撞和外观，支撑与工单继续按全局记录处理。
-    bAreaActive = bActive;
-    if (WorkArea) WorkArea->SetCollisionEnabled(bActive ? ECollisionEnabled::QueryOnly : ECollisionEnabled::NoCollision);
-    RefreshDisplay();
+    // 只切换占地与外观。服务器仍按本星球的建筑记录复核支撑，工单时间独立推进。
+    if (WorkArea) WorkArea->SetCollisionEnabled(State == EGHRegionState::Deactivated ?
+        ECollisionEnabled::NoCollision : ECollisionEnabled::QueryOnly);
+    Display.ExecuteIfBound(*this, false);
 }
 
 void AGHFieldStation::RefreshWorkArea()
@@ -143,9 +141,10 @@ void AGHFieldStation::RefreshWorkArea()
     WorkArea->SetCollisionObjectType(ECC_WorldDynamic);
     WorkArea->SetCollisionResponseToAllChannels(ECR_Ignore);
     WorkArea->SetCollisionResponseToChannel(ECC_WorldDynamic, ECR_Overlap);
-    WorkArea->SetCollisionEnabled(bAreaActive ? ECollisionEnabled::QueryOnly : ECollisionEnabled::NoCollision);
+    WorkArea->SetCollisionEnabled(IsAreaActive() ? ECollisionEnabled::QueryOnly : ECollisionEnabled::NoCollision);
     WorkArea->SetGenerateOverlapEvents(false);
     WorkArea->RegisterComponent();
+    RefreshDisplay();
 }
 
 void AGHFieldStation::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -163,26 +162,44 @@ void AGHFieldStation::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutL
     DOREPLIFETIME(AGHFieldStation, Beast);
 }
 
+static constexpr GH::Interaction::FReach StationReach{EGHParam::CampReach, 50., 95., true};
+
 bool AGHFieldStation::InReach(const APawn& Player) const
 {
-    const FVector Eye = Player.GetActorLocation() + Player.GetActorUpVector() * 50;
-    const FVector Target = GetActorLocation() + GetActorUpVector() * 95;
-    if (FVector::DistSquared(Eye, Target) > FMath::Square(GH::Debug::Read(GetWorld(),EGHParam::CampReach))) return false;
-    const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    if (auto* Scene = State ? State->Home().Scene() : nullptr;
-        Scene && !Scene->EnsureArea(FBox(ForceInit) + Eye + Target + GetActorLocation(), 1.)) return false;
-    if (!bAreaActive) return false;
-    return !GetWorld()->LineTraceTestByChannel(Eye, Target, ECC_Visibility,
-        FCollisionQueryParams(SCENE_QUERY_STAT(JourneyReach), true, &Player));
+    return GH::Interaction::CheckReach(Player, *this, StationReach) == EGHResult::Success && IsAreaActive();
 }
 
-EGHResult AGHFieldStation::CheckWorkAccess(const APawn& Player) const
+AGHFieldStation* GH::Production::OrderStation(const FGHJournal& Journal, EGHAction Action)
 {
-    if (!InReach(Player)) return EGHResult::TooFar;
-    if (!FloorId) return EGHResult::Success;
-    const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    if (!State || !State->Structures().FootingsReady()) return EGHResult::NotReady;
-    return HasSupport() ? EGHResult::Success : EGHResult::Stale;
+    // 营地工单仍在营地领取。失厂时保留工单的设施编号，改在营地取件或退料。
+    if (Action == EGHAction::Collect)
+        return Journal.Order.FacilityId && Journal.Mill ? Journal.Mill.Get() : Journal.Camp.Get();
+    if (Action == EGHAction::StartRecipe)
+        return IsValid(Journal.Mill) ? Journal.Mill.Get() : Journal.Camp.Get();
+    return nullptr;
+}
+
+GH::Interaction::FOption GH::Production::WorkOption(const AGHPlanetCharacter* Actor,
+    const FGHJournal& Journal, EGHAction Action, int32 RequiredFacility)
+{
+    using R = EGHResult;
+    Interaction::FOption Option(WorkVerb(Action));
+    auto* Station = OrderStation(Journal, Action);
+    if (Actor) Option.Consider(*Actor, Station, StationReach, [&]
+    {
+        if (!Station->IsAreaActive()) return R::NotReady;
+        if (Action == EGHAction::StartRecipe)
+        {
+            if (!CanStartOrder(Journal.Order.Stage) || Journal.Order.Id == MAX_int32) return R::Busy;
+            if (!Station->SupportsRecipe(RequiredFacility)) return R::Invalid;
+        }
+        else if (!CanCollectOrder(Journal.Order.Stage)) return R::NotReady;
+        if (!Station->FloorId) return R::Success;
+        const auto* State = Station->GetWorld()->GetGameState<AGHGalaxyGameState>();
+        if (!State || !State->Planet().Structures().FootingsReady()) return R::NotReady;
+        return Station->HasSupport() ? R::Success : R::Stale;
+    });
+    return Option;
 }
 
 void AGHFieldStation::SetInUse(bool bInUse)
@@ -218,7 +235,7 @@ bool AGHFieldStation::HasSupport() const
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     if (!State || !FloorId || MillMembers.IsEmpty()) return false;
     TArray<int32> Actual;
-    return MillSupport(MillMount,State->Structures().Pieces(),Actual) && Actual == MillMembers;
+    return MillSupport(MillMount,State->Planet().Structures().Pieces(),Actual) && Actual == MillMembers;
 }
 
 void AGHFieldStation::Take(bool bWood, int32 Remaining)
@@ -237,7 +254,7 @@ void AGHFieldStation::Tick(float DeltaSeconds)
     if (FloorId)
     {
         const auto* Game = GetWorld()->GetGameState<AGHGalaxyGameState>();
-        const int32 Current = Game ? Game->Structures().Revision() : 0;
+        const int32 Current = Game ? Game->Planet().Structures().Revision() : 0;
         // 离线只解绑操作者。失去实体支撑时仍拆厂，在线工单由 EndPlay 统一处理。
         if (!Game || ((!CheckedRevision || Current != CheckedRevision) && !HasSupport())) Destroy();
         else CheckedRevision = Current;

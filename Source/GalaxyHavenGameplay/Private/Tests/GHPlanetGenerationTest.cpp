@@ -4,10 +4,70 @@
 #include "Data/GHPlanetRows.h"
 #include "Engine/World.h"
 #include "Galaxy/GalaxyMap.h"
+#include "Galaxy/GHGalaxyChart.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "Misc/AutomationTest.h"
 #include "Planet/GHHomeTerrain.h"
 #include "Planet/GHPlanetSpace.h"
 #include <gametools/planet/drainage.hpp>
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHPlanetCatalogTest, "GalaxyHaven.Chart.Generation.Catalog",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+
+bool FGHPlanetCatalogTest::RunTest(const FString&)
+{
+    const auto* Published = GetDefault<UGHPlanetCatalog>();
+    const auto* Home = Published->Find(TEXT("H1"));
+    const auto* Site = Published->Find(TEXT("A2"));
+    if (!TestTrue(TEXT("正式家园和公共星均可用"), Home && Site)) return false;
+
+    // 用局部副本检查非默认节点，避免更改已加载的正式目录。
+    auto* Draft = NewObject<UGHPlanetCatalog>();
+    Draft->Policies = Published->Policies;
+    Draft->Planets = {*Home, *Site};
+    Draft->DefaultId = Site->Id;
+    Draft->PresetHomeId = Home->Id;
+    Draft->ResourceForests = {TEXT("Forest")};
+    const TSet<FString> Names{TEXT("Home"), TEXT("Arid"), TEXT("Forest")};
+    TestTrue(TEXT("公共星可作默认星球，预设独立指向家园"), Draft->Validate(Names).IsEmpty() &&
+        Draft->StartSite({}, false) == &Draft->Planets[1] && Draft->StartSite({}, true) == &Draft->Planets[0]);
+    TestNull(TEXT("预设不允许同时指定公共星"), Draft->StartSite(TEXT("A2"), true));
+    auto& PublicSite = Draft->Planets[1];
+    PublicSite.Id = Draft->DefaultId = TEXT("A9");
+    TestTrue(TEXT("公共节点不存在时目录预检失败"), !Draft->StartSite({}, false) && !Draft->Validate(Names).IsEmpty());
+    PublicSite.Id = Draft->DefaultId = Site->Id;
+    TestTrue(TEXT("苔谷默认直径与原星图一致"), PublicSite.DiameterFor(2026) == 535);
+    PublicSite.MinDiameterM = PublicSite.MaxDiameterM = 500;
+    TestTrue(TEXT("固定直径不受银河种子影响"), Draft->Validate(Names).IsEmpty() &&
+        PublicSite.DiameterFor(2026) == 500 && PublicSite.DiameterFor(0) == 500 && PublicSite.DiameterFor(MAX_uint32) == 500);
+    Draft->PresetHomeId = Site->Id;
+    TestFalse(TEXT("拒绝把公共星登记为预设家园"), Draft->Validate(Names).IsEmpty());
+    Draft->PresetHomeId = TEXT("H9");
+    TestFalse(TEXT("拒绝未登记的预设家园"), Draft->Validate(Names).IsEmpty());
+    Draft->PresetHomeId.Reset();
+    TestTrue(TEXT("允许不启用预设家园"), Draft->Validate(Names).IsEmpty() && !Draft->StartSite({}, true));
+    Draft->ResourceForests.Add(TEXT("Forest"));
+    TestFalse(TEXT("拒绝资源林模板重复登记"), Draft->Validate(Names).IsEmpty());
+    Draft->ResourceForests.Pop();
+
+    auto& D = Draft->Planets[0];
+    for (int32 Diameter : {-1, D.MinDiameterM - 1, D.MaxDiameterM + 1})
+    {
+        D.DefaultDiameterM = Diameter;
+        TestTrue(TEXT("拒绝越界默认直径"), !Draft->Find(D.Id) && !Draft->Validate(Names).IsEmpty());
+    }
+    for (int32 Diameter : {0, D.MinDiameterM, D.MaxDiameterM})
+    {
+        D.DefaultDiameterM = Diameter;
+        TestTrue(TEXT("允许按种子选取或指定边界直径"), Draft->Find(D.Id) && Draft->Validate(Names).IsEmpty());
+    }
+    D.DefaultDiameterM = 0;
+    D.MinDiameterM = 0;
+    TestNull(TEXT("直径下限须为正数"), Draft->Find(D.Id));
+    D.MinDiameterM = D.MaxDiameterM + 1;
+    TestNull(TEXT("拒绝反向直径区间"), Draft->Find(D.Id));
+    return !HasAnyErrors();
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHPlanetSamplingTest, "GalaxyHaven.Chart.Generation.Sampling",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
@@ -33,6 +93,43 @@ bool FGHPlanetSamplingTest::RunTest(const FString&)
         !DescribePlanet(TEXT("a1"), 500, 1, 0, TEXT("Forest")) &&
         !DescribePlanet(TEXT("H1"), 200, 1, -1, TEXT("Home")) &&
         !DescribePlanet(TEXT("H1"), 200, 1, MAX_int32, TEXT("Home")));
+
+    const auto* Catalog = GetDefault<UGHPlanetCatalog>();
+    const auto* FirstSite = Catalog->Find(TEXT("A1"));
+    const auto* SecondSite = Catalog->Find(TEXT("A2"));
+    const auto Extra = DescribePlanet(TEXT("A2"), 500, GH::Galaxy::Sample(2026, "A2/surface"), 0, TEXT("Forest"));
+    if (!TestTrue(TEXT("苔谷只增配一行，沿用初林策略"), FirstSite && SecondSite && Extra &&
+        FirstSite->Streaming == SecondSite->Streaming && !Catalog->Find(TEXT("Unknown")))) return false;
+    FGHGalaxyChart Chart;
+    Chart.Generation = *Extra;
+    for (const TCHAR* Name : {TEXT("C"), TEXT("A1"), TEXT("A2")})
+    {
+        auto& Node = Chart.Planets.AddDefaulted_GetRef();
+        Node.Id = Name;
+        Node.DiameterM = 500;
+        Node.Previous = Chart.Planets.Num() - 2;
+        Node.bFree = Chart.Planets.Num() == 2;
+    }
+    TestTrue(TEXT("公共星允许经过上游节点"), Chart.LandingNode(*SecondSite).IsSet());
+    Chart.Planets[0].Id = TEXT("X");
+    TestFalse(TEXT("位于原点的其他节点不能代替中央主星"), Chart.LandingNode(*SecondSite).IsSet());
+    Chart.Planets[0].Id = TEXT("c");
+    TestFalse(TEXT("主星编号区分大小写"), Chart.LandingNode(*SecondSite).IsSet());
+    Chart.Planets[0].Id = TEXT("C");
+    Chart.Planets[0].bFree = true;
+    TestFalse(TEXT("主星没有来自上游的免费航线"), Chart.LandingNode(*SecondSite).IsSet());
+    Chart.Planets[0].bFree = false;
+    ++Chart.Planets.Last().DiameterM;
+    TestFalse(TEXT("拒绝星图与生成描述冲突"), Chart.LandingNode(*SecondSite).IsSet());
+    --Chart.Planets.Last().DiameterM;
+    Chart.Planets.Last().Previous = 2;
+    TestFalse(TEXT("拒绝循环航线"), Chart.LandingNode(*SecondSite).IsSet());
+    auto InvalidPolicy = *Catalog->Policy(SecondSite->Streaming);
+    InvalidPolicy.CacheM = InvalidPolicy.ActiveM - 1;
+    TestFalse(TEXT("拒绝反向半径"), InvalidPolicy.Valid());
+    Invalid = *Extra;
+    Invalid.PlanetId = TEXT("A1");
+    TestFalse(TEXT("同模板也不能互换描述"), FHomeTerrain::Create(Invalid).IsValid());
 
     const auto First = FHomeTerrain::Create(*G);
     const auto Again = FHomeTerrain::Create(*G);
@@ -107,15 +204,16 @@ bool FGHPlanetEcologyTest::RunTest(const FString&)
     using namespace GH::Planet;
     struct FCase { const TCHAR* Id; const TCHAR* Template; int32 Diameter; };
     const FCase Worlds[] = {{TEXT("H1"), TEXT("Home"), 180}, {TEXT("H1"), TEXT("Arid"), 240},
-        {TEXT("A1"), TEXT("Forest"), 400}, {TEXT("A1"), TEXT("Forest"), 500}, {TEXT("A1"), TEXT("Forest"), 600}};
+        {TEXT("A1"), TEXT("Forest"), 400}, {TEXT("A1"), TEXT("Forest"), 500}, {TEXT("A1"), TEXT("Forest"), 600},
+        {TEXT("A2"), TEXT("Forest"), 500}};
     for (const auto& World : Worlds)
     {
         AddInfo(FString::Printf(TEXT("%s %s %d m"), World.Id, World.Template, World.Diameter));
         FGHPlanetTemplateRow Config;
         const auto Error = GH::Data::ReadPlanetTemplate(World.Template, Config);
         if (!TestTrue(TEXT("模板有效"), Error.IsEmpty())) return false;
-        const bool bForest = Config.TemplateId == TEXT("Forest");
-        const uint32 Seed = GH::Galaxy::Sample(2026, bForest ? "A1/surface" : "H1/surface");
+        const bool bForest = Config.bResourceForest;
+        const uint32 Seed = GH::Galaxy::Sample(2026, std::string(TCHAR_TO_UTF8(World.Id)) + "/surface");
         TSharedPtr<FHomeTerrain> Field, Copy;
         for (int32 I = 0; I < Config.CandidateLimit; ++I)
         {

@@ -4,7 +4,7 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Planet/GHFallenRock.h"
-#include "Planet/GHHomeState.h"
+#include "Planet/GHPlanetInstance.h"
 #include "Planet/GHHomeTerrain.h"
 
 namespace
@@ -32,7 +32,7 @@ bool GH::Planet::FCoverage::RocksReady(const UWorld& World) const
     return Installed == Rocks;
 }
 
-void FGHTerrainPage::Collect(const UGHHomeState& Home, const GH::Planet::FCoverage& Previous,
+void FGHTerrainPage::Collect(const UGHPlanetInstance& Home, const GH::Planet::FCoverage& Previous,
     const GH::Planet::FCoverage& Target)
 {
     Revision = Home.Revision();
@@ -146,7 +146,7 @@ bool GH::Planet::FTerrainInbox::Append(const FGHTerrainPage& Page, int32 Current
     return true;
 }
 
-bool GH::Planet::FTerrainInbox::Prepare(const UGHHomeState& Home, const FCoverage& Previous)
+bool GH::Planet::FTerrainInbox::Prepare(const UGHPlanetInstance& Home, const FCoverage& Previous)
 {
     if (Received != Total || !Target.Generation || Target.Generation < Previous.Generation ||
         !Algo::IsSorted(Target.Rocks)) return false;

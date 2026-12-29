@@ -13,6 +13,7 @@ namespace GH::Planet
         TUniquePtr<FChunkMesh> Pending;
         bool bInstalled = false;
         bool bHasSurface = false;
+        bool bKeep = false; // 仅在 UpdateOrder 内标记本轮仍需保留的槽。
         uint32 Natural = 0;
         uint32 Surface = 0;
     };

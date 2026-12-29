@@ -65,14 +65,14 @@ namespace GH::Production
         return Rule && crafting::fits_order_capacity(*Rule, Order.Consumed(Item), Order.Produced(Item), Limit);
     }
 
-    bool CanDeliver(const FGHProductionOrder& Order, const FGHInventorySnapshot& Bag)
+    FGHInventoryReservation DeliveryFor(const FGHProductionOrder& Order)
     {
-        // 个人设施加工途中可能失厂。成品和退料互斥，两种结果分别可达即可。
-        if (Order.Stage == EGHOrder::Running)
-            return Bag.CanDeliver(Order.Outputs) && (!Order.FacilityId || Bag.CanDeliver(Order.Inputs));
-        if (Order.Stage == EGHOrder::Ready) return Bag.CanDeliver(Order.Outputs);
-        if (Order.Stage == EGHOrder::Refund) return Bag.CanDeliver(Order.Inputs);
-        return true;
+        // 个人设施加工中可能失厂，成品和退料互斥。
+        FGHInventoryReservation Result;
+        if (Order.Stage == EGHOrder::Running || Order.Stage == EGHOrder::Ready) Result.Delivery = Order.Outputs;
+        if (Order.Stage == EGHOrder::Refund || (Order.Stage == EGHOrder::Running && Order.FacilityId))
+            Result.Alternative = Order.Inputs;
+        return Result;
     }
 
     EGHOrder FinishOrder(EGHOrder Stage, bool bFacilityAvailable)
@@ -139,13 +139,22 @@ namespace GH::Production
         return InventoryResult(Bag.PlanMaterials(Plan.Deltas, EGrant::Materials, Plan.Equipment));
     }
 
+    EGHResult PlanOrder(EGHAction Action, const FGHOffer* Line, int32 FacilityId, FGHInventorySnapshot& Bag,
+        FGHProductionOrder& Order, const UWorld* World)
+    {
+        if (Action == EGHAction::StartRecipe) return StartOrder(Line, FacilityId, Bag, Order, World);
+        // 完工或退料只使用开工时的快照，改价、失厂不重新解析配方。
+        if (Action == EGHAction::Collect) return CollectOrder(Order, Bag);
+        return EGHResult::Invalid;
+    }
+
     EGHResult StartOrder(const FGHOffer* Line, int32 FacilityId, FGHInventorySnapshot& Bag,
         FGHProductionOrder& Order, const UWorld* World)
     {
         using namespace crafting;
         const auto Rule = ToRuleStage(Order.Stage);
         if (!Rule) return EGHResult::Invalid;
-        if (!can_start_order(*Rule)) return EGHResult::Busy;
+        if (!can_start_order(*Rule) || Order.Id == MAX_int32) return EGHResult::Busy;
         if (!Line || Line->Kind != EGHOfferKind::Work ||
             (Line->FacilityId && Line->FacilityId != FacilityId)) return EGHResult::Invalid;
         FRecipePlan Plan;
@@ -159,11 +168,11 @@ namespace GH::Production
         if (Start.status != OrderStatus::Success || !Next) return EGHResult::Invalid;
         // 平时直接在调用方候选上扣料。只有临近耗尽时，扣料后才可能因无法交付而撤回。
         TOptional<FGHInventorySnapshot> Pending;
-        if (Bag.NeedsDeliveryCheck()) Pending = Bag;
+        if (Bag.NeedsDeliveryCheckAfterWrite()) Pending = Bag;
         const auto Paid = InventoryResult((Pending ? *Pending : Bag).PlanMaterials(Plan.Deltas));
         if (Paid != EGHResult::Success) return Paid;
         FGHProductionOrder Job;
-        Job.Id = Order.Id;
+        Job.Id = Order.Id + 1;
         Job.Stage = *Next;
         Job.FacilityId = FacilityId;
         Job.DurationMs = Line->DurationMs.Get(World);
@@ -172,7 +181,7 @@ namespace GH::Production
         Job.Outputs = TArray<int32>(Produced.data(), MaterialCount());
         if (Pending)
         {
-            if (!CanDeliver(Job, *Pending)) return EGHResult::DeliveryBlocked;
+            if (DeliveryFor(Job).Check(*Pending) != EChange::Success) return EGHResult::DeliveryBlocked;
             Bag = MoveTemp(*Pending);
         }
         Order = MoveTemp(Job);

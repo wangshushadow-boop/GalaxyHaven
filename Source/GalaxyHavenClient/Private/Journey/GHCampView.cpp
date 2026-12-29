@@ -1,12 +1,16 @@
 #include "Journey/GHCampView.h"
-#include "Journey/GHJourney.h"
+#include "Facility/GHFieldStation.h"
 #include "Components/DynamicMeshComponent.h"
 #include "DynamicMesh/DynamicMeshAttributeSet.h"
 #include "Materials/MaterialInterface.h"
 
 #include "Debug/GHDebug.h"
+#include "Engine/World.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/RotatingMovementComponent.h"
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Misc/AutomationTest.h"
+#endif
 
 namespace
 {
@@ -24,7 +28,13 @@ namespace
         return Model;
     }
 
-    UE::Geometry::FDynamicMesh3 BuildStationPart(const AGHFieldStation& Station, bool bWheel)
+    struct FStationModel
+    {
+        bool bMill, bWood, bMetal;
+        FVector WheelMount() const { return bMill ? FVector(15,-11,90) : FVector(0,22,135); }
+    };
+
+    UE::Geometry::FDynamicMesh3 BuildStationPart(FStationModel Station, bool bWheel)
     {
         using namespace UE::Geometry;
         FDynamicMesh3 Mesh;
@@ -57,7 +67,7 @@ namespace
         const FColor Steel(48,65,74), Wood(196,126,68), Edge(247,181,74), Jade(35,134,123), Ice(162,235,237);
         if (bWheel)
         {
-            if (Station.FloorId)
+            if (Station.bMill)
             {
                 for (int Angle = 0; Angle < 180; Angle += 15)
                     Beam({0,0,0},{24,2,3},Ice, Angle);
@@ -75,7 +85,7 @@ namespace
         for (int Y : {-26, 26}) Beam({double(X),double(Y),23},{6,6,42},Steel);
         Beam({0,0,61},{66,38,6},Wood);
         Beam({0,0,52},{63,36,4},Steel);
-        if (Station.FloorId)
+        if (Station.bMill)
         {
             Beam({0,0,71},{64,33,4},Jade);
             Beam({0,0,84},{52,10,9},Wood);
@@ -86,9 +96,9 @@ namespace
             Beam({0,0,168},{76,46,5},Jade);
             Beam({0,-46,166},{76,3,6},Edge);
             Beam({0,26,135},{20,3,14},Steel);
-            if (Station.Wood)
+            if (Station.bWood)
                 for (double Y : {-18.,0.,18.}) Beam({-31,Y,75},{27,7,7},Wood);
-            if (Station.Metal)
+            if (Station.bMetal)
                 for (double Y : {-12.,12.}) Beam({33,Y,76},{16,9,8},Ice,10);
         }
         return Mesh;
@@ -105,19 +115,25 @@ void GH::Camp::DrawStation(AGHFieldStation& Station, bool bOperationOnly)
         return;
     }
     // 采集点只在首次显示或余量变化时重建。运转切换只改变锯片或营地指示轮的本地转速。
+    const FStationModel Parts{Station.FloorId != 0, Station.Wood != 0, Station.Metal != 0};
     auto* Model = Station.FindComponentByTag<UDynamicMeshComponent>(TEXT("StationBase"));
     if (!Model || !bOperationOnly)
     {
         if (!Model) Model = AddStationPart(Station, TEXT("StationBase"));
-        Model->SetMesh(BuildStationPart(Station, false));
+        Model->SetMesh(BuildStationPart(Parts, false));
     }
     auto* Wheel = Station.FindComponentByTag<UDynamicMeshComponent>(TEXT("StationWheel"));
-    auto* Motor = Station.FindComponentByClass<URotatingMovementComponent>();
-    if (!Wheel)
+    if (!Wheel) Wheel = AddStationPart(Station, TEXT("StationWheel"));
+    // 安装面可晚于区域激活到达。复用已有组件，按最终的设施类型校正轮子。
+    const FVector Mount = Parts.WheelMount();
+    if (!Wheel->GetRelativeLocation().Equals(Mount))
     {
-        Wheel = AddStationPart(Station, TEXT("StationWheel"));
-        Wheel->SetRelativeLocation(Station.FloorId ? FVector(15,-11,90) : FVector(0,22,135));
-        Wheel->SetMesh(BuildStationPart(Station, true));
+        Wheel->SetRelativeLocation(Mount);
+        Wheel->SetMesh(BuildStationPart(Parts, true));
+    }
+    auto* Motor = Station.FindComponentByClass<URotatingMovementComponent>();
+    if (!Motor)
+    {
         Motor = NewObject<URotatingMovementComponent>(&Station);
         Motor->SetUpdatedComponent(Wheel);
         Motor->RegisterComponent();
@@ -133,3 +149,29 @@ void GH::Camp::DrawStation(AGHFieldStation& Station, bool bOperationOnly)
     Motor->RotationRate = FRotator(360. / Period, 0., 0.);
     Wheel->SetRelativeRotation(Motor->RotationRate * FMath::Fmod(Age, Period));
 }
+
+#if WITH_DEV_AUTOMATION_TESTS
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHStationBoundsTest, "GalaxyHaven.Planet.StationBounds",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FGHStationBoundsTest::RunTest(const FString&)
+{
+    const FBox Region = AGHFieldStation::LocalRegionBounds();
+    for (bool bMill : {false, true})
+    {
+        const FStationModel Parts{bMill, true, true};
+        const auto Base = BuildStationPart(Parts, false);
+        FBox Bounds(ForceInit);
+        for (int32 Id : Base.VertexIndicesItr()) Bounds += Base.GetVertex(Id);
+        const auto Wheel = BuildStationPart(Parts, true);
+        for (int32 Id : Wheel.VertexIndicesItr())
+        {
+            // 以安装点为球心，覆盖任意转角。
+            Bounds += FBox::BuildAABB(Parts.WheelMount(), FVector(Wheel.GetVertex(Id).Size()));
+        }
+        TestTrue(bMill ? TEXT("工坊整机范围") : TEXT("营地含棚顶和台脚"),
+            Region.IsInsideOrOn(Bounds.Min) && Region.IsInsideOrOn(Bounds.Max));
+    }
+    return !HasAnyErrors();
+}
+#endif

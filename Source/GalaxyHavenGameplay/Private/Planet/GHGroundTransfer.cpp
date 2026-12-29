@@ -22,7 +22,7 @@ bool AGHPlanetCharacter::PrepareTransfer(const FBox& Area)
     const auto* Sync = GetController()->FindComponentByClass<UGHBuildingSync>();
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     return bTransferReady && Sync && Sync->Ready() && Sync->Covers(Area) && State &&
-        State->Home().IsCurrentSite(Sync->TerrainRevision(), Sync->BuildingRevision(), Area);
+        State->Planet().IsCurrentSite(Sync->TerrainRevision(), Sync->BuildingRevision(), Area);
 }
 
 void AGHPlanetCharacter::ClientPrepareTransfer_Implementation(uint32 Id, FVector Min, FVector Max)
@@ -44,8 +44,11 @@ namespace GH::Planet
     {
         if (!Pawn.HasAuthority() || Anchor.ContainsNaN()) return EGroundTransfer::Blocked;
         auto* World = Pawn.GetWorld();
+        const auto* State = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
+        if (!State) return EGroundTransfer::Waiting;
+        const auto& Coordinates = State->Planet().Frame();
         const FVector Origin = Anchor.GetLocation();
-        const FVector Up = (Origin - HomeCenter).GetSafeNormal();
+        const FVector Up = Coordinates.UpAt(Origin);
         if (Up.IsNearlyZero()) return EGroundTransfer::Blocked;
 
         // 两圈候选共用一次查询。覆盖最远探地射线、着地后的胶囊和脚下余量。
@@ -54,8 +57,7 @@ namespace GH::Planet
         const auto* Capsule = Pawn.GetCapsuleComponent();
         const double HalfHeight = Capsule->GetScaledCapsuleHalfHeight();
         const double Lift = HalfHeight + 12.;
-        const auto* State = World->GetGameState<AGHGalaxyGameState>();
-        auto* Scene = State ? State->Home().Scene() : nullptr;
+        auto* Scene = State->Planet().Scene();
         const FBox Area = (FBox(ForceInit) + (Origin + Probe) + (Origin - Probe)).ExpandBy(OuterCm + Lift + HalfHeight);
         const bool bAreaReady = Scene && Scene->EnsureArea(Area, 0.);
         if (Pawn.GetController() && Pawn.GetController()->GetNetConnection() &&
@@ -76,7 +78,7 @@ namespace GH::Planet
                 !Pawn.TeleportTo(Target, Anchor.Rotator())) continue;
             auto* Move = Pawn.GetCharacterMovement();
             Move->StopMovementImmediately();
-            Move->SetGravityDirection((HomeCenter - Pawn.GetActorLocation()).GetSafeNormal());
+            Move->SetGravityDirection(Coordinates.GravityAt(Pawn.GetActorLocation()));
             Move->bForceNextFloorCheck = true;
             Pawn.ForceNetUpdate();
             return EGroundTransfer::Moved;

@@ -136,8 +136,8 @@ namespace GH::DebugTests
             auto* PC = World ? World->GetFirstPlayerController() : nullptr;
             auto* Pawn = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
             auto* State = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
-            if (!Pawn || !State || !State->Structures().IsReady() || !State->Home().Scene() ||
-                !State->Home().Scene()->IsReady()) return false;
+            if (!Pawn || !State || !State->Planet().Structures().IsReady() || !State->Planet().Scene() ||
+                !State->Planet().Scene()->IsReady()) return false;
             auto* Service = PC->FindComponentByClass<UGHDebugComponent>();
             if (Case == TEXT("TuningRestart"))
             {
@@ -170,13 +170,13 @@ namespace GH::DebugTests
 
             if (!Phase)
             {
-                Scene = State->Home().Scene();
+                Scene = State->Planet().Scene();
                 Surface = Scene->PlateauCRC();
-                Build = State->Structures().Revision();
-                Terrain = State->Home().Revision();
+                Build = State->Planet().Structures().Revision();
+                Terrain = State->Planet().Revision();
             }
-            if (Scene.Get() != State->Home().Scene() || Scene->PlateauCRC() != Surface ||
-                State->Structures().Revision() != Build || State->Home().Revision() != Terrain)
+            if (Scene.Get() != State->Planet().Scene() || Scene->PlateauCRC() != Surface ||
+                State->Planet().Structures().Revision() != Build || State->Planet().Revision() != Terrain)
                 return Fail(TEXT("调参污染了建筑或地形状态"));
 
             if (Case == TEXT("DebugSave"))
@@ -453,7 +453,7 @@ namespace GH::DebugTests
                                     if (!Plan.BlueprintDraft.IsEmpty() || Plan.Added.Num() != 4 || Plan.SkippedCount ||
                                         Plan.Cost.Required(Stock::Index(1,EGHShape::Cube)) != 4 || !BeforeEdit.PartitionDigest ||
                                         BeforeEdit.InventoryRevision != Bag->GetSnapshot().Revision ||
-                                        !State->Structures().Pieces().IsEmpty())
+                                        !State->Planet().Structures().Pieces().IsEmpty())
                                         return Fail(TEXT("调参前应一次报价四块木方，现场不变"));
                                     BeforeInventory = Bag->GetSnapshot();
                                     break;
@@ -518,28 +518,48 @@ namespace GH::DebugTests
                         if (Phase==4)
                         {
                             if (Bag->ChestCost()!=1) return Fail(TEXT("箱子没有采用一份木材的新报价"));
+                            if (!SlateTests::PlanetView()) return false;
+                            SlateTests::SendWalkKey(EKeys::I,true);
+                            SlateTests::SendWalkKey(EKeys::I,false);
                             Bag->ServerBuildChest(Stock.Revision,3);
                             ++Phase;
                             return false;
                         }
-                        if (Phase==5)
+                        if (Phase==5 || Phase==7)
                         {
-                            if (Bag->GetTransferFeedback().IsEmpty() || !SlateTests::PlanetView()) return false;
+                            const auto Stale = Interaction::Failure(Interaction::EVerb::OpenChest, EGHResult::Stale);
+                            if (!SlateTests::BagNotice().EqualTo(Stale)) return false;
                             if (Bag->HasChest() || Wood!=1) return Fail(TEXT("过期报价不应建箱或扣料"));
-                            SlateTests::SendWalkKey(EKeys::I,true);
-                            SlateTests::SendWalkKey(EKeys::I,false);
                             ++Phase;
                             return false;
                         }
                         if (Phase==6)
                         {
+                            // 提示消失后再收到相同拒绝，也必须在背包页重新显示。
+                            if (!SlateTests::BagNotice().IsEmpty()) return false;
+                            Bag->ServerBuildChest(Stock.Revision,3);
+                            ++Phase;
+                            return false;
+                        }
+                        if (Phase==8)
+                        {
                             if (!SlateTests::UsePackItem(TEXT("PackChest"))) return false;
                             ++Phase;
                             return false;
                         }
-                        if (Phase==7)
+                        if (Phase==9)
                         {
-                            if (!Bag->HasChest() || Wood) return false;
+                            if (!Bag->HasChest() || Wood ||
+                                !SlateTests::BagNotice().EqualTo(INVTEXT("箱子已建好，靠近后按 E 打开"))) return false;
+                            Bag->ServerBuildChest(Stock.Revision, Bag->ChestCost());
+                            ++Phase;
+                            return false;
+                        }
+                        if (Phase==10)
+                        {
+                            const auto Already = Interaction::Failure(Interaction::EVerb::OpenChest, EGHResult::Already);
+                            if (!SlateTests::BagNotice().EqualTo(Already)) return false;
+                            if (!Bag->HasChest() || Wood) return Fail(TEXT("重复建箱改变了库存或箱子归属"));
                             Request = Service->Submit({{P::ChestCost,3}});
                             ++Phase;
                             return false;
@@ -566,7 +586,7 @@ namespace GH::DebugTests
                         const auto* Book = PC->FindComponentByClass<UGHBlueprintComponent>();
                         const auto* Bag = PC->FindComponentByClass<UGHInventoryComponent>();
                         if (!Book || !Bag || Book->Handle() != BeforeEdit.BlueprintId ||
-                            !State->Structures().Pieces().IsEmpty() ||
+                            !State->Planet().Structures().Pieces().IsEmpty() ||
                             !FGHInventorySnapshot::StaticStruct()->CompareScriptStruct(&BeforeInventory,&Bag->GetSnapshot(),0))
                             return Fail(TEXT("调参或过期请求改变了登记、现场或库存"));
                         if (Phase == 2)

@@ -17,7 +17,7 @@
 #include "GameFramework/PlayerState.h"
 #include "GameFramework/WorldSettings.h"
 #include "Misc/ScopeExit.h"
-#include "Planet/GHHomeScene.h"
+#include "Planet/GHPlanetFrame.h"
 #include "Planet/GHPlanetCharacter.h"
 #endif
 
@@ -298,9 +298,10 @@ namespace GH::Debug
         if (!TestNotNull(TEXT("需要专服世界"),Match)) return false;
         auto* Operator = Match->SpawnActor<APlayerController>();
         auto* Target = Match->SpawnActor<APlayerController>();
-        auto* Pawn = Match->SpawnActor<AGHPlanetCharacter>(GH::Planet::HomeCenter+FVector(0,0,30000),
+        const auto Coordinates = GH::Planet::FrameFor(Match);
+        auto* Pawn = Match->SpawnActor<AGHPlanetCharacter>(Coordinates.ToWorld(FVector(0,0,300)),
             FRotator::ZeroRotator);
-        auto* Host = Match->SpawnActor<AGHPlanetCharacter>(GH::Planet::HomeCenter+FVector(400,0,30000),
+        auto* Host = Match->SpawnActor<AGHPlanetCharacter>(Coordinates.ToWorld(FVector(4,0,300)),
             FRotator::ZeroRotator);
         FGHDebugCommands Commands;
         ON_SCOPE_EXIT

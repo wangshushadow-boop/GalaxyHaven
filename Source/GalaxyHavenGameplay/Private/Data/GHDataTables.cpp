@@ -1,6 +1,7 @@
 #include "Data/GHDataTables.h"
 #include "Data/GHBusinessDefaults.h"
 #include "Data/GHPlanetRows.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "Debug/GHDebug.h"
 #include "Misc/CommandLine.h"
 
@@ -63,8 +64,11 @@ namespace GH::Data
         TArray<double> Defaults;
         if (FString Error = ReadDefaults(Defaults); !Error.IsEmpty()) return Error;
         TGuardValue<const TArray<double>*> DefaultGuard(PendingDefaults, &Defaults);
-        FGHPlanetTemplateRow HomeTemplate;
-        if (FString Error = ReadPlanetTemplate(TEXT("Home"), HomeTemplate); !Error.IsEmpty()) return Error;
+        const auto* Catalog = GetDefault<UGHPlanetCatalog>();
+        const auto* Default = Catalog->Find(Catalog->DefaultId);
+        if (!Default) return TEXT("无有效的默认星球定义");
+        FGHPlanetTemplateRow Template;
+        if (FString Error = ReadPlanetTemplate(Default->Templates[0], Template); !Error.IsEmpty()) return Error;
         return ValidateItems([]() -> FString
         {
             if (FString Error = ValidateProgression(); !Error.IsEmpty()) return Error;

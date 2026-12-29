@@ -13,7 +13,7 @@ namespace GH::Inventory
 
     enum class EChange : uint8 { Success, Invalid, Stale, Insufficient, NoCapacity, NoSlot, Already, Exhausted, DeliveryBlocked };
     GALAXYHAVENGAMEPLAY_API EGHResult InventoryResult(EChange Change);
-    enum class EGrant : uint8 { Materials, Delivery };
+    enum class EGrant : uint8 { Materials, Delivery, Gather };
 
     // 最后一次库存和格位变更留给已扣料工单的成品或退料。
     inline constexpr int32 LastRegularVersion = MAX_int32 - 1;

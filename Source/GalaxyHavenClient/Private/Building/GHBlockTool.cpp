@@ -36,7 +36,7 @@ void FConstructionTarget::AimBlock(FVector Eye, FVector Aim, bool bShot, FGHBuil
     {
         // 只显示本地操作者本次射线命中的构件，版本变化时等待下一次预览。
         const auto* State = Pawn.GetWorld()->GetGameState<AGHGalaxyGameState>();
-        if (!Pawn.HasAuthority() && Pawn.IsLocallyControlled() && State && State->Structures().Revision() == Request.Revision)
+        if (!Pawn.HasAuthority() && Pawn.IsLocallyControlled() && State && State->Planet().Structures().Revision() == Request.Revision)
         {
             Maximum = Block::MaxHP(Plan.Spec.Material,Pawn.GetWorld());
             HP = Maximum-Plan.ModuleDamage;

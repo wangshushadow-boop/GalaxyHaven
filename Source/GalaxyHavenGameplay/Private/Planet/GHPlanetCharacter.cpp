@@ -125,7 +125,7 @@ EGHTraversal AGHPlanetCharacter::GetTraversal(float* Phase) const
     {
         // 每上升一米交替踏步一周。受阻时手脚停在原处，旁观者沿用复制的位置。
         if (Action == EGHTraversal::Climb)
-            *Phase = float(FMath::Frac(FVector::Dist(GetActorLocation(), GH::Planet::HomeCenter) / 100.));
+            *Phase = float(FMath::Frac(GH::Planet::FrameFor(GetWorld()).ToLocal(GetActorLocation()).Size()));
         else if (bRemote)
         {
             const auto* Game = GetWorld()->GetGameState();
@@ -153,12 +153,13 @@ bool AGHPlanetCharacter::GetBackRoll(float Phase, float& Yaw, float& Progress) c
     return Read(CastChecked<UGHPlanetMovement>(GetCharacterMovement())->Step);
 }
 
-AGHPlanetCharacter* AGHPlanetCharacter::Land(APlayerController& Player, const GH::Planet::FHomeTerrain& Field,
+AGHPlanetCharacter* AGHPlanetCharacter::Land(APlayerController& Player, const UGHPlanetInstance& Instance,
     FVector FocusCm)
 {
-    using GH::Planet::HomeCenter;
     auto* World = Player.GetWorld();
-    if (!World || !Player.HasAuthority()) return nullptr;
+    const auto Field = Instance.Terrain();
+    if (!World || !Player.HasAuthority() || Instance.GetWorld() != World || !Field) return nullptr;
+    const auto& Coordinates = Instance.Frame();
 
     const auto* Capsule = GetDefault<AGHPlanetCharacter>()->GetCapsuleComponent();
     const double Height = Capsule->GetScaledCapsuleHalfHeight();
@@ -168,7 +169,7 @@ AGHPlanetCharacter* AGHPlanetCharacter::Land(APlayerController& Player, const GH
     Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::DontSpawnIfColliding;
 
     // 后到玩家优先靠近队友。台地上先用预留的两个位置，再逐圈搜索未被施工占用的地面。
-    const auto& Sites = Field.Landmarks();
+    const auto& Sites = Field->Landmarks();
     const AGHPlanetCharacter* Neighbor = nullptr;
     for (auto It = World->GetPlayerControllerIterator(); It; ++It)
     {
@@ -183,7 +184,7 @@ AGHPlanetCharacter* AGHPlanetCharacter::Land(APlayerController& Player, const GH
     TArray<FVector, TInlineAllocator<72>> Spots;
     if (Neighbor)
     {
-        const FVector Local = (Neighbor->GetActorLocation() - HomeCenter) / 100.;
+        const FVector Local = Coordinates.ToLocal(Neighbor->GetActorLocation());
         if (FVector::DistSquared(Local, Sites.Landing[1]) <= FMath::Square(4.)) Spots.Add(Sites.Landing[1]);
         for (int32 I = 0; I < 8; ++I)
             Spots.Add(Local + Neighbor->GetActorRightVector().RotateAngleAxis(I * 45., Neighbor->GetActorUpVector()) * 2.6);
@@ -201,11 +202,11 @@ AGHPlanetCharacter* AGHPlanetCharacter::Land(APlayerController& Player, const GH
     {
         const FVector Up = Spots[I].GetSafeNormal();
         // 只选外层地表。采空后射线不得穿过洞口，把角色放到远低于天然表面的洞底。
-        const double Floor = Field.Radius() + Field.SurfaceHeight(Up);
+        const double Floor = Field->Radius() + Field->SurfaceHeight(Up);
         FHitResult Hit;
         // 只在双方已核对的球内探地，给胶囊留余量。远端高空填土不扩大本次射线。
-        const FVector Top = HomeCenter + Up * (FMath::Min(Field.OuterRadius() + 1., Floor + 16.) * 100.);
-        const FVector Bottom = HomeCenter + Up * ((Floor - 2.) * 100.);
+        const FVector Top = Coordinates.ToWorld(Up * FMath::Min(Field->OuterRadius() + 1., Floor + 16.));
+        const FVector Bottom = Coordinates.ToWorld(Up * (Floor - 2.));
         constexpr double Limit = (GH::Planet::LandingRadiusM - 3.) * 100.;
         if (FVector::DistSquared(Top, FocusCm) > Limit * Limit ||
             FVector::DistSquared(Bottom, FocusCm) > Limit * Limit) continue;
@@ -219,11 +220,11 @@ AGHPlanetCharacter* AGHPlanetCharacter::Land(APlayerController& Player, const GH
             Capsule->GetCollisionShape(), Query, FCollisionResponseParams(Capsule->GetCollisionResponseToChannels()))) continue;
         auto* Walker = World->SpawnActor<AGHPlanetCharacter>(Start, Facing, Params);
         if (!Walker) continue;
-        Walker->GetCharacterMovement()->SetGravityDirection(-Up);
+        Walker->GetCharacterMovement()->SetGravityDirection(Coordinates.GravityAt(Start));
         Player.Possess(Walker);
         if (Player.GetPawn() == Walker)
         {
-            const double Relief = FVector::Dist(Hit.ImpactPoint, HomeCenter) - Field.Radius() * 100.;
+            const double Relief = (Coordinates.ToLocal(Hit.ImpactPoint).Size() - Field->Radius()) * 100.;
             UE_LOG(LogTemp, Display, TEXT("GalaxyHaven landing: up=%s relief=%.1fcm"), *Up.ToString(), Relief);
             return Walker;
         }
@@ -239,7 +240,7 @@ void AGHPlanetCharacter::BeginPlay()
     LandingPose = GetActorTransform();
     Abilities->InitAbilityActorInfo(this, this);
     // 自主代理在第一帧预测前初始化重力，模拟代理随后接收 UE 的重力方向复制。
-    const FVector Down = (GH::Planet::HomeCenter - GetActorLocation()).GetSafeNormal();
+    const FVector Down = GH::Planet::FrameFor(GetWorld()).GravityAt(GetActorLocation());
     if (!Down.IsNearlyZero()) GetCharacterMovement()->SetGravityDirection(Down);
 }
 
@@ -280,11 +281,18 @@ void AGHPlanetCharacter::OnRep_Controller()
 void AGHPlanetCharacter::ServerPickUp_Implementation(AGHGroundItem* Item, int32 DrawRequest)
 {
     // 旧拾取请求不能取消之后才开始的拉弓。
-    if (Ranged().DrawingBow() && Ranged().BowRequest() != DrawRequest) return;
+    if (Ranged().DrawingBow() && Ranged().BowRequest() != DrawRequest) return ClientPickupFailed(EGHResult::Stale);
     auto* Bag = GetController() ? GetController()->FindComponentByClass<UGHInventoryComponent>() : nullptr;
-    if (!Bag || !Bag->PickUp(Item)) return;
+    if (!Bag || GetController()->GetPawn() != this) return ClientPickupFailed(EGHResult::Stale);
+    const auto Result = Bag->PickUp(Item);
+    if (Result != EGHResult::Success) return ClientPickupFailed(Result);
     Ranged().CancelBow();
     Hands().ShowGesture(EGHWorkGesture::Pickup);
+}
+
+void AGHPlanetCharacter::ClientPickupFailed_Implementation(EGHResult Result)
+{
+    ShowToolFeedback(false, GH::Interaction::Failure(GH::Interaction::EVerb::PickUp, Result), 2.);
 }
 
 void AGHPlanetCharacter::UnPossessed()
@@ -304,17 +312,17 @@ void AGHPlanetCharacter::UnPossessed()
 }
 
 // 球外观察仍从真实视点检查首击。仅跳过不可能有地形、树干和固定件的远空区块。
-static bool EnsureDistantSight(AGHHomeScene& Scene, const AGHGalaxyGameState& State,
+static bool EnsureDistantSight(AGHHomeScene& Scene, const UGHPlanetInstance& Instance,
     FVector Eye, FVector Limit, double Margin)
 {
     using namespace GH::Planet;
-    const auto Terrain = State.Home().Terrain();
-    const auto* Grid = State.Structures().Grid();
-    if (!Terrain || (!Grid && !State.Structures().Pieces().IsEmpty())) return false;
+    const auto Terrain = Instance.Terrain();
+    const auto* Grid = Instance.Structures().Grid();
+    if (!Terrain || (!Grid && !Instance.Structures().Pieces().IsEmpty())) return false;
     constexpr double Chunk = FHomeTerrain::ChunkSize*100.;
     const FVector Direction = (Limit-Eye).GetSafeNormal();
     const double Length = (Limit-Eye).Size();
-    double Front = (HomeCenter-Eye).Dot(Direction) - Terrain->OuterRadius()*100.;
+    double Front = (Instance.Frame().CenterCm-Eye).Dot(Direction) - Terrain->OuterRadius()*100.;
     if (Grid && Grid->Bounds().IsValid)
     {
         const FBox& Box = Grid->Bounds();
@@ -338,7 +346,7 @@ GH::Planet::EBrushResult AGHPlanetCharacter::TraceSite(FVector Eye, FVector Aim,
     const bool bTerrain = Mode == ESiteTrace::Terrain;
     const UWorld* World = GetWorld();
     const auto* State = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
-    auto* Scene = State ? State->Home().Scene() : nullptr;
+    auto* Scene = State ? State->Planet().Scene() : nullptr;
     if (!Scene || !Scene->IsReady() || (!HasAuthority() && !IsLocallyControlled()) || !IsPlayerControlled() ||
         Eye.ContainsNaN() || Aim.ContainsNaN() || !Aim.Normalize() || !Aim.IsNormalized()) return EBrushResult::Miss;
     const FVector Body = GetActorLocation();
@@ -405,7 +413,7 @@ GH::Planet::EBrushResult AGHPlanetCharacter::TraceSite(FVector Eye, FVector Aim,
         if (Exit <= 0.) return Miss;
         Limit = Eye + Aim * FMath::Min(bHit ? double(Hit.Distance) : RayLength, Exit);
     }
-    const bool bReady = bDistant ? EnsureDistantSight(*Scene,*State,Eye,Limit,Margin) : Scene->EnsureSight(Eye,Limit,Margin);
+    const bool bReady = bDistant ? EnsureDistantSight(*Scene,State->Planet(),Eye,Limit,Margin) : Scene->EnsureSight(Eye,Limit,Margin);
     if (!bReady)
     {
         Hit = {};

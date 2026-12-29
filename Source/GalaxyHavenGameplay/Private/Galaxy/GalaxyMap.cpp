@@ -1,9 +1,11 @@
 #include "Galaxy/GalaxyMap.h"
 
 #include <gametools/math/space.hpp>
+#include <gametools/math/range.hpp>
 #include <charconv>
 #include <cmath>
 #include <numbers>
+#include <iterator>
 #include <utility>
 
 namespace GH::Galaxy
@@ -36,8 +38,7 @@ namespace GH::Galaxy
                            EKind Kind, int BaseDiameter, int X, int Y)
         {
             const int Spread = BaseDiameter / 5;
-            const auto Value = std::uint64_t{Sample(Seed, Id + "/diameter")} * (2 * Spread + 1);
-            const int Diameter = BaseDiameter - Spread + static_cast<int>(Value >> 32);
+            const int Diameter = *SampleDiameter(Seed, Id, BaseDiameter - Spread, BaseDiameter + Spread);
             return {Id, Name, Kind, {}, {}, X, Y, Diameter, Sample(Seed, Id + "/surface")};
         }
 
@@ -94,6 +95,12 @@ namespace GH::Galaxy
         return Seed ^ (Seed >> 16);
     }
 
+    std::optional<int> SampleDiameter(std::uint32_t Seed, const std::string& Id, int Low, int High)
+    {
+        if (Low <= 0) return std::nullopt;
+        return gametools::math::map_u32(Sample(Seed, Id + "/diameter"), Low, High);
+    }
+
     std::optional<std::uint32_t> ParseSeed(std::string_view Text)
     {
         if (Text.empty())
@@ -110,16 +117,24 @@ namespace GH::Galaxy
         return Seed;
     }
 
+    bool IsPublicSite(std::string_view Id)
+    {
+        // 节点编号取自旋臂和星位表，不需要为目录校验生成随机坐标。
+        static_assert(std::size(Arms[0].Sites) <= 9);
+        return Id == CentralId || (Id.size() == 2 && Id[0] >= 'A' && Id[0] < 'A' + std::ssize(Arms) &&
+            Id[1] >= '1' && Id[1] < '1' + std::ssize(Arms[0].Sites));
+    }
+
     std::optional<FMap> Generate(std::uint32_t Seed)
     {
         FMap Map{Seed, {}, {}};
-        Map.Planets.push_back(MakePlanet(Seed, "C", "银河中心", EKind::Central, 1000, 0, 0));
-        for (int Arm = 0; Arm < 4; ++Arm)
+        Map.Planets.push_back(MakePlanet(Seed, CentralId, "银河中心", EKind::Central, 1000, 0, 0));
+        for (int Arm = 0; Arm < std::ssize(Arms); ++Arm)
         {
-            std::string Previous = "C";
-            for (int Slot = 0; Slot < 6; ++Slot)
+            std::string Previous = CentralId;
+            for (int Slot = 0; Slot < std::ssize(Arms[Arm].Sites); ++Slot)
             {
-                const std::string Id = std::string(1, "ABCD"[Arm]) + std::to_string(Slot + 1);
+                const std::string Id = std::string(1, static_cast<char>('A' + Arm)) + std::to_string(Slot + 1);
                 auto Planet = MakePlanet(Seed, Id, Arms[Arm].Sites[Slot], EKind::Resource, 500, 0, 0);
                 Planet.Arm = Arms[Arm].Name;
                 Planet.Resources = Arms[Arm].Resources;
@@ -152,6 +167,6 @@ namespace GH::Galaxy
         // 家园位于旋臂之间，首个示例保留原型的位置采样键。
         const auto Phase = 0.42 + ((HomeId - 1) % 4 + 0.5) * QuarterTurn;
         return Place(Map, MakePlanet(Map.Seed, Id, "私人家园", EKind::Home, 200, 0, 0),
-                     {"C", Id, EAccess::Authorized}, HomeId == 1 ? "home" : Id, 0.49, Phase, 0.12, 0.32);
+                     {CentralId, Id, EAccess::Authorized}, HomeId == 1 ? "home" : Id, 0.49, Phase, 0.12, 0.32);
     }
 }

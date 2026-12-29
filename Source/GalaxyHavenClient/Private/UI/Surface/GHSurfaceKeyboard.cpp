@@ -1,6 +1,7 @@
 #include "UI/Surface/SGHPlanetView.h"
 #include "Combat/GHImpactRouter.h"
 #include "Engine/World.h"
+#include "Inventory/GHGroundItem.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Journey/GHJourney.h"
@@ -59,7 +60,14 @@ FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
     if (Modes.CampOpen() && Key != EKeys::LeftControl && Key != EKeys::RightControl) return FReply::Handled();
     if (!Modes.BagOpen() && Key == EKeys::F && !Event.IsRepeat())
     {
-        Pickup.Request(Walker.Get(), [this] { CancelBowInput(); });
+        RefreshPickup(); // 按键重新查询，不能提交过期的提示目标。
+        if (auto* Item = Pickup.Selected<AGHGroundItem>())
+        {
+            const int32 DrawRequest = Walker->Ranged().BowRequest();
+            CancelBowInput();
+            Walker->ServerPickUp(Item, DrawRequest);
+        }
+        else if (Walker.IsValid()) Walker->ShowToolFeedback(false, GH::Interaction::Failure(Pickup.Verb, Pickup.Status()), 2.);
         return FReply::Handled();
     }
     if (!Modes.BagOpen() && Key == EKeys::Q && !Event.IsRepeat() && CycleCombatTarget())

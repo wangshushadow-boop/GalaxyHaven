@@ -2,6 +2,7 @@
 #include "Data/GHBusinessDefaults.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Data/GHPlanetRows.h"
 #include "Data/GHProgressionRows.h"
 #include "Misc/AutomationTest.h"
 #include "UObject/UnrealType.h"
@@ -30,6 +31,26 @@ bool FGHDataTablesTest::RunTest(const FString&)
     for (const auto& Entry : Registry.Types)
         Batch.Add(Entry.Key, TStrongObjectPtr<UDataTable>(FindTable(*Entry.Key)));
     TestTrue(TEXT("整批正式数据通过校验"), ValidateCandidates(Batch).IsEmpty());
+    // 默认星球仍选家园时，候选表里的资源林和备选模板也要通过整批校验。
+    auto& Templates = Batch[TEXT("World/PlanetTemplates")];
+    const TStrongObjectPtr<UDataTable> OfficialTemplates(Templates.Get());
+    Templates.Reset(DuplicateObject<UDataTable>(OfficialTemplates.Get(), GetTransientPackage()));
+    auto* Forest = Templates->FindRow<FGHPlanetTemplateRow>(TEXT("Planet_Forest"), TEXT("资源林"));
+    auto* Arid = Templates->FindRow<FGHPlanetTemplateRow>(TEXT("Planet_Arid"), TEXT("干旱家园"));
+    if (!Forest || !Arid) return false;
+    const auto Wet = *Forest;
+    Forest->RainfallMm = 140;
+    Forest->RunoffPercent = Forest->RiverThresholdM3 = 0;
+    TestTrue(TEXT("拒绝无水系的河岸资源林"), ValidateCandidates(Batch).Contains(TEXT("资源林")));
+    *Forest = Wet;
+    Forest->TemplateId = TEXT("forest");
+    TestTrue(TEXT("资源林模板引用区分大小写"), ValidateCandidates(Batch).Contains(TEXT("资源林")));
+    *Forest = Wet;
+    Arid->TemplateId = TEXT("arid");
+    TestTrue(TEXT("非默认模板引用也区分大小写"), ValidateCandidates(Batch).Contains(TEXT("模板缺失")));
+    Templates.Reset(OfficialTemplates.Get());
+    TestTrue(TEXT("拒绝后正式星球模板仍然有效"), ValidateCandidates(Batch).IsEmpty());
+
     // 只改候选基线，引用键的掉落明细保持原样。确认不会混入旧资产，也不会发布被拒绝的值。
     auto& Business = Batch[TEXT("Tuning/Business")];
     auto* Original = Business.Get();

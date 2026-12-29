@@ -17,14 +17,14 @@ namespace GH::Planet
         FVector FocusCm = FVector::ZeroVector;
         TArray<FChunkKey> Keys;
 
-        bool Init(int32 Number, FVector Focus)
+        bool Init(const FPlanetFrame& Frame, int32 Number, FVector Focus)
         {
             if (Focus.ContainsNaN()) return false;
             FChunkDemand Local;
-            if (!Local.RequireSphere((Focus - HomeCenter) / 100., LandingRadiusM)) return false;
+            if (!Local.RequireSphere(Frame.ToLocal(Focus), LandingRadiusM)) return false;
             Id = Number;
             FocusCm = Focus;
-            Keys = Local.Keys(EChunkTier::Required);
+            Keys = Local.RequiredKeys();
             Keys.Sort(ChunkKeyLess);
             return !Keys.IsEmpty();
         }
@@ -37,15 +37,15 @@ namespace GH::Planet
         FVector Velocity = FVector::ZeroVector;
         FChunkDemand Local;
 
-        bool Refresh(const AGHPlanetCharacter& Pawn, FChunkRadii Radii)
+        bool Refresh(const AGHPlanetCharacter& Pawn, const FGHStreamingRadii& Radii)
         {
             const FVector Next = Pawn.GetActorLocation();
             const FVector Speed = Pawn.GetVelocity().GetClampedToMaxSize(12000.);
             if (Next.ContainsNaN() || Speed.ContainsNaN()) return false;
-            const FVector P = (Next - HomeCenter) / 100.;
+            const FVector P = FrameFor(Pawn.GetWorld()).ToLocal(Next);
             const FVector V = Speed / 100.;
             FChunkDemand Area;
-            if (!Area.AddObserver(Next, Radii) ||
+            if (!Area.AddObserver(P, Radii) ||
                 !Area.AddBox(FBox(ForceInit) + P + (P + V * .3), 3.) ||
                 !Area.AddBox(FBox(ForceInit) + P + (P + V * .8), 6., true)) return false;
             Center = Next;
@@ -61,7 +61,7 @@ namespace GH::Planet
         TArray<FChunkKey> Restore;
         TMap<TWeakObjectPtr<const APlayerController>, FLandingRegion> Landings;
         TMap<TWeakObjectPtr<const AGHPlanetCharacter>, FPlayerDemand> Players;
-        FChunkRadii Radii = HomeRadii;
+        FGHStreamingRadii Radii;
         TMap<FChunkKey, double> PinnedUntil;
         FChunkQueue Queue;
         double NextDemand = 0.;
@@ -80,22 +80,22 @@ void AGHHomeScene::Start(AGHGalaxyGameState& OwnerState, bool bReopen)
     Streaming = MakeShared<FChunkStreaming>();
     auto& S = *Streaming;
     S.bReopen = bReopen;
-    S.Radii = OwnerState.GetChart().Generation.PlanetId == TEXT("A1") ? ForestRadii : HomeRadii;
-    const auto Field = OwnerState.Home().Terrain();
-    const FVector Center = (HomeCenter + Field->Landmarks().Plateau * 100.).GridSnap(1.);
-    if (!S.Plateau.Init(0, Center)) return FailStreaming();
+    S.Radii = OwnerState.Planet().Radii();
+    const auto Field = OwnerState.Planet().Terrain();
+    const FVector Center = OwnerState.Planet().Frame().ToWorld(Field->Landmarks().Plateau).GridSnap(1.);
+    if (!S.Plateau.Init(OwnerState.Planet().Frame(), 0, Center)) return FailStreaming();
 
     // 重开时，先恢复刚体下方和待复核地基的碰撞，再激活原来的现场。
     FChunkDemand Restore;
     if (!RestoreContacts(Restore)) return FailStreaming();
-    S.Restore = Restore.Keys(EChunkTier::Required);
+    S.Restore = Restore.RequiredKeys();
 }
 
 bool AGHHomeScene::SetLandingRegion(APlayerController& Player, int32 RegionId, FVector FocusCm)
 {
     if (!Streaming || Player.GetWorld() != GetWorld() || RegionId <= 0) return false;
     FLandingRegion Region;
-    if (!Region.Init(RegionId, FocusCm)) return false;
+    if (!State.IsValid() || !Region.Init(State->Planet().Frame(), RegionId, FocusCm)) return false;
     Streaming->Landings.Add(&Player, MoveTemp(Region));
     Streaming->NextDemand = 0.;
     return true;
@@ -140,7 +140,7 @@ bool AGHHomeScene::NetworkRange(const APlayerController& Player, const TSet<FInt
         // 接管角色的第一帧，流式队列可能还没有收集该角色。保持旧批直到同一份需求可用。
         if (const auto* Demand = Streaming->Players.Find(Pawn)) Demand->Local.Subscribe(Previous, OutKeys);
         if (Pawn->TransferUntil > GetWorld()->GetTimeSeconds())
-            if (const auto Range = FChunkBox::FromWorld(Pawn->TransferArea))
+            if (const auto Range = FChunkBox::FromWorld(State->Planet().Frame(), Pawn->TransferArea))
                 Range->Visit([&](FChunkKey Key) { OutKeys.Add(Key); });
     }
     if (OutKeys.IsEmpty()) return false;
@@ -169,7 +169,7 @@ bool AGHHomeScene::LandingDigest(const APlayerController& Player, int32 RegionId
         for (const auto Key : Region->Keys)
             if (!ChunkInstalled(Key)) return false;
         const TSet<FChunkKey> Keys(Region->Keys);
-        OutCRC = State->Home().Terrain()->RegionEditsCRC(Keys, OutCRC);
+        OutCRC = State->Planet().Terrain()->RegionEditsCRC(Keys, OutCRC);
         const auto* Sync = Player.FindComponentByClass<UGHBuildingSync>();
         if (!Sync || !LandingCollision(Keys, Sync->ConfirmedGroups(), OutCRC)) return false;
     }
@@ -197,7 +197,8 @@ bool AGHHomeScene::ChunkInstalled(FIntVector Key) const
 
 bool AGHHomeScene::WantsCollision(const FBox& WorldBounds) const
 {
-    const auto Range = FChunkBox::FromWorld(WorldBounds);
+    if (!State.IsValid()) return false;
+    const auto Range = FChunkBox::FromWorld(State->Planet().Frame(), WorldBounds);
     if (!Range) return false;
     bool bNeeded = false;
     Range->Visit([&](FChunkKey Key) { bNeeded |= ActiveChunks.Contains(Key); });
@@ -231,7 +232,8 @@ bool AGHHomeScene::EnsureSight(FVector Start, FVector End, double MarginCm)
 bool AGHHomeScene::EnsureArea(const FBox& WorldBounds, double MarginCm)
 {
     if (!bReady || !Streaming) return false;
-    const auto Range = FChunkBox::FromWorld(WorldBounds, MarginCm);
+    if (!State.IsValid()) return false;
+    const auto Range = FChunkBox::FromWorld(State->Planet().Frame(), WorldBounds, MarginCm);
     if (!Range) return false;
     const double Until = GetWorld()->GetTimeSeconds() + 2.;
     bool bSafe = true;
@@ -284,13 +286,13 @@ bool AGHHomeScene::UpdateDemand()
     const double Now = GetWorld()->GetTimeSeconds();
     FChunkDemand Demand;
     // 这些操作依赖原构件的碰撞身份，不能随观察者离开而失效。
-    const auto& Structures = State->Structures();
+    const auto& Structures = State->Planet().Structures();
     const auto& Parts = Structures.Pieces();
     const auto KeepPart = [&](int32 Id)
     {
         if (Id <= 0) return true;
         const int32 I = Algo::BinarySearchBy(Parts, Id, &GH::Building::FPiece::Id);
-        return I == INDEX_NONE || !Parts[I].Fixed() || Demand.RequireWorld(Parts[I].WorldBounds(), 1.);
+        return I == INDEX_NONE || !Parts[I].Fixed() || Demand.RequireWorld(State->Planet().Frame(), Parts[I].WorldBounds(), 1.);
     };
     for (const auto& Fire : Structures.Burns)
         if (!KeepPart(Fire.PieceId)) return false;
@@ -309,7 +311,7 @@ bool AGHHomeScene::UpdateDemand()
         Seen.Add(Pawn);
         if (Pawn->TransferUntil > Now)
         {
-            if (!Demand.RequireWorld(Pawn->TransferArea, 0.)) return false;
+            if (!Demand.RequireWorld(State->Planet().Frame(), Pawn->TransferArea, 0.)) return false;
             if (!State->HasAuthority() && !Pawn->bTransferReady)
             {
                 const auto* Sync = Controller->FindComponentByClass<UGHBuildingSync>();
@@ -365,7 +367,7 @@ void AGHHomeScene::SyncActiveChunks()
     TArray<FChunkKey> Changed;
     for (const auto& Request : Streaming->Queue.Order)
     {
-        if (Request.Tier > EChunkTier::Active) break;
+        if (!Request.Priority.requires_installation()) break;
         const auto* Slot = Streaming->Queue.Find(Request.Key);
         if (!Slot || !Slot->bInstalled) continue;
         Next.Add(Request.Key);
@@ -378,10 +380,10 @@ void AGHHomeScene::SyncActiveChunks()
         ActiveChunks = MoveTemp(Next);
         // 首次入场在 FinishStart 统一恢复，包括记录已经到达的动态组。
         if (bLoading) return;
-        SyncFacilities();
         const bool bTreesChanged = SyncTrees(Changed);
         if (!bReady) return;
-        if (!State->Structures().SyncActiveBuildings(*this, Changed)) return FailBuildingCollision();
+        if (!State->Planet().Structures().SyncActiveBuildings(*this, Changed)) return FailBuildingCollision();
+        State->Planet().RefreshRegions(Changed);
         if (bTreesChanged) RefreshFloors();
     }
 }
@@ -391,13 +393,13 @@ void AGHHomeScene::FailStreaming()
     const bool bNotify = bLoading;
     bLoading = bReady = false;
     SetActorTickEnabled(false);
-    State->Home().Fail(INVTEXT("地形区块无法生成或安装，请重新连接服务器。"));
-    if (bNotify) State->Home().OnGenerated.Broadcast();
+    State->Planet().Fail(INVTEXT("地形区块无法生成或安装，请重新连接服务器。"));
+    if (bNotify) State->Planet().OnGenerated.Broadcast();
 }
 
 void AGHHomeScene::TickStreaming()
 {
-    if (!Streaming || !State.IsValid() || State->Home().Scene() != this || (!bLoading && !bReady)) return;
+    if (!Streaming || !State.IsValid() || State->Planet().Scene() != this || (!bLoading && !bReady)) return;
     auto& S = *Streaming;
     const double Now = GetWorld()->GetTimeSeconds();
     const bool bRefresh = Now >= S.NextDemand;
@@ -419,7 +421,7 @@ void AGHHomeScene::TickStreaming()
     const auto HasBudget = [&] { return Remaining > 0 && FPlatformTime::Seconds() - StartTime < .002; };
     for (const auto& Request : Queue.Order)
     {
-        if (Request.Tier > EChunkTier::Active || !HasBudget()) break;
+        if (!Request.Priority.requires_installation() || !HasBudget()) break;
         auto Mesh = Queue.Take(Request.Key);
         if (!Mesh) continue;
         TArray<FChunkMesh> Batch;
@@ -450,7 +452,7 @@ void AGHHomeScene::TickStreaming()
     }
     if (bRefresh || bInstalled || bRemoved) SyncActiveChunks();
     if (!bLoading && !bReady) return;
-    Queue.Dispatch(*State->Home().Terrain());
+    Queue.Dispatch(*State->Planet().Terrain());
     if (!bLoading) return;
     for (const auto Key : S.Restore)
         if (!ChunkInstalled(Key)) return;

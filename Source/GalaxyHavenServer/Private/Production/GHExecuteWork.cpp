@@ -60,10 +60,6 @@ EGHResult FGHProductionService::ProcessWork(UGHPlayerSession& Session, const FWo
     const auto& Current = Inventory->GetSnapshot();
     if (!GH::Players::TransactionMatches({Ticket.Action, Snapshot.Journal, Snapshot.Inventory, Snapshot.Layout}, J, &Current))
         return R::Stale;
-    if (!Worker.Actions().Allows(EGHMotion::Interact)) return R::Blocked;
-    const auto Access = CheckOrderAccess(Worker, &Station, Session, Snapshot.OrderId, Snapshot.OrderStage);
-    if (Access != R::Success) return Access;
-
     FSelection Selection;
     if (Ticket.Action == EGHAction::StartRecipe)
     {
@@ -71,6 +67,11 @@ EGHResult FGHProductionService::ProcessWork(UGHPlayerSession& Session, const FWo
         if (Selection.Result != R::Success) return Selection.Result;
         if (GH::Offers::QuoteVersion(Ticket.Action, World, Selection.Version) != Snapshot.PriceVersion) return R::Stale;
     }
+    const auto Option = GH::Production::WorkOption(&Worker, J, Ticket.Action,
+        Selection.Line ? Selection.Line->FacilityId : 0);
+    const auto Access = CheckOrderAccess(Option, Session, Snapshot.OrderId, Snapshot.OrderStage);
+    if (Access != R::Success) return Access;
+    if (Option.Selected<AGHFieldStation>() != &Station) return R::Stale;
     const auto Result = CommitOrder(Session, *Inventory, Station, Ticket.Action, Selection.Line,
         Snapshot.Inventory, Snapshot.Layout);
     if (Result == R::Success && Ticket.Session.IsValid())

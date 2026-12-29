@@ -395,13 +395,13 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home,
             {
                 if (!Preferences->On(HUDOption::Names) || !Camera.OnSurface() || !Camera.Active() || Menu->Active() ||
                     Modes.PanelOpen() || Modes.Building() || BlueprintControlsInput()) return FText::GetEmpty();
-                const auto Candidate = Pickup.Candidate();
-                if (!Candidate) return FText::GetEmpty();
-                const FText Name = Candidate->Item == GH::Pack::EEntry::Stock ?
+                const auto* Candidate = Pickup.Selected<AGHGroundItem>();
+                if (!Candidate || Candidate->Contents.Count <= 0) return FText::GetEmpty();
+                const FText Name = Candidate->Contents.Item() == GH::Pack::EEntry::Stock ?
                     GH::Pack::FBinding::Stock(Candidate->StockMaterial, Candidate->StockShape).Name() :
-                    GH::Pack::Label(Candidate->Item);
+                    GH::Pack::Label(Candidate->Contents.Item());
                 return FText::Format(INVTEXT("{2}{0} × {1}"), Name,
-                    FText::AsNumber(Candidate->Count), Preferences->Hint(INVTEXT("F   拾取 ")));
+                    FText::AsNumber(Candidate->Contents.Count), Preferences->Hint(INVTEXT("F   拾取 ")));
             })
         ]
         + SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Bottom).Padding(0,114)
@@ -411,7 +411,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home,
             .Visibility_Lambda([this]
             {
                 auto* Bag = Player.IsValid() ? Player->FindComponentByClass<UGHInventoryComponent>() : nullptr;
-                return Camera.OnSurface() && !Modes.BagOpen() && Bag && Bag->CanAccessChest() ?
+                return Camera.OnSurface() && !Modes.BagOpen() && Bag && Bag->ChestOption().Available() ?
                     EVisibility::HitTestInvisible : EVisibility::Collapsed;
             })
         ]

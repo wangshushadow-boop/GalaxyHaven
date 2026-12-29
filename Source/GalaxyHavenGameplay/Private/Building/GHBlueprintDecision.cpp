@@ -69,13 +69,13 @@ void UGHBlueprintComponent::Accept(int32 Serial,const TArray<uint8>& Bytes)
     if (Count)
     {
         const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-        if (!State || State->Structures().Revision()!=Revision || State->Home().Revision()!=Terrain)
+        if (!State || State->Planet().Structures().Revision()!=Revision || State->Planet().Revision()!=Terrain)
             return Reject(EPlacement::Stale);
         Reader.Seek(Length);
         Source = {{},Base,Revision,Terrain};
         for (int32 I=0; I<Count; ++I) Reader << Source.Ids.AddDefaulted_GetRef();
         FBlueprintDesign Actual;
-        const auto Check = CaptureBlueprint(State->Structures().Pieces(),Source.Ids,Base,Actual,nullptr,State->Structures().Grid());
+        const auto Check = CaptureBlueprint(State->Planet().Structures().Pieces(),Source.Ids,Base,Actual,nullptr,State->Planet().Structures().Grid());
         if (Check!=EPlacement::Ready) return Reject(Check);
     }
     if (Cached != INDEX_NONE)
@@ -122,12 +122,12 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
     const auto* Pawn = PC ? Cast<AGHPlanetCharacter>(PC->GetPawn()) : nullptr;
     const auto* Bag = PC ? PC->FindComponentByClass<UGHInventoryComponent>() : nullptr;
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    if (!Pawn || !Bag || !State || !State->Structures().IsReady() || !Key.IsValid() || Designs.IsEmpty())
+    if (!Pawn || !Bag || !State || !State->Planet().Structures().IsReady() || !Key.IsValid() || Designs.IsEmpty())
         return EPlacement::Stale;
     Blueprint::FPlacement Current(*Designs.Last().Layout);
     R.Grip = Grip;
 #if WITH_DEV_AUTOMATION_TESTS
-    Baseline::FPreview BaselinePreview{{},EGHBuildAction::Blueprint,Pattern,Out,R,State->Structures().Pieces().Num()};
+    Baseline::FPreview BaselinePreview{{},EGHBuildAction::Blueprint,Pattern,Out,R,State->Planet().Structures().Pieces().Num()};
 #endif
     if (!Grip.Valid() || (Grip != FGHGrip{} && !Refit.Ids.IsEmpty()) ||
         Turns<0 || Turns>=24 || Twist.ContainsNaN() || !Twist.IsNormalized() ||
@@ -137,7 +137,7 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
     R.BlueprintId=Key;
     R.InventoryRevision=Bag->GetSnapshot().Revision;
     CapturePlacementVersions(R,*State,*GetWorld());
-    const auto& Parts = State->Structures().Pieces();
+    const auto& Parts = State->Planet().Structures().Pieces();
     const auto Area = Pawn->Construction().GetBuildArea();
     Current.Area = &Area;
     if (Refit.Ids.Num())
@@ -146,7 +146,7 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
         R.Aim=FVector::UpVector;
         R.TargetId=Refit.Base;
         // 先检查原位改组的来源。移动后的范围与普通组合一起在展开时检查。
-        auto* Scene = State->Home().Scene();
+        auto* Scene = State->Planet().Scene();
         for (int32 Id : Refit.Ids)
         {
             const int32 I = Algo::BinarySearchBy(Parts,Id,&FPiece::Id);
@@ -178,7 +178,7 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
     TArray<FPiece> Fitted;
     FPiece Anchor;
     Module::FPlacementSeats Seats(R);
-    const auto* Grid = State->Structures().Grid();
+    const auto* Grid = State->Planet().Structures().Grid();
     auto PlacementResult = Blueprint::FitAssembly(Parts,Hit,Current,R,Anchor,Fitted,Seats,Grid,Heading);
     if (PlacementResult!=EPlacement::Ready)
     {
@@ -320,7 +320,7 @@ EPlacement UGHBlueprintComponent::Decide(const FGHBuildRequest& Request,int32& P
 {
     auto* Bag=GetOwner()->FindComponentByClass<UGHInventoryComponent>();
     auto* State=GetWorld()->GetGameState<AGHGalaxyGameState>();
-    if (!GetOwner()->HasAuthority() || !State || !State->Home().Scene() || !Bag || Size ||
+    if (!GetOwner()->HasAuthority() || !State || !State->Planet().Scene() || !Bag || Size ||
         Request.BlueprintId!=Key || Bag->GetSnapshot().Revision!=Request.InventoryRevision)
         return EPlacement::Stale;
     FConstructionPlan Plan;

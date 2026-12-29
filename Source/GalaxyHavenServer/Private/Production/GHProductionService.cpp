@@ -1,33 +1,24 @@
 #include "Production/GHProductionService.h"
 #include "Facility/GHFieldStation.h"
+#include "Data/GHOfferCatalog.h"
 #include "Facility/GHMillPlacement.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
-#include "Inventory/GHInventoryComponent.h"
+#include "Inventory/GHInventoryPlacement.h"
 #include "Players/GHPlayerTransactions.h"
+#include "Players/GHInventoryReservations.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Players/GHPlayerSession.h"
 #include "Production/GHProductionPlans.h"
 
-AGHFieldStation* FGHProductionService::SelectOrderStation(const FGHJournal& Journal, EGHAction Action)
-{
-    // 营地工单仍在营地领取。失厂时保留工单的设施编号，改在营地取件或退料。
-    if (Action == EGHAction::Collect)
-        return Journal.Order.FacilityId && Journal.Mill ? Journal.Mill.Get() : Journal.Camp.Get();
-    if (Action == EGHAction::StartRecipe)
-        return IsValid(Journal.Mill) ? Journal.Mill.Get() : Journal.Camp.Get();
-    return nullptr;
-}
-
-EGHResult FGHProductionService::CheckOrderAccess(const AGHPlanetCharacter& Actor, const AGHFieldStation* Station,
+EGHResult FGHProductionService::CheckOrderAccess(const GH::Interaction::FOption& Option,
     const UGHPlayerSession& Session, int32 OrderId, EGHOrder Stage)
 {
-    if (!IsValid(Station)) return EGHResult::TooFar;
-    const auto Access = Station->CheckWorkAccess(Actor);
-    if (Access != EGHResult::Success) return Access;
     const auto& Order = Session.State().Order;
-    if (!Station->Serves(Session) || OrderId != Order.Id || Stage != Order.Stage) return EGHResult::Stale;
-    return EGHResult::Success;
+    if (OrderId != Order.Id || Stage != Order.Stage) return EGHResult::Stale;
+    if (!Option.Available()) return Option.Status();
+    const auto* Station = Option.Selected<AGHFieldStation>();
+    return Station && Station->Serves(Session) ? EGHResult::Success : EGHResult::Stale;
 }
 
 EGHResult FGHProductionService::CommitOrder(UGHPlayerSession& Session, UGHInventoryComponent& Inventory,
@@ -38,20 +29,9 @@ EGHResult FGHProductionService::CommitOrder(UGHPlayerSession& Session, UGHInvent
     const auto& J = Session.State();
     auto Bag = Inventory.GetSnapshot();
     auto Order = J.Order;
-    if (Action == EGHAction::StartRecipe)
-    {
-        if (Order.Id == MAX_int32) return R::Busy;
-        const auto Status = GH::Production::StartOrder(Recipe, Station.FacilityId, Bag, Order, Session.GetWorld());
-        if (Status != R::Success) return Status;
-        ++Order.Id;
-    }
-    else if (Action == EGHAction::Collect)
-    {
-        // 成品和失厂退料都只读开工快照。满包拒绝时整单保留。
-        const auto Status = GH::Production::CollectOrder(Order, Bag);
-        if (Status != R::Success) return Status;
-    }
-    else return R::Invalid;
+    const auto Status = GH::Production::PlanOrder(Action, Recipe, Station.FacilityId, Bag, Order, Session.GetWorld());
+    if (Status != R::Success) return Status;
+    if (const auto Check = GH::Players::CheckInventory(Bag, J.Quest, Order); Check != R::Success) return Check;
 
     // 玩家与工人竞争同一份库存。装备回调只能看到工单与库存都已提交的状态。
     return Inventory.CommitSnapshot(MoveTemp(Bag), ExpectedInventory, ExpectedLayout, [&]
@@ -72,30 +52,31 @@ EGHResult FGHProductionService::Execute(UGHPlayerSession& Session, const GH::Jou
     const auto& J = Session.State();
     if (Intent.Action != EGHAction::BuildMill)
     {
-        const auto* Station = SelectOrderStation(J, Intent.Action);
-        const auto Access = CheckOrderAccess(C.Player, Station, Session, Intent.OrderId, Intent.OrderStage);
+        const auto Option = GH::Production::WorkOption(&C.Player, J, Intent.Action,
+            C.Selection.Line ? C.Selection.Line->FacilityId : 0);
+        const auto Access = CheckOrderAccess(Option, Session, Intent.OrderId, Intent.OrderStage);
         if (Access != R::Success) return Access;
-        return CommitOrder(Session, *Inventory, *Station, Intent.Action, C.Selection.Line, Intent.Inventory, Intent.Layout);
+        return CommitOrder(Session, *Inventory, *Option.Selected<AGHFieldStation>(), Intent.Action,
+            C.Selection.Line, Intent.Inventory, Intent.Layout);
     }
 
     if (J.Mill) return R::Already;
     if (!GH::Production::CanStartOrder(J.Order.Stage)) return R::Busy;
-    if (Intent.Building != C.State.Structures().Revision()) return R::Stale;
+    if (Intent.Building != C.State.Planet().Structures().Revision()) return R::Stale;
+    const int32 Revision = J.Revision;
+    FGHInventoryPlacement Plan(*Inventory);
     GH::Facility::FMillSite Site;
     const auto Status = GH::Facility::SelectMillSite(C.Player, C.State, Site);
     if (Status != R::Success) return Status;
-    auto Bag = Inventory->GetSnapshot();
-    auto* World = Session.GetWorld();
-    const auto Payment = GH::Production::Recipe(C.Selection.Line, Bag, World);
+    const auto Payment = GH::Production::Recipe(C.Selection.Line, Plan.Next, Session.GetWorld());
     if (Payment != R::Success) return Payment;
-
-    auto* Mill = World->SpawnActor<AGHFieldStation>(Site.Transform.GetLocation(), Site.Transform.Rotator());
-    if (!IsValid(Mill)) return R::Blocked;
-    Mill->SetMillFloor(Session, Site.FloorId, Intent.DefinitionId, MoveTemp(Site.Supports));
-    const auto Result = Inventory->CommitSnapshot(MoveTemp(Bag), Intent.Inventory, Intent.Layout, [&]
+    return Plan.Commit<AGHFieldStation>(C.Player, Site.Transform, [&]
     {
-        Session.InstallMill(*Mill);
+        return Session.IsBound() && J.Revision == Revision && !J.Mill &&
+            Intent.Building == C.State.Planet().Structures().Revision();
+    }, [&](AGHFieldStation& Mill)
+    {
+        Mill.SetMillFloor(Session, Site.FloorId, Intent.DefinitionId, MoveTemp(Site.Supports));
+        Session.InstallMill(Mill);
     });
-    if (Result != R::Success) Mill->Destroy();
-    return Result;
 }

@@ -1,21 +1,17 @@
 #include "UI/Surface/SGHPlanetView.h"
+#include "Facility/GHFieldStation.h"
 #include "Inventory/GHGroundItem.h"
 #include "Inventory/GHStorageChest.h"
+#include "Journey/GHCampView.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInstanceDynamic.h"
 
-void SGHPlanetView::DecorateActor(AActor* Actor)
+static void DrawPickup(AActor* Actor)
 {
-    if (auto* Character = Cast<AGHPlanetCharacter>(Actor))
-    {
-        if (!GH::Planet::FExplorerSuit::Dress(*Character)) bCharacterFailed = true;
-        return;
-    }
-    const bool bChest = Actor->IsA<AGHStorageChest>();
-    if (!bChest && !Actor->IsA<AGHGroundItem>()) return;
-    if (bChest && !Actor->GetRootComponent()->IsCollisionEnabled())
+    const auto* Chest = Cast<AGHStorageChest>(Actor);
+    if (Chest && !Chest->IsAreaActive())
     {
         TInlineComponentArray<UStaticMeshComponent*> Parts(Actor);
         for (auto* Part : Parts)
@@ -28,8 +24,10 @@ void SGHPlanetView::DecorateActor(AActor* Actor)
     if (!Cube) return;
     const auto Piece = [&](FVector Size, FColor Color, FVector Offset = FVector::ZeroVector)
     {
+        checkSlow(!Chest || (AGHStorageChest::LocalRegionBounds().IsInsideOrOn(Offset - Size * .5) &&
+            AGHStorageChest::LocalRegionBounds().IsInsideOrOn(Offset + Size * .5)));
         auto* Part = NewObject<UStaticMeshComponent>(Actor);
-        if (bChest) Part->ComponentTags.Add(TEXT("ChestView"));
+        if (Chest) Part->ComponentTags.Add(TEXT("ChestView"));
         Part->SetStaticMesh(Cube);
         Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
         Part->SetupAttachment(Actor->GetRootComponent());
@@ -39,7 +37,7 @@ void SGHPlanetView::DecorateActor(AActor* Actor)
             Material->SetVectorParameterValue(TEXT("Color"),FLinearColor(Color));
         Part->RegisterComponent();
     };
-    if (!bChest)
+    if (!Chest)
     {
         Piece({29,32,27},FColor(27,73,91));
         Piece({30,6,28},FColor(44,247,225));
@@ -51,4 +49,26 @@ void SGHPlanetView::DecorateActor(AActor* Actor)
     for (double Y : {-36.,36.}) Piece({61,7,63},FColor(38,62,76),{0,Y,0});
     Piece({5,16,18},FColor(251,177,61),{-30,0,13});
     Piece({2,5,8},FColor(36,54,69),{-33,0,13});
+}
+
+void SGHPlanetView::DecorateActor(AActor* Actor)
+{
+    // 实例只绑定一次，回调不持有视图。先到的物件立即对齐，后到的由自身进场回调刷新。
+    if (auto* Character = Cast<AGHPlanetCharacter>(Actor))
+    {
+        if (!GH::Planet::FExplorerSuit::Dress(*Character)) bCharacterFailed = true;
+    }
+    else if (auto* Chest = Cast<AGHStorageChest>(Actor))
+    {
+        if (Chest->Display.IsBound()) return;
+        Chest->Display.BindLambda([](AGHStorageChest& Source) { DrawPickup(&Source); });
+        if (Chest->HasActorBegunPlay()) DrawPickup(Chest);
+    }
+    else if (auto* Station = Cast<AGHFieldStation>(Actor))
+    {
+        if (Station->Display.IsBound()) return;
+        Station->Display.BindStatic(&GH::Camp::DrawStation);
+        if (Station->HasActorBegunPlay()) GH::Camp::DrawStation(*Station, false);
+    }
+    else if (Actor->IsA<AGHGroundItem>()) DrawPickup(Actor);
 }

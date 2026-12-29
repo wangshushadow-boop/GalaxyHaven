@@ -13,7 +13,7 @@
 #include "Building/GHPartShape.h"
 #include "Building/GHWinch.h"
 #include "UI/GHUIStyle.h"
-#include "Misc/Crc.h"
+#include "Tests/GHPlanetChecks.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Tests/GHSlateTest.h"
 #include "Tests/GHStockUITest.h"
@@ -90,7 +90,7 @@ namespace
 
     UDynamicMeshComponent* HomeSurface(APlayerController* PC)
     {
-        auto* Scene = PC->GetWorld()->GetGameState<AGHGalaxyGameState>()->Home().Scene();
+        auto* Scene = PC->GetWorld()->GetGameState<AGHGalaxyGameState>()->Planet().Scene();
         return Scene ? Scene->FindComponentByTag<UDynamicMeshComponent>(TEXT("HomeSurface")) : nullptr;
     }
 
@@ -193,7 +193,7 @@ bool FGHSharedPlanetTest::RunTest(const FString&)
         void Record(AGHPlanetCharacter& Pawn)
         {
             const FVector P = Pawn.GetActorLocation();
-            const FVector Up = (P - GH::Planet::HomeCenter).GetSafeNormal();
+            const FVector Up = GH::Planet::FrameFor(Pawn.GetWorld()).UpAt(P);
             const auto* Move = Pawn.GetCharacterMovement();
             Distance = FMath::Max(Distance, FVector::Dist(P, Start));
             Speed = FMath::Max(Speed, FVector::VectorPlaneProject(Pawn.GetVelocity(), Up).Size());
@@ -413,6 +413,7 @@ bool FGHTraversalTest::RunTest(const FString&)
         if (Now < Run->Next) return false;
         const auto Tap = [](FKey K) { SendWalkKey(K,true); SendWalkKey(K,false); };
         const FKey Right = EKeys::RightMouseButton;
+        const auto PlanetCenter = GH::Planet::FrameFor(World).CenterCm;
         const auto Point = View->AimPoint();
         const auto& Geo = View->GetCachedGeometry();
         double Wait = .35;
@@ -459,7 +460,7 @@ bool FGHTraversalTest::RunTest(const FString&)
             const FIntRect Square(0,0,800,800);
             Projection.SetViewRectangle(Square);
             FMinimalViewInfo::CalculateProjectionMatrixGivenViewRectangle(Info,AspectRatio_MaintainYFOV,Square,Projection);
-            const double HalfAngle = FMath::Asin(Radius / FVector::Dist(Orbit,GH::Planet::HomeCenter));
+            const double HalfAngle = FMath::Asin(Radius / FVector::Dist(Orbit, PlanetCenter));
             if (FMath::Tan(HalfAngle) * Projection.ProjectionMatrix.M[1][1] >= 1.)
                 return Fail(TEXT("方形窗口裁掉了星球边缘"));
             View->Camera.Resize(Geo.GetLocalSize().X / Geo.GetLocalSize().Y);
@@ -468,9 +469,9 @@ bool FGHTraversalTest::RunTest(const FString&)
                 FVector::Dist(Orbit,Local->GetActorLocation()) < 1000.)
                 return Fail(TEXT("全景未立即响应缩放"));
             View->ZoomCamera(80.);
-            const double Minimum = FVector::Dist(Lens->GetActorLocation(), GH::Planet::HomeCenter);
+            const double Minimum = FVector::Dist(Lens->GetActorLocation(), PlanetCenter);
             View->ZoomCamera(-1.);
-            if (FVector::Dist(Lens->GetActorLocation(), GH::Planet::HomeCenter) <= Minimum + 1.)
+            if (FVector::Dist(Lens->GetActorLocation(), PlanetCenter) <= Minimum + 1.)
                 return Fail(TEXT("全景触底后反向一格未拉远"));
             View->ToggleLanding();
             if (!View->Camera.OnSurface() || PC->GetPawn() != Local || PC->GetViewTarget() != Lens ||
@@ -519,7 +520,7 @@ bool FGHTraversalTest::RunTest(const FString&)
             }
             View->Camera.FramePlanet();
             View->UpdateFollowCamera(2.);
-            if (FVector::Dist(Lens->GetActorLocation(),GH::Planet::HomeCenter) < Radius*3.)
+            if (FVector::Dist(Lens->GetActorLocation(), PlanetCenter) < Radius*3.)
                 return Fail(TEXT("近处遮挡阻止了整星构图"));
             View->Camera.ResetFollow();
             View->UpdateFollowCamera(2.);
@@ -540,7 +541,7 @@ bool FGHTraversalTest::RunTest(const FString&)
             if (Local->HeldItem() != EGHHeldItem::BlockGun) return Fail(TEXT("未能装备试射枪"));
             Tap(EKeys::V);
             View->UpdateFollowCamera(2.);
-            if (FVector::Dist(Lens->GetActorLocation(),GH::Planet::HomeCenter) < Radius*3.)
+            if (FVector::Dist(Lens->GetActorLocation(), PlanetCenter) < Radius*3.)
                 return Fail(TEXT("整星视角未拉远到球外"));
             Shake.bPlayed = false;
             FX->OnImpactShake.Broadcast(*Local, Shake);
@@ -751,7 +752,7 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
             AddError(FString::Printf(TEXT("地形同步超时，步骤 %d，等待碰撞 %d"), Run->Step, Run->bWaiting));
             return true;
         }
-        if (!Local || !State || !State->Home().Terrain() || !PlanetView() || (!Remote && !Run->bEarly) ||
+        if (!Local || !State || !State->Planet().Terrain() || !PlanetView() || (!Remote && !Run->bEarly) ||
             !Local->GetCharacterMovement()->IsMovingOnGround()) return false;
         using namespace GH::Inventory;
         auto* Bag = PC->FindComponentByClass<UGHInventoryComponent>();
@@ -766,6 +767,8 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
                 Run->Next = Now + .25;
                 return false;
             }
+            FGHChestPreview Preview;
+            const auto Option = Bag->ChestOption(&Preview);
             for (uint8 Item = Soil; Item < GH::Inventory::MaterialCount(); ++Item)
                 if (Stock.Quantity(Item) > Stock.Quantity(Run->Stored)) Run->Stored = Item;
             if (!Run->bSelected)
@@ -773,7 +776,7 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
                 if (!FindWidget(PlanetView().ToSharedRef(),"BagUse"))
                 {
                     if (!TestTrue(TEXT("点击新采集的材料格"), ClickButton(FName(*FString::Printf(TEXT("PackResource%d"),Run->Stored))))) return true;
-                    if (!TestTrue(TEXT("未建造时没有随身箱子"),!Bag->HasChest() && !Bag->PreviewTransfer(Run->Stored,true) &&
+                    if (!TestTrue(TEXT("未建造时没有随身箱子"),!Bag->HasChest() && !Option.Available() && !Preview.Deposit[Run->Stored] &&
                         Stock.Quantity(Wood,false) == 0)) return true;
                 }
                 if (!UsePackItem("PackChest")) return false;
@@ -781,11 +784,11 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
                 Run->Next = Now + .15;
                 return false;
             }
-            if (!Bag->HasChest() || !Bag->CanAccessChest())
+            if (!Bag->HasChest() || !Option.Available())
             {
                 if (Now - Run->Next < 3.) return false;
                 AddError(FString::Printf(TEXT("无法开箱：建造=%d 木材=%d 反馈=%s"),Bag->HasChest(),Stock.Quantity(Wood),
-                    *Bag->GetTransferFeedback().ToString()));
+                    *BagNotice().ToString()));
                 return true;
             }
             if (!Run->bOpened)
@@ -793,7 +796,19 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
                 int32 Visuals = 0;
                 for (const auto* Chest : TActorRange<AGHStorageChest>(World))
                     if (Chest->GetOwner() == PC)
-                        Visuals += TInlineComponentArray<UStaticMeshComponent*>(Chest).Num();
+                    {
+                        TestTrue(TEXT("开箱目标必须是已激活的自有箱子"),
+                            Chest->IsAreaActive() && Option.Selected<AGHStorageChest>() == Chest);
+                        // 组件挂接时局部坐标经过世界变换反算，贴边点允许双精度舍入误差。
+                        const auto Region = Chest->LocalRegionBounds().ExpandBy(UE_DOUBLE_SMALL_NUMBER);
+                        for (const auto* Part : TInlineComponentArray<UStaticMeshComponent*>(Chest))
+                        {
+                            const auto Center = Part->GetRelativeLocation(), Half = Part->GetRelativeScale3D() * 50.;
+                            TestTrue(TEXT("订阅范围覆盖箱体、金属条和锁扣"),
+                                Region.IsInsideOrOn(Center - Half) && Region.IsInsideOrOn(Center + Half));
+                            ++Visuals;
+                        }
+                    }
                 TestEqual(TEXT("本人的箱子只有一套外观"),Visuals,6);
                 if (!TestTrue(TEXT("关闭背包后从场景开箱"),ClickButton(TEXT("CloseMaterials")))) return true;
                 SendWalkKey(EKeys::E,true);
@@ -802,8 +817,12 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
                 Run->Next = Now + .25;
                 return false;
             }
-            Run->BeforeStore = Stock.Quantity(Run->Stored);
-            Run->Moved = Bag->PreviewTransfer(Run->Stored, true);
+            TestTrue(TEXT("打开箱子时不重放背包页建箱回执"), BagNotice().IsEmpty());
+            Run->BeforeStore = Preview.Held[Run->Stored];
+            Run->Moved = Preview.Deposit[Run->Stored];
+            TestTrue(TEXT("同页材料总量和存取方向与库存一致"),
+                Run->BeforeStore == Stock.Quantity(Run->Stored) && Preview.Held[Wood] == Stock.Quantity(Wood) &&
+                !Preview.Stored[Run->Stored] && !Preview.Withdraw[Run->Stored]);
             if (!TestTrue(TEXT("点击存入新采集的材料"), Run->Stored != Wood && Run->Moved > 0 &&
                 ClickButton(FName(*FString::Printf(TEXT("Store%d"), Run->Stored))))) return true;
             ++Run->Step;
@@ -812,9 +831,13 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
         if (Run->Step == 5)
         {
             if (Stock.Revision != 5) return false;
+            // 等待背包面板按新库存刷新整页预览后再点击取回。
+            const FName Take(*FString::Printf(TEXT("Take%d"), Run->Stored));
+            const auto Button = FindWidget(PlanetView().ToSharedRef(), Take);
+            if (!Button || !Button->IsEnabled()) return false;
             TestTrue(TEXT("私人箱子与背包守恒"), Stock.Quantity(Run->Stored, false) == Run->Moved &&
                 Stock.Quantity(Run->Stored) == Run->BeforeStore - Run->Moved);
-            if (!TestTrue(TEXT("取回采集物"), ClickButton(FName(*FString::Printf(TEXT("Take%d"), Run->Stored))))) return true;
+            if (!TestTrue(TEXT("取回采集物"), ClickButton(Take))) return true;
             ++Run->Step;
             return false;
         }
@@ -828,23 +851,24 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
                 Stock.Quantity(Soil), Stock.Quantity(Stone), Stock.Quantity(IronOre), Stock.Quantity(CopperOre), Run->Moved);
             return true;
         }
-        const auto& Field = *State->Home().Terrain();
+        const auto& Field = *State->Planet().Terrain();
+        const auto& Coordinates = State->Planet().Frame();
         const auto Site = [&](AGHPlanetCharacter* Pawn, int32 Step)
         {
             // 第一名玩家可独自施工。按两个落点的间距选侧，晚加入前后使用同一组位置。
             const auto& Slots = Field.Landmarks().Landing;
-            const FVector Offset = (Pawn->GetActorLocation() - HomeCenter) * .01 - (Slots[0] + Slots[1]) * .5;
+            const FVector Offset = Coordinates.ToLocal(Pawn->GetActorLocation()) - (Slots[0] + Slots[1]) * .5;
             const double Side = Offset.Dot(Pawn->GetActorRightVector()) < 0 ? -1. : 1.;
             // 填土球限制在台地的禁植区内，避免将合法的树干避让当成预览错误。
             const FVector2D Offsets[] = {{650,135}, {450,565}, {-350,240}};
-            const FVector Axis = (Pawn->GetActorLocation() - HomeCenter + Pawn->GetActorForwardVector() * Offsets[Step].X +
-                Pawn->GetActorRightVector() * (Side * Offsets[Step].Y)).GetSafeNormal();
-            return HomeCenter + Axis * ((Field.Radius() + Field.SurfaceHeight(Axis)) * 100);
+            const FVector Axis = Coordinates.UpAt(Pawn->GetActorLocation() + Pawn->GetActorForwardVector() * Offsets[Step].X +
+                Pawn->GetActorRightVector() * (Side * Offsets[Step].Y));
+            return Coordinates.ToWorld(Axis * (Field.Radius() + Field.SurfaceHeight(Axis)));
         };
         const auto Changed = [&](AGHPlanetCharacter* Pawn, int32 Step)
         {
             const FVector P = Site(Pawn, Step);
-            const FVector Up = (P - HomeCenter).GetSafeNormal();
+            const FVector Up = Coordinates.UpAt(P);
             FHitResult Hit;
             // 测量重建后的静态洞壁，正在下落或已停在洞内的独立岩块可能挡住可见性射线。
             if (!World->LineTraceSingleByObjectType(Hit, P + Up * 500, P - Up * 1300,
@@ -855,29 +879,13 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
         };
         if (Run->Step == 3)
         {
-            if (!Remote || State->Home().Revision() != 6) return false;
+            if (!Remote || State->Planet().Revision() != 6) return false;
             for (int32 I = 0; I < 3; ++I)
                 if (!Changed(Local, I) || !Changed(Remote, I)) return false;
             const int32 Rocks = CountReadyRocks(*World);
             if (Rocks == INDEX_NONE) return false;
-            TArray<FIntVector> Keys;
-            Field.GetChanges().GenerateKeyArray(Keys);
-            Keys.Sort([](const FIntVector& A, const FIntVector& B)
-            {
-                if (A.X != B.X) return A.X < B.X;
-                return A.Y != B.Y ? A.Y < B.Y : A.Z < B.Z;
-            });
-            uint32 CRC = 0;
-            for (const auto& Key : Keys)
-            {
-                CRC = FCrc::MemCrc32(&Key, sizeof(Key), CRC);
-                const float Value = Field.GetChanges().FindChecked(Key);
-                CRC = FCrc::MemCrc32(&Value, sizeof(Value), CRC);
-                const uint8 Material = Field.FillAt(Key);
-                CRC = FCrc::MemCrc32(&Material, sizeof(Material), CRC);
-            }
             UE_LOG(LogTemp, Display, TEXT("NetworkTerrain both players collision OK samples=%d crc=%08x rocks=%d"),
-                Keys.Num(), CRC, Rocks);
+                Field.GetChanges().Num(), Checks::EditDigest(Field), Rocks);
             TestEqual(TEXT("普通服和满材料服均只结算两次采集"), Stock.Revision, 3);
             if (Stock.bFreeTerrain)
                 TestTrue(TEXT("背包超过原容量仍可采集"), Run->LastTotal > 4 * DefaultLimit(Soil));
@@ -908,7 +916,7 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
                     FCollisionQueryParams(SCENE_QUERY_STAT(NetworkTunnel), false, Local)));
             Run->Step++;
             if (Run->bEarly && Run->Step == 3)
-                UE_LOG(LogTemp, Display, TEXT("NetworkTerrain ready rev=%d"), State->Home().Revision());
+                UE_LOG(LogTemp, Display, TEXT("NetworkTerrain ready rev=%d"), State->Planet().Revision());
             // 转身在完整地面填土，避开洞口可能脱落的岩块。
             if (Run->Step == 2) PlanetView()->RotateView(FVector2D(UE_PI / .006, 90));
             Run->bWaiting = false;
@@ -927,9 +935,9 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
         {
             if (!Local->GetPlayerState() || !Remote->GetPlayerState()) return false;
             const bool bSecond = Local->GetPlayerState()->GetPlayerId() > Remote->GetPlayerState()->GetPlayerId();
-            if (Run->Step == 0 && State->Home().Revision() == 3) Run->bLate = true;
+            if (Run->Step == 0 && State->Planet().Revision() == 3) Run->bLate = true;
             const int32 Expected = Run->bLate ? 3 + Run->Step : Run->Step * 2 + int32(bSecond);
-            if (State->Home().Revision() != Expected) return false;
+            if (State->Planet().Revision() != Expected) return false;
         }
         const ETool Tools[] = {ETool::Dig, ETool::Dig, ETool::Fill};
         const auto View = PlanetView();
@@ -1270,10 +1278,10 @@ bool FGHChartMouseTest::RunTest(const FString&)
         Click(Center * 2.f - Star);
         TestEqual(TEXT("点击平移后的主星"), Canvas->Selected().Id, FString(TEXT("C")));
         Canvas->ResetView();
-        if (State->Home().Planet())
+        if (State->Planet().Node())
         {
-            Click(FGHChartCamera().Project(State->Home().Planet()->Position, Size));
-            TestEqual(TEXT("点击私人家园"), Canvas->Selected().Id, FString(TEXT("H1")));
+            Click(FGHChartCamera().Project(State->Planet().Node()->Position, Size));
+            TestEqual(TEXT("点击本局星球"), Canvas->Selected().Id, State->GetChart().Generation.PlanetId);
         }
         return true;
     }));
@@ -1288,10 +1296,10 @@ bool FGHHomeTest::RunTest(const FString&)
     auto* World = GEngine->GameViewport->GetWorld();
     auto* State = World->GetGameState<AGHGalaxyGameState>();
     if (!State) return false;
-    const auto& Home = State->Home().Planet();
-    const auto Terrain = State->Home().Terrain();
+    const auto& Home = State->Planet().Node();
+    const auto Terrain = State->Planet().Terrain();
     const auto& Generation = State->GetChart().Generation;
-    if (!TestTrue(TEXT("共享星球与地形已就绪"), Home && Home->bHome && Terrain.IsValid())) return false;
+    if (!TestTrue(TEXT("当前星球与地形已就绪"), Home && Terrain.IsValid())) return false;
     TestEqual(TEXT("星图显示获选星球"), Home->Id, Generation.PlanetId);
     TestEqual(TEXT("星图直径与生成描述一致"), Home->DiameterM, Generation.DiameterM);
     TestEqual(TEXT("地形半径与生成描述一致"), Terrain->Radius(), Generation.DiameterM * .5);
@@ -1300,9 +1308,9 @@ bool FGHHomeTest::RunTest(const FString&)
     auto Canvas = FindChart(FSlateApplication::Get().GetGameViewport().ToSharedRef());
     if (!Canvas) return false;
     // 自动化使用独立的地形，离开后恢复玩家的修改。
-    const auto SavedTerrain = State->Home().HomeTerrain;
-    const auto SavedPieces = MoveTemp(State->Structures().HomePieces);
-    State->Home().HomeTerrain = MakeShared<GH::Planet::FHomeTerrain>(*Terrain);
+    const auto SavedTerrain = State->Planet().HomeTerrain;
+    const auto SavedPieces = MoveTemp(State->Planet().Structures().HomePieces);
+    State->Planet().HomeTerrain = MakeShared<GH::Planet::FHomeTerrain>(*Terrain);
     Canvas->SelectHome();
     auto* PC = World->GetFirstPlayerController();
     TWeakObjectPtr<AActor> Original = PC->GetViewTarget();
@@ -1319,7 +1327,7 @@ bool FGHHomeTest::RunTest(const FString&)
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, PC, Original, Radius = Terrain->Radius(), Start = FPlatformTime::Seconds()]
     {
         if (!HasAnyErrors() && PC->GetViewTarget() == Original.Get() && FPlatformTime::Seconds() - Start < 25) return false;
-        auto* Scene = PC->GetWorld()->GetGameState<AGHGalaxyGameState>()->Home().Scene();
+        auto* Scene = PC->GetWorld()->GetGameState<AGHGalaxyGameState>()->Planet().Scene();
         if (!TestNotNull(TEXT("游戏层创建家园场景"), Scene)) return true;
         TestFalse(TEXT("相机不再持有地表碰撞"), PC->GetViewTarget()->FindComponentByTag<UDynamicMeshComponent>(TEXT("HomeSurface")) != nullptr);
         TInlineComponentArray<UDynamicMeshComponent*> Components(Scene);
@@ -1351,7 +1359,7 @@ bool FGHHomeTest::RunTest(const FString&)
         }
         TestTrue(TEXT("点击岩洞视角"), ClickButton(TEXT("CaveView")));
         TestTrue(TEXT("观察距离变化"), FVector::Dist(Before, PC->GetViewTarget()->GetActorLocation()) > 10000);
-        const auto Direction = (PC->GetViewTarget()->GetActorLocation() - GH::Planet::HomeCenter).GetSafeNormal();
+        const auto Direction = GH::Planet::FrameFor(PC->GetWorld()).UpAt(PC->GetViewTarget()->GetActorLocation());
         TestTrue(TEXT("镜头位于本局洞口上方"), Direction.Dot(Cave) > .999);
         return true;
     }));
@@ -1525,14 +1533,14 @@ bool FGHHomeTest::RunTest(const FString&)
         TestTrue(TEXT("南半球跳跃后落地"), Walker && Walker->GetCharacterMovement()->IsMovingOnGround());
         auto View = PlanetView();
         if (!View || !ClickButton(TEXT("Land"))) return true;
-        auto& Field = *State->Home().HomeTerrain;
+        auto& Field = *State->Planet().HomeTerrain;
         int32 X = FMath::CeilToInt(Field.Radius() + Field.SurfaceHeight(FVector::ForwardVector));
         while (X > 0 && Field.Density(FIntVector(X,0,0)) >= 0) --X;
         *Base = FVector(X,0,0);
         TSet<FIntVector> Dirty;
         for (int32 I = 0; I <= 10; I += 2)
             Dirty.Append(Field.Apply(GH::Planet::ETool::Fill, *Base + FVector(I,0,0), FVector::ForwardVector));
-        State->Home().Scene()->RefreshTerrain(Dirty.Array());
+        State->Planet().Scene()->RefreshTerrain(Dirty.Array());
         const FVector Look = FVector(-.28,-1,0).GetSafeNormal();
         PC->GetViewTarget()->SetActorLocationAndRotation(*Center + *Base * 100 + FVector(1150,2000,0),
             FRotationMatrix::MakeFromXZ(Look, FVector::ForwardVector).Rotator());
@@ -1543,12 +1551,12 @@ bool FGHHomeTest::RunTest(const FString&)
     ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(.3f));
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, Base, Body, StartPoint]
     {
-        auto* Scene = State->Home().Scene();
+        auto* Scene = State->Planet().Scene();
         if (!TestNotNull(TEXT("岩柱所在场景"), Scene)) return true;
-        auto& Field = *State->Home().HomeTerrain;
+        auto& Field = *State->Planet().HomeTerrain;
         const int32 Old = Field.Rocks().Num();
         const auto Cut = Field.PlanBrush(GH::Planet::ETool::Tunnel, *Base + FVector(6,0,0), -FVector::ForwardVector, 0);
-        State->Home().CommitBrush(Cut, [] { return true; });
+        State->Planet().CommitBrush(Cut, [] { return true; });
         const auto& Rocks = Scene->GetRocks();
         if (!TestTrue(TEXT("断柱后生成岩块"), Rocks.Num() > Old)) return true;
         int32 Largest = Old;
@@ -1591,7 +1599,7 @@ bool FGHHomeTest::RunTest(const FString&)
         TestTrue(TEXT("恢复原角色"), PC->GetPawn() == PreviousPawn.Get());
         TestTrue(TEXT("恢复原视角"), PC->GetViewTarget() == Original.Get());
         auto Restored = FindChart(FSlateApplication::Get().GetGameViewport().ToSharedRef());
-        TestTrue(TEXT("保留选择"), Restored && Restored->Selected().bHome);
+        TestTrue(TEXT("保留选择"), Restored && Restored->IsActiveSelected());
         return true;
     }));
     ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(.4f));
@@ -1608,13 +1616,13 @@ bool FGHHomeTest::RunTest(const FString&)
             !PC->GetWorld()->LineTraceTestByChannel(Entrance->TraceStart, Entrance->ImpactPoint + Aim * 500,
                 ECC_Visibility, FCollisionQueryParams(SCENE_QUERY_STAT(HomeRevisit), true, PC->GetPawn())));
         bool bRestored = false;
-        if (auto* Scene = State->Home().Scene())
+        if (auto* Scene = State->Planet().Scene())
             for (const auto& Actor : Scene->GetRocks())
                 bRestored |= FVector::Dist(CastChecked<UPrimitiveComponent>(Actor->GetRootComponent())->GetCenterOfMass(), *StartPoint) < 80;
         TestTrue(TEXT("再次进入时岩块保留坍塌后的位置"), bRestored);
         TestTrue(TEXT("离开测试家园"), ClickButton(TEXT("LeaveHome")));
-        State->Home().HomeTerrain = SavedTerrain;
-        State->Structures().HomePieces = SavedPieces;
+        State->Planet().HomeTerrain = SavedTerrain;
+        State->Planet().Structures().HomePieces = SavedPieces;
         return true;
     }));
     ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(.3f));
@@ -1914,11 +1922,14 @@ bool FGHPackActionsTest::RunTest(const FString&)
             if (!TestTrue(TEXT("木材可拆分，默认丢下一份"),!Center("BagSplit").IsZero() && ClickButton("BagDrop"))) return true;
             break;
         case 9:
-            if (Stock.Quantity(0)!=4 || !Bag->NearestItem()) return false;
-            TestTrue(TEXT("包裹只带有一份木材"),Bag->NearestItem()->Contents.Count==1);
+        {
+            const auto* Parcel = Bag->PickupOption().Selected<AGHGroundItem>();
+            if (Stock.Quantity(0) != 4 || !Parcel) return false;
+            TestTrue(TEXT("包裹只带有一份木材"), Parcel->Contents.Count == 1);
             Key(EKeys::Tab);
             Key(EKeys::F);
             break;
+        }
         case 10:
             if (Stock.Quantity(0)!=5) return false;
             Key(EKeys::Tab);
@@ -2133,7 +2144,7 @@ bool FGHBrushTargetTest::RunTest(const FString&)
         }
         else if (Run->Step == 2)
         {
-            if (!TestTrue(TEXT("空手无施工请求"), !State->Home().Revision() && Pawn->GetToolFeedback().IsEmpty())) return true;
+            if (!TestTrue(TEXT("空手无施工请求"), !State->Planet().Revision() && Pawn->GetToolFeedback().IsEmpty())) return true;
             FGHTerrainRequest Request(*State, FTerrainBrush(ETool::Dig, 3), Run->Eye, Run->Aim, Run->P);
             Request.InventoryRevision = Bag->GetSnapshot().Revision;
             Pawn->TerrainTool().SubmitTerrain(Request);
@@ -2141,7 +2152,7 @@ bool FGHBrushTargetTest::RunTest(const FString&)
         else if (Run->Step == 3)
         {
             if (!Pawn->WasToolRejected()) return false;
-            if (!TestTrue(TEXT("专服拒绝空手冒用钻机，地形未变"), !State->Home().Revision())) return true;
+            if (!TestTrue(TEXT("专服拒绝空手冒用钻机，地形未变"), !State->Planet().Revision())) return true;
             Key(EKeys::Tab);
         }
         else if (Run->Step == 4)
@@ -2168,7 +2179,7 @@ bool FGHBrushTargetTest::RunTest(const FString&)
         else if (Run->Step == 6)
         {
             if (!Pawn->WasToolRejected()) return false;
-            if (!TestTrue(TEXT("专服拒绝越界半径，未修改地形"),!State->Home().Revision())) return true;
+            if (!TestTrue(TEXT("专服拒绝越界半径，未修改地形"),!State->Planet().Revision())) return true;
             if (!TestTrue(TEXT("锁定时中心准星有高亮"),View->IsMouseLook() && View->BrushInput.Ready() && View->BrushInput.Target() &&
                 View->BrushInput.Target()->Pointer.Equals(View->AimPoint(),.5) && Radius() == 150)) return true;
             const double Reach = (View->BrushInput.Target()->ImpactPoint - Pawn->GetActorLocation()).Dot(View->Camera.Forward());
@@ -2298,7 +2309,7 @@ bool FGHBrushTargetTest::RunTest(const FString&)
             else
             {
                 Run->P = Expected;
-                Run->Cut = State->Home().Terrain()->PlanBrush(View->BrushInput.Target()->Brush,(Run->P-HomeCenter)/100.,View->BrushInput.Target()->Aim,0).Cut;
+                Run->Cut = State->Planet().Terrain()->PlanBrush(View->BrushInput.Target()->Brush,State->Planet().Frame().ToLocal(Run->P),View->BrushInput.Target()->Aim,0).Cut;
                 const FVector2D Jitter = Point + FVector2D(3./Size.X,0);
                 if (!TestTrue(TEXT("远景松开抖动三像素仍按原预览投递"),PointAtHome(Point,true,&Jitter) &&
                     View->BrushInput.LastClick.Equals(Run->P,1.))) return true;
@@ -2306,11 +2317,11 @@ bool FGHBrushTargetTest::RunTest(const FString&)
         }
         else if (Run->Step == 12)
         {
-            if (State->Home().Revision() < 1) return false;
+            if (State->Planet().Revision() < 1) return false;
             View->Camera.CurrentDistance = View->Camera.TargetDistance = View->Camera.DefaultDistance;
             int32 Misses = 0;
             for (const auto& P : Run->Cut)
-                if (State->Home().Terrain()->Density(P) < -.02) ++Misses;
+                if (State->Planet().Terrain()->Density(P) < -.02) ++Misses;
             UE_LOG(LogTemp, Display, TEXT("BrushTarget cut=%d misses=%d"),Run->Cut.Num(),Misses);
             if (!TestTrue(TEXT("原命中点对应挖除采样均已变为空气"), !Run->Cut.IsEmpty() && !Misses)) return true;
             Run->Frames = 0;
@@ -2342,7 +2353,7 @@ bool FGHBrushTargetTest::RunTest(const FString&)
         else
         {
             TestTrue(TEXT("X 收起装备，只有装备钻机时挖过一次"),
-                Pawn->HeldItem() == EGHHeldItem::Empty && !HasModel() && State->Home().Revision() == 1);
+                Pawn->HeldItem() == EGHHeldItem::Empty && !HasModel() && State->Planet().Revision() == 1);
             return true;
         }
         ++Run->Step;
@@ -2383,7 +2394,7 @@ bool FGHWorkPoseTest::RunTest(const FString&)
         auto* State = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
         auto View = PlanetView();
         if (!Local || !Local->GetPlayerState() || !Bag || !Bag->GetSnapshot().Revision ||
-            !View || !State || !State->Structures().IsReady() || World->GetNetMode() != NM_Client ||
+            !View || !State || !State->Planet().Structures().IsReady() || World->GetNetMode() != NM_Client ||
             !Local->GetCharacterMovement()->IsMovingOnGround()) return false;
         AGHPlanetCharacter* Remote = nullptr;
         for (auto* P : TActorRange<AGHPlanetCharacter>(World))
@@ -2415,7 +2426,7 @@ bool FGHWorkPoseTest::RunTest(const FString&)
             GH::PoseTests::CaptureFrame(TEXT("Place"));
         }
         if (Run->bPickup && Run->bCarry && Run->bPlace && !Hands.IsCarrying() &&
-            State->Structures().Pieces().Num() == 1 && (!bDriver || (Run->Step == 6 && Now >= Run->Next)))
+            State->Planet().Structures().Pieces().Num() == 1 && (!bDriver || (Run->Step == 6 && Now >= Run->Next)))
         {
             Mesh->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPose;
             UE_LOG(LogTemp,Display,TEXT("WorkPose %s OK"),bDriver ? TEXT("local") : TEXT("remote"));
@@ -2438,7 +2449,7 @@ bool FGHWorkPoseTest::RunTest(const FString&)
                 }
             break;
         case 1:
-            if (auto* Item = Bag->NearestItem())
+            if (auto* Item = Bag->PickupOption().Selected<AGHGroundItem>())
             {
                 TestEqual(TEXT("新掉落的包裹只有一套外观"),TInlineComponentArray<UStaticMeshComponent*>(Item).Num(),3);
                 TestEqual(TEXT("扔出一份木材"),Stock.Quantity(GH::Inventory::Wood),Run->Wood-1);

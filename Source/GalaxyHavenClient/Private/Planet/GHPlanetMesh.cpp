@@ -18,7 +18,7 @@ namespace GH::Planet
         Visual->SetCollisionEnabled(ECollisionEnabled::NoCollision);
         Visual->SetDeferredCollisionUpdatesEnabled(true, false);
         Visual->SetCastShadow(false);
-        Visual->SetWorldLocation(HomeCenter);
+        Visual->SetWorldLocation(FrameFor(Scene.GetWorld()).CenterCm);
         Visual->SetTangentsType(EDynamicMeshComponentTangentsMode::NoTangents);
         Visual->SetMaterial(0, Material);
         return Visual;

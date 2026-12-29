@@ -6,14 +6,27 @@
 #include "Inventory/GHStock.h"
 #include "Inventory/GHStorageChest.h"
 #include "Inventory/GHGroundItem.h"
+#include "Interaction/GHInteraction.h"
 #include "Settings/GHRuleDefaults.h"
 #include "GHInventoryComponent.generated.h"
 
 enum class EGHParam : uint16;
 enum class EGHShape : uint8;
+struct FGHInventoryReservation;
 
 UENUM()
 enum class EGHDropSource : uint8 { Bag, Stock };
+
+// 箱子面板的一次查询结果。只用于展示，提交时重新计算。
+struct FGHChestPreview
+{
+    GH::Inventory::FAmounts Held{}, Stored{}, Deposit{}, Withdraw{};
+    EGHResult Blocked[2][GH::Inventory::ResourceCount]{};
+    int32 Amount(uint8 Item, bool bToChest) const
+    {
+        return Item < Deposit.size() ? (bToChest ? Deposit : Withdraw)[Item] : 0;
+    }
+};
 
 USTRUCT()
 struct GALAXYHAVENGAMEPLAY_API FGHInventorySnapshot
@@ -28,7 +41,8 @@ struct GALAXYHAVENGAMEPLAY_API FGHInventorySnapshot
     UPROPERTY() TArray<int32> Fractions;
     int32 StockCount(uint8 Material, EGHShape Shape) const;
     int32 StockPickupQuantity(int32 Slot, int32 Count) const;
-    GH::Stock::FCraftQuote QuoteStockCraft(uint8 Material, EGHShape Shape, int32 Count) const;
+    GH::Stock::FCraftQuote QuoteStockCraft(uint8 Material, EGHShape Shape, int32 Count,
+        const FGHInventoryReservation& Pending) const;
     GH::Inventory::EChange PlanStockCraft(uint8 Material, EGHShape Shape, int32 Count);
 
     UPROPERTY()
@@ -77,8 +91,9 @@ struct GALAXYHAVENGAMEPLAY_API FGHInventorySnapshot
 
     // 清理材料同时消耗库存和格位版本。整理只消耗格位版本，须按整理后的状态重新计数。
     int32 ChangesLeft() const { return GH::Inventory::LastRegularVersion - FMath::Max(Revision, Layout.Version); }
-    bool NeedsDeliveryCheck() const { return ChangesLeft() <= GH::Pack::Cells + GH::Pack::MaxBonusCells; }
-    bool CanDeliver(TConstArrayView<int32> Amounts) const;
+    // 写入前决定是否需要试算，写入后的候选由 CanDeliver 按实际余量复核。
+    bool NeedsDeliveryCheckAfterWrite(int32 Repeated = 0) const;
+    bool CanDeliver(TConstArrayView<int32> Amounts, uint8 Item = GH::Inventory::ResourceCount, int32 Repeated = 0) const;
 
     // 只更改调用方持有的候选副本。多项变化共用一次版本递增。
     GH::Inventory::EChange PlanMaterials(const GH::Inventory::FAmounts& Deltas,
@@ -89,10 +104,27 @@ struct GALAXYHAVENGAMEPLAY_API FGHInventorySnapshot
 
 private:
     friend struct FGHStockPayment;
-    bool CanDeliverByClearing(TConstArrayView<int32> Amounts) const;
+    bool CanDeliverByClearing(TConstArrayView<int32> Amounts, uint8 Item, int32 Repeated) const;
     GH::Inventory::EChange PrepareMaterials(TOptional<GH::Inventory::FAmounts> Totals,
         const GH::Inventory::FAmounts& Deltas, GH::Inventory::EGrant Grant, FGHBagLayout& Candidate,
         GH::Pack::EEntry Product = GH::Pack::EEntry::Empty) const;
+};
+
+// 借用当前会话的待交付数量，仅用于同步试算。两批交付互斥，逐份入包的额度独立保留。
+struct GALAXYHAVENGAMEPLAY_API FGHInventoryReservation
+{
+    TConstArrayView<int32> Delivery, Alternative;
+    uint8 Item = GH::Inventory::ResourceCount;
+    int32 Repeated = 0;
+
+    bool NeedsCheckAfterWrite(const FGHInventorySnapshot& Bag) const
+    {
+        return (Repeated || Delivery.Num() || Alternative.Num()) && Bag.NeedsDeliveryCheckAfterWrite(Repeated);
+    }
+    GH::Inventory::EChange Check(const FGHInventorySnapshot& Bag,
+        const FGHInventorySnapshot* BeforeGather = nullptr) const;
+    // 仅供能逐份开采的点位使用，普通采集仍按原批量结算。
+    int32 GatherLimit(const FGHInventorySnapshot& Bag, uint8 Material, int32 Count, int32 Space) const;
 };
 
 // 仅在同一次专服调用中有效。返料凑足整份时才生成背包布局。
@@ -143,9 +175,9 @@ public:
     // 校验通过后写入库存，同步提交其余已确认变更，最后才向穿戴和界面观察者发布。
     EGHResult CommitSnapshot(FGHInventorySnapshot&& Next, int32 ExpectedRevision, int32 ExpectedLayoutVersion,
         TFunctionRef<void()> CommitRelated, GH::Inventory::EGrant Grant = GH::Inventory::EGrant::Materials);
-    // 已扣料的业务在专服绑定。只在普通写入接近耗尽时复核候选库存。
-    DECLARE_DELEGATE_RetVal_OneParam(bool, FDeliveryCheck, const FGHInventorySnapshot&);
-    FDeliveryCheck DeliveryCheck;
+    // 两端读取同一份会话权益。预览只读，提交时重新取得当前预留。
+    DECLARE_DELEGATE_RetVal(FGHInventoryReservation, FReservations);
+    FReservations Reservations;
     // 控制器保留库存。当前角色在接管时订阅，只接收专服提交后的结果。
     DECLARE_DELEGATE_TwoParams(FWearChanged, uint8, bool);
     DECLARE_DELEGATE_OneParam(FArrowAvailabilityChanged, bool);
@@ -163,8 +195,8 @@ public:
         return Failure;
     }
     bool ConsumeDropFailure(EGHDropSource Source) { return DropFailures.Remove(Source) != 0; }
-    bool PickUp(AGHGroundItem* Item);
-    AGHGroundItem* NearestItem() const;
+    GH::Interaction::FOption PickupOption() const;
+    EGHResult PickUp(AGHGroundItem* Item);
     int32 ArrowCount() const { return Ammo.Arrows; }
     bool SpendArrow();
     // 一次扣除整批木材，按箭袋余量入袋。返回零时材料和箭数都不变。
@@ -173,7 +205,7 @@ public:
     const FGHAmmunition& Ammunition() const { return Ammo; }
     bool CommitMagazine(int32 Index, int32 Spent, int32 Loaded = 0);
     bool HasChest() const { return IsValid(Storage); }
-    bool CanAccessChest() const;
+    GH::Interaction::FOption ChestOption(FGHChestPreview* Out = nullptr) const;
     int32 ChestCost() const;
     UFUNCTION(Server, Reliable)
     void ServerBuildChest(int32 ExpectedRevision, int32 ExpectedWoodCost);
@@ -181,13 +213,17 @@ public:
     void ServerMove(int32 From, int32 To, int32 Amount, int32 LayoutVersion);
     UFUNCTION(Server, Reliable)
     void ServerSort(int32 LayoutVersion);
-    int32 PreviewTransfer(uint8 Item, bool bToChest) const;
     void RequestTransfer(uint8 Item, bool bToChest);
     bool IsPending() const { return bPending || Snapshot.Revision < ConfirmedRevision; }
-    FText GetTransferFeedback() const { return TransferFeedback; }
+    // 回执只在到达时通知界面，不随库存保存或在下次开箱时重放。
+    DECLARE_EVENT_OneParam(UGHInventoryComponent, FChestResult, EGHResult);
+    DECLARE_EVENT_ThreeParams(UGHInventoryComponent, FTransferResult, uint8, int32, EGHResult);
+    FChestResult ChestResult;
+    FTransferResult TransferResult;
     GH::Inventory::EChange PrepareConstruction(const GH::Stock::FDelta& Cost, FGHStockPayment* Payment = nullptr) const;
     bool CommitConstruction(FGHStockPayment&& Payment, int32 ExpectedRevision);
-    bool ApplyMaterials(const GH::Inventory::FAmounts& Amounts, int32 ExpectedRevision, FText& Error);
+    bool ApplyMaterials(const GH::Inventory::FAmounts& Amounts, int32 ExpectedRevision, FText& Error,
+        GH::Inventory::EGrant Grant = GH::Inventory::EGrant::Materials);
 
 protected:
     virtual void BeginPlay() override;
@@ -195,10 +231,15 @@ protected:
 
 private:
     AGHPlanetCharacter* OwnerCharacter() const;
-    GH::Inventory::EChange ChangeInventory(TFunctionRef<GH::Inventory::EChange()> Change);
-    GH::Inventory::EChange CheckDelivery(const FGHInventorySnapshot& Next) const;
+    FGHInventoryReservation PendingGrants() const
+    {
+        return Reservations.IsBound() ? Reservations.Execute() : FGHInventoryReservation{};
+    }
+    GH::Inventory::EChange ChangeInventory(TFunctionRef<GH::Inventory::EChange()> Change,
+        GH::Inventory::EGrant Grant = GH::Inventory::EGrant::Materials);
     void PublishLayout();
-    bool ApplyMaterial(GH::Inventory::EResource Item, int32 Amount, int32 ExpectedRevision);
+    friend struct FGHInventoryPlacement;
+    EGHResult BuildChest(int32 ExpectedRevision, int32 ExpectedWoodCost);
 
     UPROPERTY(Replicated) FGHAmmunition Ammo;
     void RefreshLimits(EGHParam Id);
@@ -208,7 +249,7 @@ private:
     TObjectPtr<AGHStorageChest> Storage;
 
     UFUNCTION(Client, Reliable)
-    void ClientChestResult(bool bBuilt);
+    void ClientChestResult(EGHResult Result);
     UFUNCTION(Client, Reliable)
     void ClientMoveRejected(EGHResult Reason);
     EGHResult MoveFailure = EGHResult::Success;
@@ -221,14 +262,12 @@ private:
     // 可靠回执按来源保留最近一次未读失败，切页或库存同步不影响消费。
     TSet<EGHDropSource> DropFailures;
 
-public:
     UFUNCTION(Server, Reliable)
     void ServerTransfer(uint8 Item, bool bToChest, int32 ExpectedRevision);
 
     UFUNCTION(Client, Reliable)
-    void ClientTransferResult(uint8 Item, int32 Moved, int32 ServerRevision);
+    void ClientTransferResult(uint8 Item, int32 Moved, int32 ServerRevision, EGHResult Result);
 
     bool bPending = false;
-    FText TransferFeedback;
     int32 ConfirmedRevision = 0;
 };

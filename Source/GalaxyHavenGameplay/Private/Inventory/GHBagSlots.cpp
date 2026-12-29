@@ -174,6 +174,29 @@ GH::Inventory::EChange FGHBagLayout::Reconcile(const GH::Inventory::FAmounts& To
     return EChange::Success;
 }
 
+// 格间移动和丢到地面共用 GameTools 的移堆规则。整堆保留实例，拆出的新堆单独编号。
+GH::Inventory::EChange FGHBagLayout::MoveStack(int32 From, FGHBagSlot* To, int32 Amount)
+{
+    using namespace GH::Pack;
+    using GH::Inventory::EChange;
+    if (Version <= 0 || Version >= GH::Inventory::LastRegularVersion) return EChange::Exhausted;
+    if (!IsBagSlot(From) || &Slots[From] == To) return EChange::Invalid;
+    auto Source = ReadSlot(Slots[From]);
+    auto Target = To ? ReadSlot(*To) : Inv::Slot{};
+    const auto Result = Inv::move_slot(Source, Target, Amount);
+    if (Result == Inv::SlotStatus::Overflow) return EChange::NoCapacity;
+    if (Result != Inv::SlotStatus::Success) return EChange::Invalid;
+    if (To && !To->Count && Source.count)
+    {
+        if (!NextInstance || NextInstance == MAX_uint64) return EChange::Exhausted;
+        Target.instance = NextInstance++;
+    }
+    Slots[From] = WriteSlot(Source);
+    if (To) *To = WriteSlot(Target);
+    ++Version;
+    return EChange::Success;
+}
+
 GH::Inventory::EChange FGHBagLayout::Move(int32 From, int32 To, int32 Amount, int32 ExpectedVersion)
 {
     using namespace GH::Pack;
@@ -182,39 +205,20 @@ GH::Inventory::EChange FGHBagLayout::Move(int32 From, int32 To, int32 Amount, in
     if (Version >= GH::Inventory::LastRegularVersion) return EChange::Exhausted;
     if (Slots.Num() != Total || From == To ||
         (!IsBagSlot(From) && !IsWearSlot(From)) || (!IsBagSlot(To) && !IsWearSlot(To))) return EChange::Invalid;
-    auto& A = Slots[From];
-    auto& B = Slots[To];
-    if (IsWearSlot(From) || IsWearSlot(To))
-    {
-        if (Amount != 1) return EChange::Invalid;
-        const auto NextCapacity = GH::Equipment::CapacityAfterChange(Slots, From, To);
-        if (!NextCapacity) return EChange::Invalid;
-        const int32 WornSlot = IsWearSlot(From) ? From : To;
-        const int32 Ordinary = IsWearSlot(From) ? To : From;
-        auto Next = ReadBag(Slots);
-        auto Equipped = ReadSlot(Slots[WornSlot]);
-        const auto Result = Inv::exchange_equipped(Next, Equipped, Ordinary < Cells ? Ordinary : Ordinary - Wearables,
-            Capacity(), *NextCapacity);
-        if (Result == Inv::SlotStatus::NoCapacity) return EChange::NoSlot;
-        if (Result != Inv::SlotStatus::Success) return EChange::Invalid;
-        Slots[WornSlot] = WriteSlot(Equipped);
-        WriteBag(Slots, Next);
-    }
-    else
-    {
-        auto Source = ReadSlot(A);
-        auto Target = ReadSlot(B);
-        const auto Result = Inv::move_slot(Source, Target, Amount);
-        if (Result == Inv::SlotStatus::Overflow) return EChange::NoCapacity;
-        if (Result != Inv::SlotStatus::Success) return EChange::Invalid;
-        if (!B.Count && Source.count)
-        {
-            if (!NextInstance || NextInstance == MAX_uint64) return EChange::Exhausted;
-            Target.instance = NextInstance++;
-        }
-        A = WriteSlot(Source);
-        B = WriteSlot(Target);
-    }
+    if (!IsWearSlot(From) && !IsWearSlot(To)) return MoveStack(From, &Slots[To], Amount);
+    if (Amount != 1) return EChange::Invalid;
+    const auto NextCapacity = GH::Equipment::CapacityAfterChange(Slots, From, To);
+    if (!NextCapacity) return EChange::Invalid;
+    const int32 WornSlot = IsWearSlot(From) ? From : To;
+    const int32 Ordinary = IsWearSlot(From) ? To : From;
+    auto Next = ReadBag(Slots);
+    auto Equipped = ReadSlot(Slots[WornSlot]);
+    const auto Result = Inv::exchange_equipped(Next, Equipped, Ordinary < Cells ? Ordinary : Ordinary - Wearables,
+        Capacity(), *NextCapacity);
+    if (Result == Inv::SlotStatus::NoCapacity) return EChange::NoSlot;
+    if (Result != Inv::SlotStatus::Success) return EChange::Invalid;
+    Slots[WornSlot] = WriteSlot(Equipped);
+    WriteBag(Slots, Next);
     ++Version;
     return EChange::Success;
 }

@@ -1,6 +1,4 @@
 #include "Modules/ModuleManager.h"
-#include "Journey/GHCampView.h"
-#include "Journey/GHJourney.h"
 #include "Mount/GHMountView.h"
 #include "Planet/GHExplorerSuit.h"
 #include "Combat/GHArrow.h"
@@ -8,10 +6,9 @@
 
 class FGalaxyHavenClientModule final : public IModuleInterface
 {
-    FDelegateHandle DisplayHandle, ArrowHandle;
+    FDelegateHandle ArrowHandle;
     virtual void StartupModule() override
     {
-        DisplayHandle = AGHFieldStation::Display.AddStatic(&GH::Camp::DrawStation);
         ArrowHandle = AGHArrow::Appeared.AddStatic(&GH::Planet::FExplorerSuit::ShowArrow);
         GH::Mount::Startup();
         GH::Debug::StartBridge();
@@ -21,7 +18,6 @@ class FGalaxyHavenClientModule final : public IModuleInterface
         GH::Debug::StopBridge();
         GH::Mount::Shutdown();
         AGHArrow::Appeared.Remove(ArrowHandle);
-        AGHFieldStation::Display.Remove(DisplayHandle);
     }
 };
 

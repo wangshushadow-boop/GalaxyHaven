@@ -2,6 +2,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Components/BoxComponent.h"
+#include "Debug/GHDebug.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
@@ -9,7 +10,7 @@
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
 #include "Planet/GHHomeScene.h"
-#include "Planet/GHHomeState.h"
+#include "Planet/GHPlanetInstance.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHWildBeast.h"
 #include "AI/GHSurfaceTraversal.h"
@@ -17,8 +18,6 @@
 
 namespace
 {
-    using GH::Planet::HomeCenter;
-
     // 固定初始站位，沿台地到山口每米采样。复用正式视线和发现距离，不推进巡游。
     struct FTrailSurvey
     {
@@ -28,10 +27,11 @@ namespace
         bool Sample(AGHPlanetCharacter& Player, TConstArrayView<FVector> Path,
             TConstArrayView<AGHWildBeast*> Beasts, double Range)
         {
+            const auto Coordinates = GH::Planet::FrameFor(Player.GetWorld());
             double Walk = 0., Seen = -1., Detected = -1.;
             for (int32 I = 0; I < Path.Num(); ++I)
             {
-                const FVector Up = (Path[I] - HomeCenter).GetSafeNormal();
+                const FVector Up = Coordinates.UpAt(Path[I]);
                 if (!Player.SetActorLocationAndRotation(Path[I], FRotationMatrix::MakeFromZ(Up).Rotator()) ||
                     !Player.GetActorLocation().Equals(Path[I], .1)) return false;
                 if (Detected >= 0.) continue;
@@ -74,31 +74,32 @@ bool FGHWildPopulationTest::RunTest(const FString&)
     for (const auto& C : GEngine->GetWorldContexts())
         if (C.World() && C.World()->GetNetMode() == NM_DedicatedServer) World = C.World();
     auto* Game = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
-    if (!TestTrue(TEXT("空服加载实际地表"), Game && Game->Home().Terrain() &&
-        !Game->Home().Scene() && Game->Home().Open())) return false;
+    if (!TestTrue(TEXT("空服加载实际地表"), Game && Game->Planet().Terrain() &&
+        !Game->Planet().Scene() && Game->Planet().Open())) return false;
     const double Started = FPlatformTime::Seconds();
     const auto FirstHome = MakeShared<TOptional<FVector>>();
     const auto Run = [this, World, Game, Started, FirstHome]
     {
-        auto& Home = Game->Home();
+        auto& Home = Game->Planet();
         auto* Scene = Home.Scene();
+        const auto& Coordinates = Home.Frame();
         const auto Field = Home.Terrain();
         const auto Trail = Field->ApproachTrail();
         bool bReady = Scene && Scene->IsReady();
         if (bReady)
         {
             // 排名覆盖整球，实地用例只需要台地、外围巢、山口和球心附近的碰撞。
-            bReady &= Scene->EnsureArea(FBox::BuildAABB(HomeCenter + Field->Landmarks().Plateau * 100., FVector(6500.)), 0.);
+            bReady &= Scene->EnsureArea(FBox::BuildAABB(Coordinates.ToWorld(Field->Landmarks().Plateau), FVector(6500.)), 0.);
             for (const auto& P : Trail)
-                bReady &= Scene->EnsureMovement(HomeCenter + P * 100.,
-                    HomeCenter + P.GetSafeNormal() * (Field->OuterRadius() + 1.) * 100., 900.);
-            bReady &= Scene->EnsureArea(FBox::BuildAABB(HomeCenter, FVector(500.)), 0.);
+                bReady &= Scene->EnsureMovement(Coordinates.ToWorld(P),
+                    Coordinates.ToWorld(P.GetSafeNormal() * (Field->OuterRadius() + 1.)), 900.);
+            bReady &= Scene->EnsureArea(FBox::BuildAABB(Coordinates.CenterCm, FVector(500.)), 0.);
         }
         if (!bReady && Scene && (Scene->IsLoading() || Scene->IsReady()) &&
             FPlatformTime::Seconds() - Started < 90.) return false;
         ON_SCOPE_EXIT { Home.Close(); };
         auto* AI = World->GetSubsystem<UGHWildlife>();
-        if (!TestTrue(TEXT("试验区加载完成，空服尚未开始首批"), bReady && AI && Scene && AI->IsCurrent(Scene) &&
+        if (!TestTrue(TEXT("试验区加载完成，空服尚未开始首批"), bReady && AI && AI->Habitat.Get() == &Home && AI->IsCurrent(Scene) &&
             AI->Herd.IsEmpty() && !AI->PlacementRound))
             return true;
 
@@ -106,9 +107,9 @@ bool FGHWildPopulationTest::RunTest(const FString&)
             Trail[0] == Field->Landmarks().Plateau && Trail.Last() == Field->Landmarks().Pass)) return true;
         const auto Path = GH::Planet::SampleWalkablePath(*World, Trail);
         if (!TestTrue(TEXT("主路从起点到终点可连续通过"), Path.Num() >= 2 &&
-            (Path[0] - HomeCenter).GetSafeNormal().Equals(Trail[0].GetSafeNormal(), 1.e-5) &&
-            (Path.Last() - HomeCenter).GetSafeNormal().Equals(Trail.Last().GetSafeNormal(), 1.e-5))) return true;
-        const FRotator StartPose = FRotationMatrix::MakeFromZ((Path[0] - HomeCenter).GetSafeNormal()).Rotator();
+            Coordinates.UpAt(Path[0]).Equals(Trail[0].GetSafeNormal(), 1.e-5) &&
+            Coordinates.UpAt(Path.Last()).Equals(Trail.Last().GetSafeNormal(), 1.e-5))) return true;
+        const FRotator StartPose = FRotationMatrix::MakeFromZ(Coordinates.UpAt(Path[0])).Rotator();
         auto* Player = World->SpawnActor<AGHPlanetCharacter>(Path[0], StartPose);
         auto* Controller = World->SpawnActor<APlayerController>();
         ON_SCOPE_EXIT
@@ -190,7 +191,7 @@ bool FGHWildPopulationTest::RunTest(const FString&)
             FTrailSurvey Natural;
             for (const bool bBlocked : {false, true})
             {
-                if (bBlocked) SetWall(HomeCenter, AI->Radius * 2., ECC_PhysicsBody);
+                if (bBlocked) SetWall(Coordinates.CenterCm, AI->Radius * 2., ECC_PhysicsBody);
                 TArray<double> Times;
                 int32 Selected = 0, TrailChecks = 0, Created = 0;
                 for (int32 Round = 0; Round < Runs; ++Round)
@@ -242,8 +243,8 @@ bool FGHWildPopulationTest::RunTest(const FString&)
             auto& Slot = AI->Herd[0];
             auto* Animal = Slot.Beast.Get();
             const FVector Base = Animal->GetActorLocation();
-            const FVector Up = (Base - HomeCenter).GetSafeNormal();
-            const FVector FootM = (Base - HomeCenter - Up * AGHWildBeast::BodyHeight) / 100.;
+            const FVector Up = Coordinates.UpAt(Base);
+            const FVector FootM = Coordinates.ToLocal(Base - Up * AGHWildBeast::BodyHeight);
             const FVector PassM = Field->Landmarks().Pass;
             const FVector PassUp = PassM.GetSafeNormal();
             const auto ProbePass = [&]
@@ -265,7 +266,7 @@ bool FGHWildPopulationTest::RunTest(const FString&)
                 FVector Restored;
                 const auto Pass = GH::Planet::SampleWalkablePath(*World, {PassM});
                 TestTrue(TEXT("原巢和山口的地表碰撞均已恢复"), Scene->IsReady() &&
-                    GH::AI::Ground(*World, Up, (Field->OuterRadius() + 1.) * 100., FootM.Size() * 100. - 100.,
+                    GH::AI::Ground(*World, Coordinates, Up, (Field->OuterRadius() + 1.) * 100., FootM.Size() * 100. - 100.,
                         Restored) && Restored.Equals(Base, .1) &&
                     Pass.Num() == 1 && Pass[0].Equals(Path.Last(), .1));
             };
@@ -290,7 +291,7 @@ bool FGHWildPopulationTest::RunTest(const FString&)
             };
             FVector Raised;
             if (!TestTrue(TEXT("原方向地面升高超过一步时重绑到新地面"), Edit(ETool::Fill, FootM - Up * 2.1, 300.) &&
-                GH::AI::Ground(*World, Up, (Home.Terrain()->OuterRadius() + 1.) * 100., FootM.Size() * 100.,
+                GH::AI::Ground(*World, Coordinates, Up, (Home.Terrain()->OuterRadius() + 1.) * 100., FootM.Size() * 100.,
                     Raised) && (Raised - Base).Dot(Up) > GH::AI::MaxStepHeight &&
                 Revive() && Slot.Home.Equals(Raised, .1))) return true;
             if (!TestTrue(TEXT("挖空原巢地表"), Edit(ETool::Dig, FootM - Up, 300.))) return true;
@@ -304,7 +305,7 @@ bool FGHWildPopulationTest::RunTest(const FString&)
             const auto Summit = ProbePass();
             if (!TestTrue(TEXT("保护区按实际脚点重新判断"), Field->IsReserved(PassM) &&
                 Summit.IsType<GH::AI::FSpawnPose>() && !Field->IsReserved(
-                    (Summit.Get<GH::AI::FSpawnPose>().CenterCm - HomeCenter - PassUp * AGHWildBeast::BodyHeight) / 100.)))
+                    Coordinates.ToLocal(Summit.Get<GH::AI::FSpawnPose>().CenterCm - PassUp * AGHWildBeast::BodyHeight))))
                 return true;
         }
 
@@ -377,10 +378,14 @@ bool FGHWildPopulationTest::RunTest(const FString&)
 
         if (!Reset(1)) return true;
         AI->PlacementRound = 0;
+        const int32 Wolf = Game->Catalogs().Monsters().WildMonsterIds.IndexOfByKey(6101);
+        if (!TestTrue(TEXT("选用绑定生命调参的荒原狼"), Wolf != INDEX_NONE)) return true;
+        TGuardValue<int32> Species(AI->FirstSpecies, Wolf);
         if (!TestTrue(TEXT("准备跌落槽位"), Fill().Stats.Selected == 1 && AI->Herd[0].Beast.IsValid())) return true;
         auto& Slot = AI->Herd[0];
         Slot.Beast->HitPoints = 7;
-        Slot.Beast->SetActorLocation(HomeCenter + FVector::UpVector * AGHWildBeast::BodyHeight);
+        Slot.Beast->HealAfter = World->GetTimeSeconds();
+        Slot.Beast->SetActorLocation(Coordinates.CenterCm + FVector::UpVector * AGHWildBeast::BodyHeight);
         Slot.FallSpeed = 500.;
         AI->Simulate(Slot, {});
         if (!TestTrue(TEXT("无支撑的球心终止下落，唤醒保留同一生命"),
@@ -411,11 +416,12 @@ bool FGHWildPopulationTest::RunTest(const FString&)
     const auto Reopen = [this, World, Game, Started, FirstHome]
     {
         if (!*FirstHome) return true;
-        auto& Home = Game->Home();
+        auto& Home = Game->Planet();
         if (!Home.Scene() && !TestNotNull(TEXT("重开地表"), Home.Open())) return true;
         auto* Scene = Home.Scene();
         const auto Position = FirstHome->GetValue();
-        const bool bReady = Scene && Scene->IsReady() && Scene->EnsureArea(FBox::BuildAABB(Position, FVector(900.)), 0.);
+        const FVector Top = Home.Frame().ToWorld(Home.Frame().UpAt(Position) * (Home.Terrain()->OuterRadius() + 1.));
+        const bool bReady = Scene && Scene->IsReady() && Scene->EnsureMovement(Position, Top, 900.);
         if (!bReady && Scene && (Scene->IsLoading() || Scene->IsReady()) &&
             FPlatformTime::Seconds() - Started < 150.) return false;
         auto* AI = World->GetSubsystem<UGHWildlife>();
@@ -425,7 +431,7 @@ bool FGHWildPopulationTest::RunTest(const FString&)
             AI->Herd.Reset();
             AI->PlacementRound = 0;
         };
-        if (!TestTrue(TEXT("空服重开未重抽名额、巢位或生命"), bReady && AI->IsCurrent(Scene) &&
+        if (!TestTrue(TEXT("空服重开未重抽名额、巢位或生命"), bReady && AI->Habitat.Get() == &Home && AI->IsCurrent(Scene) &&
             AI->Herd.Num() == 1 && AI->PlacementRound == 1 && AI->Herd[0].Home == Position &&
             AI->Herd[0].Rest && AI->Herd[0].Rest->Health == 7 && !AI->Herd[0].Beast.IsValid())) return true;
         auto* Player = World->SpawnActor<AGHPlanetCharacter>(Position + FVector::ForwardVector * 600., FRotator::ZeroRotator);
@@ -437,8 +443,37 @@ bool FGHWildPopulationTest::RunTest(const FString&)
         };
         if (!TestTrue(TEXT("重开后创建玩家"), Player && Controller)) return true;
         Controller->Possess(Player);
-        TestTrue(TEXT("重新接近唤醒原生命"), Scene->UpdateDemand() && AI->UpdateActivity(0, World->GetTimeSeconds()) &&
-            AI->Herd[0].Beast->Health() == 7 && AI->Herd[0].Beast->Encounter() == 1 && !AI->Herd[0].Rest);
+        auto* Store = World->GetSubsystem<UGHDebugTuning>();
+        if (!TestNotNull(TEXT("野怪调参服务"), Store)) return true;
+        const auto SetLimit = [Store](int32 Value)
+        {
+            FGHDebugBatch Batch;
+            Batch.Base = Store->Revision(EGHParam::WildHealth);
+            Batch.Changes.Emplace(EGHParam::WildHealth, Value);
+            return Store->Apply(Batch, false).Ok();
+        };
+        auto& Slot = AI->Herd[0];
+        const int32 OriginalLimit = int32(Store->Get(EGHParam::WildHealth));
+        ON_SCOPE_EXIT { TestTrue(TEXT("恢复野怪生命配置"), SetLimit(OriginalLimit)); };
+        if (!TestTrue(TEXT("休眠时将下代上限降至现有血量以下"), OriginalLimit > 7 && SetLimit(5))) return true;
+        if (!TestTrue(TEXT("重新接近仅唤醒原生命"), Scene->UpdateDemand() && AI->UpdateActivity(0, World->GetTimeSeconds()) &&
+            !Slot.Rest && Slot.Beast->Encounter() == 1 && Slot.Beast->Health() == 7 &&
+            Slot.Beast->HealthLimit() == OriginalLimit && Slot.Beast->Definition()->Health == 5)) return true;
+
+        auto& Beast = *Slot.Beast.Get();
+        AI->Simulate(Slot, {}); // 回巢
+        AI->Simulate(Slot, {}); // 游荡回血
+        TestEqual(TEXT("按原上限恢复生命"), Beast.Health(), FMath::Min(OriginalLimit, 7 + FMath::Max(1, OriginalLimit / 20)));
+        Beast.HitPoints = OriginalLimit - 1;
+        Beast.HealAfter = World->GetTimeSeconds();
+        AI->Simulate(Slot, {});
+        TestTrue(TEXT("回满后停止恢复"), Beast.Health() == OriginalLimit && !Beast.HealAfter);
+        Beast.HitPoints = 0;
+        Beast.SetPhase(EGHWildPhase::Down);
+        Beast.PhaseStart -= Beast.PhaseDuration + .1;
+        AI->Simulate(Slot, {});
+        TestTrue(TEXT("真正复活才采用新上限"), Slot.Beast.IsValid() && Beast.Encounter() == 2 &&
+            Beast.Health() == 5 && Beast.HealthLimit() == 5);
         return true;
     };
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(Reopen));

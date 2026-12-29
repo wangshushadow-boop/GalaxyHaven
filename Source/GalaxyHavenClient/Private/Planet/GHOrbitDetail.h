@@ -21,7 +21,7 @@ namespace GH::Planet
         void Discard(FChunkKey Key);
 
     private:
-        void Focus(const FHomeTerrain& Field, const TOptional<FVector>& EyeCm);
+        void Focus(const FHomeTerrain& Field, const TOptional<FVector>& EyeM);
         bool Install(AGHHomeScene& Scene, UMaterialInterface* Material, FChunkMesh&& Chunk);
         TOptional<FVector> CenterM;
         TArray<FChunkKey> Wanted;

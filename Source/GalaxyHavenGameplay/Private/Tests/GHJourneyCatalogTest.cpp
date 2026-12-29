@@ -311,8 +311,40 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
     TestTrue(TEXT("工单不能按即时制作扣料，装备不能开工"), GH::Production::Recipe(Boards, Bag, World) == EGHResult::Invalid &&
         GH::Production::StartOrder(Gear, 0, Bag, Basic, World) == EGHResult::Invalid &&
         FGHInventorySnapshot::StaticStruct()->CompareScriptStruct(&Bag, &Stock, 0));
+    {
+        using GH::Production::PlanOrder;
+        using R = EGHResult;
+        auto Candidate = Stock;
+        FGHProductionOrder Job;
+        FAmounts Changes{};
+        Changes[Wood] = 1 - Stock.Quantity(Wood);
+        if (!TestTrue(TEXT("只有一份木材时开工预览与执行均拒绝"),
+            Candidate.PlanMaterials(Changes) == EChange::Success &&
+            PlanOrder(A::StartRecipe, Boards, 0, Candidate, Job, World) == R::Missing &&
+            Candidate.Quantity(Wood) == 1 && Job.Id == 0)) return false;
+        Candidate = Stock;
+        Job.Id = MAX_int32;
+        TestTrue(TEXT("工单编号耗尽不扣料"), PlanOrder(A::StartRecipe, Boards, 0, Candidate, Job, World) == R::Busy &&
+            Candidate.Revision == Stock.Revision);
+        Job.Id = 0;
+        TestTrue(TEXT("预览只改候选副本"), PlanOrder(A::StartRecipe, Boards, 0, Candidate, Job, World) == R::Success &&
+            Job.Id == 1 && Basic.Id == 0 && Bag.Quantity(Wood) == 4 && Bag.Revision == Stock.Revision);
+        Job.Stage = EGHOrder::Ready;
+        Changes = {};
+        Changes[Plank] = Candidate.Limit(Plank) - Candidate.Quantity(Plank);
+        if (!TestTrue(TEXT("加工期间装满木板"), Candidate.PlanMaterials(Changes) == EChange::Success)) return false;
+        const int32 BeforeCollect = Candidate.Revision;
+        TestTrue(TEXT("成品达到上限时不可领，腾出容量后按原工单领取"),
+            PlanOrder(A::Collect, nullptr, 0, Candidate, Job, World) == R::NoRoom &&
+            Job.Stage == EGHOrder::Ready && Candidate.Revision == BeforeCollect);
+        Changes[Plank] = -1;
+        if (!TestTrue(TEXT("取走一份木板"), Candidate.PlanMaterials(Changes) == EChange::Success)) return false;
+        TestTrue(TEXT("恢复容量后可领且不能重复领"),
+            PlanOrder(A::Collect, nullptr, 0, Candidate, Job, World) == R::Success &&
+            PlanOrder(A::Collect, nullptr, 0, Candidate, Job, World) == R::NotReady);
+    }
     TestTrue(TEXT("木板开工后扣料，记录产量和时长"), GH::Production::StartOrder(Boards, 0, Bag, Basic, World) == EGHResult::Success &&
-        Basic.Produced(Plank) == 1 && Basic.DurationMs == 3000 && Bag.Quantity(Wood) == 2 && Bag.Quantity(Plank) == 1);
+        Basic.Id == 1 && Basic.Produced(Plank) == 1 && Basic.DurationMs == 3000 && Bag.Quantity(Wood) == 2 && Bag.Quantity(Plank) == 1);
     TestTrue(TEXT("背包按原配方生成实例"), Gear && !Gear->DurationMs.Get(World) &&
         GH::Production::Recipe(Gear, Bag, World) == EGHResult::Success && Bag.Layout.Has(GH::Pack::EEntry(Gear->ProductId)) &&
         Bag.Quantity(Plank) == 0 && Bag.Quantity(Metal) == 1);
@@ -396,7 +428,7 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
         TestTrue(TEXT("还可腾一格时允许开工，整理后使用保留的交付版本"),
             GH::Production::StartOrder(Work, 8091, Full, Pending, World) == EGHResult::Success &&
             Full.Layout.Sort(Full.Layout.Version) == EChange::Success && Full.Layout.Version == LastRegularVersion &&
-            GH::Production::CanDeliver(Pending, Full));
+            GH::Production::DeliveryFor(Pending).Check(Full) == GH::Inventory::EChange::Success);
         Pending.Stage = EGHOrder::Ready;
         TestTrue(TEXT("最后一版只领取一次"), GH::Production::CollectOrder(Pending, Full) == EGHResult::Success &&
             Full.Layout.Version == MAX_int32 && Full.Quantity(Brick) == 2 &&

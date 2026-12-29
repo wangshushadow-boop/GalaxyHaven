@@ -10,6 +10,7 @@
 #include "Mount/GHMountComponent.h"
 #include "Building/GHConstructionComponent.h"
 #include "Building/GHWinchComponent.h"
+#include "Shared/GHResult.h"
 #include "GHPlanetCharacter.generated.h"
 
 UENUM()
@@ -39,9 +40,10 @@ struct FGHTraversalState
 class AGHBeast;
 class AGHGroundItem;
 class UGHVitals;
+class UGHPlanetInstance;
 struct FGHDashCast;
 
-// 角色移动使用 UE 厘米坐标。地表碰撞来自当前家园，重力方向只取决于球心。
+// 角色移动使用 UE 厘米坐标。地表碰撞和重力方向由当前星球提供。
 UCLASS()
 class GALAXYHAVENGAMEPLAY_API AGHPlanetCharacter : public ACharacter, public IAbilitySystemInterface
 {
@@ -69,6 +71,8 @@ public:
     void CancelActions();
     UFUNCTION(Server, Reliable)
     void ServerPickUp(AGHGroundItem* Item, int32 DrawRequest = 0);
+    UFUNCTION(Client, Reliable)
+    void ClientPickupFailed(EGHResult Result);
     EGHHeldItem HeldItem() const { return Equipment->HeldItem(); }
     UGHEquipmentComponent& Hands() const { return *Equipment; }
     UGHRangedComponent& Ranged() const { return *RangedWeapons; }
@@ -156,5 +160,5 @@ private:
     bool bRejected = false;
     FText ToolFeedback;
     friend class AGHHomeScene;
-    static AGHPlanetCharacter* Land(APlayerController& Player, const GH::Planet::FHomeTerrain& Field, FVector FocusCm);
+    static AGHPlanetCharacter* Land(APlayerController& Player, const UGHPlanetInstance& Instance, FVector FocusCm);
 };

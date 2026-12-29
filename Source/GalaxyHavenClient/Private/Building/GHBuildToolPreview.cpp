@@ -114,13 +114,13 @@ void FConstructionTarget::AimBlast(FVector Eye, FVector Aim)
         return Buildings.HidePreview();
     }
     const auto* State = Pawn.GetWorld()->GetGameState<AGHGalaxyGameState>();
-    if (!State || State->Structures().BlastRadius() <= 0.)
+    if (!State || State->Planet().Structures().BlastRadius() <= 0.)
     {
         BrushHint = PlacementMessage(EPlacement::Stale);
         return Buildings.HidePreview();
     }
     // 只列出直接命中的构件，连锁失支仍由专服裁决。
-    const double Radius = State->Structures().BlastRadius();
+    const double Radius = State->Planet().Structures().BlastRadius();
     Tool.Show(Request);
     FString Affected;
     for (int32 I = 0; I < FMath::Min(3, Targets.Num()); ++I)

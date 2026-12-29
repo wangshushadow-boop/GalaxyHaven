@@ -83,8 +83,13 @@ private:
         // 同一控制者的同一生命只登记一次。近战须持续在场，弓箭和枪械按远程命中时限保留。
         bool bMelee;
         double RangedUntil = 0.;
-        AGHPlanetCharacter* ControlledPawn() const;
-        AGHPlanetCharacter* Get() const;
+        struct FPresence
+        {
+            AGHPlanetCharacter* Character = nullptr;
+            bool bRanged = false;
+        };
+        // 感知与反击使用当前时刻，击败结算传入实际致命伤时刻与奖励范围。
+        FPresence Resolve(double At, const FVector* Center = nullptr, double RangeSq = 0.) const;
         bool operator==(const FParticipant& Other) const
         {
             return Pawn == Other.Pawn && Controller == Other.Controller && Life == Other.Life;

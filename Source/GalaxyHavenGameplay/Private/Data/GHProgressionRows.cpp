@@ -61,6 +61,11 @@ FString GH::Data::SelectWorldFixture(EWorldFixture& Out)
             if (Out != EWorldFixture::None) return TEXT("物品和委托测试配置不能同时启用");
             Out = EWorldFixture::QuestVariant;
         }
+        if (FParse::Param(FCommandLine::Get(), TEXT("GHGatherQuest")))
+        {
+            if (Out != EWorldFixture::None) return TEXT("采集委托不能同时启用其他测试配置");
+            Out = EWorldFixture::GatherQuest;
+        }
         if (FParse::Param(FCommandLine::Get(), TEXT("GHFieldHunt")))
         {
             if (Out != EWorldFixture::None) return TEXT("野外狩猎不能同时启用其他测试配置");
@@ -89,6 +94,7 @@ FString GH::Quests::FQuestRows::Read(Data::EWorldFixture Fixture)
 #if WITH_DEV_AUTOMATION_TESTS
     if (Fixture == Data::EWorldFixture::ItemVariant)
         return Data::ReadFixture(TEXT("ItemVariant/Quests"), Quests);
+    if (Fixture == Data::EWorldFixture::GatherQuest) Extra = TEXT("GatherQuest/Quests");
     if (Fixture == Data::EWorldFixture::FieldHunt)
     {
         Extra = TEXT("FieldHunt/Quests");

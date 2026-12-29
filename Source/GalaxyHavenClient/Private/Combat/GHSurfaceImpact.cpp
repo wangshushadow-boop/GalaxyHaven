@@ -31,18 +31,18 @@ namespace
         const auto* Body = Hit.GetComponent();
         if (State && Body->ComponentHasTag(TEXT("HomeSurface")))
         {
-            const auto Terrain = State->Home().Terrain();
+            const auto Terrain = State->Planet().Terrain();
             if (Terrain)
             {
-                const auto Resource = Terrain->SurfaceMaterial((Hit.ImpactPoint-GH::Planet::HomeCenter)/100.,Hit.ImpactNormal);
+                const auto Resource = Terrain->SurfaceMaterial(State->Planet().Frame().ToLocal(Hit.ImpactPoint), Hit.ImpactNormal);
                 if (Resource==GH::Inventory::Soil) return S::Soil;
                 if (Resource==GH::Inventory::IronOre || Resource==GH::Inventory::CopperOre) return S::Metal;
             }
             return S::Rock;
         }
-        if (const auto* Box = Cast<UGHBuildingBox>(Body); Box && State && State->Structures().Pieces().IsValidIndex(Box->PieceIndex))
+        if (const auto* Box = Cast<UGHBuildingBox>(Body); Box && State && State->Planet().Structures().Pieces().IsValidIndex(Box->PieceIndex))
         {
-            const auto& Piece = State->Structures().Pieces()[Box->PieceIndex];
+            const auto& Piece = State->Planet().Structures().Pieces()[Box->PieceIndex];
             return PieceSurface(Piece);
         }
         // 脱落后整组共用一个碰撞体，需要在成员自己的局部空间辨认被打中的面。
@@ -164,8 +164,8 @@ void UGHImpactRouter::HitSurface(AGHPlanetCharacter& Pawn, FVector Point, FVecto
 void UGHImpactRouter::UpdateMarks(double Now)
 {
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    const bool Edited = State && State->Home().Revision()!=TerrainRevision;
-    if (Edited) TerrainRevision = State->Home().Revision();
+    const bool Edited = State && State->Planet().Revision()!=TerrainRevision;
+    if (Edited) TerrainRevision = State->Planet().Revision();
     Marks.RemoveAll([&](const FMark& Mark)
     {
         auto* Mesh = Mark.Mesh.Get();

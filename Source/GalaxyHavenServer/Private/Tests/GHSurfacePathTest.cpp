@@ -11,7 +11,7 @@
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHWildlife.h"
-#include "Tests/GHWildTestStage.h"
+#include "Tests/GHPlanetTestStage.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHSurfacePathTest, "GalaxyHaven.Server.SurfacePath",
     EAutomationTestFlags::ServerContext | EAutomationTestFlags::EngineFilter)
@@ -19,6 +19,16 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHSurfacePathTest, "GalaxyHaven.Server.Surface
 bool FGHSurfacePathTest::RunTest(const FString&)
 {
     using namespace GH::AI;
+    const GH::Planet::FPlanetFrame Shifted{FVector(27000., -1200., 46000.)};
+    const FVector Top = Shifted.ToWorld(FVector(0., 0., 50.));
+    const auto Tangent = Shifted.TangentDelta(Top, Shifted.ToWorld(FVector(3., 4., 25.)));
+    const auto SameRay = Shifted.TangentDelta(Top, Shifted.ToWorld(FVector(0., 0., 18.)));
+    if (!TestTrue(TEXT("切面步长取决于本星球与目标径向，使用世界厘米"), Tangent &&
+        Tangent->Equals(FVector(600., 800., 0.)) && SameRay && SameRay->IsZero() &&
+        !Shifted.TangentDelta(Top, Shifted.CenterCm) &&
+        !Shifted.TangentDelta(Top, Shifted.ToWorld(FVector(1., 0., 0.))) &&
+        !Shifted.TangentDelta(Top, Shifted.ToWorld(FVector(0., 0., -1.))))) return false;
+
     UWorld* World = nullptr;
     for (const auto& Context : GEngine->GetWorldContexts())
         if (Context.World() && Context.World()->GetNetMode() == NM_DedicatedServer) World = Context.World();
@@ -27,7 +37,7 @@ bool FGHSurfacePathTest::RunTest(const FString&)
     auto* Game = World->GetGameState<AGHGalaxyGameState>();
     if (!TestTrue(TEXT("家园和野兽服务就绪"), Game && Wildlife)) return false;
 
-    return GH::WildlifeTests::OnStage(*this, *World, [this, World, Game, Wildlife](AGHHomeScene* Scene, FVector Origin)
+    return GH::PlanetTests::OnStage(*this, *World, [this, World, Game, Wildlife](AGHHomeScene* Scene, FVector Origin)
     {
         auto* Replacement = World->SpawnActor<AGHHomeScene>();
         auto* Beast = World->SpawnActor<AGHWildBeast>(Origin - FVector(420,0,0), FRotator::ZeroRotator);
@@ -60,8 +70,8 @@ bool FGHSurfacePathTest::RunTest(const FString&)
         Beast->SetPhase(EGHWildPhase::Return);
         FPathQuery Query;
         Query.Stamp.Scene = Scene;
-        Query.Stamp.TerrainRevision = Game->Home().Revision();
-        Query.Stamp.BuildingRevision = Game->Structures().Revision();
+        Query.Stamp.TerrainRevision = Game->Planet().Revision();
+        Query.Stamp.BuildingRevision = Game->Planet().Structures().Revision();
         Query.Stamp.Beast = Beast;
         Query.Stamp.Encounter = Beast->Encounter();
         Query.Stamp.RequestId = 1;
@@ -139,7 +149,7 @@ bool FGHSurfacePathTest::RunTest(const FString&)
         ++Old.Stamp.Encounter;
         TestTrue(TEXT("野兽换代拒绝旧路线"), CheckPathStamp(Old.Stamp) == EPathReject::Encounter && Stale(Old));
         {
-            TGuardValue<TWeakObjectPtr<AGHHomeScene>> Reopened(Game->Home().HomeScene, Replacement);
+            TGuardValue<TWeakObjectPtr<AGHHomeScene>> Reopened(Game->Planet().HomeScene, Replacement);
             TGuardValue<TWeakObjectPtr<AGHHomeScene>> Bound(Wildlife->Scene, Replacement);
             TGuardValue<FWildCostStep*> Window(Wildlife->Cost, &Sample);
             const int32 Sweeps = Sample.Sweeps;

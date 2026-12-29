@@ -96,6 +96,11 @@ namespace GH::Pack
         Surface = Args._Surface;
         Bindings = Args._Bindings;
         OnUse = Args._OnUse;
+        if (OnUse.IsBound() && Bag.IsValid())
+        {
+            Bag->ChestResult.AddSP(this, &SFieldPack::OnChestResult);
+            Bag->TransferResult.AddSP(this, &SFieldPack::OnTransferResult);
+        }
         Preferences = InPreferences;
         check(Options::HotbarActions().Num() == FHotbar::Count);
         Memory = MoveTemp(InMemory);
@@ -132,7 +137,7 @@ namespace GH::Pack
             ]
             + SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Top).Padding(0,8)
             [
-                SNew(SBorder).BorderImage(Shell()).Padding(14,6)
+                SNew(SBorder).Tag("BagNotice").BorderImage(Shell()).Padding(14,6)
                 .Visibility_Lambda([this] {
                     return !bMenu && FPlatformTime::Seconds() < NoticeUntil
                         ? EVisibility::HitTestInvisible : EVisibility::Collapsed;
@@ -323,8 +328,7 @@ namespace GH::Pack
     {
         if (Bindings && Bindings->IsTarget())
             return Bindings->CanDropHere() ? Building::BuildText::Label(TEXT("松开绑定到快捷栏"),TEXT("Release to bind")) : Building::BuildText::Label(TEXT("该物品无法绑定快捷栏"),TEXT("Cannot bind this item"));
-        if (bChest) return Bag.IsValid() ? Bag->GetTransferFeedback() : FText::GetEmpty();
-        if (!Message.IsEmpty()) return Message;
+        if (bChest || !Message.IsEmpty()) return Message;
         if (Drag.Carrying()) return INVTEXT("点击空格或同类材料放下，滚轮调整数量，右键取消");
         if (!Bindings) return FText::GetEmpty();
         if (Tab == EPage::Materials || Tab == EPage::All)
@@ -342,11 +346,15 @@ namespace GH::Pack
                 return SNew(SButton).IsFocusable(false).ButtonStyle(Button()).HAlign(HAlign_Center)
                     .Tag(FName(*FString::Printf(TEXT("%s%d"),bStore ? TEXT("Store") : TEXT("Take"),I)))
                     .IsEnabled_Lambda([this,I,bStore]{
-                        return Bag.IsValid() && !Bag->IsPending() && Bag->PreviewTransfer(I,bStore)>0;
+                        return Bag.IsValid() && !Bag->IsPending() && Chest.Amount(I,bStore)>0;
+                    })
+                    .ToolTipText_Lambda([this,I,bStore]
+                    {
+                        return Interaction::Failure(Interaction::EVerb::OpenChest, Chest.Blocked[bStore][I]);
                     })
                     .ButtonColorAndOpacity(bStore ? Cyan : Gold).ForegroundColor(Ink)
                     .TextStyle(Action()).Text_Lambda([this,I,bStore]{
-                        const int32 N = Bag.IsValid() ? Bag->PreviewTransfer(I,bStore) : 0;
+                        const int32 N = Chest.Amount(I,bStore);
                         return FText::FromString(FString::Printf(TEXT("%s %d"),bStore ? TEXT("存入") : TEXT("取出"),N));
                     })
                     .OnClicked_Lambda([this,I,bStore]{
@@ -363,9 +371,8 @@ namespace GH::Pack
                     SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",11)).ColorAndOpacity(Light)
                     .Text_Lambda([this,I]{
                         if (!Bag.IsValid()) return FText::GetEmpty();
-                        const auto& Stock = Bag->GetSnapshot();
                         return FText::FromString(FString::Printf(TEXT("%s    %d   /   %d"),
-                            Building::BuildText::Ingredient(I),Stock.Quantity(I),Stock.Quantity(I,false)));
+                            Building::BuildText::Ingredient(I),Chest.Held[I],Chest.Stored[I]));
                     })
                 ]
                 + SHorizontalBox::Slot().Padding(3,2)[Transfer(true)]

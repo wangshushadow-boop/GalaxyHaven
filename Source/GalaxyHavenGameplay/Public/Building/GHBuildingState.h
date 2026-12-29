@@ -70,7 +70,7 @@ public:
     bool RestoreScene(AGHHomeScene& Scene);
     bool FootingsReady() const { return PendingFootings.IsEmpty(); }
     bool PrepareFootings(const TMap<FIntVector, float>& Samples);
-    void RefreshFootings(FVector Center, const TArray<FIntVector>& Dirty, const TSet<FIntVector>& Points);
+    void RefreshFootings(const TArray<FIntVector>& Dirty, const TSet<FIntVector>& Points);
     TConstArrayView<int32> DebrisMembers(int32 GroupId) const;
 
     using FFragmentSources = TMap<int32,int32>;
@@ -95,7 +95,7 @@ public:
 
 private:
     friend class AGHHomeScene;
-    friend class UGHHomeState;
+    friend class UGHPlanetInstance;
     friend class FGHHomeTest;
     friend class FGHHomeSceneTest;
     friend class FGHDebugStructureTest;

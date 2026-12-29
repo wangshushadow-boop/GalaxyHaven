@@ -1,4 +1,4 @@
-#include "Planet/GHHomeState.h"
+#include "Planet/GHPlanetInstance.h"
 #include "Algo/BinarySearch.h"
 #include "Building/GHBuildingSync.h"
 #include "Planet/GHChunkStreaming.h"
@@ -21,13 +21,13 @@ namespace GH::Planet
     };
 }
 
-uint32 UGHHomeState::LocalCoverage() const
+uint32 UGHPlanetInstance::LocalCoverage() const
 {
     const auto* Sync = GetNetMode() == NM_Client ? GH::Planet::LocalSync(*GetWorld()) : nullptr;
     return Sync ? Sync->Generation() : 0;
 }
 
-void UGHHomeState::RecordTrees(TConstArrayView<int32> TreeIds)
+void UGHPlanetInstance::RecordTrees(TConstArrayView<int32> TreeIds)
 {
     using namespace GH::Planet;
     const auto Trees = HomeTerrain->Trees();
@@ -35,7 +35,7 @@ void UGHHomeState::RecordTrees(TConstArrayView<int32> TreeIds)
     {
         const int32 Slot = Algo::BinarySearchBy(Trees, Id, &FTree::Id);
         check(Slot != INDEX_NONE);
-        const auto Range = FChunkBox::FromWorld(FTrunk(Trees[Slot]).Bounds());
+        const auto Range = FChunkBox::FromWorld(Frame(), FTrunk(Frame(), Trees[Slot]).Bounds());
         check(Range.IsSet());
         HomeTerrain->RemovedTrees.Add(Id);
         Range->Visit([&](FIntVector Key)
@@ -47,7 +47,7 @@ void UGHHomeState::RecordTrees(TConstArrayView<int32> TreeIds)
     }
 }
 
-void UGHHomeState::CollectTerrain(const TSet<FIntVector>& Coverage, const TSet<FIntVector>& Previous, int32 Base,
+void UGHPlanetInstance::CollectTerrain(const TSet<FIntVector>& Coverage, const TSet<FIntVector>& Previous, int32 Base,
     TArray<FIntVector>& Replaced, TSet<FIntVector>& Points, TArray<int32>& RemovedTrees) const
 {
     Replaced.Reset();
@@ -71,7 +71,7 @@ void UGHHomeState::CollectTerrain(const TSet<FIntVector>& Coverage, const TSet<F
     RemovedTrees.Sort();
 }
 
-TSharedPtr<GH::Planet::FTerrainUpdate> UGHHomeState::PrepareTerrain(
+TSharedPtr<GH::Planet::FTerrainUpdate> UGHPlanetInstance::PrepareTerrain(
     const TSet<FIntVector>& Coverage, const TSet<FIntVector>& Previous,
     TConstArrayView<FIntVector> Replaced, const TMap<FIntVector, float>& Values,
     const TMap<FIntVector, GH::Inventory::EResource>& Fills, TConstArrayView<int32> RemovedTrees,
@@ -138,7 +138,7 @@ TSharedPtr<GH::Planet::FTerrainUpdate> UGHHomeState::PrepareTerrain(
         Last = Id;
         const int32 Slot = Algo::BinarySearchBy(Trees, Id, &FTree::Id);
         if (Slot == INDEX_NONE) return {};
-        const auto Range = FChunkBox::FromWorld(FTrunk(Trees[Slot]).Bounds());
+        const auto Range = FChunkBox::FromWorld(Frame(), FTrunk(Frame(), Trees[Slot]).Bounds());
         bool bExpected = false;
         if (Range) Range->Visit([&](FIntVector Key) { bExpected |= Updated.Contains(Key); });
         if (!bExpected) return {};
@@ -149,7 +149,7 @@ TSharedPtr<GH::Planet::FTerrainUpdate> UGHHomeState::PrepareTerrain(
         if (Algo::BinarySearch(RemovedTrees, Id) != INDEX_NONE) continue;
         const int32 Slot = Algo::BinarySearchBy(Trees, Id, &FTree::Id);
         if (Slot == INDEX_NONE) return {};
-        const auto Range = FChunkBox::FromWorld(FTrunk(Trees[Slot]).Bounds());
+        const auto Range = FChunkBox::FromWorld(Frame(), FTrunk(Frame(), Trees[Slot]).Bounds());
         if (!Range) return {};
         bool bKeep = false;
         Range->Visit([&](FIntVector Key) { bKeep |= Retained(Key); });
@@ -168,7 +168,7 @@ TSharedPtr<GH::Planet::FTerrainUpdate> UGHHomeState::PrepareTerrain(
     return Next;
 }
 
-void UGHHomeState::ApplyTerrain(GH::Planet::FTerrainUpdate& Next)
+void UGHPlanetInstance::ApplyTerrain(GH::Planet::FTerrainUpdate& Next)
 {
     for (const auto Point : Next.Cleared)
     {

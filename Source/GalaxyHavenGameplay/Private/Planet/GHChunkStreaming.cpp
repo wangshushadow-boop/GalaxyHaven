@@ -11,7 +11,7 @@ namespace GH::Planet
         constexpr int32 ChunkEdge = FHomeTerrain::ChunkSize;
         constexpr int32 ChunkBorder = FHomeTerrain::ChunkHalo;
         // 含两端相切的块，限制单个需求源的候选数。
-        constexpr int32 MaxSpan = int32(2 * ForestRadii.CacheM / ChunkEdge) + 2;
+        constexpr int32 MaxSpan = int32(2 * FGHStreamingRadii::MaxCacheM / ChunkEdge) + 2;
         constexpr int32 MaxCandidates = MaxSpan * MaxSpan * MaxSpan;
 
         bool FitsChunk(const gametools::math::GridKey& Key)
@@ -54,23 +54,10 @@ namespace GH::Planet
         return FChunkSamples{InKey, GridVector(Range->min), GridVector(Range->max)};
     }
 
-    void FChunkDemand::Merge(FChunkRequest Request)
+    bool FChunkDemand::AddObserver(FVector LocalM, const FGHStreamingRadii& Radii)
     {
-        if (auto* Existing = Requests.Find(Request.Key))
-        {
-            Existing->Tier = FMath::Min(Existing->Tier, Request.Tier);
-            Existing->DistanceSquaredM = FMath::Min(Existing->DistanceSquaredM, Request.DistanceSquaredM);
-            Existing->bAhead |= Request.bAhead;
-        }
-        else Requests.Add(Request.Key, Request);
-    }
-
-    bool FChunkDemand::AddObserver(FVector WorldCm, FChunkRadii Radii)
-    {
-        if (WorldCm.ContainsNaN()) return false;
-        if (!(0. <= Radii.CoreM && Radii.CoreM <= Radii.ActiveM &&
-            Radii.ActiveM <= Radii.PreloadM && Radii.PreloadM <= Radii.CacheM)) return false;
-        return AddSphere((WorldCm - HomeCenter) / 100., Radii.CacheM, &Radii);
+        const auto Bands = gametools::voxel::ChunkBands::make(Radii.CoreM, Radii.ActiveM, Radii.PreloadM, Radii.CacheM);
+        return Bands && AddSphere(LocalM, Radii.CacheM, &*Bands);
     }
 
     bool FChunkDemand::RequireSphere(FVector CenterM, double RadiusM)
@@ -78,15 +65,15 @@ namespace GH::Planet
         return AddSphere(CenterM, RadiusM, nullptr);
     }
 
-    bool FChunkDemand::RequireWorld(const FBox& BoundsCm, double MarginCm)
+    bool FChunkDemand::RequireWorld(const FPlanetFrame& Frame, const FBox& BoundsCm, double MarginCm)
     {
-        const auto Range = FChunkBox::FromWorld(BoundsCm, MarginCm);
+        const auto Range = FChunkBox::FromWorld(Frame, BoundsCm, MarginCm);
         if (!Range) return false;
         Range->Visit([this](FChunkKey Key) { Require(Key); });
         return true;
     }
 
-    bool FChunkDemand::AddSphere(FVector CenterM, double RadiusM, const FChunkRadii* Radii)
+    bool FChunkDemand::AddSphere(FVector CenterM, double RadiusM, const gametools::voxel::ChunkBands* Bands)
     {
         std::vector<gametools::math::GridHit> Hits;
         if (!gametools::math::query_grid_sphere(Axes(CenterM), RadiusM, ChunkEdge, MaxCandidates, Hits)) return false;
@@ -94,16 +81,10 @@ namespace GH::Planet
             if (!FitsChunk(Hit.key)) return false;
         for (const auto& Hit : Hits)
         {
-            const double D = Hit.distance_squared;
-            EChunkTier Tier = EChunkTier::Required;
-            if (Radii)
-            {
-                if (D <= FMath::Square(Radii->CoreM)) Tier = EChunkTier::Core;
-                else if (D <= FMath::Square(Radii->ActiveM)) Tier = EChunkTier::Active;
-                else if (D <= FMath::Square(Radii->PreloadM)) Tier = EChunkTier::Preload;
-                else Tier = EChunkTier::Cache;
-            }
-            Merge({GridVector(Hit.key), Tier, D, false});
+            // 闭球查询已保证距离有限且在同一缓存半径内。
+            const auto Priority = Bands ? *Bands->observe(Hit.distance_squared) :
+                gametools::voxel::ChunkPriority{EChunkTier::Required, Hit.distance_squared, false};
+            Requests.FindOrAdd(GridVector(Hit.key)).merge(Priority);
         }
         return true;
     }
@@ -123,10 +104,10 @@ namespace GH::Planet
         return FChunkBox{Lo, Hi};
     }
 
-    TOptional<FChunkBox> FChunkBox::FromWorld(const FBox& BoundsCm, double MarginCm)
+    TOptional<FChunkBox> FChunkBox::FromWorld(const FPlanetFrame& Frame, const FBox& BoundsCm, double MarginCm)
     {
         if (!BoundsCm.IsValid || BoundsCm.ContainsNaN()) return {};
-        return Query(FBox((BoundsCm.Min - HomeCenter) / 100., (BoundsCm.Max - HomeCenter) / 100.), MarginCm / 100.);
+        return Query(Frame.ToLocal(BoundsCm), MarginCm / 100.);
     }
 
     bool FChunkDemand::AddBox(const FBox& BoundsM, double MarginM, bool bPrediction)
@@ -137,9 +118,8 @@ namespace GH::Planet
         const FVector Center = BoundsM.GetCenter();
         Range->Visit([&](FChunkKey Key)
         {
-            const FVector Min = FVector(Key) * ChunkEdge;
-            const FBox Box(Min, Min + FVector(ChunkEdge));
-            Merge({Key, Tier, Box.ComputeSquaredDistanceToPoint(Center), bPrediction});
+            const FBox Box = FHomeTerrain::ChunkBoundsM(Key);
+            Requests.FindOrAdd(Key).merge({Tier, Box.ComputeSquaredDistanceToPoint(Center), bPrediction});
         });
         return true;
     }
@@ -147,32 +127,28 @@ namespace GH::Planet
     void FChunkDemand::Subscribe(const TSet<FChunkKey>& Previous, TSet<FChunkKey>& Keys) const
     {
         // 内圈提前取数，缓存圈只续订已收到的块。网络集合不需要按距离排序。
-        for (const auto& [Key, Request] : Requests)
-            if (Request.Tier <= EChunkTier::Preload || Previous.Contains(Key)) Keys.Add(Key);
+        for (const auto& [Key, Priority] : Requests)
+            if (Priority.retain(Previous.Contains(Key))) Keys.Add(Key);
     }
 
     TArray<FChunkRequest> FChunkDemand::Ordered() const
     {
         TArray<FChunkRequest> Result;
-        Requests.GenerateValueArray(Result);
+        Result.Reserve(Requests.Num());
+        for (const auto& [Key, Priority] : Requests) Result.Add({Key, Priority});
         Result.Sort([](const FChunkRequest& A, const FChunkRequest& B)
         {
-            if (A.Tier != B.Tier) return A.Tier < B.Tier;
-            if (A.bAhead != B.bAhead) return A.bAhead;
-            if (A.DistanceSquaredM != B.DistanceSquaredM) return A.DistanceSquaredM < B.DistanceSquaredM;
-            return ChunkKeyLess(A.Key, B.Key);
+            return A.Priority == B.Priority ? ChunkKeyLess(A.Key, B.Key) : A.Priority < B.Priority;
         });
         return Result;
     }
 
-    TArray<FChunkKey> FChunkDemand::Keys(EChunkTier Through) const
+    TArray<FChunkKey> FChunkDemand::RequiredKeys() const
     {
         TArray<FChunkKey> Result;
-        for (const auto& Request : Ordered())
-        {
-            if (Request.Tier > Through) break;
-            Result.Add(Request.Key);
-        }
+        Result.Reserve(Requests.Num());
+        for (const auto& [Key, Priority] : Requests)
+            if (Priority.tier == EChunkTier::Required) Result.Add(Key);
         return Result;
     }
 }

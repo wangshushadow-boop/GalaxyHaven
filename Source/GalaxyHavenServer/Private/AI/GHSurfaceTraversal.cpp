@@ -3,13 +3,10 @@
 #include "CollisionQueryParams.h"
 #include "Components/PrimitiveComponent.h"
 #include "Engine/World.h"
-#include "Planet/GHHomeScene.h"
 #include "Planet/GHWildBeast.h"
 
 namespace GH::AI
 {
-    using GH::Planet::HomeCenter;
-
     double StepRadius(double TravelCm, double ClearanceCm)
     {
         const double Samples = FMath::Max(1., FMath::CeilToDouble(TravelCm / MaxSampleInterval));
@@ -17,29 +14,19 @@ namespace GH::AI
         return TravelCm + Samples * MaxStepHeight + Probe;
     }
 
-    bool Ground(UWorld& World, const FVector& Up, double Start, double End, FVector& Point, double MinUp)
+    bool Ground(UWorld& World, const Planet::FPlanetFrame& Coordinates, const FVector& Up,
+        double Start, double End, FVector& Point, double MinUp)
     {
         if (!Up.IsNormalized() || !FMath::IsFinite(Start) || !FMath::IsFinite(End) ||
             Start <= End || End <= 0. || !FMath::IsFinite(MinUp)) return false;
         FHitResult Hit;
-        if (!World.LineTraceSingleByObjectType(Hit, HomeCenter + Up * Start, HomeCenter + Up * End,
+        if (!World.LineTraceSingleByObjectType(Hit, Coordinates.CenterCm + Up * Start,
+            Coordinates.CenterCm + Up * End,
             FCollisionObjectQueryParams(ECC_WorldStatic), FCollisionQueryParams(SCENE_QUERY_STAT(WildGround), true)) ||
             !Hit.GetComponent() || !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface")) ||
             Hit.ImpactNormal.Dot(Up) < MinUp) return false;
         Point = Hit.ImpactPoint + Up * AGHWildBeast::BodyHeight;
         return true;
-    }
-
-    TOptional<FVector> SurfaceDelta(const FVector& From, const FVector& TargetUp)
-    {
-        if (From.ContainsNaN() || !TargetUp.IsNormalized()) return {};
-        const FVector Offset = From - HomeCenter;
-        const double Radius = Offset.Size();
-        if (!FMath::IsFinite(Radius) || Radius <= UE_DOUBLE_SMALL_NUMBER) return {};
-        const double Cos = Offset.Dot(TargetUp) / Radius;
-        if (Cos <= UE_DOUBLE_SMALL_NUMBER) return {};
-        const FVector Delta = TargetUp * (Radius / Cos) - Offset;
-        return Delta.IsNearlyZero(UE_DOUBLE_SMALL_NUMBER) ? FVector::ZeroVector : Delta;
     }
 
     const FCollisionResponseParams& FixedSurfaceResponses()
@@ -77,7 +64,7 @@ namespace GH::AI
             !FMath::IsFinite(TravelCm) || TravelCm < 0. || TravelCm / MaxSampleInterval >= MAX_int32 ||
             (TravelCm == 0. && Use != ESurfaceUse::Walk)) return Fail(ETraceFailure::Invalid);
 
-        const FVector Offset = From - HomeCenter;
+        const FVector Offset = From - Context.Coordinates.CenterCm;
         const double Radius = Offset.Size();
         const double StartFloor = Radius - AGHWildBeast::BodyHeight;
         if (!FMath::IsFinite(Radius) || StartFloor <= 0.) return Fail(ETraceFailure::Invalid);
@@ -93,9 +80,9 @@ namespace GH::AI
         {
             const FVector Up = (Offset + Direction * (TravelCm * (I + 1) / Count)).GetSafeNormal();
             FVector Next;
-            if (!Ground(Context.World, Up, Floor + MaxStepHeight, Floor - MaxStepHeight, Next))
+            if (!Ground(Context.World, Context.Coordinates, Up, Floor + MaxStepHeight, Floor - MaxStepHeight, Next))
                 return Fail(ETraceFailure::NoSupport);
-            const double NextFloor = FVector::Dist(Next, HomeCenter) - AGHWildBeast::BodyHeight;
+            const double NextFloor = FVector::Dist(Next, Context.Coordinates.CenterCm) - AGHWildBeast::BodyHeight;
             if (FMath::Abs(NextFloor - Floor) > MaxStepHeight + UE_KINDA_SMALL_NUMBER)
                 return Fail(ETraceFailure::NoSupport);
             Floor = NextFloor;

@@ -11,7 +11,7 @@ from verify_wild_cost import capture, compare, summarize
 
 
 SCENE = """LogInit: Engine Version: 5.9.0-0+UE5
-GalaxyHaven planet id=H1 version=10 seed=70435876 diameter=200 template=Home config=01234567 candidate=0 material=fe102345 landmarks=873019fe environment=032dee14 trees=420
+GalaxyHaven planet id=H1 version=12 seed=70435876 diameter=200 template=Home config=01234567 candidate=0 material=fe102345 landmarks=873019fe environment=032dee14 trees=420
 GalaxyHaven home ready: radius=100m chunks=364 crc=2d8891fe mesh=2d8891fe
 """
 PARAMS = "mode=Blocked count=10 seed=2026 warmup=30 samples=2"

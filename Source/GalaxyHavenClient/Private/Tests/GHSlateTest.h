@@ -4,6 +4,7 @@
 #include "Framework/Application/SlateApplication.h"
 #include "Layout/WidgetPath.h"
 #include "Widgets/SViewport.h"
+#include "Widgets/Text/STextBlock.h"
 
 // 自动化沿真实 Slate 路由操作控件，避免按固定分辨率猜测坐标。
 namespace GH::SlateTests
@@ -26,6 +27,16 @@ namespace GH::SlateTests
     {
         return StaticCastSharedPtr<SGHPlanetView>(FindWidget(
             FSlateApplication::Get().GetGameViewport().ToSharedRef(), TEXT("SGHPlanetView")));
+    }
+
+    inline FText BagNotice()
+    {
+        const auto View = PlanetView();
+        if (!View) return FText::GetEmpty();
+        const auto Banner = FindWidget(View.ToSharedRef(), "BagNotice");
+        if (!Banner || !Banner->GetVisibility().IsVisible()) return FText::GetEmpty();
+        const auto Label = StaticCastSharedPtr<STextBlock>(FindWidget(Banner.ToSharedRef(), "STextBlock"));
+        return Label ? Label->GetText() : FText::GetEmpty();
     }
 
     inline bool ClickButton(FName Tag, FKey MouseButton = EKeys::LeftMouseButton)

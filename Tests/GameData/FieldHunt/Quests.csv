@@ -1,2 +1,2 @@
-Name,Id,Enabled,Behavior,Label,MonsterId,Target,Reward,Comment
-Quest_5191,5191,On,FieldHunt,荒原狩猎,6101,2,150,参与击败两只荒原狼后交单领取星币
+Name,Id,Enabled,Behavior,Label,MonsterId,Material,Target,Reward,Comment
+Quest_5191,5191,On,FieldHunt,荒原狩猎,6101,-,2,150,参与击败两只荒原狼后交单领取星币

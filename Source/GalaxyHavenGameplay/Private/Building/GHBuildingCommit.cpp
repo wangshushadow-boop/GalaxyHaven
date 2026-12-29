@@ -50,7 +50,7 @@ EPlacement UGHBuildingState::ResolveSupports(FStructureEdit Edit, TConstArrayVie
             for (const auto& Members : Groups)
             for (int32 Slot : Members)
             {
-                const auto Range = GH::Planet::FChunkBox::FromWorld(Edit.Pending[Slot].WorldBounds(),
+                const auto Range = GH::Planet::FChunkBox::FromWorld(GH::Planet::FrameFor(GetWorld()), Edit.Pending[Slot].WorldBounds(),
                     GH::Planet::ContactMarginCm);
                 if (Range) Range->Visit([&](FIntVector Key) { DeferredChunks->Add(Key); });
             }

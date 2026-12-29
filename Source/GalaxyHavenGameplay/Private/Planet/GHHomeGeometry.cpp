@@ -20,7 +20,7 @@ namespace GH::Planet
         Surface->ComponentTags.Add(TEXT("HomeSurface"));
         Surface->SetMobility(EComponentMobility::Static);
         Surface->SetCollisionObjectType(ECC_WorldStatic);
-        Surface->SetWorldLocation(HomeCenter);
+        Surface->SetWorldLocation(FrameFor(Owner.GetWorld()).CenterCm);
         Surface->SetTangentsType(EDynamicMeshComponentTangentsMode::NoTangents);
         Surface->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
         Surface->SetCollisionResponseToAllChannels(ECR_Block);
@@ -117,7 +117,11 @@ namespace GH::Planet
     {
         FChunkDemand View;
         if (!View.RequireSphere(CenterM, RadiusM)) return {};
-        return View.Keys(EChunkTier::Required);
+        TArray<FChunkKey> Result;
+        const auto Ordered = View.Ordered();
+        Result.Reserve(Ordered.Num());
+        for (const auto& Request : Ordered) Result.Add(Request.Key);
+        return Result;
     }
 
     FChunkMesh BuildChunk(const FHomeTerrain& Terrain, FChunkKey Key, const TMap<FIntVector, float>* Pending)

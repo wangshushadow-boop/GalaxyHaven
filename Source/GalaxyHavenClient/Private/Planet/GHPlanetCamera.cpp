@@ -90,7 +90,7 @@ void SGHPlanetView::ReleaseCamera()
     ChangeTool({});
     InterruptInput(GH::Planet::EInputLoss::SwitchMode);
     if (Walker.IsValid()) Walker->Hands().PreviewCarry(false);
-    Pickup = {};
+    Pickup = GH::Interaction::FOption(GH::Interaction::EVerb::PickUp);
     Walker.Reset();
     Camera.Close();
 }

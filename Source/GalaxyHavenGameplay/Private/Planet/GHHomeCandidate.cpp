@@ -16,8 +16,6 @@ namespace GH::Planet
 {
     namespace
     {
-        FVector WorldPoint(FVector P) { return HomeCenter + P * 100.; }
-
         bool SurveyChunks(const FHomeLayout& Layout, TConstArrayView<FResourceRoute> Routes, FChunkDemand& Demand)
         {
             const auto Include = [&](FVector A, FVector B, double Margin)
@@ -50,6 +48,7 @@ namespace GH::Planet
         // 逐米找真实地面，并用角色默认胶囊扫过相邻落脚点，防止只检查端点漏掉悬崖或洞顶。
         bool Walk(const UWorld& World, TConstArrayView<FVector> Path, double MinUp = .8, TArray<FVector>* Samples = nullptr)
         {
+            const auto Coordinates = FrameFor(&World);
             const auto* Capsule = GetDefault<AGHPlanetCharacter>()->GetCapsuleComponent();
             const FCollisionQueryParams Query(SCENE_QUERY_STAT(HomeWalk), true);
             FVector Previous = FVector::ZeroVector;
@@ -61,7 +60,7 @@ namespace GH::Planet
                 {
                     const double T = double(J) / N;
                     const FVector Up = FMath::Lerp(A, B, T).GetSafeNormal();
-                    const FVector Ground = WorldPoint(Up * FMath::Lerp(A.Size(), B.Size(), T));
+                    const FVector Ground = Coordinates.ToWorld(Up * FMath::Lerp(A.Size(), B.Size(), T));
                     FHitResult Hit;
                     if (!Trace(World, Ground + Up * 110., Ground - Up * 100., Hit) ||
                         Hit.ImpactNormal.Dot(Up) < MinUp) return false;
@@ -82,13 +81,14 @@ namespace GH::Planet
 
         bool CheckShortcut(const UWorld& World, const FHomeLayout& Layout)
         {
+            const auto Coordinates = FrameFor(&World);
             FVector Aim[2];
             for (int32 I = 0; I < 2; ++I)
             {
                 const FVector Floor = Layout.AditFloor[I];
                 const FVector Path[] = {Layout.Trail[I ? Layout.Trail.Num() - 2 : 1], Floor};
                 if (!Walk(World, Path)) return false;
-                Aim[I] = WorldPoint(Floor + Floor.GetSafeNormal() * 1.3);
+                Aim[I] = Coordinates.ToWorld(Floor + Floor.GetSafeNormal() * 1.3);
             }
             FHitResult A, B;
             if (!Trace(World, Aim[0], Aim[1], A) || !Trace(World, Aim[1], Aim[0], B)) return false;
@@ -100,9 +100,10 @@ namespace GH::Planet
         int32 ReachableTrees(const UWorld& World, const FHomeTerrain& Field, const FResourceRoute& Route,
             const TMap<int32, UCapsuleComponent*>& Trunks)
         {
+            const auto Coordinates = FrameFor(&World);
             const FVector End = Route.PointsM.Last(), Up = End.GetSafeNormal();
             FHitResult Ground;
-            if (!Trace(World, WorldPoint(End) + Up * 110., WorldPoint(End) - Up * 100., Ground)) return 0;
+            if (!Trace(World, Coordinates.ToWorld(End) + Up * 110., Coordinates.ToWorld(End) - Up * 100., Ground)) return 0;
             const FVector Eye = Ground.ImpactPoint + Up * 140.;
             const FCollisionQueryParams Query(SCENE_QUERY_STAT(HomeGrove), false);
             int32 Count = 0;
@@ -111,7 +112,7 @@ namespace GH::Planet
                 if (FVector::DistSquared(End, Tree.RootM) > NearTreeM * NearTreeM || !Route.TreeIds.Contains(Tree.Id)) continue;
                 const auto* Body = Trunks.FindRef(Tree.Id);
                 if (!Body || !TreeHasGround(World, *Body->GetOwner(), Tree)) continue;
-                const FVector Aim = WorldPoint(Tree.RootM) + Tree.RootM.GetSafeNormal() * 120.;
+                const FVector Aim = Coordinates.ToWorld(Tree.RootM) + Tree.RootM.GetSafeNormal() * 120.;
                 FHitResult Hit;
                 if (World.LineTraceSingleByChannel(Hit, Eye, Aim, ECC_Visibility, Query) &&
                     Hit.GetComponent() == Body && Hit.Distance <= FTerrainBrush::ReachCm) ++Count;
@@ -122,6 +123,7 @@ namespace GH::Planet
         FString CheckOre(const UWorld& World, const FHomeTerrain& Field, const FHomeLayout& Layout,
             const FGHPlanetTemplateRow& Config, Inventory::FAmounts& Amounts)
         {
+            const auto Coordinates = FrameFor(&World);
             // 从可走的洞底向两侧瞄准，只累计默认挖掘能触及的实体点。重叠刷区只计一次。
             TSet<FIntVector> Seen;
             bool bExposed = false;
@@ -131,7 +133,7 @@ namespace GH::Planet
                 const FVector Floor = Section.FloorAt(1.);
                 const FVector Up = Floor.GetSafeNormal();
                 FHitResult Ground;
-                if (!Trace(World, WorldPoint(Floor) + Up * 110., WorldPoint(Floor) - Up * 100., Ground)) continue;
+                if (!Trace(World, Coordinates.ToWorld(Floor) + Up * 110., Coordinates.ToWorld(Floor) - Up * 100., Ground)) continue;
                 const FVector Eye = Ground.ImpactPoint + Up * 140.;
                 for (double Sign : {-1., 1.})
                 {
@@ -139,7 +141,7 @@ namespace GH::Planet
                     const FVector Aim = Section.WallDirection() * Sign;
                     FHitResult Hit;
                     if (!Trace(World, Eye, Eye + Aim * Brush.RangeCm, Hit)) continue;
-                    const FVector Point = (Hit.ImpactPoint - HomeCenter) * .01;
+                    const FVector Point = Coordinates.ToLocal(Hit.ImpactPoint);
                     if (!Layout.Caves.IsMineWall(Point)) continue;
                     bExposed |= Field.SurfaceMaterial(Point, Hit.ImpactNormal) == Inventory::CopperOre;
                     Brush.FitSurface(Hit, Aim);
@@ -188,6 +190,7 @@ namespace GH::Planet
 
         // 候选只持有临时组件，不发布星图、场景、地形修订或建筑。离开作用域即撤下碰撞。
         FChunkDemand Demand;
+        const auto Frame = FrameFor(&World);
         if (!SurveyChunks(Layout, Field.Routes(), Demand)) return TEXT("候选区块范围无效");
         TArray<UDynamicMeshComponent*> Surfaces;
         TMap<int32, UCapsuleComponent*> Trunks;
@@ -196,7 +199,7 @@ namespace GH::Planet
             for (const auto& Pair : Trunks) Pair.Value->DestroyComponent();
             for (auto* Surface : Surfaces) Surface->DestroyComponent();
         };
-        for (auto& Chunk : BuildChunks(Field, Demand.Keys(EChunkTier::Required)))
+        for (auto& Chunk : BuildChunks(Field, Demand.RequiredKeys()))
         {
             if (Chunk.Result == EChunkResult::Failed) return TEXT("候选地形生成失败");
             if (Chunk.Result == EChunkResult::Empty) continue;
@@ -208,8 +211,8 @@ namespace GH::Planet
         }
         for (const auto& Tree : Field.Trees())
         {
-            const FTrunk Trunk(Tree);
-            const auto Range = FChunkBox::FromWorld(Trunk.Bounds());
+            const FTrunk Trunk(Frame, Tree);
+            const auto Range = FChunkBox::FromWorld(Frame, Trunk.Bounds());
             if (!Range) return TEXT("候选树干范围无效");
             bool bNeeded = false;
             Range->Visit([&](FChunkKey Key) { bNeeded |= Demand.Contains(Key); });

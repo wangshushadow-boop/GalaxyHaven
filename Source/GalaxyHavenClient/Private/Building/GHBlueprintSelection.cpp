@@ -7,14 +7,14 @@ namespace GH::Building
     bool FBlueprintSelection::Matches(const AGHGalaxyGameState& Scene) const
     {
         // 区块卸载不改权威修订。选区失去现场碰撞后，只能作为本地草稿读取。
-        return Scene.Structures().Revision() == Revision && Scene.Home().Revision() == TerrainRevision &&
+        return Scene.Planet().Structures().Revision() == Revision && Scene.Planet().Revision() == TerrainRevision &&
             !Source.Parts.ContainsByPredicate([](const FPiece& P){ return !P.Active(); });
     }
 
     void FBlueprintSelection::RecordSite(const AGHGalaxyGameState& Scene)
     {
-        Revision = Scene.Structures().Revision();
-        TerrainRevision = Scene.Home().Revision();
+        Revision = Scene.Planet().Structures().Revision();
+        TerrainRevision = Scene.Planet().Revision();
     }
 
     void FBlueprintSelection::SelectAll()
@@ -96,13 +96,13 @@ namespace GH::Building
             return Assembly::Subset(Source,Ids,Base,Design);
         }
         // 框外的宿主也参与采集。现场版本过期时只能读取冻结的选区。
-        const bool bCurrent = Scene && Scene->Structures().IsReady() && Matches(*Scene);
-        return CaptureBlueprint(bCurrent ? Scene->Structures().Pieces() : Source.Parts,Ids,Base,Design);
+        const bool bCurrent = Scene && Scene->Planet().Structures().IsReady() && Matches(*Scene);
+        return CaptureBlueprint(bCurrent ? Scene->Planet().Structures().Pieces() : Source.Parts,Ids,Base,Design);
     }
 
     EPlacement FBlueprintSelection::Sample(const FPiece& Part, const AGHGalaxyGameState& Scene, FBlueprintDesign& Design)
     {
-        const auto& Structures = Scene.Structures();
+        const auto& Structures = Scene.Planet().Structures();
         const auto& Parts = Structures.Pieces();
         // 有设计切口的单件也走蓝图采集，直接按编号定位，无需遍历现场。
         if (Part.AssemblyPath.IsEmpty())

@@ -546,8 +546,9 @@ def main():
     launch.add_argument("--address", default="127.0.0.1:7777", help="分开启动的本机专服和客户端地址")
     launch.add_argument("--slot", type=int, choices=(1, 2), help="本机客户端玩家槽，重连时沿用，默认 1")
     launch.add_argument("--seed", type=seed_value, help="服务端的银河种子")
-    launch.add_argument("--planet", choices=("H1", "A1"), help="专服活动星球，默认 H1，A1 为初林")
-    launch.add_argument("--diameter", type=int, help="指定直径（米），H1 为 180～240，A1 为 400～600")
+    launch.add_argument("--planet", help="星球目录中的可登陆编号，省略时由专服选取默认星球")
+    launch.add_argument("--planet-template", help="覆盖星球的默认地貌，须在该星球的可用模板中")
+    launch.add_argument("--diameter", type=int, help="指定直径（整米），由专服按星球目录校验")
     args = parser.parse_args()
     update = args.action == "build" and args.update_lock
     if update and args.target != "all":
@@ -595,17 +596,19 @@ def main():
             parser.error("--slot 仅用于 run client")
         if args.seed and args.mode not in ("play", "server", "multiplayer", "building"):
             parser.error("只有服务端可以指定银河种子")
-        if args.planet or args.diameter is not None:
+        if args.planet is not None or args.planet_template is not None or args.diameter is not None:
             if args.mode not in ("play", "server", "multiplayer", "building"):
-                parser.error("只有服务端可以指定星球与直径")
+                parser.error("只有服务端可以指定星球、模板与直径")
             if args.debug_world:
-                parser.error("--debug-world 已指定家园参数，不能再指定星球与直径")
-            planet = args.planet or "H1"
-            server_flags.append(f"-GHPlanet={planet}")
+                parser.error("--debug-world 已指定家园参数，不能再指定星球、模板与直径")
+            for key, value in (("GHPlanet", args.planet), ("GHPlanetTemplate", args.planet_template)):
+                if value is not None:
+                    if not re.fullmatch(r"[A-Za-z0-9_-]+", value):
+                        parser.error("星球与模板编号只接受英文、数字、下划线和短横线")
+                    server_flags.append(f"-{key}={value}")
             if args.diameter is not None:
-                lo, hi = (400, 600) if planet == "A1" else (180, 240)
-                if not lo <= args.diameter <= hi:
-                    parser.error(f"{planet} 的直径范围为 {lo}～{hi} 米")
+                if not 0 < args.diameter <= 0x7fffffff:
+                    parser.error("直径须为 32 位正整数")
                 server_flags.append(f"-GHPlanetDiameter={args.diameter}")
         root = engine(unreal, config["unreal"])
         editor = root / "Binaries" / host.name / host.editor

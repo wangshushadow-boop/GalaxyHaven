@@ -9,6 +9,12 @@ UGHPlayerSession::UGHPlayerSession()
     SetIsReplicatedByDefault(true);
 }
 
+void UGHPlayerSession::BeginPlay()
+{
+    Super::BeginPlay();
+    if (!GetOwner()->HasAuthority()) BindInventory();
+}
+
 void UGHPlayerSession::RestorePlayer(FGHSessionSnapshot&& Saved)
 {
     if (bBound || !GetOwner()->HasAuthority()) return;
@@ -16,6 +22,7 @@ void UGHPlayerSession::RestorePlayer(FGHSessionSnapshot&& Saved)
     Rewards = MoveTemp(Saved.Rewards);
     Rewards.Refresh(Journal.Loot);
     Journal.Camp = Saved.Camp.Get();
+    BindInventory();
     RestoreProduction(Saved.Mill, Saved.RemainingSeconds);
     bBound = true;
     if (Rewards.HasDeferred()) FGHRewardQueue::Resume.ExecuteIfBound(*this);
@@ -84,7 +91,8 @@ void UGHPlayerSession::EndPlay(const EEndPlayReason::Type Reason)
     Super::EndPlay(Reason);
 }
 
-bool FGHJournal::CanAdvance(TOptional<EGHAction> Action) const
+bool FGHJournal::CanAdvance(TOptional<EGHAction> Action, const FGHQuestProgress* NextQuest) const
 {
-    return Revision < MAX_int32 - GH::Production::ReservedRevisions(Order.Stage, Mill != nullptr, Action);
+    const int64 Pending = Action == EGHAction::TurnIn ? 0 : (NextQuest ? *NextQuest : Quest).ReservedRevisions();
+    return Revision + Pending < MAX_int32 - GH::Production::ReservedRevisions(Order.Stage, Mill != nullptr, Action);
 }

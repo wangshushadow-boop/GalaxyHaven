@@ -79,4 +79,8 @@ struct GALAXYHAVENGAMEPLAY_API FGHBagLayout
     {
         return Slots.ContainsByPredicate([Entry](const FGHBagSlot& Slot){return Slot.Count && Slot.Item() == Entry;});
     }
+private:
+    friend class UGHInventoryComponent;
+    // 目标为空指针时直接清除，不分配新实例。
+    GH::Inventory::EChange MoveStack(int32 From, FGHBagSlot* To, int32 Amount);
 };

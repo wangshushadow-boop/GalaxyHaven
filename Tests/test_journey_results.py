@@ -7,7 +7,7 @@ import unittest
 
 from journey_building import verify_race
 from journey_catalog import catalog_size, published_version, verify_version
-from verify_journey import server_flags
+from verify_journey import JOURNEY, SERVER_CASES, server_flags
 from journey_peers import verify_results
 
 
@@ -55,8 +55,8 @@ class JourneyResultsTest(unittest.TestCase):
     def test_terrain_requires_six_edits_and_matching_collisions(self):
         edits = "".join(f"LogTemp: Display: GalaxyHaven terrain committed player={player} tool={tool}\n"
                         for player in ("A", "B") for tool in (0, 0, 1))
-        result = ("terrain applied seq=1 samples=12 total=12 rev=3 rocks=0\n"
-                  "terrain applied seq=4 samples=5 total=40 rev=6 rocks=0\n"
+        result = ("region applied seq=1 total=12 rev=3 rocks=0\n"
+                  "region applied seq=4 total=40 rev=6 rocks=0\n"
                   "NetworkTerrain both players collision OK samples=40 crc=abcd rocks=0\n")
         self.write("Server", edits)
         self.write("Client1", result)
@@ -69,11 +69,12 @@ class JourneyResultsTest(unittest.TestCase):
         self.write("Server", edits + edits)
         self.assertFalse(self.check("Terrain"))
 
-    def test_reopen_requires_an_inflight_edit_and_identical_rocks(self):
-        state = "rev=3 terrain=12 samples=802 surface=ab12 rocks=1"
+    def test_reopen_requires_inflight_edit_and_identical_terrain_rocks_damage(self):
+        self.assertIn("-GHBuildPageSize=1", server_flags("HomeReopen", "Automation RunTests", None, False))
+        state = "rev=4 terrain=12 samples=802 surface=ab12cdef rocks=1 damage=7 edits=1234abcd"
         self.write("Server", "ServerReopen final " + state)
-        page = "LogTemp: Display: GalaxyHaven terrain applied seq=1 rev=11 rocks=1\n"
-        final = "LogTemp: Display: GalaxyHaven terrain applied seq=2 rev=12 rocks=1\n"
+        page = "LogTemp: Display: GalaxyHaven region applied seq=1 total=741 rev=11 rocks=1\n"
+        final = "LogTemp: Display: GalaxyHaven region applied seq=2 total=802 rev=12 rocks=1\n"
         first = final + "NetworkHomeReopen OK player=1 peer=2 " + state
         second = final + "NetworkHomeReopen OK player=2 peer=1 " + state
         self.write("Client1", first)
@@ -81,7 +82,13 @@ class JourneyResultsTest(unittest.TestCase):
         self.assertFalse(self.check("HomeReopen"))
         self.write("Client1", page + first)
         self.assertTrue(self.check("HomeReopen"))
-        self.write("Client2", second + "0")
+        for invalid in (second + "0", second.replace("edits=1234abcd", "edits=1234abce"),
+                        second.replace("damage=7", "damage=6"), second.replace("rocks=1", "rocks=2")):
+            self.write("Client2", invalid)
+            self.assertFalse(self.check("HomeReopen"))
+        self.write("Server", "ServerReopen final " + state.replace("damage=7", "damage=0"))
+        self.write("Client1", page + first.replace("damage=7", "damage=0"))
+        self.write("Client2", second.replace("damage=7", "damage=0"))
         self.assertFalse(self.check("HomeReopen"))
 
     def test_work_order_is_personal_and_finishes_once(self):
@@ -102,6 +109,62 @@ class JourneyResultsTest(unittest.TestCase):
         for original, changed in (("owner=7", "owner=8"), ("plank=0", "plank=1"), ("order=0", "order=1")):
             self.write("Client2", observer.replace(original, changed))
             self.assertFalse(self.check("WorkOrder"))
+
+    def test_gather_quest_replay_rejection_and_ownership(self):
+        self.assertIn("Server.GatherCredit", SERVER_CASES["QuestServer"])
+        self.assertIn("GatherQuest", JOURNEY)
+        self.assertIn("-GHGatherQuest", server_flags("GatherQuest", "Automation RunTests", None, False))
+        server = SCENE + "".join(
+            f"Journey id={key} action={action} owner={owner} result={result} replay={replay} "
+            f"revision={revision} inventory=3 layout=3 order=0 definition={definition} catalog=0\n"
+            for owner, key, action, result, replay, revision, definition in [
+                ("A", 2, 9, 0, 0, 2, 5291), ("B", 2, 9, 0, 0, 2, 5291), ("B", 3, 1, 0, 0, 2, 0),
+                ("A", 3, 2, 0, 0, 3, 0), ("A", 3, 2, 0, 1, 3, 0), ("A", 4, 2, 2, 0, 3, 0),
+                ("A", 4, 12, 1, 0, 0, 0), ("A", 5, 2, 0, 0, 4, 0), ("A", 6, 12, 0, 0, 5, 0),
+                ("A", 7, 12, 10, 0, 5, 0), ("A", 8, 1, 0, 0, 5, 0), ("B", 4, 12, 7, 0, 2, 0)])
+        observer = SCENE + "NetworkGatherQuest OK first=0 quest=5291 progress=0 metal=0 stored=0 balance=0\n"
+        self.write("Server", server)
+        self.write("Client1", observer)
+        self.write("Client2", SCENE + "NetworkGatherQuest OK first=1 quest=5291 progress=5 metal=6 stored=0 balance=75\n")
+        self.assertTrue(self.check("GatherQuest"))
+        self.write("Client1", observer.replace("progress=0", "progress=3"))
+        self.assertFalse(self.check("GatherQuest"))
+        self.write("Client1", observer)
+        for old, wrong in (("replay=1", "replay=0"), ("replay=1 revision=3", "replay=1 revision=4"),
+                           ("result=2 replay=0 revision=3", "result=2 replay=0 revision=4"),
+                           ("owner=B", "owner=A"), ("result=10", "result=0")):
+            self.write("Server", server.replace(old, wrong))
+            self.assertFalse(self.check("GatherQuest"))
+
+    def test_gather_off_preserves_trade_and_private_storage(self):
+        self.assertIn("GatherOff", JOURNEY)
+        self.assertNotIn("-GHGatherQuest", server_flags("GatherOff", "Automation RunTests", None, False))
+        steps = [
+            f"Journey id={key} action={action} owner={owner} result={result} replay=0 "
+            f"revision=2 inventory={version} layout={version} order=0 definition={definition} catalog=0\n"
+            for owner, key, action, result, version, definition in [
+                ("B", 2, 1, 0, 2, 0), ("A", 2, 2, 0, 2, 0), ("A", 3, 27, 0, 3, 1001),
+                ("A", 4, 1, 0, 6, 0), ("B", 3, 12, 7, 2, 0)]]
+        server = SCENE + "".join(steps)
+        miner = SCENE + "NetworkGatherOff OK first=1 quest=0 progress=0 metal=0 stored=1 balance=20 camp=6\n"
+        observer = SCENE + "NetworkGatherOff OK first=0 quest=0 progress=0 metal=0 stored=0 balance=0 camp=7\n"
+        self.write("Server", server)
+        self.write("Client1", miner)
+        self.write("Client2", observer)
+        self.assertTrue(self.check("GatherOff"))
+        for bad in (server.replace("action=27", "action=9"), server.replace(steps[3], ""),
+                    SCENE + "".join(steps[:3] + steps[3:][::-1]), server.replace("inventory=6", "inventory=5"),
+                    server.replace(steps[4], steps[4].replace("layout=2", "layout=3"))):
+            self.write("Server", bad)
+            self.assertFalse(self.check("GatherOff"))
+        self.write("Server", server)
+        for old, wrong in (("camp=7", "camp=5"), ("stored=0", "stored=1"), ("balance=0", "balance=20")):
+            self.write("Client2", observer.replace(old, wrong))
+            self.assertFalse(self.check("GatherOff"))
+        self.write("Client2", observer)
+        for old, wrong in (("quest=0", "quest=5291"), ("stored=1", "stored=0"), ("balance=20", "balance=0")):
+            self.write("Client1", miner.replace(old, wrong))
+            self.assertFalse(self.check("GatherOff"))
 
     def test_hunt_scenarios_use_independent_fixtures(self):
         pack = server_flags("PackHunt", "Automation RunTests", None, False)

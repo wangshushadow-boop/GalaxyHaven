@@ -40,6 +40,22 @@ namespace GH::Pack
         Message = MoveTemp(Text);
     }
 
+    void SFieldPack::OnChestResult(EGHResult Result)
+    {
+        if (bChest) return;
+        if (Result == EGHResult::Success) Notify(INVTEXT("箱子已建好，靠近后按 E 打开"));
+        else if (Result == EGHResult::Blocked) Notify(INVTEXT("建造失败，请检查附近是否有平整空地"));
+        else Notify(Interaction::Failure(Interaction::EVerb::OpenChest, Result));
+    }
+
+    void SFieldPack::OnTransferResult(uint8 Item, int32 Moved, EGHResult Result)
+    {
+        if (!bChest) return;
+        Notify(Moved && Item < Inventory::MaterialCount() ?
+            FText::FromString(FString::Printf(TEXT("已转移 %d 份%s"), Moved, Inventory::MaterialName(Item))) :
+            Interaction::Failure(Interaction::EVerb::OpenChest, Result));
+    }
+
     TSharedRef<SWidget> SFieldPack::InputTarget()
     {
         const auto Owner = Surface.Pin();
@@ -75,6 +91,7 @@ namespace GH::Pack
         NoticeUntil = 0;
         LastNotice = FText::GetEmpty();
         bChest = Page == EPage::Chest;
+        Chest = {};
         Tab = bChest || Page == EPage::Resume ? Memory->Tab : Page;
         if (Tab != Memory->Tab) SelectSlot(INDEX_NONE);
         Message = FText::GetEmpty();
@@ -90,7 +107,13 @@ namespace GH::Pack
             ResetDrag();
             FillGrid();
         }
-        if (bChest && (!Bag.IsValid() || !Bag->CanAccessChest())) bChest = false;
+        if (bChest && Bag.IsValid())
+        {
+            const auto Option = Bag->ChestOption(&Chest);
+            bChest = Option.Available();
+            if (!bChest) Notify(Interaction::Failure(Option.Verb, Option.Status()));
+        }
+        else bChest = false;
         if (HandPreview != Held())
         {
             HandPreview = Held();
@@ -105,7 +128,7 @@ namespace GH::Pack
             {
             case EGHResult::Blocked: Notify(INVTEXT("当前动作无法换装，请稍后再试")); break;
             case EGHResult::Stale: Notify(INVTEXT("格位已变化，请重新选择物品")); break;
-            case EGHResult::InventoryLimit: Notify(INVTEXT("本局库存操作次数已达上限")); break;
+            case EGHResult::InventoryLimit: Notify(INVTEXT("本局可用库存操作次数不足")); break;
             case EGHResult::DeliveryBlocked: Notify(INVTEXT("请先移出材料，为工单成品或退料留出空间")); break;
             case EGHResult::NoRoom: Notify(INVTEXT("背包空间不足，请先整理或存放物品")); break;
             case EGHResult::Invalid: Notify(INVTEXT("目标格位不可用，请重新选择")); break;
@@ -296,15 +319,20 @@ namespace GH::Pack
         }
         if (Item == EEntry::Chest)
         {
-            if (Bag->CanAccessChest()) bChest = true;
-            else if (Bag->HasChest()) Message = INVTEXT("请靠近已建造的私人箱子");
+            const auto Option = Bag->ChestOption(&Chest);
+            if (Option.Available())
+            {
+                bChest = true;
+                Notify(FText::GetEmpty());
+            }
+            else if (Bag->HasChest()) Notify(Interaction::Failure(Option.Verb, Option.Status()));
             else
             {
                 SelectSlot(From);
                 const int32 Cost = Bag->ChestCost();
                 if (Bag->GetSnapshot().Quantity(Inventory::Wood) >= Cost)
                     Bag->ServerBuildChest(Bag->GetSnapshot().Revision,Cost);
-                else Message = FText::Format(INVTEXT("建造箱子需要 {0} 份木材"),Cost);
+                else Notify(FText::Format(INVTEXT("建造箱子需要 {0} 份木材"),Cost));
             }
             return Release;
         }

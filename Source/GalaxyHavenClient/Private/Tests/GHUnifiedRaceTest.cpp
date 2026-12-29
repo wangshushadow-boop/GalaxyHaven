@@ -39,7 +39,7 @@ bool FGHUnifiedRaceTest::RunTest(const FString&)
         const double Now = FPlatformTime::Seconds();
         auto* World = GEngine->GameViewport ? GEngine->GameViewport->GetWorld() : nullptr;
         auto* State = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
-        const int32 Rev = State ? State->Structures().Revision() : INDEX_NONE;
+        const int32 Rev = State ? State->Planet().Structures().Revision() : INDEX_NONE;
         const auto Fail = [&](const TCHAR* Reason, int32 Code = 0)
         {
             AddError(FString::Printf(TEXT("NetworkUnifiedRace %s 阶段=%d 操作=%d 版本=%d 代号=%d"),
@@ -52,11 +52,11 @@ bool FGHUnifiedRaceTest::RunTest(const FString&)
         auto* Pawn = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
         const auto* Bag = PC ? PC->FindComponentByClass<UGHInventoryComponent>() : nullptr;
         const auto* Library = PC ? PC->FindComponentByClass<UGHBlueprintComponent>() : nullptr;
-        if (!State || !State->Structures().IsReady() || !State->Home().Scene() || !State->Home().Scene()->IsReady() ||
+        if (!State || !State->Planet().Structures().IsReady() || !State->Planet().Scene() || !State->Planet().Scene()->IsReady() ||
             !Pawn || !Pawn->GetPlayerState() || World->GetNetMode() != NM_Client || !Library ||
             !Bag || !Bag->GetSnapshot().Revision || !Pawn->GetCharacterMovement()->IsMovingOnGround()) return false;
         const auto& Stock = Bag->GetSnapshot();
-        const auto& Parts = State->Structures().Pieces();
+        const auto& Parts = State->Planet().Structures().Pieces();
         const auto& Reply = Pawn->Construction().GetBuildReply();
         const int32 Player = Pawn->GetPlayerState()->GetPlayerId();
         AGHPlanetCharacter* Peer = nullptr;
@@ -114,7 +114,7 @@ bool FGHUnifiedRaceTest::RunTest(const FString&)
             {
                 if (Peer->HeldItem() != EGHHeldItem::Drill) return false;
                 const FVector Mid = (Pawn->GetActorLocation()+Peer->GetActorLocation())*.5;
-                const FVector Up = (Mid-GH::Planet::HomeCenter).GetSafeNormal();
+                const FVector Up = State->Planet().Frame().UpAt(Mid);
                 const FVector Across = Up.Cross(Peer->GetActorLocation()-Pawn->GetActorLocation()).GetSafeNormal();
                 for (double Angle : {0.,180.,-30.,30.,-60.,60.})
                 for (double Range : {300.,400.,500.,560.,600.})
@@ -155,7 +155,7 @@ bool FGHUnifiedRaceTest::RunTest(const FString&)
             if (Status != EPlacement::Ready || Run->Race.Revision != 1 || Run->Race.InventoryRevision != Stock.Revision ||
                 Plan.Added.Num() != 1 || Plan.Added[0].HostId != 1 || Plan.Added[0].LocalCm != FIntVector(0,0,30))
                 return Fail(TEXT("未锁定基准方材正中"),int32(Status));
-            if (!bFirst) State->Structures().SkipNextBuildDeltaForTest();
+            if (!bFirst) State->Planet().Structures().SkipNextBuildDeltaForTest();
             Run->Stage = EStage::Armed;
         }
         if (Run->Stage == EStage::Armed)
@@ -202,10 +202,10 @@ bool FGHUnifiedRaceTest::RunTest(const FString&)
         }
         if (Run->Stage == EStage::Race)
         {
-            if (Reply.PieceId != Id || State->Structures().GetBuildRecoveryCount() != int32(!bFirst))
+            if (Reply.PieceId != Id || State->Planet().Structures().GetBuildRecoveryCount() != int32(!bFirst))
                 return Fail(TEXT("竞建编号或快照恢复次数不符"));
             Run->CubeBody = Parts[1].Body;
-            if (!bFirst && !State->Structures().ReplaySkippedBuildDeltaForTest()) return Fail(TEXT("恢复后迟到增量未被忽略"));
+            if (!bFirst && !State->Planet().Structures().ReplaySkippedBuildDeltaForTest()) return Fail(TEXT("恢复后迟到增量未被忽略"));
             // 先发旧版本的新请求，再重放原操作号。此时旧号与最新操作号确实不同。
             Run->Settled = Stock;
             Run->FirstOperation = Run->Operation;
@@ -214,7 +214,7 @@ bool FGHUnifiedRaceTest::RunTest(const FString&)
             Run->Stage = EStage::Stale;
             return false;
         }
-        if (Parts[1].Body != Run->CubeBody || State->Structures().GetBuildRecoveryCount() != int32(!bFirst) ||
+        if (Parts[1].Body != Run->CubeBody || State->Planet().Structures().GetBuildRecoveryCount() != int32(!bFirst) ||
             !FGHInventorySnapshot::StaticStruct()->CompareScriptStruct(&Run->Settled,&Stock,0))
             return Fail(TEXT("拒绝或重放改变碰撞体、同步次数或背包明细"));
         if (Run->Stage == EStage::Stale)
@@ -387,7 +387,7 @@ bool FGHUnifiedRaceTest::RunTest(const FString&)
         if (Now-Run->Stable < 2.) return false;
         UE_LOG(LogTemp,Display,TEXT("NetworkUnifiedRace OK player=%d first=%d won=%d revision=2 parts=2 cubes=%d replay=1 tamper=1 stale=1 recovered=%d inventory_stale=1 hit_stale=1 range=1"),
             Player,int32(bFirst),int32(Run->bWon),Run->Before.StockCount(1,EGHShape::Cube)-Stock.StockCount(1,EGHShape::Cube),
-            State->Structures().GetBuildRecoveryCount());
+            State->Planet().Structures().GetBuildRecoveryCount());
         return true;
     }));
     return true;

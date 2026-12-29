@@ -23,7 +23,7 @@ void UGHBuildingState::RecordDelta(TConstArrayView<int32> Indices)
         }
         const FBox Box = Part.StockBounds().TransformBy(Part.Pose());
         Bounds += Box;
-        if (const auto Range = GH::Planet::FChunkBox::FromWorld(Box))
+        if (const auto Range = GH::Planet::FChunkBox::FromWorld(GH::Planet::FrameFor(GetWorld()), Box))
             Range->Visit([&](FIntVector Key)
             {
                 auto& Chunk = BuildChunks.FindOrAdd(Key);
@@ -49,7 +49,7 @@ void UGHBuildingState::RecordDelta(TConstArrayView<int32> Indices)
         if (!bWasMoving || !Part.bRemoved) IndexBounds(Buildings[Index],true);
     }
     if (auto* State = Cast<AGHGalaxyGameState>(GetOwner()))
-        State->Home().StructureHistory.Record(BuildRevision, bMoving ? FBox(ForceInit) : Bounds);
+        State->Planet().StructureHistory.Record(BuildRevision, bMoving ? FBox(ForceInit) : Bounds);
 #if WITH_DEV_AUTOMATION_TESTS
     GH::Building::TraceBuildingState(Buildings, BuildRevision);
 #endif

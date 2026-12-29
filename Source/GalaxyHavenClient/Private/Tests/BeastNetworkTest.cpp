@@ -207,7 +207,7 @@ namespace GH::BeastTests
                 Pending.Motion.Fighter = Local;
                 Pending.Motion.Life = Local->Actions().Life();
                 Pending.Motion.TrainingTarget = Beast;
-                Pending.Building = State->Structures().Revision();
+                Pending.Building = State->Planet().Structures().Revision();
                 Pending.PriceVersion = GH::Offers::QuoteVersion(Pending.Action,World);
                 Pending.Journal = Journal.Revision;
                 Pending.Inventory = Bag.Revision;

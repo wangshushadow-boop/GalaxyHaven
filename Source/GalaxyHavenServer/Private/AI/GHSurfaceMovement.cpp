@@ -1,5 +1,4 @@
 #include "AI/GHSurfaceMovement.h"
-#include "Planet/GHHomeScene.h"
 #include "Planet/GHWildBeast.h"
 
 namespace GH::AI
@@ -30,7 +29,7 @@ namespace GH::AI
         if (!IsValid(&Beast) || !Beast.HasAuthority() || Beast.Health() <= 0 ||
             !Beast.GetActorLocation().Equals(Step.StartCm) || Step.EndCm.ContainsNaN() || Step.Facing.ContainsNaN())
             return false;
-        const FVector Up = (Step.EndCm - GH::Planet::HomeCenter).GetSafeNormal();
+        const FVector Up = Planet::FrameFor(Beast.GetWorld()).UpAt(Step.EndCm);
         if (Up.IsZero()) return false;
         FVector Facing = FVector::VectorPlaneProject(Step.Facing, Up).GetSafeNormal();
         if (Facing.IsZero()) Facing = Beast.GetActorForwardVector();

@@ -5,6 +5,7 @@
 #include "Debug/GHDebug.h"
 #include "Misc/Crc.h"
 #include "Rewards/GHLootTable.h"
+#include "Resource/GHHarvest.h"
 
 const FGHQuestDefinition* FGHQuestCatalog::Find(int32 Id) const
 {
@@ -16,15 +17,29 @@ namespace GH::Quests::Catalog
     using P = EGHParam;
     enum EBinding : uint8 { Target = 1, Reward = 2 };
 
-    static const TCHAR* ParseQuest(const FGHQuestRow& Row, FGHQuestDefinition& Quest)
+    static const TCHAR* ParseQuest(const FGHQuestRow& Row, FGHQuestDefinition& Quest, const FGHMonsterCatalog& Monsters)
     {
         if (Row.Enabled != TEXT("On") && Row.Enabled != TEXT("Off")) return TEXT("Enabled");
         if (Row.Behavior.Equals(TEXT("Defeat"), ESearchCase::CaseSensitive)) Quest.Kind = EGHQuestKind::Defeat;
         else if (Row.Behavior.Equals(TEXT("FieldHunt"), ESearchCase::CaseSensitive)) Quest.Kind = EGHQuestKind::FieldHunt;
+        else if (Row.Behavior.Equals(TEXT("Gather"), ESearchCase::CaseSensitive)) Quest.Kind = EGHQuestKind::Gather;
         else return TEXT("Behavior");
         if (Row.Label.TrimStartAndEnd().IsEmpty() || Row.Label.Len() > 32) return TEXT("Label");
         Quest.Label = Row.Label;
         Quest.MonsterId = Row.MonsterId;
+        if (Quest.Kind == EGHQuestKind::Gather)
+        {
+            if (Quest.MonsterId != 0) return TEXT("MonsterId");
+            Quest.Material = Inventory::MaterialIndex(Row.Material);
+            if (!Resource::CanGather(Quest.Material)) return TEXT("Material");
+        }
+        else
+        {
+            if (Row.Material != TEXT("-")) return TEXT("Material");
+            const auto* Monster = Monsters.Find(Quest.MonsterId);
+            if (!Monster || KindForSite(Monster->Site) != Quest.Kind)
+                return TEXT("MonsterId 目标不存在或地点与 Behavior 不符");
+        }
         if (!Data::ParseBoundInteger(Row.Target, P::QuestTarget, Target, Quest.Target, Quest.Bindings)) return TEXT("Target");
         if (!Data::ParseBoundInteger(Row.Reward, P::QuestReward, Reward, Quest.Reward, Quest.Bindings)) return TEXT("Reward");
         return nullptr;
@@ -51,7 +66,7 @@ bool FGHQuestCatalog::CaptureValues(const UWorld* World)
     {
         if (Quest.Bindings & Target) Quest.Target = Read(P::QuestTarget);
         if (Quest.Bindings & Reward) Quest.Reward = Read(P::QuestReward);
-        const int32 Fields[] = {Quest.Id, int32(Quest.Kind), Quest.MonsterId, Quest.Target, Quest.Reward};
+        const int32 Fields[] = {Quest.Id, int32(Quest.Kind), Quest.MonsterId, int32(Quest.Material), Quest.Target, Quest.Reward};
         Hash = FCrc::MemCrc32(Fields, sizeof(Fields), Hash);
         Hash = FCrc::StrCrc32(*Quest.Label, Hash);
     }
@@ -76,10 +91,7 @@ namespace GH::Quests
             Seen.Add(Row.Id);
             FGHQuestDefinition Quest;
             Quest.Id = Row.Id;
-            if (const TCHAR* Reason = Catalog::ParseQuest(Row, Quest)) return Catalog::Error(Row.Id, Reason);
-            const auto* Target = Monsters.Find(Quest.MonsterId);
-            if (!Target || KindForSite(Target->Site) != Quest.Kind)
-                return Catalog::Error(Row.Id, TEXT("MonsterId 目标不存在或地点与 Behavior 不符"));
+            if (const TCHAR* Reason = Catalog::ParseQuest(Row, Quest, Monsters)) return Catalog::Error(Row.Id, Reason);
             if (Row.Enabled == TEXT("Off")) continue;
             if (Quest.Kind == EGHQuestKind::FieldHunt)
             {

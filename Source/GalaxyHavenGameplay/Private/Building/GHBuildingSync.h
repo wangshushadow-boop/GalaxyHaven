@@ -108,6 +108,7 @@ public:
     bool CanEdit(int32 Terrain, int32 Building, uint32 CoverageGeneration) const;
     uint32 Generation() const { return Ready() ? Active.Generation : 0; }
 #if WITH_DEV_AUTOMATION_TESTS
+    friend class FGHHomeSceneTest;
     bool InFlight() const { return Outgoing.IsValid(); }
 #endif
 

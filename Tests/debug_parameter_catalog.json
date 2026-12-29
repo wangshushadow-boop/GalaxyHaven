@@ -60,7 +60,7 @@
     {
       "id": "NewDiameter",
       "key": "World.DiameterM",
-      "label": "下局星球直径",
+      "label": "下局家园直径",
       "domain": "World",
       "unit": "m",
       "policy": "新世界",
@@ -2232,9 +2232,9 @@
     {
       "id": "QuestTarget",
       "key": "Quest.QuestTarget",
-      "label": "委托击败目标数",
+      "label": "委托目标数量",
       "domain": "Quest",
-      "unit": "次",
+      "unit": "个",
       "policy": "下次接单",
       "definition": "GHJourneyParams.inl",
       "scenario": "QuestTradeSkill",
@@ -2420,7 +2420,7 @@
       "definition": "GHJourneyParams.inl",
       "scenario": "PackActions",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Inventory/GHStorageChest.cpp"
+        "GalaxyHavenGameplay/Private/Inventory/GHInventoryComponent.cpp"
       ]
     },
     {
@@ -2447,7 +2447,6 @@
       "definition": "GHJourneyParams.inl",
       "scenario": "PackActions",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Inventory/GHGroundItem.cpp",
         "GalaxyHavenGameplay/Private/Inventory/GHItemExchange.cpp"
       ]
     },

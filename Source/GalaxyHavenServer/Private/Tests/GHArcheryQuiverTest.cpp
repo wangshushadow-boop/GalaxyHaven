@@ -47,7 +47,11 @@ bool FGHArcheryQuiverTest::RunTest(const FString&)
                 Run->Revision = Bag->GetSnapshot().Revision;
                 while (Bag->ArrowCount()>1)
                     if (!TestTrue(TEXT("保留最后一箭"),Bag->SpendArrow())) return true;
-                return !TestNotNull(TEXT("地面木材"),AGHGroundItem::Drop(*Pawn,FGHBagSlot(GH::Pack::EEntry::Wood)));
+                const auto Site = AGHGroundItem::FindSite(*Pawn);
+                auto* Item = Site ? World->SpawnActor<AGHGroundItem>(Site->GetLocation(), Site->Rotator()) : nullptr;
+                if (!TestNotNull(TEXT("地面木材"), Item)) return true;
+                Item->Contents = FGHBagSlot(GH::Pack::EEntry::Wood);
+                return false;
             }
             return false;
         }

@@ -1,6 +1,7 @@
 #include "Debug/GHBusinessValidation.h"
 #include "Data/GHOfferRules.h"
 #include "Players/GHPlayerSession.h"
+#include "Players/GHInventoryReservations.h"
 #include "Production/GHProductionPlans.h"
 #include "Rewards/GHLootTable.h"
 #include "Inventory/GHInventoryComponent.h"
@@ -15,7 +16,7 @@ namespace GH::Debug
     using namespace GH::Inventory;
     using P = EGHParam;
 
-    FString ValidateLimits(const FGHInventorySnapshot& Stock, const FGHProductionOrder& Order, int32 WoodLimit, int32 MaterialLimit)
+    FString ValidateLimits(const FGHInventorySnapshot& Stock, const FGHJournal& Journal, int32 WoodLimit, int32 MaterialLimit)
     {
         if (Stock.WoodLimit == WoodLimit && Stock.MaterialLimit == MaterialLimit) return {};
         if (Stock.Revision >= LastRegularVersion) return TEXT("库存版本已用尽");
@@ -30,11 +31,11 @@ namespace GH::Debug
             const int32 Limit = Next.Limit(Item);
             if ((*Materials)[Item] > Limit || Stock.Quantity(Item, false) > Limit)
                 return TEXT("新上限低于现有背包或箱子数量，请先整理物品");
-            if (!GH::Production::OrderFits(Order, Item, Limit))
+            if (!GH::Production::OrderFits(Journal.Order, Item, Limit))
                 return TEXT("容量无法容纳待退原料或工单成品");
         }
-        if (!GH::Production::CanDeliver(Order, Next))
-            return TEXT("剩余库存版本不足以整理背包和领取工单");
+        if (Players::CheckInventory(Next, Journal.Quest, Journal.Order) != EGHResult::Success)
+            return TEXT("剩余库存操作次数不足以完成委托或交付工单");
         return {};
     }
 
@@ -93,9 +94,9 @@ namespace GH::Debug
         }
 #endif
         if (!World) return {};
-        const auto CheckPlayer = [Amount](const FGHInventorySnapshot& Stock, const FGHProductionOrder& Order)
+        const auto CheckPlayer = [Amount](const FGHInventorySnapshot& Stock, const FGHJournal& Journal)
         {
-            return ValidateLimits(Stock, Order, Amount(P::WoodLimit), Amount(P::MaterialLimit));
+            return ValidateLimits(Stock, Journal, Amount(P::WoodLimit), Amount(P::MaterialLimit));
         };
         for (auto It = World->GetPlayerControllerIterator(); It; ++It)
         {
@@ -103,7 +104,7 @@ namespace GH::Debug
             const auto* Bag = It->Get()->FindComponentByClass<UGHInventoryComponent>();
             const auto* Session = It->Get()->FindComponentByClass<UGHPlayerSession>();
             if (!Bag || !Session || !Bag->GetSnapshot().Revision) continue;
-            if (auto Error = CheckPlayer(Bag->GetSnapshot(),Session->State().Order); !Error.IsEmpty()) return Error;
+            if (auto Error = CheckPlayer(Bag->GetSnapshot(),Session->State()); !Error.IsEmpty()) return Error;
         }
         if (const auto* Mode = World->GetAuthGameMode<AGHInventoryGameMode>())
         {
@@ -111,7 +112,7 @@ namespace GH::Debug
             {
                 const auto& Saved = Pair.Value.Offline;
                 if (!Saved) continue;
-                if (auto Error = CheckPlayer(Saved->Inventory.Snapshot,Saved->Session.Journal.Order); !Error.IsEmpty()) return Error;
+                if (auto Error = CheckPlayer(Saved->Inventory.Snapshot,Saved->Session.Journal); !Error.IsEmpty()) return Error;
             }
         }
         return {};

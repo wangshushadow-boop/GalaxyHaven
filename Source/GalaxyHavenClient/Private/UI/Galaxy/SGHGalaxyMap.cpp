@@ -35,14 +35,14 @@ void SGHGalaxyMap::Tick(const FGeometry&, double, float)
     if (!Player.IsValid() || Canvas.IsValid()) return;
     const auto* State = Player->GetWorld()->GetGameState<AGHGalaxyGameState>();
     if (!State) return;
-    if (State->GetChart().bFailed || !State->Home().Error().IsEmpty())
+    if (State->GetChart().bFailed || !State->Planet().Error().IsEmpty())
     {
-        ChildSlot[SNew(STextBlock).Text(State->Home().Error().IsEmpty() ? LOCTEXT("Error", "星图或地表生成失败，请检查服务端种子和模板配置。") : State->Home().Error())];
+        ChildSlot[SNew(STextBlock).Text(State->Planet().Error().IsEmpty() ? LOCTEXT("Error", "星图或地表生成失败，请检查服务端种子和模板配置。") : State->Planet().Error())];
         Player.Reset();
         return;
     }
     // 星图可能比玩法规则先到。等生成描述校验通过后再创建一次完整画布。
-    const auto& Home = State->Home().Planet();
+    const auto& Home = State->Planet().Node();
     if (!Home) return;
     auto Chart = State->GetChart();
     UE_LOG(LogTemp, Display, TEXT("GalaxyHaven chart ready: seed=%u planets=%d"), Chart.Seed, Chart.Planets.Num());
@@ -175,7 +175,7 @@ void SGHGalaxyMap::UpdateDetails()
     if (Canvas->IsActiveSelected() && Player.IsValid())
     {
         const auto* State = Player->GetWorld()->GetGameState<AGHGalaxyGameState>();
-        if (const auto Terrain = State ? State->Home().Terrain() : nullptr)
+        if (const auto Terrain = State ? State->Planet().Terrain() : nullptr)
         {
             TArray<FString> Trails;
             for (const auto& Path : Terrain->Routes())

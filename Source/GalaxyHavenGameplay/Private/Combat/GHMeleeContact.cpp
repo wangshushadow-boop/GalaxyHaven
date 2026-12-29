@@ -8,7 +8,7 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Inventory/GHItemCatalog.h"
-#include "Planet/GHHomeScene.h"
+#include "Planet/GHPlanetFrame.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHPlanetMovement.h"
 #include "Planet/GHWildBeast.h"
@@ -116,7 +116,7 @@ namespace GH::Melee
     AGHBeast* SelectTarget(const AGHPlanetCharacter& Pawn, AGHTrainingBeast* Training)
     {
         const FVector Center = Pawn.GetActorLocation();
-        const FVector Up = (Center - Planet::HomeCenter).GetSafeNormal();
+        const FVector Up = Planet::FrameFor(Pawn.GetWorld()).UpAt(Center);
         const FVector Aim = Facing(Pawn, Up);
         FGHMeleeRules Rules;
         if (!Rules.Read(Pawn.GetWorld(), Pack::EEntry(Pawn.Hands().HeldEntry()))) return nullptr;
@@ -183,7 +183,7 @@ namespace GH::Melee
         const FGHActionFrame& Frame, const FGHMeleeShape& Shape)
     {
         const FVector Center = Pawn.GetActorLocation();
-        const FVector Up = (Center - Planet::HomeCenter).GetSafeNormal();
+        const FVector Up = Planet::FrameFor(Pawn.GetWorld()).UpAt(Center);
         if (!Up.IsNormalized()) return {};
         const FVector Forward = Frame.StrikeForward(Up);
         const double Radius = Beast.IsA<AGHWildBeast>() ? Shape.WildRadiusCm : Shape.TrainingRadiusCm;
@@ -193,8 +193,8 @@ namespace GH::Melee
         Params.AddIgnoredActor(&Beast);
         // 剑击再从出手原点查到兽心，防止扩大贴身扇区后打穿薄墙。
         const FVector End = Shape.bSword ? Beast.GetActorLocation() : Result.Point;
-        if (!Beast.CanReach(Pawn) || Pawn.GetWorld()->LineTraceTestByChannel(
-            Center + Up * Shape.OriginHeightCm, End, ECC_Visibility, Params))
+        if (!Beast.CanReach(Pawn) || !GH::Combat::HasSightLine(*Pawn.GetWorld(),
+            Center + Up * Shape.OriginHeightCm, End, Params))
             Result.Reason = EGHMissReason::Blocked;
         return Result;
     }

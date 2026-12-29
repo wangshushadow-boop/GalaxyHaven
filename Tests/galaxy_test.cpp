@@ -16,6 +16,7 @@ static bool CheckMap(std::uint32_t Seed)
     const auto& Center = Map->Planets.front();
     CHECK(Center.Kind == EKind::Central && Center.Id == "C" && Center.X == 0 && Center.Y == 0);
     CHECK(Center.DiameterM >= 800 && Center.DiameterM <= 1200);
+    for (auto Id : {"", "a1", "A0", "A9", "E1", "D07", "H1", "c"}) CHECK(!IsPublicSite(Id));
     const auto Public = *Map;
     CHECK(TryAddHome(*Map, 1));
     CHECK(TryAddHome(*Map, 2));
@@ -28,6 +29,7 @@ static bool CheckMap(std::uint32_t Seed)
     for (std::size_t I = 0; I < Map->Planets.size(); ++I)
     {
         const auto& P = Map->Planets[I];
+        CHECK(IsPublicSite(P.Id) == (P.Kind != EKind::Home));
         const auto Square = [](std::int64_t V) { return V * V; };
         CHECK(Square(P.X) + Square(P.Y) <= Square(DiskRadius));
         for (std::size_t J = 0; J < I; ++J)
@@ -72,6 +74,15 @@ static bool CheckBoundaries()
     const auto& First = Map->Planets[1];
     CHECK(First.Id == "A1" && First.Name == "初林" && First.Resources == "木材、金属");
     CHECK(First.X == 19137 && First.Y == 4078 && First.DiameterM == 580);
+    CHECK(Map->Planets[2].DiameterM == 535);
+    CHECK(SampleDiameter(2026, "A2", 400, 600) == Map->Planets[2].DiameterM);
+    CHECK(SampleDiameter(2026, "A2", 500, 500) == 500);
+    CHECK(!SampleDiameter(2026, "A2", 0, 1) && !SampleDiameter(2026, "A2", 500, 499));
+    for (std::uint32_t Seed = 0; Seed < 10000; ++Seed)
+    {
+        const auto D = SampleDiameter(Seed, "A3", 501, 510);
+        CHECK(D && *D >= 501 && *D <= 510 && D == SampleDiameter(Seed, "A3", 501, 510));
+    }
     CHECK(TryAddHome(*Map, 1));
     CHECK(Map->Planets.back().DiameterM == 212);
     const auto Saved = *Map;

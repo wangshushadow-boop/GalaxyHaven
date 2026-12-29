@@ -13,6 +13,10 @@ ROLES = {
     "CraftAndWear": (r"NetworkCraftAndWear OK first=(\d)\b", ["0", "1"]),
     "FacilityVariant": (r"NetworkFacilityVariant OK first=(\d) facility=8091 recipe=2097 brick=(\d+)\b", [("0", "0"), ("1", "2")]),
     "QuestVariant": (r"NetworkQuestVariant OK first=(\d) hits=2 quest=5091 monster=6091 table=7091 brick=2 balance=137\b", ["0", "1"]),
+    "GatherQuest": (r"NetworkGatherQuest OK first=(\d) quest=5291 progress=(\d+) metal=(\d+) stored=0 balance=(\d+)\b",
+                    [("0", "0", "0", "0"), ("1", "5", "6", "75")]),
+    "GatherOff": (r"NetworkGatherOff OK first=(\d) quest=0 progress=0 metal=0 stored=(\d+) balance=(\d+) camp=[67]\b",
+                  [("0", "0", "0"), ("1", "1", "20")]),
     "SkillVariant": (r"NetworkSkillVariant OK driver=(\d) balance=(\d+) skill=3091", [("0", "0"), ("1", "8")]),
     "ItemVariant": (r"NetworkItemVariant OK driver=(\d) entry=128 window=110-230 healed=4\+6\b", ["0", "1"]),
     "RiposteKill": (r"NetworkRiposteKill OK driver=(\d) health=52 applied=12 healed=4\+2 loot=(\d)", [("0", "0"), ("1", "1")]),
@@ -120,7 +124,7 @@ def wildlife_spawns(data, diameter):
         return None
 
     def radial(xyz):
-        # 世界坐标减 GH::Planet::HomeCenter，长度仍为厘米。
+        # 世界坐标减 Entry 地图星心，长度仍为厘米。
         x, y, z = map(float, xyz.split(","))
         point = x, y, z - 100000
         radius = math.hypot(*point)
@@ -351,26 +355,27 @@ def verify_peers(session, case):
         totals = []
         for actor in ("Client1", "Client2"):
             data = read_log(session / f"{actor}.log")
-            shapes = re.search(r"terrain applied .* total=(\d+) rev=6 rocks=(\d+)", data)
+            shapes = re.search(r"region applied .* total=(\d+) rev=6 rocks=(\d+)", data)
             result = re.search(r"NetworkTerrain both players collision OK samples=([1-9]\d*) crc=(\w+) rocks=(\d+)", data)
             if not shapes or not result or shapes.groups() != (result[1], result[3]):
                 return False
             if actor == "Client2" and os.environ.get("GH_TERRAIN_LATE_JOIN") == "1":
-                first = re.search(r"terrain applied .* rev=(\d+) ", data)
+                first = re.search(r"region applied .* rev=(\d+) ", data)
                 if not first or first[1] != "3":
                     return False
             totals.append(result.groups())
         return totals[0] == totals[1]
     if case == "HomeReopen":
         server = read_log(session / "Server.log")
-        expected = re.search(r"ServerReopen final (rev=3 terrain=12 samples=[1-9]\d* surface=\w+ rocks=[1-9]\d*)", server)
+        expected = re.search(r"ServerReopen final (rev=4 terrain=12 samples=[1-9]\d* surface=[0-9a-f]{8} "
+                             r"rocks=[1-9]\d* damage=[1-9]\d* edits=[0-9a-f]{8})\b", server)
         if not expected:
             return False
         peers = []
         caught_up = False
         for actor in ("Client1", "Client2"):
             data = read_log(session / f"{actor}.log")
-            revisions = re.findall(r"LogTemp: Display: GalaxyHaven terrain applied .* rev=(\d+) ", data)
+            revisions = re.findall(r"LogTemp: Display: GalaxyHaven region applied .* rev=(\d+) ", data)
             if revisions not in (["11", "12"], ["12"]):
                 return False
             caught_up |= revisions == ["11", "12"]
@@ -415,6 +420,9 @@ def verify_peers(session, case):
                     return False
             elif not verify_version(case, actor, data, serial):
                 return False
+        if actor == "Server" and case in ("GatherQuest", "GatherOff") and not verify_gather(data, case == "GatherQuest"):
+            print(case, "专服采集、重放或结算归属异常")
+            return False
         if case == "JourneyIsolation" and actor == "Server":
             ready = re.search(r"Journey ready owner=(\S+) order=1 revision=(\d+) ", data)
             if not ready:
@@ -504,6 +512,35 @@ def verify_peers(session, case):
     return sorted(actual) == expected and len(set(scenes)) == 1
 
 
+def verify_gather(log, enabled):
+    # 双方分别采矿和伐木。核对专服实际裁决，尤其是同号重放与新号旧代次的区别。
+    actions, mines, timeline = {}, [], []
+    for key, action, owner, result, replay, journal, inventory, layout, definition in re.findall(
+            r"Journey id=(\d+) action=(1|2|9|12|27) owner=(\S+) result=(\d+) replay=(\d) "
+            r"revision=(\d+) inventory=(\d+) layout=(\d+) .*?definition=(\d+)\b", log):
+        event = (int(action), int(result), int(replay), int(definition))
+        actions.setdefault(owner, []).append(event)
+        versions = (int(journal), int(inventory), int(layout))
+        timeline.append((owner, event, versions))
+        if action == "2":
+            mines.append((key, versions))
+    wood, metal = (1, 0, 0, 0), (2, 0, 0, 0)
+    if not enabled:
+        if len(timeline) != 5:
+            return False
+        observer, miner = timeline[0][0], timeline[1][0]
+        # 出售后甲依次建箱、存入、采木。乙等第六代后交单被拒，权益版本仍与首轮采木一致。
+        order = [(observer, wood), (miner, metal), (miner, (27, 0, 0, 1001)), (miner, wood), (observer, (12, 7, 0, 0))]
+        _, inventory, layout = timeline[2][2]
+        return (observer != miner and [(who, event) for who, event, _ in timeline] == order and
+                timeline[3][2][1:] == (inventory + 3, layout + 3) and timeline[4][2] == timeline[0][2])
+    accept = (9, 0, 0, 5291)
+    observer = [accept, wood, (12, 7, 0, 0)]
+    miner = [accept, metal, (2, 0, 1, 0), (2, 2, 0, 0), (12, 1, 0, 0), metal, (12, 0, 0, 0), (12, 10, 0, 0), wood]
+    return (sorted(actions.values()) == [observer, miner] and mines[0] == mines[1] and
+            mines[0][1] == mines[2][1] and len({key for key, _ in mines}) == 3)
+
+
 def verify_pack_orders(log):
     # 剩一格时卸装、拆堆填满后换小包均被拒，二者之间只有一次成功拆堆。
     actions = {}
@@ -546,6 +583,9 @@ def verify_replay(log):
 def verify_results(session, case, clients, *, ticket=None, second=None, build_traffic=False):
     """自动化本身通过后，再核对业务日志。仅启动专服的用例没有客户端日志。"""
     log = session / "Server.log"
+    if case == "BridgeWorkshop":
+        from journey_workshop import verify_workshop
+        return verify_workshop(session)
     if case == "ProductionPose":
         pairs = []
         for client in clients:

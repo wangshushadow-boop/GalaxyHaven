@@ -206,7 +206,13 @@ FReply SGHPlanetView::RoutePanelKey(const FKeyEvent& Event)
     if (Key == EKeys::E)
     {
         const auto* Bag = Player->FindComponentByClass<UGHInventoryComponent>();
-        if (Bag && Bag->CanAccessChest()) return ToggleBag(GH::Pack::EPage::Chest);
+        if (Bag && Walker.IsValid())
+        {
+            const auto Option = Bag->ChestOption();
+            if (Option.Available()) return ToggleBag(GH::Pack::EPage::Chest);
+            Walker->ShowToolFeedback(false, GH::Interaction::Failure(Option.Verb, Option.Status()), 2.);
+            return FReply::Handled();
+        }
     }
     return FReply::Unhandled();
 }

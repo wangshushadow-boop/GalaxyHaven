@@ -190,14 +190,14 @@ FReply SGHPlanetView::SampleConstruction()
     auto* World = Walker->GetWorld();
     const auto* State = World->GetGameState<AGHGalaxyGameState>();
     const auto Area = Walker->Construction().GetBuildArea();
-    if (!State || !State->Structures().IsReady() || !AimRay(AimPoint(), Eye, Aim)) return FReply::Handled();
+    if (!State || !State->Planet().Structures().IsReady() || !AimRay(AimPoint(), Eye, Aim)) return FReply::Handled();
     const auto Ray = Walker->TraceSite(Eye,Aim,Hit,AGHPlanetCharacter::ESiteTrace::Construction);
     if (Ray == GH::Planet::EBrushResult::Pending) return SelectUnavailable(BuildText::Reason(EPlacement::Pending));
     if (Ray != GH::Planet::EBrushResult::Ready && Ray != GH::Planet::EBrushResult::TooFar) return FReply::Handled();
     const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent());
-    if (!Box || !State->Structures().Pieces().IsValidIndex(Box->PieceIndex)) return FReply::Handled();
+    if (!Box || !State->Planet().Structures().Pieces().IsValidIndex(Box->PieceIndex)) return FReply::Handled();
     if (!Area.Contains(Hit.ImpactPoint)) return SelectUnavailable(BuildText::Reason(EPlacement::TooFar));
-    const auto& Piece = State->Structures().Pieces()[Box->PieceIndex];
+    const auto& Piece = State->Planet().Structures().Pieces()[Box->PieceIndex];
     if (!Piece.Fixed() || !Piece.Owns(Box)) return FReply::Handled();
     if (Piece.Kind != EPart::Module) return FReply::Handled();
     if (Blueprints && (!Piece.AssemblyPath.IsEmpty() || Piece.DesignShape().Edited()))

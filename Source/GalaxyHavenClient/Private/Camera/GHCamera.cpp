@@ -6,7 +6,7 @@
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "Settings/GHPlayerSettings.h"
-#include "Planet/GHHomeScene.h"
+#include "Planet/GHPlanetFrame.h"
 
 AActor* FGHCamera::Actor() const
 {
@@ -106,7 +106,7 @@ void FGHCamera::SetMode(EMode Next, AActor& Walker)
     Mode = Next;
     if (Next == EMode::Orbit)
     {
-        SetOrbit((Walker.GetActorLocation() - GH::Planet::HomeCenter).Rotation(), OrbitAltitude());
+        SetOrbit(GH::Planet::FrameFor(Walker.GetWorld()).UpAt(Walker.GetActorLocation()).Rotation(), OrbitAltitude());
         return;
     }
 

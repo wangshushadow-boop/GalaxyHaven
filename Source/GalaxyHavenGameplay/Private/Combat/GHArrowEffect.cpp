@@ -39,7 +39,7 @@ void AGHPlanetCharacter::EndArrowEffects()
     const FGHArrowSource Ending(*this);
     for (auto* Beast : TActorRange<AGHBeast>(World)) Beast->SettlePoison(&Ending);
     if (auto* Game = World->GetGameState<AGHGalaxyGameState>())
-        Game->Structures().AdvanceBurns(&Ending);
+        Game->Planet().Structures().AdvanceBurns(&Ending);
 }
 
 void FGHArrowStatus::Apply(const FGHArrowSource& Shooter, const FGHArrowEffect& Effect, int64 Now, uint64& Serial)

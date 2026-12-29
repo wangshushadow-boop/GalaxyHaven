@@ -6,7 +6,6 @@
 
 namespace
 {
-    using GH::Planet::HomeCenter;
     using GH::AI::EPathReject;
     using GH::AI::EPathStatus;
     using GH::AI::EStep;
@@ -49,10 +48,10 @@ TOptional<UGHWildlife::FDirectChoice> UGHWildlife::ChooseDirectStep(const FStepC
     const FSurfaceGoal& Goal, double StrideCm) const
 {
     const auto& Beast = Frame.Beast;
-    const FVector Up = (Frame.Here - HomeCenter).GetSafeNormal();
-    if (Up.Dot(Goal.CenterCm - HomeCenter) <= 0.) return {};
-    const FVector Forward = FVector::VectorPlaneProject(Goal.CenterCm - Frame.Here, Up).GetSafeNormal();
     const FTraversalContext Surface{*GetWorld(), Frame.Walker.Home, Frame.Leash, GH::AI::WildClearance, Cost};
+    const FVector Up = Surface.Coordinates.UpAt(Frame.Here);
+    if (Up.Dot(Goal.CenterCm - Surface.Coordinates.CenterCm) <= 0.) return {};
+    const FVector Forward = FVector::VectorPlaneProject(Goal.CenterCm - Frame.Here, Up).GetSafeNormal();
 
     // 优先到达，再取首个显著推进的普通步，最后才考虑微小推进。
     const double StartDistance = FVector::Dist(Frame.Here, Goal.CenterCm);
@@ -72,7 +71,7 @@ TOptional<UGHWildlife::FDirectChoice> UGHWildlife::ChooseDirectStep(const FStepC
     };
 
     bool bTriedForward = false;
-    const bool bFinished = Goal.ForEachFinish(Frame.Here, StrideCm, [&](const FVector& Direction, double Length)
+    const bool bFinished = Goal.ForEachFinish(Surface, Frame.Here, StrideCm, [&](const FVector& Direction, double Length)
     {
         const bool bStraight = Goal.Type == EWildGoal::Point || (Length == StrideCm && Direction.Equals(Forward));
         bTriedForward |= bStraight;
@@ -85,7 +84,7 @@ TOptional<UGHWildlife::FDirectChoice> UGHWildlife::ChooseDirectStep(const FStepC
     bool bNear = bTriedForward;
     if (Goal.Type == EWildGoal::Point)
     {
-        const auto Delta = GH::AI::SurfaceDelta(Frame.Here, (Goal.CenterCm - HomeCenter).GetSafeNormal());
+        const auto Delta = Surface.Coordinates.TangentDelta(Frame.Here, Goal.CenterCm);
         if (!Delta) return {};
         // 精确末段略长于步长时，普通步仍可能落在 1 cm 容差内。
         const double Distance = Delta->Size();
@@ -176,7 +175,7 @@ EStep UGHWildlife::FollowRoute(FStepContext& Frame, FSurfaceGoal Goal, double St
     auto Reject = CheckRoute(Frame, Goal);
     if (Reject == EPathReject::None && Goal.Type == EWildGoal::Point)
     {
-        if (!Scene->EnsureArea(Goal.ProjectionBounds(), 0.)) return EStep::Pending;
+        if (!Scene->EnsureArea(Goal.ProjectionBounds(Surface), 0.)) return EStep::Pending;
         if (!Goal.ProjectPoint(Surface)) Reject = EPathReject::Goal;
     }
     if (Reject != EPathReject::None)
@@ -206,7 +205,7 @@ EStep UGHWildlife::FollowRoute(FStepContext& Frame, FSurfaceGoal Goal, double St
     if (!Route.PointsCm.IsValidIndex(Route.Next)) return Blocked();
 
     const FVector Point = Route.PointsCm[Route.Next];
-    const auto Delta = GH::AI::SurfaceDelta(Frame.Here, (Point - HomeCenter).GetSafeNormal());
+    const auto Delta = Surface.Coordinates.TangentDelta(Frame.Here, Point);
     if (!Delta || Delta->IsNearlyZero()) return Blocked();
     const double Distance = Delta->Size();
     const auto Step = ProbeMove(Surface, Frame.Beast, *Delta / Distance, FMath::Min(StrideCm, Distance));
@@ -237,11 +236,10 @@ EStep UGHWildlife::RequestRoute(FStepContext& Frame, const FSurfaceGoal& Goal, d
         return EStep::Blocked;
     }
 
-    const auto* Game = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    if (!Game || !Scene.IsValid() || !Scene->IsReady() || !Game->Structures().IsReady()) return EStep::Blocked;
+    if (!IsCurrent(Scene.Get()) || !Habitat->Structures().IsReady()) return EStep::Blocked;
     Task.Stamp.Scene = Scene;
-    Task.Stamp.TerrainRevision = Game->Home().Revision();
-    Task.Stamp.BuildingRevision = Game->Structures().Revision();
+    Task.Stamp.TerrainRevision = Habitat->Revision();
+    Task.Stamp.BuildingRevision = Habitat->Structures().Revision();
     Task.Stamp.RequestId = ++Nav.LastRequestId;
     Task.Anchor = Goal;
     GH::AI::FPathQuery Query{Task.Stamp, Goal, Frame.Here, Task.HomeCm, Frame.Leash};
@@ -309,12 +307,13 @@ EStep UGHWildlife::Navigate(FStepContext& Frame, const GH::AI::FWildIntent& Inte
     bool bCanStep = true;
     if (Current.Type == EWildGoal::Point)
     {
-        const auto Delta = GH::AI::SurfaceDelta(Frame.Here, (Current.CenterCm - HomeCenter).GetSafeNormal());
+        const FTraversalContext Surface{*GetWorld(), Walker.Home, Frame.Leash, GH::AI::WildClearance, Cost};
+        const auto Delta = Surface.Coordinates.TangentDelta(Frame.Here, Current.CenterCm);
         bCanStep = Delta.IsSet();
         if (Delta && Delta->Size() <= StrideCm + FSurfaceGoal::PointTolerance)
         {
-            if (!Scene->EnsureArea(Current.ProjectionBounds(), 0.)) return EStep::Pending;
-            bCanStep = Current.ProjectPoint({*GetWorld(), Walker.Home, Frame.Leash, GH::AI::WildClearance, Cost});
+            if (!Scene->EnsureArea(Current.ProjectionBounds(Surface), 0.)) return EStep::Pending;
+            bCanStep = Current.ProjectPoint(Surface);
         }
     }
     if (bCanStep && Current.Reached(Frame.Here, Frame.Beast, Cost))

@@ -7,7 +7,7 @@
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Planet/GHGroundTransfer.h"
-#include "Planet/GHHomeScene.h"
+#include "Planet/GHPlanetFrame.h"
 #include "TimerManager.h"
 #include <gametools/attributes/value.hpp>
 #include <gametools/combat/contact.hpp>
@@ -64,7 +64,7 @@ EGHDefenseOutcome AGHPlanetCharacter::ReceiveCounterattack(const AGHBeast& Beast
     // 已获准的防御沿用快照。配置无效时拒绝新招，普通反击仍按基准值结算。
     const FGHGuardRules DefaultGuard;
     const auto& Guard = bGuard ? Moves.Guard : Rules.Guard.Valid() ? Rules.Guard : DefaultGuard;
-    const bool bFront = bGuard && Guard.Covers(GetActorLocation() - GH::Planet::HomeCenter,
+    const bool bFront = bGuard && Guard.Covers(GH::Planet::FrameFor(GetWorld()).UpAt(GetActorLocation()),
         GetActorForwardVector(), Beast.GetActorLocation() - GetActorLocation());
     float Phase = 0.f;
     const bool bEvading = (GetTraversal(&Phase) == EGHTraversal::Roll && Phase >= .12f && Phase <= .82f) ||

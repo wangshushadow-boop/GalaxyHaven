@@ -43,6 +43,7 @@ bool FGHOrderLossTest::RunTest(const FString&)
     Last.Revision = MAX_int32 - 1;
     TestTrue(TEXT("待领时采集和击败结算不能消耗最后一个版本"),
         !Last.CanAdvance(EGHAction::Harvest) && !Last.CanAdvance() && Last.CanAdvance(EGHAction::Collect));
+    TestFalse(TEXT("方材加工不能占用工单领取的日志版本"), Last.CanAdvance(EGHAction::StockCraft));
     auto* Job = NewObject<UGHPlayerSession>(Owner);
     Job->RegisterComponent();
     Job->RestorePlayer({});
@@ -250,8 +251,8 @@ bool FGHOrderLossTest::RunTest(const FString&)
     if (!TestTrue(TEXT("还能移走一堆时允许临时占用一种退料容量"),
         Inventory->ApplyMaterials(Delta, Current.Revision, Error) && Current.ChangesLeft() == 1)) return false;
     TestTrue(TEXT("调参也占用库存版本，只有能直接整单退款的新限额可用"),
-        !GH::Debug::ValidateLimits(Current, J.Order, Current.WoodLimit + 1, Current.MaterialLimit).IsEmpty() &&
-        GH::Debug::ValidateLimits(Current, J.Order, Current.WoodLimit, Current.MaterialLimit + 1).IsEmpty());
+        !GH::Debug::ValidateLimits(Current, J, Current.WoodLimit + 1, Current.MaterialLimit).IsEmpty() &&
+        GH::Debug::ValidateLimits(Current, J, Current.WoodLimit, Current.MaterialLimit + 1).IsEmpty());
     const auto Blocked = Current;
     Inventory->ServerSort(Current.Layout.Version);
     auto Extra = Current;

@@ -44,7 +44,7 @@ bool FGHStockGroupTest::RunTest(const FString& Scenario)
         const double Now = FPlatformTime::Seconds();
         auto* World = GEngine->GameViewport ? GEngine->GameViewport->GetWorld() : nullptr;
         auto* State = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
-        const int32 Rev = State ? State->Structures().Revision() : INDEX_NONE;
+        const int32 Rev = State ? State->Planet().Structures().Revision() : INDEX_NONE;
         const auto Fail = [&](const TCHAR* Reason, int32 Code = 0)
         {
             AddError(FString::Printf(TEXT("NetworkStockGroup %s 版本=%d 已查=%d 操作=%d 代号=%d"),
@@ -71,7 +71,7 @@ bool FGHStockGroupTest::RunTest(const FString& Scenario)
         auto* Book = PC ? PC->FindComponentByClass<UGHBlueprintComponent>() : nullptr;
         const auto* Bag = PC ? PC->FindComponentByClass<UGHInventoryComponent>() : nullptr;
         if (!Pawn || !Pawn->GetPlayerState() || World->GetNetMode() != NM_Client || !State ||
-            !State->Structures().IsReady() || !State->Home().Scene() || !State->Home().Scene()->IsReady() ||
+            !State->Planet().Structures().IsReady() || !State->Planet().Scene() || !State->Planet().Scene()->IsReady() ||
             !Book || !Bag || !Bag->GetSnapshot().Revision || !Pawn->GetCharacterMovement()->IsMovingOnGround())
             return false;
         AGHPlanetCharacter* Other = nullptr;
@@ -93,7 +93,7 @@ bool FGHStockGroupTest::RunTest(const FString& Scenario)
             Run->Pending = Run->Upload = 0;
         }
         const auto& BagData = Bag->GetSnapshot();
-        const auto& Parts = State->Structures().Pieces();
+        const auto& Parts = State->Planet().Structures().Pieces();
         const int32 Cubes = BagData.StockCount(1,EGHShape::Cube);
         const int32 Wood = BagData.Quantity(GH::Inventory::Wood);
         if (Run->Checked < 0)
@@ -207,7 +207,7 @@ bool FGHStockGroupTest::RunTest(const FString& Scenario)
         else if (!Rev)
         {
             const FVector Mid = (Pawn->GetActorLocation()+Other->GetActorLocation())*.5;
-            const FVector Up = (Mid-GH::Planet::HomeCenter).GetSafeNormal();
+            const FVector Up = State->Planet().Frame().UpAt(Mid);
             const FVector Across = Up.Cross(Other->GetActorLocation()-Pawn->GetActorLocation()).GetSafeNormal();
             bool bFound = false;
             for (int32 Angle = 0; Angle < 360 && !bFound; Angle += 15)

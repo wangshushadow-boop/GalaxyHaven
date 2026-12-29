@@ -47,7 +47,7 @@ bool FGHDebugStructureTest::RunTest(const FString&)
         Apply({{P::FreeDepth,40},{P::SnapDepth,800},{P::Skin,1}},true).Ok() &&
         Store->Get(P::SnapDepth) == 400. && Store->Get(P::Skin) == .5 && Store->Revision(P::SnapEnter) == 0);
 
-    auto& Pieces = State->Structures().HomePieces;
+    auto& Pieces = State->Planet().Structures().HomePieces;
     Pieces.SetNum(2);
     auto& Base = Pieces[0];
     Base.Id = Base.FloorId = 1;
@@ -64,13 +64,13 @@ bool FGHDebugStructureTest::RunTest(const FString&)
     Part.Spec.Material = 1;
     Part.LocalCm.Z = 220;
     const auto Original = Part.Spec;
-    const int32 Revision = State->Structures().Revision();
+    const int32 Revision = State->Planet().Structures().Revision();
     TestTrue(TEXT("默认地基可承载"), DetachedGroups(Pieces,1).IsEmpty());
     const auto Unsafe = Apply({{P::CapacityScale,.01},{P::WoodMaxHP,40}});
     TestTrue(TEXT("拒绝使既有建筑坍塌的批次"), !Unsafe.Ok() && Unsafe.Detail.Contains(TEXT("失稳")));
     TestTrue(TEXT("拒绝后参数、版本和现场不变"), Store->Get(P::CapacityScale) == 20. &&
         Store->Get(P::WoodMaxHP) == 20. && !Store->Revision(P::SnapEnter) && Part.Fixed() &&
-        Part.Spec == Original && State->Structures().Revision() == Revision);
+        Part.Spec == Original && State->Planet().Structures().Revision() == Revision);
 
     TestTrue(TEXT("无损试算"), Apply({{P::CapacityScale,10},{P::WoodMaxHP,40}}, true).Ok());
     TestEqual(TEXT("试算不写"), Store->Get(P::CapacityScale), 20.);
@@ -94,7 +94,7 @@ bool FGHDebugStructureTest::RunTest(const FString&)
     Part.ModuleDamage = 0;
     TestTrue(TEXT("解除风险后整体复位"),
         Apply({{P::CapacityScale,0,true},{P::WoodMaxHP,0,true},{P::StoneMaxHP,0,true}}).Ok());
-    TestTrue(TEXT("复位不重建星图或建筑"), State->Structures().Revision() == Revision && Part.Fixed() &&
+    TestTrue(TEXT("复位不重建星图或建筑"), State->Planet().Structures().Revision() == Revision && Part.Fixed() &&
         Part.Spec == Original && Store->Get(P::CapacityScale) == 20. && Store->Get(P::WoodMaxHP) == 20. &&
         Store->Get(P::StoneMaxHP) == 30.);
     return true;

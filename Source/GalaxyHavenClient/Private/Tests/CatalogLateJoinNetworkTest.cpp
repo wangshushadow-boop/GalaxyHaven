@@ -50,7 +50,7 @@ namespace GH::CatalogLateJoin
             auto* PC = World ? World->GetFirstPlayerController() : nullptr;
             auto* Pawn = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
             const auto* Game = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
-            if (!Pawn || !Game || !Game->Home().Scene() || !Game->Home().Scene()->IsReady()) return false;
+            if (!Pawn || !Game || !Game->Planet().Scene() || !Game->Planet().Scene()->IsReady()) return false;
             auto* Service = PC->FindComponentByClass<UGHDebugComponent>();
             auto* Session = PC->FindComponentByClass<UGHJourney>();
             const auto* Stock = PC->FindComponentByClass<UGHInventoryComponent>();

@@ -32,9 +32,9 @@ namespace GH::Building
     // 挂点也需复核这三项版本，收绳和松绳只核对绞盘代次。
     void CapturePlacementVersions(FGHBuildRequest& Request, const AGHGalaxyGameState& State, const UWorld& World)
     {
-        Request.Revision = State.Structures().Revision();
-        Request.TerrainRevision = State.Home().Revision();
-        Request.CoverageGeneration = State.Home().LocalCoverage();
+        Request.Revision = State.Planet().Structures().Revision();
+        Request.TerrainRevision = State.Planet().Revision();
+        Request.CoverageGeneration = State.Planet().LocalCoverage();
         Request.PlacementRevision = PlacementVersion(World);
     }
 }
@@ -51,9 +51,9 @@ bool GH::Building::TrySnapStockEnd(const AGHGalaxyGameState& State, FVector Eye,
 {
     const int32 Previous = SnapEnd;
     SnapEnd = 0;
-    if (Length <= 0. || !State.Structures().IsReady()) return false;
+    if (Length <= 0. || !State.Planet().Structures().IsReady()) return false;
     const auto* World = State.GetWorld();
-    const auto& Parts = State.Structures().Pieces();
+    const auto& Parts = State.Planet().Structures().Pieces();
     const auto Settings = Tuning(*World);
     // 两米处沿用配置半径，远处按视角放大，最多四倍，避免远景吸附横跨整栋建筑。
     const gametools::building::SnapWindow Window{Settings.SnapEnterCm,Settings.SnapExitCm,200.,4.};
@@ -92,7 +92,7 @@ bool GH::Building::TrySnapStockEnd(const AGHGalaxyGameState& State, FVector Eye,
         if (!Host.ContainsLocal(Tip) || !Area.Contains(Center) || !Area.Contains(Surface.Location)) return false;
         // 上下接长的内部接缝不能抢走侧面焦点。只查端心外侧所在的小范围。
         const FVector Beyond = Center+Normal*(2.*Module::ContactToleranceCm);
-        if (FBuildingGrid::OccupiedAt(State.Structures().Grid(),Parts,Beyond,Host.Id)) return false;
+        if (FBuildingGrid::OccupiedAt(State.Planet().Structures().Grid(),Parts,Beyond,Host.Id)) return false;
         // 直接命中端面时保留面内坐标，横梁仍可沿端面滑动。只有越棱和补射才取端心。
         if (Probe || !bCap)
         {
@@ -175,13 +175,13 @@ GH::Building::EPlacement UGHConstructionComponent::PreviewTarget(FVector Eye, FV
     if (Ray != EPlacement::Ready && (Pawn.HasAuthority() || Mode != ESiteTrace::Construction ||
         Ray != EPlacement::TooFar || !Hit.bBlockingHit)) return Ray;
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    if (!State || !State->Home().Terrain() || !State->Structures().IsReady() || State->Home().Revision() < 0) return EPlacement::Stale;
+    if (!State || !State->Planet().Terrain() || !State->Planet().Structures().IsReady() || State->Planet().Revision() < 0) return EPlacement::Stale;
     if (const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent()))
     {
-        if (!State->Structures().Pieces().IsValidIndex(Box->PieceIndex)) return EPlacement::Miss;
-        const auto& Target = State->Structures().Pieces()[Box->PieceIndex];
+        if (!State->Planet().Structures().Pieces().IsValidIndex(Box->PieceIndex)) return EPlacement::Miss;
+        const auto& Target = State->Planet().Structures().Pieces()[Box->PieceIndex];
         if (!Target.Fixed() || !Target.Owns(Box)) return EPlacement::Stale;
-        if (Ray == EPlacement::Ready && !Module::EnsurePart(State->Home().Scene(),Target))
+        if (Ray == EPlacement::Ready && !Module::EnsurePart(State->Planet().Scene(),Target))
             return EPlacement::Pending;
         Plan = Target;
         Request.Action = EGHBuildAction::Dismantle;
@@ -219,27 +219,27 @@ GH::Building::EPlacement UGHConstructionComponent::PreviewJoint(FVector Eye, FVe
     if (Request.Action != EGHBuildAction::Dismantle)
     {
         // 残件不可断接头，但工具仍按根件局部接面数保留轮换序号。
-        const auto Members = State->Structures().DebrisMembers(Plan.GroupId);
+        const auto Members = State->Planet().Structures().DebrisMembers(Plan.GroupId);
         if (!Members.IsEmpty())
         {
-            Plan = State->Structures().Pieces()[Members[0]];
+            Plan = State->Planet().Structures().Pieces()[Members[0]];
             Plan.Floor = FTransform::Identity;
             Plan.FloorId = 0;
-            if (Total) *Total = JointCount(State->Structures().Pieces(),Plan);
+            if (Total) *Total = JointCount(State->Planet().Structures().Pieces(),Plan);
         }
         return EPlacement::NeedPost;
     }
     if (!Total && JointIndex < 0) return EPlacement::Invalid;
     Request.Action = EGHBuildAction::StrikeJoint;
     Request.JointIndex = FMath::Max(0,JointIndex);
-    const auto& Parts = State->Structures().Pieces();
+    const auto& Parts = State->Planet().Structures().Pieces();
     const auto Selected = SelectJoint(Parts,Plan,Request.JointIndex,Request.LowerId,Marker,nullptr,Total);
     if (Total && Request.JointIndex >= *Total) Request.JointIndex = 0;
     if (Selected == EPlacement::Ready)
     {
         const int32 Lower = Algo::BinarySearchBy(Parts,Request.LowerId,&FPiece::Id);
         if (Lower == INDEX_NONE) return EPlacement::Stale;
-        if (!Module::EnsurePart(State->Home().Scene(),Parts[Lower])) return EPlacement::Pending;
+        if (!Module::EnsurePart(State->Planet().Scene(),Parts[Lower])) return EPlacement::Pending;
     }
     return Selected;
 }
@@ -260,10 +260,10 @@ GH::Building::EPlacement UGHConstructionComponent::PreviewBlast(FVector Eye, FVe
     }
     Request.Action = EGHBuildAction::Blast;
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    const auto& Structures = State->Structures();
+    const auto& Structures = State->Planet().Structures();
     const double Radius = Structures.BlastRadius();
     if (Radius <= 0 || !FMath::IsFinite(Radius)) return EPlacement::Stale;
-    auto* Scene = State->Home().Scene();
+    auto* Scene = State->Planet().Scene();
     if (!Scene || !Scene->EnsureArea(FBox::BuildAABB(Request.Hit,FVector(Radius)),Module::ContactToleranceCm))
         return EPlacement::Pending;
     const auto& Parts = Structures.Pieces();

@@ -1,0 +1,77 @@
+#include "Interaction/GHInteraction.h"
+#include "Debug/GHDebug.h"
+#include "Engine/World.h"
+#include "Galaxy/GHGalaxyGameState.h"
+#include "Planet/GHHomeScene.h"
+#include "Planet/GHPlanetCharacter.h"
+#include <gametools/action/interaction.hpp>
+
+namespace GH::Interaction
+{
+    using R = EGHResult;
+
+    EGHResult CheckReach(const APawn& Actor, const AActor& Target, FReach Reach)
+    {
+        auto* World = Actor.GetWorld();
+        if (!World || Target.GetWorld() != World || Actor.IsActorBeingDestroyed() || Target.IsActorBeingDestroyed())
+            return R::Stale;
+        const FVector From = Actor.GetActorLocation() + Actor.GetActorUpVector() * Reach.EyeHeight;
+        const FVector To = Target.GetActorLocation() + Target.GetActorUpVector() * Reach.TargetHeight;
+        if (FVector::DistSquared(From, To) > FMath::Square(Debug::Read(World, Reach.Limit))) return R::TooFar;
+        const auto* State = World->GetGameState<AGHGalaxyGameState>();
+        auto* Scene = State ? State->Planet().Scene() : nullptr;
+        if (!Scene || !Scene->EnsureArea(FBox(ForceInit) + From + To + Target.GetActorLocation(), 1.)) return R::NotReady;
+        FCollisionQueryParams Query(SCENE_QUERY_STAT(Interaction), Reach.bComplex, &Actor);
+        Query.AddIgnoredActor(&Target);
+        return World->LineTraceTestByChannel(From, To, ECC_Visibility, Query) ? R::TooFar : R::Success;
+    }
+
+    void FOption::Consider(const AGHPlanetCharacter& Actor, AActor* Candidate, FReach Reach,
+        TFunctionRef<EGHResult()> Check)
+    {
+        using namespace gametools::action;
+        if (!IsValid(Candidate) || Candidate->IsActorBeingDestroyed() || Candidate->GetWorld() != Actor.GetWorld()) return;
+        const double Distance = FVector::DistSquared(Actor.GetActorLocation(), Candidate->GetActorLocation());
+        std::optional<InteractionRank> Current;
+        if (Target.IsValid()) Current = InteractionRank{Available(), DistanceSquared};
+        // 已有更近的可用目标时，无须为其他候选请求碰撞或追踪射线。
+        if (!prefer_interaction({true, Distance}, Current)) return;
+        const auto Motion = Verb == EVerb::PickUp ? EGHMotion::Pickup : EGHMotion::Interact;
+        R Next = Actor.Actions().Allows(Motion) ? CheckReach(Actor, *Candidate, Reach) : R::Blocked;
+        if (Next == R::Success) Next = Check();
+        if (!prefer_interaction({Next == R::Success, Distance}, Current)) return;
+        Target = Candidate;
+        DistanceSquared = Distance;
+        Result = Next;
+    }
+
+    EGHResult FOption::Status() const
+    {
+        if (Result == R::NoTarget) return Result;
+        return Target.IsValid() && !Target->IsActorBeingDestroyed() ? Result : R::Stale;
+    }
+
+    FText Failure(EVerb Verb, EGHResult Result)
+    {
+        switch (Result)
+        {
+        case R::Success: return FText::GetEmpty();
+        case R::NoTarget:
+            if (Verb == EVerb::PickUp) return INVTEXT("附近没有可拾取的物品");
+            if (Verb == EVerb::OpenChest) return INVTEXT("请先建造私人箱子");
+            return INVTEXT("请先连接营地");
+        case R::TooFar: return INVTEXT("请靠近目标并避开遮挡");
+        case R::NotReady: return INVTEXT("目标暂不可用，请稍后再试");
+        case R::Stale: return INVTEXT("状态已更新，请重新确认");
+        case R::Blocked: return INVTEXT("当前无法执行该操作");
+        case R::Already: return Verb == EVerb::OpenChest ? INVTEXT("已有私人箱子") : INVTEXT("已拥有这件物品");
+        case R::Busy: return INVTEXT("请先完成并领取现有工单");
+        case R::NoRoom: return INVTEXT("请先整理背包或腾出空间");
+        case R::DeliveryBlocked: return INVTEXT("请先移出材料，为工单成品或退料留出空间");
+        case R::JournalLimit: return INVTEXT("本局日志剩余次数不足，无法保证委托结算");
+        case R::InventoryLimit: return INVTEXT("本局可用库存操作次数不足");
+        case R::Missing: return INVTEXT("缺少所需物品或材料");
+        default: return INVTEXT("操作无效");
+        }
+    }
+}

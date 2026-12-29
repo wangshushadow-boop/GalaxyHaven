@@ -380,7 +380,7 @@ bool UGHPlanetMovement::EnsureSweep(FVector From, FVector To, double ExtraCm) co
     if (!CharacterOwner || CharacterOwner->GetLocalRole() == ROLE_SimulatedProxy || !GetWorld()) return true;
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     if (!State) return true;
-    auto* Scene = State->Home().Scene();
+    auto* Scene = State->Planet().Scene();
     // 即使本步从蹲姿站起也要容纳完整胶囊和向下探测台阶的距离。
     const double Height = GetDefault<AGHPlanetCharacter>()->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
     const double Margin = Height + MaxStepHeight + MAX_FLOOR_DIST + ExtraCm;
@@ -474,7 +474,7 @@ void UGHPlanetMovement::PerformMovement(float DeltaSeconds)
     if (UpdatedComponent)
     {
         const FVector From = UpdatedComponent->GetComponentLocation();
-        const FVector Down = (GH::Planet::HomeCenter - From).GetSafeNormal();
+        const FVector Down = GH::Planet::FrameFor(GetWorld()).GravityAt(From);
         if (!Down.IsNearlyZero()) SetGravityDirection(Down);
 
         // 起跳已计入速度。给本步急转、下落和新发起的闪避留出余量，缺块时不消耗动作相位。

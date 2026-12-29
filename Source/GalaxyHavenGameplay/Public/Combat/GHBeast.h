@@ -24,9 +24,10 @@ namespace GH::Combat
 
     // 专服在一批战斗视线判定前结清旧火。结构变化会同步通知，调用方需复核持有的动作。
     GALAXYHAVENGAMEPLAY_API bool PrepareSight(UWorld& World);
-    // 实体感知和出生前的主路采样共用玩家眼高、射线方向及遮挡通道。
-    GALAXYHAVENGAMEPLAY_API bool HasSightLine(UWorld& World, const FVector& BeastCenter,
-        const FVector& PlayerCenter, const FVector& PlayerUp, const FCollisionQueryParams& Query);
+    // 出生探测与感知共用眼高。近战从实际出手点另测一条线。
+    inline FVector PlayerEye(FVector Center, FVector Up) { return Center + Up * 50.; }
+    GALAXYHAVENGAMEPLAY_API bool HasSightLine(UWorld& World, const FVector& Start, const FVector& End,
+        const FCollisionQueryParams& Query, FSightStats* Stats = nullptr);
 }
 
 // 反击只提供攻击方的规则。护甲是否穿戴、格挡和闪避仍由角色在接触时判断。

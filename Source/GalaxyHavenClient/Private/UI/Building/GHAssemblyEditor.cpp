@@ -152,7 +152,7 @@ namespace GH::Building
         auto* Component = Service();
         const auto* Scene = State();
         if (!Component || !AssemblyDraft || !Session.CanRegister(*Placements)) return FReply::Handled();
-        if (!Scene || !Scene->Structures().IsReady() || !Selected.Matches(*Scene))
+        if (!Scene || !Scene->Planet().Structures().IsReady() || !Selected.Matches(*Scene))
         {
             Notice = BuildText::String(TEXT("现场已变化，请重新框选。"),TEXT("The site changed. Select the pieces again."));
             return FReply::Handled();

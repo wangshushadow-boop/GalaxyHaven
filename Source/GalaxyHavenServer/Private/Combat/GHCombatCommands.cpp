@@ -22,7 +22,7 @@ namespace GH::Combat
         // 空营地只接受遭遇号为 0 的召唤，旧的换种请求不能触发重召。
         const bool bHasBeast = IsValid(Camp->Beast);
         if (C.Intent.Motion.Encounter != (bHasBeast ? Camp->Beast->Encounter() : 0)) return R::Stale;
-        const bool bHunting = C.Journal.Quest.Stage == EGHQuest::Active;
+        const bool bHunting = C.Journal.Quest.CampHunt();
         const int32 MonsterId = bHunting ? C.Journal.Quest.MonsterId : GH::Monsters::DefaultMonster;
         if (bHasBeast)
         {

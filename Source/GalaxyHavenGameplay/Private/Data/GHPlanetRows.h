@@ -30,6 +30,8 @@ struct FGHPlanetTemplateRow : public FTableRowBase
     UPROPERTY(EditAnywhere) int32 TreeSpacingM = 0;
     UPROPERTY(EditAnywhere) int32 TreeWood = 0;
     UPROPERTY(VisibleAnywhere) FString Comment;
+    // 从登陆目录解析后冻结，生成线程不读取配置对象。
+    bool bResourceForest = false;
 };
 
 namespace GH::Data

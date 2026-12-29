@@ -14,6 +14,7 @@
 #include "GameFramework/PlayerState.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Journey/GHJourney.h"
+#include "Players/GHInventoryReservations.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHHomeScene.h"
 #include "Tests/AutomationCommon.h"
@@ -174,10 +175,11 @@ namespace GH::Building::HouseTest
         const auto* Body = Pawn.GetCapsuleComponent();
         const auto Shape = FCollisionShape::MakeCapsule(Body->GetScaledCapsuleRadius(),Body->GetScaledCapsuleHalfHeight());
         FCollisionQueryParams Query(SCENE_QUERY_STAT(StockHouse),false,&Pawn);
+        const auto Coordinates = GH::Planet::FrameFor(Pawn.GetWorld());
         const auto Clear = [&](FVector From,FVector To)
         {
             // 角色沿真实星球径向站立，房屋却随局部地面倾斜。
-            const FVector Up = (Floor.TransformPosition((From+To)*.5)-GH::Planet::HomeCenter).GetSafeNormal();
+            const FVector Up = Coordinates.UpAt(Floor.TransformPosition((From+To)*.5));
             FHitResult Hit;
             if (!Pawn.GetWorld()->SweepSingleByChannel(Hit,Floor.TransformPosition(From),Floor.TransformPosition(To),
                 FQuat::FindBetweenNormals(FVector::UpVector,Up),ECC_Pawn,Shape,Query)) return true;
@@ -192,7 +194,7 @@ namespace GH::Building::HouseTest
         if (!bStair)
             return Clear({-40,-230,42+H},{-40,30,42+H}) && !Clear({-120,-230,42+H},{-120,30,42+H});
         // 踏面中心到下一阶前缘为 10 cm。沿 45° 走线扫掠时，胶囊底部还需留出球冠与棱角的切线距离。
-        const auto GravityAxis = Floor.InverseTransformVectorNoScale((Floor.GetLocation()-GH::Planet::HomeCenter).GetSafeNormal());
+        const auto GravityAxis = Floor.InverseTransformVectorNoScale(Coordinates.UpAt(Floor.GetLocation()));
         const double Radius = Body->GetScaledCapsuleRadius();
         const double Lift = 10.+Radius*(FMath::Sqrt(2.)-1.)+(H-Radius)*FMath::Abs(GravityAxis.Y)+2.;
         if (Pawn.GetCharacterMovement()->MaxStepHeight < Lift) return false;
@@ -264,7 +266,7 @@ bool FGHStockHouseFullTest::RunTest(const FString& Scenario)
         auto* Library = PC ? PC->FindComponentByClass<UGHBlueprintComponent>() : nullptr;
         const auto* State = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
         const auto View = GH::SlateTests::PlanetView();
-        if (!Pawn || !Bag || !Bag->GetSnapshot().Revision || !State || !State->Structures().IsReady() ||
+        if (!Pawn || !Bag || !Bag->GetSnapshot().Revision || !State || !State->Planet().Structures().IsReady() ||
             !View || !View->Camera.OnSurface() || !Pawn->GetPlayerState() || !Library ||
             (Run->Step < 4 && !Pawn->GetCharacterMovement()->IsMovingOnGround())) return false;
         AGHPlanetCharacter* Peer = nullptr;
@@ -278,7 +280,7 @@ bool FGHStockHouseFullTest::RunTest(const FString& Scenario)
         const bool bBuild = Run->bBuilder;
         const int32 Total = Run->Design.Parts.Num();
         const auto& Stock = Bag->GetSnapshot().Stock;
-        const auto& Parts = State->Structures().Pieces();
+        const auto& Parts = State->Planet().Structures().Pieces();
         if (!Run->Step)
         {
             const auto& Inv = Bag->GetSnapshot();
@@ -328,7 +330,8 @@ bool FGHStockHouseFullTest::RunTest(const FString& Scenario)
                     int32 Need = -Inv.StockCount(1,Def.Shape);
                     for (const auto& P : Run->Design.Parts) Need += int32(P.Spec.Shape == Def.Shape);
                     if (Need <= 0) continue;
-                    const int32 Count = FMath::Min(Need,Inv.QuoteStockCraft(1,Def.Shape,Need).Maximum);
+                    const auto Quote = Inv.QuoteStockCraft(1, Def.Shape, Need, GH::Players::PendingGrants(Journal));
+                    const int32 Count = FMath::Min(Need, Quote.Maximum);
                     if (Count > 0) Run->Request = Journey->SendStockCraft(1,Def.Shape,Count);
                     else if (Journal.Camp->Wood > 0) Run->Request = Journey->Send(EGHAction::Harvest);
                     Run->Next = Now+.15;
@@ -380,7 +383,7 @@ bool FGHStockHouseFullTest::RunTest(const FString& Scenario)
                 }
                 if (Plan.Added.Num()!=Total) return Fail(TEXT("大组合被拆开"));
                 const auto Base = HouseTest::HouseFrame(Plan.Added);
-                const auto Vertical = Base.InverseTransformVectorNoScale((Base.GetLocation()-GH::Planet::HomeCenter).GetSafeNormal());
+                const auto Vertical = Base.InverseTransformVectorNoScale(State->Planet().Frame().UpAt(Base.GetLocation()));
                 // 选择楼梯走向平缓的地点，避免 45° 梯段叠加纵坡后超过角色的可行走角度。
                 if (FMath::Abs(Vertical.Y)>.1 || FMath::Abs(Vertical.X)>.4) continue;
                 // 结构能落地不保证迎门一侧能走上去。检查门外地面，仍由两个角色分别实走。
@@ -416,8 +419,8 @@ bool FGHStockHouseFullTest::RunTest(const FString& Scenario)
             if (View->Placements.Pending()) return false;
             if (bBuild && Pawn->Construction().GetBuildReply().Operation == Run->Operation &&
                 Pawn->Construction().GetBuildReply().Result != EPlacement::Ready) return Fail(TEXT("专服未接受整屋"));
-            if (!State->Structures().Revision()) return false;
-            if (State->Structures().Revision()!=1 || Parts.Num()!=Total || Stock!=Run->Expected)
+            if (!State->Planet().Structures().Revision()) return false;
+            if (State->Planet().Structures().Revision()!=1 || Parts.Num()!=Total || Stock!=Run->Expected)
                 return Fail(TEXT("一次提交后的成员数、场景版本或私人库存不符"));
             const auto Local = HouseTest::HouseLocal(Parts);
             int32 FloorCount = 0;
@@ -446,7 +449,7 @@ bool FGHStockHouseFullTest::RunTest(const FString& Scenario)
             return false;
         }
         if (Parts.Num()<Total || ((Run->Step<6 || Run->bCraft) &&
-            (State->Structures().Revision()!=1 || Parts.Num()!=Total || Stock!=Run->Expected)))
+            (State->Planet().Structures().Revision()!=1 || Parts.Num()!=Total || Stock!=Run->Expected)))
             return Fail(TEXT("落地后出现二次扣费或异常坍塌"));
         const auto Base = HouseTest::HouseFrame(Parts);
         const FVector Here = Base.InverseTransformPosition(Pawn->GetActorLocation());
@@ -550,7 +553,7 @@ bool FGHStockHouseFullTest::RunTest(const FString& Scenario)
         if (!Run->bCraft)
         {
             if (!Peer) return false;
-            const int32 Rev = State->Structures().Revision();
+            const int32 Rev = State->Planet().Structures().Revision();
             const auto& Inv = Bag->GetSnapshot();
             const auto& Old = Parts[Run->Lintel];
             if (Run->Operation)
@@ -617,7 +620,7 @@ bool FGHStockHouseFullTest::RunTest(const FString& Scenario)
             }
         }
         UE_LOG(LogTemp,Display,TEXT("Network%s OK player=%d rev=%d parts=%d paid=%d floor=20 door=1 stair=1 walk=1 return=1 window=14 replaced=%d"),
-            *Run->Case,bBuild ? 1 : 2,State->Structures().Revision(),Parts.Num(),bBuild ? Total : int32(!Run->bCraft),int32(!Run->bCraft));
+            *Run->Case,bBuild ? 1 : 2,State->Planet().Structures().Revision(),Parts.Num(),bBuild ? Total : int32(!Run->bCraft),int32(!Run->bCraft));
         return true;
     }));
     return true;

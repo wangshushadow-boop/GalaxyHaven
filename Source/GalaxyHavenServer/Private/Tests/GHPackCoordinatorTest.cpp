@@ -21,7 +21,7 @@ bool FGHPackCoordinatorTest::RunTest(const FString&)
         if (Context.World() && Context.World()->GetNetMode() == NM_DedicatedServer) World = Context.World();
     if (!TestNotNull(TEXT("专用服世界"), World)) return false;
 
-    const FVector Origin = GH::Planet::HomeCenter + FVector(0,0,30000);
+    const FVector Origin = GH::Planet::FrameFor(World).ToWorld(FVector(0,0,300));
     auto* Scene = World->SpawnActor<AGHHomeScene>();
     auto* Controller = World->SpawnActor<APlayerController>();
     auto* OtherController = World->SpawnActor<APlayerController>();

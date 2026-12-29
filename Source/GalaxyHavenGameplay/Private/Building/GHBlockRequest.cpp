@@ -36,7 +36,7 @@ GH::Building::EPlacement UGHConstructionComponent::PlanBlocks(FVector Eye, FVect
     Request = {};
     const auto& Pawn = Character();
     auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    if (!State || !State->Structures().IsReady() || !Pawn.GetController()) return EPlacement::Stale;
+    if (!State || !State->Planet().Structures().IsReady() || !Pawn.GetController()) return EPlacement::Stale;
     if ((Tool != ETool::Repair && !IsShot(Tool)) || Eye.ContainsNaN() ||
         Aim.ContainsNaN() || !Aim.IsNormalized()) return EPlacement::Invalid;
     FHitResult Hit;
@@ -46,13 +46,13 @@ GH::Building::EPlacement UGHConstructionComponent::PlanBlocks(FVector Eye, FVect
     if (Ray != EPlacement::Ready && (Pawn.HasAuthority() || Tool != ETool::Repair ||
         Ray != EPlacement::TooFar || !Hit.bBlockingHit)) return Ray;
     const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent());
-    if (Hit.bStartPenetrating || !Box || !State->Structures().Pieces().IsValidIndex(Box->PieceIndex))
+    if (Hit.bStartPenetrating || !Box || !State->Planet().Structures().Pieces().IsValidIndex(Box->PieceIndex))
         return EPlacement::Miss;
-    const auto& P = State->Structures().Pieces()[Box->PieceIndex];
+    const auto& P = State->Planet().Structures().Pieces()[Box->PieceIndex];
     if (!P.Fixed() || !P.Owns(Box) || P.Kind!=EPart::Module) return EPlacement::Stale;
     if (Ray == EPlacement::Ready)
     {
-        auto* Scene = State->Home().Scene();
+        auto* Scene = State->Planet().Scene();
         if (!Module::EnsurePart(Scene,P)) return EPlacement::Pending;
         if (Tool == ETool::Shell && !Scene->EnsureArea(FBox::BuildAABB(Hit.ImpactPoint,
             FVector(GH::Debug::Read(GetWorld(),EGHParam::ShellRadiusCm))), Module::ContactToleranceCm))
@@ -110,7 +110,7 @@ GH::Building::EPlacement UGHConstructionComponent::DecideBlock(const FGHBuildReq
         {
             return Bag && Bag->CommitConstruction(MoveTemp(Plan.Payment),Request.InventoryRevision);
         };
-        const auto Status = State->Structures().CommitConstruction({.Updated = MakeArrayView(&Plan.Repaired, 1)}, Pay);
+        const auto Status = State->Planet().Structures().CommitConstruction({.Updated = MakeArrayView(&Plan.Repaired, 1)}, Pay);
         if (Status != EPlacement::Ready) return Status;
     }
     else
@@ -118,7 +118,7 @@ GH::Building::EPlacement UGHConstructionComponent::DecideBlock(const FGHBuildReq
         const bool bShell = Tool == ETool::Shell;
         const double Radius = bShell ? GH::Debug::Read(GetWorld(),EGHParam::ShellRadiusCm) : 0.;
         const int32 Power = int32(GH::Debug::Read(GetWorld(), bShell ? EGHParam::ShellDamage : EGHParam::ShotDamage));
-        const auto Status = State->Structures().HitModules(Plan.TargetIndex,ImpactPoint,Power,Radius);
+        const auto Status = State->Planet().Structures().HitModules(Plan.TargetIndex,ImpactPoint,Power,Radius);
         if (Status != EPlacement::Ready) return Status;
         NextBlockShot = Now + GH::Debug::Read(GetWorld(), bShell ? EGHParam::ShellInterval : EGHParam::ShotInterval);
     }

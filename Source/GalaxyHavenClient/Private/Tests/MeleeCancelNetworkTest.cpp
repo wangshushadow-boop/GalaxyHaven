@@ -158,9 +158,11 @@ namespace GH::MeleeCancel
                         !Mouse(EKeys::LeftMouseButton,false) || Sent.Id!=Reply.Id || Moves.HeldMs()>=0)
                         return Fail(TEXT("持键收起地形工具后松键误触发攻击"));
                     // 建造按下后直接换剑，松键仍属于原按压。
-                    if (!Tap(EKeys::Three) || !Mouse(EKeys::LeftMouseButton,true) ||
-                        !Tap(EKeys::K) || Local->HeldItem()!=EGHHeldItem::Sword ||
-                        !Mouse(EKeys::LeftMouseButton,false) || Sent.Id!=Reply.Id || Moves.HeldMs()>=0)
+                    if (!Tap(EKeys::Three)) return Fail(TEXT("未响应建造快捷键"));
+                    if (!PointerAt({.42,.45}, true)) return Fail(TEXT("建造时未收到左键按下"));
+                    if (!Tap(EKeys::K) || Local->HeldItem()!=EGHHeldItem::Sword) return Fail(TEXT("建造中换剑失败"));
+                    if (!Mouse(EKeys::LeftMouseButton,false)) return Fail(TEXT("换剑后未收到左键松开"));
+                    if (Sent.Id!=Reply.Id || Moves.HeldMs()>=0)
                         return Fail(TEXT("建造按住左键换剑后松键误触发攻击"));
                     if (!Tap(EKeys::X) || Local->HeldItem()!=EGHHeldItem::Empty)
                         return Fail(TEXT("换剑测试后未恢复空手"));

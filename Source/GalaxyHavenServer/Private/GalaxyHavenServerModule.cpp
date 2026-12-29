@@ -1,5 +1,7 @@
 #include "Modules/ModuleManager.h"
 #include "Rewards/GHQuestRewards.h"
+#include "Quest/GHGatherCredit.h"
+#include "Resource/GHHarvest.h"
 #include "Building/GHBuildAuthority.h"
 #include "Debug/GHDebugAuthority.h"
 #include "Building/GHConstructionComponent.h"
@@ -17,6 +19,8 @@ public:
         GH::Debug::StartAuthority();
         UGHConstructionComponent::BuildAuthority.BindStatic(&FGHBuildAuthority::Decide);
         UGHJourney::Authority.BindStatic(&FGHJourneyService::Decide);
+        GH::Resource::FHarvestReceipt::Admission.BindStatic(&GH::Quests::CanRecordHarvest);
+        HarvestHandle = GH::Resource::FHarvestReceipt::Confirmed.AddStatic(&GH::Quests::OnHarvest);
         DefeatHandle = AGHTrainingBeast::Defeated.AddStatic(&FGHQuestRewards::Defeated);
         FGHRewardQueue::Resume.BindStatic(&FGHQuestRewards::Retry);
     }
@@ -27,11 +31,13 @@ public:
         GH::Debug::StopAuthority();
         UGHConstructionComponent::BuildAuthority.Unbind();
         UGHJourney::Authority.Unbind();
+        GH::Resource::FHarvestReceipt::Admission.Unbind();
+        GH::Resource::FHarvestReceipt::Confirmed.Remove(HarvestHandle);
         AGHTrainingBeast::Defeated.Remove(DefeatHandle);
         FGHRewardQueue::Resume.Unbind();
     }
 private:
-    FDelegateHandle DefeatHandle;
+    FDelegateHandle HarvestHandle, DefeatHandle;
 };
 
 IMPLEMENT_MODULE(FGalaxyHavenServerModule, GalaxyHavenServer);

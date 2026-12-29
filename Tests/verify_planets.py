@@ -2,7 +2,6 @@
 import argparse
 import json
 import math
-import os
 from pathlib import Path
 import re
 import subprocess
@@ -12,11 +11,18 @@ import time
 
 from journey_logs import read_log
 from journey_session import wait_for_tests
-from verify_journey import ROOT, workspace
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Scripts"))
+import workspace
 
+ROOT = workspace.ROOT
+
+
+# 星球用例在 UE 内等待 300 秒，另给进程启动和结果写入留出时间。
+PLANET_TIMEOUT = 330
 
 # 同一银河种子比较大小。干旱家园另测一个种子，覆盖非默认初始地貌。
 CASES = {"home": ("H1", 200, "Home", 2026), "arid": ("H1", 240, "Arid", 3141),
+         "a2": ("A2", 500, "Forest", 2026),
          **{str(d): ("A1", d, "Forest", 2026) for d in (400, 500, 600)}}
 METRIC = re.compile(r"LogTemp: Display: GalaxyHaven (?:planet perf )?(select|field|scene|update|join|forest|route) (.*)")
 
@@ -43,11 +49,49 @@ def one(text, pattern):
     return found[0]
 
 
+def check_landings(logs, seed):
+    # 票据槽由启动器分配。重连仍用第一槽，但 UE 玩家编号、控制器和区域批次均属于新连接。
+    server = logs["Server"]
+    first, _, reopened = server.partition("GalaxyHaven home close terrain=2")
+    visits = [("Client1", first, 0, "0"), ("Client2", first, 1, "0")]
+    if "Reopen" in logs:
+        visits.append(("Reopen", reopened, 0, "2"))
+    require(server.count("GalaxyHaven landing: up=") == server.count("GalaxyHaven building ready ") ==
+            server.count("ResourceLanding ") == len(visits), "专服安全降落、碰撞确认或落点采样次数不符")
+
+    def position(text, player):
+        return one(text, rf"ResourceLanding galaxy={seed} player={player} x=([-\d.]+) y=([-\d.]+) z=([-\d.]+) controller=(\S+)")
+
+    def natural(text, controller, area):
+        return one(text, rf"GalaxyHaven landing region player={re.escape(controller)} region={area} natural=([0-9a-f]{{8}})\b")
+
+    players = set()
+    for name, session, slot, revision in visits:
+        text = logs[name]
+        actor, build, terrain, area, crc, player, batch = one(session,
+            r"GalaxyHaven building ready player=(\S+) rev=(\d+) terrain=(\d+) parts=\d+ region=([1-9]\d*) "
+            rf"crc=([0-9a-f]{{8}}) id=(\d+) slot={slot} batch=([1-9]\d*)\b")
+        require((build, terrain) == ("0", revision) and (revision, player) not in players,
+                name + " 入场修订或玩家身份不符")
+        players.add((revision, player))
+        require(text.count("ResourceLanding ") == 1, name + " 落点采样次数不符")
+        *origin, owner = position(session, player)
+        *xyz, local = position(text, player)
+        require(owner == actor and math.dist(tuple(map(float, origin)), tuple(map(float, xyz))) <= 5.,
+                name + " 玩家身份或落点与专服不一致")
+        require(natural(session, actor, area) == natural(text, local, area), name + " 降落区域天然地形不一致")
+        # 换区或追平可能产生多次确认，只接受专服放行该玩家所用的区域与批次。
+        confirmed = one(text, rf"GalaxyHaven landing confirmed region={area} rev=(\d+) terrain=(\d+) "
+                              rf"crc=([0-9a-f]{{8}}) player={re.escape(local)} batch={batch}\b")
+        require(confirmed == (build, terrain, crc), name + " 降落区域修订或碰撞不一致")
+
+
 def collect(folder, names, case, serial):
     planet, size, template, _ = CASES[case]
     logs = {name: read_log(folder / f"{name}.log") for name in names}
     report = {name: metrics(text) for name, text in logs.items()}
     server = report["Server"]
+    check_landings(logs, CASES[case][3])
     description = one(logs["Server"], r"LogTemp: Display: GalaxyHaven planet (id=.*)")
     require(description.startswith(f"id={planet} ") and f" diameter={size} template={template} " in description,
             f"启动参数不符 {description}")
@@ -84,10 +128,10 @@ def collect(folder, names, case, serial):
             sum(forest[k + "_trees"] for k in zones[1:]) == forest["trees"] == server["scene"][0]["living"],
             "生态分区面积或树数不符")
     require(all(0 <= s["trunks"] <= s["living"] for s in server["scene"]), "驻留树干超过全星存活树数")
-    if planet == "A1":
+    if template == "Forest":
         routes = {row["kind"]: row for row in server["route"]}
         require(set(routes) == {"wood", "copper"} and
-                all(r["length_m"] > 0 and r[k] > 0 for k, r in routes.items()), "初林路线没有有效收益")
+                all(r["length_m"] > 0 and r[k] > 0 for k, r in routes.items()), "森林模板路线没有有效收益")
         grove = routes["wood"]
         require(grove["length_m"] <= .4 * size and grove["trees"] >= 2 and
                 0 < grove["reachable"] <= grove["trees"] and grove["wood"] == grove["reachable"] * int(wood),
@@ -99,7 +143,7 @@ def collect(folder, names, case, serial):
           "join_bytes", [r["out_bytes"] for r in server["join"]], flush=True)
 
 
-def run(editor, case, args):
+def run(editor, case, port, *, restore=False, serial=False):
     planet, size, template, seed = CASES[case]
     folder = Path(tempfile.mkdtemp(prefix=f"Planet-{case}-", dir=workspace.log_directory()))
     print(folder, flush=True)
@@ -121,29 +165,34 @@ def run(editor, case, args):
         log = start(name, address, "-game", rhi, "-windowed", "-RenderOffscreen", "-ResX=900", "-ResY=600",
                     f"-GameUserSettingsIni={folder / name}.ini",
                     f"-ExecCmds=t.MaxFPS 60,gh.GrassDensity {density},Automation Now;RunTests ^{test}$",
-                    "-TestExit=Automation Test Queue Empty")
+                    *([] if name == "Reopen" else ["-TestExit=Automation Test Queue Empty"]))
         return log, test
 
     try:
         test = "GalaxyHaven.Server.ResourceRace"
-        options = ["-GHHomeTemplate=Arid"] if template == "Arid" else []
-        if not args.serial:
+        options = [f"-GHPlanetTemplate={template}"] if template == "Arid" else []
+        if restore:
+            options.append("-GHResourceRestore")
+        if not serial:
             options.append("-useperfthreads")
         log = start("Server", f"/Engine/Maps/Entry?GalaxySeed={seed}", "-server", "-nullrhi",
-                    "-MULTIHOME=127.0.0.1", f"-port={args.port}", "-GHWildPeace", *options,
+                    "-MULTIHOME=127.0.0.1", f"-port={port}", "-GHWildPeace", *options,
                     f"-GHPlanet={planet}", f"-GHPlanetDiameter={size}", f"-ExecCmds=Automation Now;RunTests ^{test}$")
         server = processes["Server"]
         address = workspace.wait_for_server(server, log)
-        tests = [(log, test), *(client(n, "GalaxyHaven.Network.ResourceRace") for n in ("Client1", "Client2"))]
-        require(wait_for_tests(tests, [server]), "双端竞采未通过")
-        if args.restore:
+        tests = [client(n, "GalaxyHaven.Network.ResourceRace") for n in ("Client1", "Client2")]
+        # 重开模式下专服要等新玩家站稳才结束测试，先让竞采双端自动退出。
+        if not restore:
+            tests.append((log, test))
+        require(wait_for_tests(tests, [server], timeout=PLANET_TIMEOUT), "双端竞采未通过")
+        if restore:
             deadline = time.monotonic() + 90
             while "GalaxyHaven home close terrain=2" not in read_log(log):
                 require(time.monotonic() < deadline and server.poll() is None, "未等到空服卸载")
                 time.sleep(.25)
-            require(wait_for_tests([client("Reopen", "GalaxyHaven.Network.ResourceRestore")], [server]),
-                    "空服重开后未追平")
-        collect(folder, processes, case, args.serial)
+            require(wait_for_tests([(log, test), client("Reopen", "GalaxyHaven.Network.ResourceRestore")],
+                                   [server], timeout=PLANET_TIMEOUT), "空服重开后未追平")
+        collect(folder, processes, case, serial)
     finally:
         for process in reversed(processes.values()):
             if process.poll() is None:
@@ -157,7 +206,7 @@ def run(editor, case, args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("cases", nargs="*", help="可选 home、arid、400、500、600，默认全部")
+    parser.add_argument("cases", nargs="*", help="可选 " + "、".join(CASES) + "，默认全部")
     parser.add_argument("--port", type=int, default=18176)
     parser.add_argument("--restore", action="store_true", help="双端离服后重连检查树号、地形与碰撞")
     parser.add_argument("--serial", action="store_true", help="用引擎专服默认串行策略作性能对照")
@@ -168,4 +217,4 @@ if __name__ == "__main__":
     for case in args.cases or CASES:
         if case not in CASES:
             parser.error("未知场景 " + case)
-        run(editor, case, args)
+        run(editor, case, args.port, restore=args.restore, serial=args.serial)

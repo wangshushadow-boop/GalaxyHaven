@@ -1,4 +1,6 @@
 #include <gametools/action/combo.hpp>
+#include <gametools/action/interaction.hpp>
+#include <gametools/quest/progress.hpp>
 #include <gametools/building/snap.hpp>
 #include <gametools/building/stock.hpp>
 #include <gametools/combat/draw.hpp>
@@ -22,6 +24,7 @@
 #include <gametools/terrain/hydrology.hpp>
 #include <gametools/terrain/soil.hpp>
 #include <gametools/voxel/footprint.hpp>
+#include <gametools/voxel/demand.hpp>
 #include <cmath>
 #include <cstdio>
 #include <numbers>
@@ -31,6 +34,14 @@
 int main()
 {
     using namespace gametools;
+    const auto Credit = quest::credit_once(5, {quest::Stage::Active, 0}, 1, 2, 3);
+    const auto Replay = quest::credit_once(5, Credit.next, 2, 2, 3);
+    if (!action::prefer_interaction({true, 9.}, action::InteractionRank{false, 1.}) ||
+        Credit.next.current != 3 || Replay.status != quest::QuestStatus::Duplicate || Replay.next != Credit.next)
+    {
+        std::fputs("interaction or confirmed quest credit failed\n", stderr);
+        return 1;
+    }
     constexpr std::int64_t Price = 3;
     const auto Wallet = economy::plan_balance(10, -Price);
     if (skill::check_learn(false, true, Price) != skill::LearnStatus::Success ||
@@ -42,9 +53,12 @@ int main()
 
     const std::int32_t Held[]{1, 2}, Desired[]{2, 3};
     const auto Grants = skill::plan_grants(Held, Desired);
+    std::int32_t BatchCost[2]{};
+    const auto Quote = crafting::quote_batches(Held, Desired, 1, 2, 6, BatchCost);
+    const combat::Contribution Strike{1, 1, 2., 2., 4., 4., combat::Deadline::Inclusive};
     if (!Grants || Grants->grant != std::vector<std::int32_t>{3} || Grants->revoke != std::vector<std::int32_t>{1} ||
-        !combat::qualifies_for_credit({1, 1, 2., 2., 4., 4., combat::Deadline::Inclusive}) ||
-        crafting::max_batches(Held, Desired, 2, 6) != 1)
+        !Strike.same_life() || !combat::qualifies_for_credit(Strike) ||
+        Quote.status != crafting::RecipeStatus::Success || Quote.maximum != 1 || BatchCost[0] != 1 || BatchCost[1] != 2)
     {
         std::fputs("skill, combat or crafting rules failed\n", stderr);
         return 1;
@@ -96,6 +110,14 @@ int main()
         return 1;
     }
 
+    // 一格已满。清空旧堆、逐份接收两次，再清出工单所需的格位。
+    const inventory::Incoming Delivery[]{{1, 1, 1}};
+    if (inventory::required_writes(Bag, {2, 2, 2}, Delivery) != 4)
+    {
+        std::fputs("inventory write reservation failed\n", stderr);
+        return 1;
+    }
+
     inventory::Slot Gear[]{{3, 1, 11, false}, {0, 2, 9}};
     inventory::Slot Worn{4, 1, 12, false};
     if (inventory::exchange_equipped(Gear, Worn, 0, 2, 1) != inventory::SlotStatus::NoCapacity ||
@@ -138,6 +160,16 @@ int main()
         Snap.poses.front().origin != building::GridPoint{0, 3, 0})
     {
         std::fputs("generate_poses failed\n", stderr);
+        return 1;
+    }
+
+    const auto Bands = voxel::ChunkBands::make(24, 48, 72, 96);
+    if (!Bands || !Bands->observe(0) || !Bands->observe(0)->requires_installation() ||
+        Bands->observe(0)->retain(false, 0) || !Bands->observe(96 * 96) ||
+        Bands->observe(96 * 96)->retain(false) || !Bands->observe(96 * 96)->retain(true, 0) ||
+        Bands->observe(97 * 97))
+    {
+        std::fputs("chunk subscription failed\n", stderr);
         return 1;
     }
 

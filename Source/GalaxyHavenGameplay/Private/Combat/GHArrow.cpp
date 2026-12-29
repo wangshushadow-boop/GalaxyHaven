@@ -15,7 +15,7 @@ AGHArrow::FOnAppeared AGHArrow::Appeared;
 bool GH::Archery::EnsureShot(const UWorld& World, FVector Start, FVector Direction, double Length, double Radius)
 {
     const auto* Game = World.GetGameState<AGHGalaxyGameState>();
-    auto* Scene = Game ? Game->Home().Scene() : nullptr;
+    auto* Scene = Game ? Game->Planet().Scene() : nullptr;
     return Scene && Scene->EnsureSight(Start, Start + Direction * Length, Radius);
 }
 
@@ -155,6 +155,6 @@ void AGHArrow::Tick(float DeltaSeconds)
     else if (Effect.Kind == FGHArrowEffect::EKind::Fire && Surface.IsValidBlockingHit())
     {
         if (auto* Game = GetWorld()->GetGameState<AGHGalaxyGameState>())
-            Game->Structures().Ignite(Surface, Source, Effect);
+            Game->Planet().Structures().Ignite(Surface, Source, Effect);
     }
 }

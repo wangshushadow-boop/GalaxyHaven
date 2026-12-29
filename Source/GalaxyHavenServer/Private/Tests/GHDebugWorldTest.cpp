@@ -8,7 +8,7 @@
 #include "GameFramework/PlayerController.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
-#include "Tests/GHWildTestStage.h"
+#include "Tests/GHPlanetTestStage.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHWildBeast.h"
@@ -61,7 +61,7 @@ bool FGHDebugWorldTest::RunTest(const FString&)
     if (!TestTrue(TEXT("使用全新空服"), !World->GetNumPlayerControllers() && !Previous &&
         !Store->Revision(P::TerrainReach))) return false;
 
-    return GH::WildlifeTests::OnStage(*this, *World, [this, World, AI, Store, Apply](AGHHomeScene*, FVector Origin)
+    return GH::PlanetTests::OnStage(*this, *World, [this, World, AI, Store, Apply](AGHHomeScene*, FVector Origin)
     {
         auto* Controller = World->SpawnActor<APlayerController>();
         auto* Player = World->SpawnActor<AGHPlanetCharacter>(Origin, FRotator::ZeroRotator);

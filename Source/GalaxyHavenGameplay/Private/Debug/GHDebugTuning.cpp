@@ -7,6 +7,7 @@
 #include "Data/GHOfferRules.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "Debug/GHBusinessValidation.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Crc.h"
@@ -40,6 +41,13 @@ namespace GH::Debug
         FParameterRegistry()
         {
             Items.Append(Table, UE_ARRAY_COUNT(Table));
+            if (const auto* Home = GetDefault<UGHPlanetCatalog>()->StartSite({}, true))
+            {
+                auto& Size = Items[uint16(P::NewDiameter)];
+                Size.Min = Home->MinDiameterM;
+                Size.Max = Home->MaxDiameterM;
+                Size.Setting = Home->DefaultDiameterM ? Home->DefaultDiameterM : Home->MinDiameterM;
+            }
 #if WITH_DEV_AUTOMATION_TESTS
             if (Data::UseItemFixture())
             {
@@ -255,7 +263,7 @@ FGHDebugReply UGHDebugTuning::Apply(const FGHDebugBatch& Batch, bool bLocal, boo
         if (!State) return Reject(TEXT("Invalid"), TEXT("尚未取得建筑状态，无法复核"));
         TOptional<GH::Building::FLoadRules> Rules;
         if (bLoadChanged) Rules.Emplace(Candidate[uint16(P::CapacityScale)]);
-        auto Error = State->Structures().CheckRules(Rules, Dirty.Contains(P::WoodMaxHP), Dirty.Contains(P::StoneMaxHP));
+        auto Error = State->Planet().Structures().CheckRules(Rules, Dirty.Contains(P::WoodMaxHP), Dirty.Contains(P::StoneMaxHP));
         if (!Error.IsEmpty()) return Reject(TEXT("Invalid"), MoveTemp(Error));
     }
     if (!Dirty.IsEmpty() && Reply.Revision == MAX_int32)

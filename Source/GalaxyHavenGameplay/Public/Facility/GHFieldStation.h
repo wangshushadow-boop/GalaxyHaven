@@ -2,12 +2,15 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
-#include "Shared/GHResult.h"
+#include "Planet/GHRegionPresence.h"
+#include "Interaction/GHInteraction.h"
+#include "Shared/GHAction.h"
 #include "GHFieldStation.generated.h"
 
 class AGHPlanetCharacter;
 class AGHTrainingBeast;
 class UGHPlayerSession;
+struct FGHJournal;
 namespace GH::Building { struct FPiece; }
 
 // 同一地表的公共营地与个人设施。库存、工单明细和掉落不在公共 Actor 上。
@@ -17,8 +20,8 @@ class GALAXYHAVENGAMEPLAY_API AGHFieldStation : public AActor
     GENERATED_BODY()
 public:
     AGHFieldStation();
-    DECLARE_MULTICAST_DELEGATE_TwoParams(FOnDisplay, AGHFieldStation&, bool /*只更新运转*/);
-    static FOnDisplay Display;
+    DECLARE_DELEGATE_TwoParams(FOnDisplay, AGHFieldStation&, bool /*只更新运转*/);
+    FOnDisplay Display;
     virtual void BeginPlay() override;
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
@@ -30,22 +33,23 @@ public:
     UPROPERTY(Replicated) int32 FacilityId = 0;
     static constexpr double WorkHeight = 65.;
     static FVector WorkExtent() { return FVector(70,55,60); }
-    FBox AreaBounds() const
+    // 安装面可能晚于激活复制。订阅两种外观和作业区的并集，换型无须重新触发区域事件。
+    static FBox LocalRegionBounds()
     {
-        return FBox::BuildAABB(FVector(0., 0., WorkHeight), WorkExtent()).TransformBy(GetActorTransform());
+        const FBox Model(FVector(-76,-49,-19), FVector(76,49,173));
+        return Model + FBox::BuildAABB(FVector(0,0,WorkHeight), WorkExtent());
     }
     // 选址只产生候选台面。施工和服役都需要校验整个足迹的实际接地覆盖。
     static TOptional<FTransform> MillPose(const GH::Building::FPiece& Base);
     static bool MillSupport(const FTransform& Pose, TConstArrayView<GH::Building::FPiece> Parts, TArray<int32>& Supports);
     void SetMillFloor(UGHPlayerSession& Session, int32 Id, int32 DefinitionId, TArray<int32> Supports);
-    void SetAreaActive(bool bActive);
-    bool IsAreaActive() const { return bAreaActive; }
+    bool IsAreaActive() const { return Presence->IsPresent(); }
     EGHResult SummonBeast(AGHPlanetCharacter& Player, int32 MonsterId);
     UPROPERTY(Replicated) TObjectPtr<AGHTrainingBeast> Beast;
     bool IsOperating() const { return OperatingSince >= 0.; }
     double OperationStart() const { return OperatingSince; }
     bool InReach(const APawn& Player) const;
-    EGHResult CheckWorkAccess(const APawn& Player) const;
+    bool SupportsRecipe(int32 RequiredFacility) const { return !RequiredFacility || RequiredFacility == FacilityId; }
     bool Serves(const UGHPlayerSession& Session) const;
     void BindOperator(UGHPlayerSession& Session, bool bProtected);
     void ReleaseOperator(UGHPlayerSession& Session);
@@ -80,6 +84,18 @@ private:
     int64 MetalDelayMs = 5000;
     UFUNCTION() void RefreshDisplay();
     UFUNCTION() void RefreshWorkArea();
-    bool bAreaActive = true;
+    UPROPERTY() TObjectPtr<UGHRegionPresence> Presence;
+    void OnRegionChanged(EGHRegionState State);
     UPROPERTY() TObjectPtr<class UBoxComponent> WorkArea;
 };
+
+namespace GH::Production
+{
+    inline Interaction::EVerb WorkVerb(EGHAction Action)
+    {
+        return Action == EGHAction::StartRecipe ? Interaction::EVerb::StartWork : Interaction::EVerb::Collect;
+    }
+    GALAXYHAVENGAMEPLAY_API AGHFieldStation* OrderStation(const FGHJournal& Journal, EGHAction Action);
+    GALAXYHAVENGAMEPLAY_API Interaction::FOption WorkOption(const AGHPlanetCharacter* Actor,
+        const FGHJournal& Journal, EGHAction Action, int32 RequiredFacility = 0);
+}

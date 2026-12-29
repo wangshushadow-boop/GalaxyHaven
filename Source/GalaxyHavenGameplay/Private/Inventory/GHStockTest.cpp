@@ -33,7 +33,7 @@ bool FGHStockTest::RunTest(const FString&)
         return State;
     };
     auto Full = Make(GH::Defaults::WoodLimit);
-    TestTrue(TEXT("默认容量可以批量加工最长方材"), Full.QuoteStockCraft(1,EGHShape::Rod4,2).Maximum >= 2 &&
+    TestTrue(TEXT("默认容量可以批量加工最长方材"), Full.QuoteStockCraft(1,EGHShape::Rod4,2, {}).Maximum >= 2 &&
         Full.PlanStockCraft(1,EGHShape::Rod4,2) == EChange::Success && Full.Quantity(Wood) == Full.WoodLimit - 40);
     auto State = Make(20);
     auto Same = [&](const FGHInventorySnapshot& Previous)
@@ -54,13 +54,13 @@ bool FGHStockTest::RunTest(const FString&)
     TestTrue(TEXT("无效组合拒绝"),!S::GetIngredients(0,EGHShape::Cube,Recipe) &&
         !S::GetIngredients(1,EGHShape::None,Recipe));
     auto Old = State;
-    const auto Unsynced = FGHInventorySnapshot{}.QuoteStockCraft(1,EGHShape::Rod4,2);
+    const auto Unsynced = FGHInventorySnapshot{}.QuoteStockCraft(1,EGHShape::Rod4,2, {});
     TestTrue(TEXT("库存未同步时仍可预览用料"), Unsynced.Status == EChange::Invalid &&
         Unsynced.Maximum == 0 && Unsynced.Cost[Wood] == 40);
     for (const int32 Count : {0, -1, MAX_int32})
-        TestTrue(TEXT("非法批量不报价也不扣料"), State.QuoteStockCraft(1,EGHShape::Rod4,Count).Status == EChange::Invalid &&
+        TestTrue(TEXT("非法批量不报价也不扣料"), State.QuoteStockCraft(1,EGHShape::Rod4,Count, {}).Status == EChange::Invalid &&
             State.PlanStockCraft(1,EGHShape::Rod4,Count) == EChange::Invalid && Same(Old));
-    const auto Largest = State.QuoteStockCraft(1,EGHShape::Rod4,S::Capacity);
+    const auto Largest = State.QuoteStockCraft(1,EGHShape::Rod4,S::Capacity, {});
     TestTrue(TEXT("缺料时保留整批用料和可做上限"), Largest.Status == EChange::Insufficient &&
         Largest.Maximum == 1 && Largest.Cost[Wood] == S::Capacity * 20 && Same(Old));
     TestTrue(TEXT("批次越界不部分加工"), State.PlanStockCraft(1,EGHShape::Rod4,2) == EChange::Insufficient && Same(Old));
@@ -73,19 +73,19 @@ bool FGHStockTest::RunTest(const FString&)
     State.Stock[Rod] = S::Capacity;
     Old = State;
     TestTrue(TEXT("满仓不拾取该规格包裹"),!State.StockPickupQuantity(Rod,1) && Same(Old));
-    const auto Blocked = State.QuoteStockCraft(1,EGHShape::Rod4,2);
+    const auto Blocked = State.QuoteStockCraft(1,EGHShape::Rod4,2, {});
     TestTrue(TEXT("仓满且缺料时先报仓满，仍显示用料"), Blocked.Status == EChange::NoCapacity &&
         Blocked.Maximum == 0 && Blocked.Cost[Wood] == 40 && Same(Old));
     TestTrue(TEXT("仓满不扣料"), State.PlanStockCraft(1,EGHShape::Rod4,2) == EChange::NoCapacity && Same(Old));
     State = Make(0);
     TestTrue(TEXT("已同步的空包可报价但缺料"), State.Layout.Materials() == FAmounts{} &&
-        State.QuoteStockCraft(1,EGHShape::Rod4,1).Status == EChange::Insufficient);
+        State.QuoteStockCraft(1,EGHShape::Rod4,1, {}).Status == EChange::Insufficient);
     FAmounts Materials{};
     Materials[Metal] = 15;
     Materials[IronOre] = 14;
     if (!TestTrue(TEXT("备齐合金原料"), State.PlanMaterials(Materials) == EChange::Success)) return false;
     Old = State;
-    const auto Alloy = State.QuoteStockCraft(9,EGHShape::Rod1,2);
+    const auto Alloy = State.QuoteStockCraft(9,EGHShape::Rod1,2, {});
     TestTrue(TEXT("合金按较少的原料限量，报价不动库存"), Alloy.Status == EChange::Success &&
         Alloy.Maximum == 2 && Alloy.Cost[Metal] == 10 && Alloy.Cost[IronOre] == 10 && Same(Old));
     TestTrue(TEXT("任一原料差一份，整批不扣"), State.PlanStockCraft(9,EGHShape::Rod1,3) == EChange::Insufficient && Same(Old));
@@ -94,6 +94,60 @@ bool FGHStockTest::RunTest(const FString&)
         State.Revision == Old.Revision + 1 && State.Layout.Version == Old.Layout.Version + 1);
     Old = State;
     TestTrue(TEXT("库存变化后重新报价，旧报价不能再扣"), State.PlanStockCraft(9,EGHShape::Rod1,2) == EChange::Insufficient && Same(Old));
+    State = Make(20);
+    TArray<int32> Payout;
+    Payout.Init(0, GH::Inventory::MaterialCount());
+    Payout[Wood] = State.WoodLimit;
+    FGHInventoryReservation Pending;
+    Pending.Delivery = Payout;
+    for (bool bLayout : {false, true})
+    {
+        State = Make(20);
+        auto& Version = bLayout ? State.Layout.Version : State.Revision;
+        Version = LastRegularVersion - 1;
+        Old = State;
+        const auto Partial = State.QuoteStockCraft(1, EGHShape::Cube, 1, Pending);
+        const auto Whole = State.QuoteStockCraft(1, EGHShape::Cube, 20, Pending);
+        TestTrue(TEXT("最后一次普通写入只有整堆加工才能保留工单交付"),
+            Partial.Status == EChange::DeliveryBlocked && Partial.Maximum == 20 &&
+            Whole.Status == EChange::Success && Whole.Maximum == 20 && Same(Old));
+        FGHInventoryReservation Gathering;
+        Gathering.Item = Stone;
+        Gathering.Repeated = 1;
+        const auto Reserved = State.QuoteStockCraft(1, EGHShape::Cube, 20, Gathering);
+        TestTrue(TEXT("加工不可占用采集预留，费用仍可见"),
+            Reserved.Status == EChange::Exhausted && !Reserved.Maximum && Reserved.Cost[Wood] == 20 && Same(Old));
+        // 报价必须和提交时的候选库存一致，包括刚好跨入交付检查范围的那一次写入。
+        Payout[Wood] = 1;
+        constexpr int32 Cells = GH::Pack::Cells + GH::Pack::MaxBonusCells;
+        Version = LastRegularVersion - Cells - 2;
+        TestFalse(TEXT("余量充足时无需复制库存试算"), Pending.NeedsCheckAfterWrite(State));
+        ++Version;
+        TestTrue(TEXT("本次加工将跨入交付检查范围"), Pending.NeedsCheckAfterWrite(State));
+        for (int32 Left : {1, Cells, Cells + 1, Cells + 2})
+        for (bool bHasId : {false, true})
+        {
+            Version = LastRegularVersion - Left;
+            State.Layout.NextInstance = bHasId ? MAX_uint64 - 1 : MAX_uint64;
+            Old = State;
+            for (int32 Count : {19, 20})
+            {
+                const auto Quote = State.QuoteStockCraft(1, EGHShape::Cube, Count, Pending);
+                auto Next = State;
+                const auto Expected = Count == 20 && !bHasId ? EChange::DeliveryBlocked : EChange::Success;
+                TestTrue(TEXT("原料耗尽时为交付保留实例，报价与提交一致且不改原库存"),
+                    Next.PlanStockCraft(1, EGHShape::Cube, Count) == EChange::Success && Pending.Check(Next) == Expected &&
+                    Quote.Status == Expected && Quote.Maximum == (bHasId ? 20 : 19) && Quote.Cost[Wood] == Count && Same(Old));
+            }
+        }
+        Payout[Wood] = State.WoodLimit;
+        Version = LastRegularVersion;
+        Old = State;
+        const auto Exhausted = State.QuoteStockCraft(1, EGHShape::Cube, 1, {});
+        TestTrue(TEXT("次数用完后报价和执行都拒绝"),
+            Exhausted.Status == EChange::Exhausted && !Exhausted.Maximum &&
+            State.PlanStockCraft(1, EGHShape::Cube, 1) == EChange::Exhausted && Same(Old));
+    }
     State = Make(19);
     Old = State;
     TestTrue(TEXT("少一份不扣料"), State.PlanStockCraft(1,EGHShape::Rod4,1) == EChange::Insufficient && Same(Old));
@@ -101,7 +155,7 @@ bool FGHStockTest::RunTest(const FString&)
     Old = State;
     if (!TestTrue(TEXT("木材拆堆只推进布局版本"), State.MoveSlot(0,State.Layout.FreeSlot(),7,State.Layout.Version) == EChange::Success &&
         State.Revision == Old.Revision && State.Layout.Version == Old.Layout.Version+1)) return false;
-    TestTrue(TEXT("跨堆报价并批量加工"),State.QuoteStockCraft(1,EGHShape::Rod2,2).Maximum == 2 &&
+    TestTrue(TEXT("跨堆报价并批量加工"),State.QuoteStockCraft(1,EGHShape::Rod2,2, {}).Maximum == 2 &&
         State.PlanStockCraft(1,EGHShape::Rod2,2) == EChange::Success &&
         State.Quantity(Wood) == 0 && State.Stock[Short] == 2);
     State = Make(20);

@@ -1,4 +1,5 @@
 #include "Planet/GHWildlife.h"
+#include "Combat/GHBeast.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "Planet/GHHomeScene.h"
@@ -37,7 +38,7 @@ bool UGHWildlife::PrepareStep(const FWalker& Walker, TConstArrayView<AGHPlanetCh
     {
         if (!IsValid(Player) || FVector::DistSquared(Here, Player->GetActorLocation()) > FMath::Square(Range + Shift))
             return;
-        const FVector Eye = Player->GetActorLocation() + Player->GetActorUpVector() * 50.;
+        const FVector Eye = GH::Combat::PlayerEye(Player->GetActorLocation(), Player->GetActorUpVector());
         if (!Step.IsInsideOrOn(Eye)) bReady &= Scene->EnsureSight(Here, Eye, RadiusCm);
     };
     double Detection = GH::Debug::Read(World, EGHParam::WildBite);
