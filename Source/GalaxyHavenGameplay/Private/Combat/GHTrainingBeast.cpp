@@ -9,7 +9,7 @@
 #include "Galaxy/GHGalaxyGameState.h"
 #include "GameFramework/PlayerController.h"
 #include "Net/UnrealNetwork.h"
-#include "Journey/GHJourney.h"
+#include "Players/GHPlayerSession.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "StateTree.h"
@@ -23,7 +23,7 @@ namespace
     AGHTrainingBeast* CampBeast(const AGHPlanetCharacter& Pawn)
     {
         const auto* PC = Pawn.GetController();
-        const auto* Journal = PC ? PC->FindComponentByClass<UGHJourney>() : nullptr;
+        const auto* Journal = PC ? PC->FindComponentByClass<UGHPlayerSession>() : nullptr;
         const auto* Camp = Journal ? Journal->State().Camp.Get() : nullptr;
         auto* Training = IsValid(Camp) ? Camp->Beast.Get() : nullptr;
         return IsValid(Training) ? Training : nullptr;

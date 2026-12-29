@@ -6,60 +6,20 @@
 #include "Planet/GHPlanetCharacter.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Inventory/GHStock.h"
-#include "Net/UnrealNetwork.h"
 
 FGHJourneyAuthority UGHJourney::Authority;
 
 UGHJourney::UGHJourney()
 {
+    bWantsInitializeComponent = true;
     SetIsReplicatedByDefault(true);
 }
 
-void UGHJourney::RestorePlayer(FGHPlayerJourney&& Saved)
+void UGHJourney::InitializeComponent()
 {
-    if (bBound || !GetOwner()->HasAuthority()) return;
-    Journal = MoveTemp(Saved.Journal);
-    Rewards = MoveTemp(Saved.Rewards);
-    Rewards.Refresh(Journal.Loot);
-    Journal.Camp = Saved.Camp.Get();
-    Journal.Mill = Saved.Mill.Get();
-    // 弱引用失效表示离线时失厂。已交付、待领取和营地工单各自保持原状态。
-    if (!Saved.Mill.IsExplicitlyNull() && (!Journal.Mill || !Journal.Mill->HasSupport()))
-        Production.MillLost(*this);
-    Production.Commit(*this, Saved.RemainingSeconds);
-    bBound = true;
-}
-
-void UGHJourney::ReleasePlayer(FGHPlayerJourney& Out)
-{
-    if (!bBound) return;
-    bBound = false;
-    Out.RemainingSeconds = Production.Stop(*this);
-    Out.Camp = Journal.Camp.Get();
-    Out.Mill = Journal.Mill.Get();
-    Journal.Camp = Journal.Mill = nullptr;
-    Journal.Loot = {};
-    Journal.Order.EndTime = 0.;
-    Out.Journal = MoveTemp(Journal);
-    Out.Rewards = MoveTemp(Rewards);
-    Journal = {};
-    Rewards = {};
-    Receipts.Reset();
-    Highest = 0;
-    GuardReceipt = {};
-}
-
-void UGHJourney::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
-{
-    Super::GetLifetimeReplicatedProps(OutLifetimeProps);
-    DOREPLIFETIME_CONDITION(UGHJourney, Journal, COND_OwnerOnly);
-    DOREPLIFETIME_CONDITION(UGHJourney, GuardReceipt, COND_OwnerOnly);
-}
-
-void UGHJourney::EndPlay(const EEndPlayReason::Type Reason)
-{
-    if (GetOwner()->HasAuthority()) Production.Stop(*this);
-    Super::EndPlay(Reason);
+    Super::InitializeComponent();
+    Session = GetOwner()->FindComponentByClass<UGHPlayerSession>();
+    check(Session);
 }
 
 int32 UGHJourney::Send(EGHAction Action, int32 PressId, AGHBeast* Target)
@@ -101,6 +61,7 @@ int32 UGHJourney::Submit(FGHJourneyRequest Request, int32 PressId, AGHBeast* Tar
     Request.Id = Sent.Id + 1;
     Request.PriceVersion = GH::Journey::QuoteVersion(Action, GetWorld(), Selection.Version);
     Request.CatalogVersion = Selection.Version;
+    const auto& Journal = State();
     Request.Journal = Journal.Revision;
     Request.OrderId = Journal.Order.Id;
     Request.OrderStage = Journal.Order.Stage;
@@ -119,50 +80,10 @@ int32 UGHJourney::Submit(FGHJourneyRequest Request, int32 PressId, AGHBeast* Tar
     return Sent.Id;
 }
 
-int32 UGHJourney::BeginSwordGuard(AGHPlanetCharacter& Fighter)
-{
-    if (GetNetMode() != NM_Client || Fighter.GetController() != GetOwner()) return 0;
-    GuardSequence = FMath::Max(GuardSequence, GuardReceipt.Press);
-    if (GuardSequence == MAX_int32) return 0;
-    ServerSwordGuard(&Fighter, true, ++GuardSequence, Fighter.Actions().Life(), Fighter.Hands().HeldEntry());
-    return GuardSequence;
-}
-
-void UGHJourney::EndSwordGuard(AGHPlanetCharacter& Fighter, int32 Press, int32 Life, uint8 Entry)
-{
-    if (Press > 0 && Press == GuardSequence)
-        ServerSwordGuard(&Fighter, false, Press, Life, Entry);
-}
-
-void UGHJourney::ServerSwordGuard_Implementation(AGHPlanetCharacter* Fighter, bool bRaised, int32 Press,
-    int32 ExpectedLife, uint8 Entry)
-{
-    if (!bBound || GetNetMode() != NM_DedicatedServer || Press <= 0) return;
-    const bool bCurrent = IsValid(Fighter) && CastChecked<APlayerController>(GetOwner())->GetPawn() == Fighter &&
-        Fighter->Hands().HeldEntry() == Entry;
-    if (!bRaised)
-    {
-        if (bCurrent && GuardReceipt.Press == Press && GuardReceipt.Serial)
-            Fighter->Actions().SetSwordGuard(false, ExpectedLife);
-        return;
-    }
-    if (Press <= GuardReceipt.Press) return;
-    GuardReceipt.Press = Press;
-    GuardReceipt.Serial = 0;
-    if (bCurrent)
-    {
-        auto& Moves = Fighter->Actions();
-        const int32 Before = Moves.AuthorityFrame().Serial;
-        Moves.SetSwordGuard(true, ExpectedLife);
-        // 排队与立即举剑都会发布新帧。拒绝不改变动作，也要让本人结束等待。
-        if (Moves.AuthorityFrame().Serial > Before) GuardReceipt.Serial = Moves.AuthorityFrame().Serial;
-    }
-    GetOwner()->ForceNetUpdate();
-}
-
 void UGHJourney::ServerAct_Implementation(FGHJourneyRequest Request)
 {
-    if (!bBound || GetNetMode() != NM_DedicatedServer || !Authority.IsBound()) return;
+    if (!Session || !Session->IsBound() || GetNetMode() != NM_DedicatedServer || !Authority.IsBound()) return;
+    const auto& Journal = Session->State();
     FGHReceipt Response;
     Response.Id = Request.Id;
     Response.Action = Request.Action;
@@ -181,7 +102,7 @@ void UGHJourney::ServerAct_Implementation(FGHJourneyRequest Request)
     else
     {
         Highest = Request.Id;
-        Response.Result = Authority.Execute(*this, Request);
+        Response.Result = Authority.Execute(*Session, Request);
         Response.Revision = Journal.Revision;
         if (const auto* Inventory = GetOwner()->FindComponentByClass<UGHInventoryComponent>())
         {
@@ -208,13 +129,4 @@ void UGHJourney::ClientReceipt_Implementation(FGHReceipt Receipt)
 {
     Input.Resolve(Receipt, GetOwner());
     Reply = Receipt;
-}
-
-bool FGHJournal::CanAdvance(TOptional<EGHAction> Action) const
-{
-    // 当前操作占一个版本。为完工、领取和可能的失厂各留一次写入，其他操作不能占用。
-    const bool bRunning = Action == EGHAction::StartRecipe || Order.Stage == EGHOrder::Running;
-    const bool bPending = Action != EGHAction::Collect && (bRunning || GH::Journey::CanCollectOrder(Order.Stage));
-    const int32 Reserved = int32(bRunning) + int32(bPending) + int32(Mill != nullptr || Action == EGHAction::BuildMill);
-    return Revision < MAX_int32 - Reserved;
 }

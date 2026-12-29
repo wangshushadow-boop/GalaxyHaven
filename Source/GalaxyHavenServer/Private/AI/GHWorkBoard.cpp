@@ -2,8 +2,12 @@
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "GameFramework/PlayerController.h"
-#include "Journey/GHJourneyHandlers.h"
-#include "Journey/GHOnlineSession.h"
+#include "Players/GHPlayerSession.h"
+#include "Journey/GHJourneyPlans.h"
+#include "Inventory/GHInventoryComponent.h"
+#include "Production/GHProductionService.h"
+#include "Production/GHProductionPlans.h"
+#include "Players/GHOnlineSession.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "SmartObjectSubsystem.h"
@@ -43,20 +47,20 @@ bool FGHWorkBoard::IsAuthorized(const FWorkTicket& Ticket) const
     const auto* Session = Ticket.Session.Get();
     if (!State || Current->GetTimeSeconds() >= Ticket.ExpiresAt ||
         !Ticket.Scene.IsValid() || State->Home().Scene() != Ticket.Scene.Get() || !Ticket.Scene->IsReady() ||
-        Ticket.Scene->IsActorBeingDestroyed() || !GH::Journey::Server::IsOnlineSession(Session, Current) ||
+        Ticket.Scene->IsActorBeingDestroyed() || !GH::Players::IsOnlineSession(Session, Current) ||
         !IsLiveWorker(Ticket.Worker.Get(), Current, Ticket.WorkerLife) ||
         !Station || Station->IsActorBeingDestroyed() || Station->GetWorld() != Current || !Station->Serves(*Session))
         return false;
 
     const auto& J = Session->State();
     if (!IsValid(J.Camp) || J.Order.Id != Ticket.OrderId ||
-        GH::Journey::Server::SelectOrderStation(J, Ticket.Action) != Station) return false;
+        FGHProductionService::SelectOrderStation(J, Ticket.Action) != Station) return false;
     if (Ticket.Action == EGHAction::Collect)
-        return GH::Journey::CanCollectOrder(J.Order.Stage) && Ticket.DefinitionId == J.Order.DefinitionId;
-    return Ticket.Action == EGHAction::StartRecipe && GH::Journey::CanStartOrder(J.Order.Stage);
+        return GH::Production::CanCollectOrder(J.Order.Stage) && Ticket.DefinitionId == J.Order.DefinitionId;
+    return Ticket.Action == EGHAction::StartRecipe && GH::Production::CanStartOrder(J.Order.Stage);
 }
 
-TOptional<FWorkTicket> FGHWorkBoard::Authorize(UGHJourney& Session, AGHPlanetCharacter& Worker,
+TOptional<FWorkTicket> FGHWorkBoard::Authorize(UGHPlayerSession& Session, AGHPlanetCharacter& Worker,
     AGHFieldStation& Station, EGHAction Action, int32 DefinitionId, double LifetimeSeconds)
 {
     auto* Current = World.Get();
@@ -80,7 +84,7 @@ TOptional<FWorkTicket> FGHWorkBoard::Authorize(UGHJourney& Session, AGHPlanetCha
     return Ticket;
 }
 
-bool FGHWorkBoard::Revoke(UGHJourney& Session, uint64 JobId)
+bool FGHWorkBoard::Revoke(UGHPlayerSession& Session, uint64 JobId)
 {
     Sweep();
     auto* Job = Jobs.Find(JobId);
@@ -92,7 +96,7 @@ bool FGHWorkBoard::Revoke(UGHJourney& Session, uint64 JobId)
     return true;
 }
 
-TOptional<FWorkTicket> FGHWorkBoard::Reassign(UGHJourney& Session, uint64 JobId, AGHPlanetCharacter& Worker)
+TOptional<FWorkTicket> FGHWorkBoard::Reassign(UGHPlayerSession& Session, uint64 JobId, AGHPlanetCharacter& Worker)
 {
     Sweep();
     auto* Job = Jobs.Find(JobId);
@@ -222,7 +226,7 @@ void FGHWorkBoard::Sweep()
         const auto& Ticket = Job.Work.Ticket;
         // 已完成的任务保留原回执，不用新工单阶段重判已完成的操作。
         const bool bExpired = Job.Receipt ?
-            Now >= Ticket.ExpiresAt || !GH::Journey::Server::IsOnlineSession(Ticket.Session.Get(), World.Get()) :
+            Now >= Ticket.ExpiresAt || !GH::Players::IsOnlineSession(Ticket.Session.Get(), World.Get()) :
             !IsAuthorized(Ticket);
         if (bExpired)
         {

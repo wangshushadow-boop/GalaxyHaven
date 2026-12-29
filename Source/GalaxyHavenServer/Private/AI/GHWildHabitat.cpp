@@ -1,5 +1,5 @@
 #include "AI/GHWildHabitat.h"
-#include "Journey/GHQuestCatalog.h"
+#include "Quest/GHQuestCatalog.h"
 #include "Planet/GHHomeTerrain.h"
 
 namespace GH::AI

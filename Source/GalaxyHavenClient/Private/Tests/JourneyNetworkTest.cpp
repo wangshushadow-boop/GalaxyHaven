@@ -5,7 +5,7 @@
 #include "Building/GHPartShape.h"
 #include "Building/GHBlueprintComponent.h"
 #include "Journey/GHJourneyPlans.h"
-#include "Journey/GHQuestCatalog.h"
+#include "Quest/GHQuestCatalog.h"
 #include "Action/GHActions.h"
 #include "Animation/GHPoseTypes.h"
 #include "Components/SkeletalMeshComponent.h"

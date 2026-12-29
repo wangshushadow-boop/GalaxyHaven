@@ -8,7 +8,6 @@ DECLARE_LOG_CATEGORY_EXTERN(LogGHMelee, Log, All);
 
 namespace GH::Actions
 {
-    UGHJourney* Journal(AGHPlanetCharacter& Pawn);
     FGHPressRules ReadPress(const AGHPlanetCharacter& Pawn);
     gametools::action::ComboPlan FollowUp(const FGHActionFrame& Frame, EGHMotion Move, int64 Time,
                                          TOptional<uint8> Weapon = {});

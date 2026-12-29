@@ -2,21 +2,21 @@
 
 #include "AI/GHWorkSlots.h"
 #include "Engine/TimerHandle.h"
-#include "Journey/GHJourneyCommand.h"
-#include "Journey/GHJourneyState.h"
+#include "Shared/GHAction.h"
+#include "Production/GHProductionOrder.h"
 #include "Subsystems/WorldSubsystem.h"
 #include "GHWorkBoard.generated.h"
 
 class AGHFieldStation;
 class AGHHomeScene;
 class AGHPlanetCharacter;
-class UGHJourney;
+class UGHPlayerSession;
 
 // 只在专服流转。授权人和工作位置都按实例识别，一张票只对应一笔操作。
 struct FWorkTicket
 {
     uint64 JobId = 0;
-    TWeakObjectPtr<UGHJourney> Session;
+    TWeakObjectPtr<UGHPlayerSession> Session;
     TWeakObjectPtr<AGHPlanetCharacter> Worker;
     int32 WorkerLife = 0;
     TWeakObjectPtr<AGHFieldStation> Station;
@@ -61,17 +61,17 @@ struct FWorkAssignment
 class FGHWorkBoard
 {
 public:
-    TOptional<FWorkTicket> Authorize(UGHJourney& Session, AGHPlanetCharacter& Worker,
+    TOptional<FWorkTicket> Authorize(UGHPlayerSession& Session, AGHPlanetCharacter& Worker,
         AGHFieldStation& Station, EGHAction Action, int32 DefinitionId, double LifetimeSeconds = 30.);
-    bool Revoke(UGHJourney& Session, uint64 JobId);
-    TOptional<FWorkTicket> Reassign(UGHJourney& Session, uint64 JobId, AGHPlanetCharacter& Worker);
+    bool Revoke(UGHPlayerSession& Session, uint64 JobId);
+    TOptional<FWorkTicket> Reassign(UGHPlayerSession& Session, uint64 JobId, AGHPlanetCharacter& Worker);
     TOptional<FWorkAssignment> TryClaim(uint64 JobId, AGHPlanetCharacter& Worker);
     bool TryOccupy(const FWorkClaim& Claim);
     bool Release(const FWorkClaim& Claim);
 
 private:
     friend class UGHWorkSubsystem;
-    friend class FGHJourneyService;
+    friend class FGHProductionService;
     struct FJob
     {
         FWorkAssignment Work;

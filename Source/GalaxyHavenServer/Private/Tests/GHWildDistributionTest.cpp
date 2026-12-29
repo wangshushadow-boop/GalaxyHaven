@@ -1,7 +1,7 @@
 #include "AI/GHWildDistribution.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
-#include "Journey/GHQuestCatalog.h"
+#include "Quest/GHQuestCatalog.h"
 #include "Misc/AutomationTest.h"
 #include "Planet/GHHomeTerrain.h"
 

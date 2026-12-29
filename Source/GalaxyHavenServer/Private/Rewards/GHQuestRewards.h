@@ -1,7 +1,9 @@
 #pragma once
 
-#include "Journey/GHJourney.h"
-#include "Journey/GHQuestCatalog.h"
+#include "Players/GHPlayerSession.h"
+#include "Quest/GHQuestCatalog.h"
+
+class AGHTrainingBeast;
 
 // Encounter 标识单只怪物的生命。Serial 是同一来源内所有受益者共享的击败序号。
 struct FDefeatEvent
@@ -26,6 +28,6 @@ public:
 private:
     friend class FGHQuestRewardsTest;
     friend class FGHFieldHunt;
-    static bool GrantDefeat(UGHJourney& Session, const FGHQuestCatalog& Catalog,
+    static bool GrantDefeat(UGHPlayerSession& Session, const FGHQuestCatalog& Catalog,
         const FDefeatEvent& Event, int32 PlayerId, FDefeatEligibility Eligibility, uint64 Seed);
 };

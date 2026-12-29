@@ -2,6 +2,8 @@
 #include "Action/GHActionRules.h"
 #include "Abilities/GHAbilities.h"
 #include "Combat/GHBeast.h"
+#include "GameFramework/Controller.h"
+#include "Players/GHPlayerSession.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Planet/GHPlanetCharacter.h"
 
@@ -178,11 +180,17 @@ void UGHActions::AdvanceMeleeInputs(int64 Time)
 {
     using namespace GH::Actions;
     auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
+    const auto HasSession = [&Pawn]
+    {
+        const auto* Controller = Pawn.GetController();
+        const auto* Session = Controller ? Controller->FindComponentByClass<UGHPlayerSession>() : nullptr;
+        return IsValid(Session) && Session->IsBound();
+    };
     if (Authoritative.bGuardQueued)
     {
         // 先结算跨帧的最后一次接触，再在收招当帧按当前角色状态复核格挡。
         if (Time - Authoritative.StartedMs < Authoritative.DurationMs) return;
-        if (Authoritative.WeaponEntry == Pawn.Hands().HeldEntry()) RaiseSwordGuard();
+        if (HasSession() && Authoritative.WeaponEntry == Pawn.Hands().HeldEntry()) RaiseSwordGuard();
         CancelQueuedGuard();
         return;
     }
@@ -190,9 +198,8 @@ void UGHActions::AdvanceMeleeInputs(int64 Time)
     // 到期出队的空手攻击会重新验距。先处理遮挡，再取动作和目标快照。
     if (Authoritative.QueuedId && Time >= Queued.ReadyMs && Queued.Beast.IsValid() &&
         GH::Combat::PrepareSight(*GetWorld()) && (!IsValid(this) || !IsValid(&Pawn))) return;
-    const auto* Session = Journal(Pawn);
     auto Frame = Authoritative;
-    const bool Valid = Session && Pawn.Health() > 0 && GH::Planet::CanMelee(Pawn.HeldItem()) &&
+    const bool Valid = HasSession() && Pawn.Health() > 0 && GH::Planet::CanMelee(Pawn.HeldItem()) &&
         !Pawn.Mount().IsMounted() && Pawn.GetTraversal() == EGHTraversal::None;
     // 预输入与下一次按压可以指向不同的兽，分别核对实体与代次。
     const auto Live = [&](const AGHBeast* Target, const FGHPressRules& Rules) -> int32

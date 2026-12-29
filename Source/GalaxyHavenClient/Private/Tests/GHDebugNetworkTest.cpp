@@ -1,4 +1,5 @@
 #include "Debug/GHDebug.h"
+#include "Economy/GHTradePlans.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "UI/Debug/GHDebugWindowSubsystem.h"
@@ -263,7 +264,7 @@ namespace GH::DebugTests
                     if (Store->Get(Price.Id)!=NewPrice) return false;
                     if (!Panel->ParameterInfo(Price.Id).ToString().Contains(TEXT("本局覆盖")))
                         return Fail(TEXT("F10 未显示当前业务参数的临时覆盖"));
-                    const auto Quote = Journey::Price(State->Catalogs().Journey().Find(1004), World);
+                    const auto Quote = GH::Economy::Price(State->Catalogs().Journey().Find(1004), World);
                     if (!Quote || Quote->Coins!=-int32(NewPrice)) return false;
                     Panel->Edit(P::NewDiameter,210);
                     Save->SimulateClick();
@@ -483,7 +484,7 @@ namespace GH::DebugTests
                 if (Id==P::BuyMetalPrice)
                 {
                     if (State->Catalogs().Journey().TradeRevision < Store->Revision(Id)) return false;
-                    const auto Quote = Journey::Price(State->Catalogs().Journey().Find(1004), World);
+                    const auto Quote = GH::Economy::Price(State->Catalogs().Journey().Find(1004), World);
                     if (!Quote || Quote->Coins!=-18) return Fail(TEXT("金属报价没有切换"));
                     // 只留一份木材，验证非默认费用下的真实背包点击和专服扣料。
                     auto* Bag = PC->FindComponentByClass<UGHInventoryComponent>();

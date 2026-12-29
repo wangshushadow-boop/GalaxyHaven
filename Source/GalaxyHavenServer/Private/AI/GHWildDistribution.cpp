@@ -1,5 +1,5 @@
 #include "AI/GHWildDistribution.h"
-#include "Journey/GHQuestCatalog.h"
+#include "Quest/GHQuestCatalog.h"
 
 namespace GH::AI
 {

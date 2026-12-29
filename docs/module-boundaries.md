@@ -89,17 +89,17 @@ flowchart TD
 |---|---|
 | [库存组件](../Source/GalaxyHavenGameplay/Public/Inventory/GHInventoryComponent.h) | 控制器持有 `Bag / Chest / Stock / Fractions / Layout`。数量、建材仓、回收余数与格位实例各有用途。箭数和备用弹药单独管理。箱体公开，箱内数据只随所属控制器同步。 |
 | [地面物与私人箱](../Source/GalaxyHavenGameplay/Private/Inventory/GHItemExchange.cpp) | 地面物持有剩余内容。指定格丢弃保留实例语义，手持物不可直接丢下。拾取只扣实际转入量，取空才销毁。箱体提供场景身份和可达性。 |
-| [玩家日志](../Source/GalaxyHavenGameplay/Public/Journey/GHJourney.h) | 控制器的 `UGHJourney` 持有 `FGHJournal`，分别记录[钱包、委托、技能、工单与掉落摘要](../Source/GalaxyHavenGameplay/Public/Journey/GHJourneyState.h)。[实际掉落队列](../Source/GalaxyHavenGameplay/Private/Journey/GHRewardQueue.cpp) 留在专服。换角色后按已学技能恢复能力。 |
+| [玩家会话](../Source/GalaxyHavenGameplay/Public/Players/GHPlayerSession.h) | 控制器的 `UGHPlayerSession` 只向本人同步 `FGHJournal`，其中保存钱包、委托、技能、工单与掉落摘要。[实际掉落队列](../Source/GalaxyHavenGameplay/Private/Rewards/GHRewardQueue.cpp)留在专服。角色更换时，技能模块按技能簿恢复 GAS 能力。 |
 | [角色](../Source/GalaxyHavenGameplay/Private/Planet/GHPlanetCharacter.cpp) | 角色挂载移动、动作、装备、[远程武器组件](../Source/GalaxyHavenGameplay/Public/Combat/GHRangedComponent.h)、骑乘、施工、绞盘和地形工具。GAS 管生命、体力、消耗和冷却。[受击与复活](../Source/GalaxyHavenGameplay/Private/Combat/GHCharacterCombat.cpp) 更新生命代次，旧命中不得作用于新生命。 |
 | [装备](../Source/GalaxyHavenGameplay/Private/Planet/GHEquipment.cpp) | 穿戴归格位。换装传 `EEntry`，手持状态同步实际物品编号，本地换装与远端收到新编号时从[目录](../Source/GalaxyHavenGameplay/Public/Inventory/GHItemCatalog.h)确定动作。同类武器保留各自型号，弹匣、换弹、开弓与备用弹药分别管理。 |
-| [设施与公共营地](../Source/GalaxyHavenGameplay/Private/Journey/GHFieldStation.cpp) | 营地按各自恢复时间刷新资源。设施登记位置、支撑成员、使用者、运行和占用。玩家工单持有领取权及开工时锁定的配方。停机、解除占用和领取是三个不同事件。 |
+| [设施与公共营地](../Source/GalaxyHavenGameplay/Private/Facility/GHFieldStation.cpp) | 营地按各自恢复时间刷新资源。设施登记位置、支撑成员、使用者、运行和占用。玩家工单持有领取权及开工时锁定的配方。停机、解除占用和领取是三个不同事件。 |
 | [生物](../Source/GalaxyHavenGameplay/Private/Combat/GHBeast.cpp)与[骑乘](../Source/GalaxyHavenGameplay/Private/Mount/GHMountComponent.cpp) | 训练兽使用 StateTree，[野兽](../Source/GalaxyHavenServer/Private/Planet/GHWildlife.cpp)由专服生态逻辑推进。生物按遭遇代次处理命中。独轮车跟随角色，座位代次隔离旧请求，保留下车落脚、持有物和射界检查。 |
 
 ### 2.3 生命周期与客户端
 
 - **切换面板或失焦**　[地表视图](../Source/GalaxyHavenClient/Private/UI/Surface/GHSurfaceInput.cpp)协调模式、指针捕获和取消。[按键映射](../Source/GalaxyHavenClient/Private/Planet/GHPlanetInput.cpp)记录按下时的绑定。关面板不能撤销专服已经收到的施工。
 - **返回星图**　释放地表相机、输入和临时表现。联机角色与碰撞继续存在。[根布局](../Source/GalaxyHavenClient/Private/UI/SGHRootLayout.cpp)保留快捷栏和背包界面状态，重进时[重新装配外观](../Source/GalaxyHavenClient/Private/Planet/GHPlanetActors.cpp)。
-- **断线与空服**　新连接重新同步，原控制器的游标、回执和个人工单不具备跨会话恢复保证。仍有连接在分页时不能关闭场景。空服关闭前把活动残件的位姿、速度、角速度和休眠状态保存到组首件，同进程重开时恢复。
+- **断线与空服**　同一专服进程内，身份核验通过后按玩家槽恢复库存、日志和待领队列。离线暂停工单，重连复核设施后续计时或按原阶段结算。游标、动作输入和回执随旧连接释放。仍有连接在分页时不能关闭场景。空服关闭前把活动残件的位姿、速度、角速度和休眠状态保存到组首件，同进程重开时恢复。
 - **专服进程退出**　当前没有跨进程世界存档或离线生产。本地设计文件与用户设置有各自的保存路径。将来若要求离线生产，先确定停服时间、身份和设施失稳如何影响工单。
 
 <a id="flows"></a>
@@ -131,7 +131,7 @@ flowchart TD
 
 ### 3.2 从建厂到领取
 
-[建厂](../Source/GalaxyHavenServer/Private/Journey/GHProduction.cpp)复核建筑版本、安装面和支撑。临时设施生成后若库存提交失败，专服销毁该设施。[开工](../Source/GalaxyHavenGameplay/Private/Journey/GHProductionPlans.cpp)另行核对工位、工单、配方、报价和库存，扣除投入，锁定投入、产出、时长与设施编号。后续调价只影响新单。
+[建厂](../Source/GalaxyHavenServer/Private/Production/GHProductionService.cpp)复核建筑版本、安装面和支撑。临时设施生成后若库存提交失败，专服销毁该设施。[开工](../Source/GalaxyHavenGameplay/Private/Production/GHProductionPlans.cpp)另行核对工位、工单、配方、报价和库存，扣除投入，锁定投入、产出、时长与设施编号。后续调价只影响新单。
 
 ```mermaid
 flowchart LR
@@ -146,15 +146,15 @@ flowchart LR
     Get -->|是| Done["Collected 入账一次"]
 ```
 
-设施按建筑版本变化复核安装面。[FGHProductionRuntime::Finish](../Source/GalaxyHavenGameplay/Private/Journey/GHProductionRuntime.cpp) 在到期时也复核支撑，避免计时器与设施轮询的先后决定收益。两条路径共用 `MillLost`。正常完工只停机，领走后才解除占用。失厂后旧请求须刷新领取地点，公共营地工单不受个人设施拆除影响。
+设施按建筑版本变化复核安装面。[FGHProductionRuntime::Finish](../Source/GalaxyHavenGameplay/Private/Production/GHProductionRuntime.cpp) 在到期时也复核支撑，避免计时器与设施轮询的先后决定收益。两条路径共用 `MillLost`。正常完工只停机，领走后才解除占用。失厂后旧请求须刷新领取地点，公共营地工单不受个人设施拆除影响。
 
 <a id="services"></a>
 
 ### 3.3 营地命令、角色动作与奖励
 
 - **统一意图**　[UGHJourney](../Source/GalaxyHavenGameplay/Private/Journey/GHJourney.cpp) 的 `SendDefinition(Action, Id)` 处理接委托、学习、疾步、交易、建厂和配方。普通动作和方材加工保留各自参数，最终进入 `Submit`。疾步快捷键显式选择 3001。双端各自调用 [SelectDefinition](../Source/GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp)，专服以自己的目录复核编号、类型和版本，拒绝缺失编号与未分配命令。
-- **分开裁决**　[FGHJourneyService::Decide](../Source/GalaxyHavenServer/Private/Journey/GHJourneyService.cpp) 校验连接、受控角色和场景，按 [Route](../Source/GalaxyHavenServer/Private/Journey/GHJourneyHandlers.cpp) 分为营地交互、动作和事务。事务先 `Plan`，再 `Commit`。`FChange` 仅持有涉及的候选，接单、交单和学习无需复制背包。授予技能与生成设施互斥，拒绝时不得留下部分写入。
-- **动作与命中**　[动作命令](../Source/GalaxyHavenServer/Private/Journey/GHMotionCommands.cpp)按生命、按压、目标和座位等身份处理。匹配的松键即使出招被拒也可能结束该次按压，其他编号不能取消它。预测与专服共用[出招规则](../Source/GalaxyHavenGameplay/Private/Action/GHActionRules.cpp)。近战按[接触窗口](../Source/GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp)命中，弓枪由专服复核。技能学习写玩家日志，实际施放由 [GAS](../Source/GalaxyHavenGameplay/Private/Abilities/GHAbilities.cpp) 提交消耗与冷却。
+- **分开裁决**　[FGHJourneyService::Decide](../Source/GalaxyHavenServer/Private/Journey/GHJourneyService.cpp) 校验连接、受控角色和场景，按 [Route](../Source/GalaxyHavenServer/Private/Journey/GHJourneyHandlers.cpp) 分发请求。接单、交单和学习无需复制背包。[经济](../Source/GalaxyHavenGameplay/Private/Economy/GHTradePlans.cpp)试算报价与余额，[任务](../Source/GalaxyHavenGameplay/Private/Quest/GHQuestPlans.cpp)检查目标与进度，[技能](../Source/GalaxyHavenGameplay/Private/Abilities/GHAbilities.cpp)按编号授予。授予成功才提交技能簿与扣款。涉及库存的操作在发布穿戴变化前一并写入工单、奖励或钱包。
+- **动作与命中**　[战斗](../Source/GalaxyHavenServer/Private/Combat/GHCombatCommands.cpp)核对生命、按压与目标，[骑乘](../Source/GalaxyHavenServer/Private/Mount/GHMountCommands.cpp)核对坐骑和座位。[动作输入](../Source/GalaxyHavenGameplay/Private/Action/GHMotionInput.cpp)按角色隔离预测与回执。匹配的松键即使出招被拒也可能结束该次按压，其他编号不能取消它。预测与专服共用[出招规则](../Source/GalaxyHavenGameplay/Private/Action/GHActionRules.cpp)。近战按[接触窗口](../Source/GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp)命中，弓枪由专服复核。技能学习写玩家日志，实际施放由 [GAS](../Source/GalaxyHavenGameplay/Private/Abilities/GHAbilities.cpp) 提交消耗与冷却。
 - **奖励**　[专服结算](../Source/GalaxyHavenServer/Private/Rewards/GHQuestRewards.cpp)按遭遇代次给合格训练兽参战者分别生成掉落、推进对应委托。野兽按击败序号给击杀者发放掉落。领取读取已抽取的队列，满包重试和请求重放都不重抽。
 
 ### 3.4 哪个版本决定请求是否有效
@@ -165,7 +165,7 @@ flowchart LR
 | 放置反馈 | [FPlacementSequence](../Source/GalaxyHavenClient/Private/Building/GHPlacementSequence.h) 统一等待普通放置和蓝图放置。成功或过期均须建筑追平，回执库存版本非零时还要等库存。蓝图登记、炮击反馈与场景显示就绪各有条件。 |
 | 营地会话 | 请求号递增，缓存最近 32 份请求与回执。同号同内容返回原业务结果，动作校正始终取最新权威帧。窗口外旧请求过期，不能再次触发攻击。 |
 | 库存 | `Revision` 管数量、建材、箱内库存等，`Layout.Version` 管格位和实例。移动格位可以只改布局，纯建材或小数回收可以只改库存。需要两者的操作分别核对。 |
-| 交易、委托和工单 | [JournalMatches](../Source/GalaxyHavenServer/Private/Journey/GHJourneyTransactions.cpp) 只核对相关的钱包、委托、掉落或设施变更。交易和生产有各自的报价版本，接取和学习使用已核实的目录版本。领取核对工单编号、阶段及设施，沿用开工快照。无关的完工不能阻塞合法松键。 |
+| 交易、委托和工单 | [JournalMatches](../Source/GalaxyHavenServer/Private/Players/GHPlayerTransactions.cpp) 只核对相关的钱包、委托、掉落或设施变更。交易和生产有各自的报价版本，接取和学习使用已核实的目录版本。领取核对工单编号、阶段及设施，沿用开工快照。无关的完工不能阻塞合法松键。 |
 
 版本也有耗尽边界。`FGHJournal::CanAdvance` 为运行中的工单完工、待领取和可能的失厂预留写入次数。击败奖励同样要检查剩余容量，不能占用工单的最后一次写入。
 
@@ -181,7 +181,7 @@ flowchart LR
 |---|---|
 | 物品与装备 | [Items](../GameData/Items/) 四表分别管理物品、近战、远程和外观，共用物品目录版本。三端加载相同配置，专服同步版本并校验持有与使用资格。 |
 | 交易、配方与设施 | [Economy](../GameData/Economy/) 三表和 [Building](../GameData/Building/) 两表定义 11 个商品、12 张配方、6 种设施及所需材料。新增同类配方改配方行和投入行，复用现有命令、计时与领取。 |
-| 技能、委托和生物 | [Combat](../GameData/Combat/) 两表定义技能与效果。[World](../GameData/World/) 中四表关联委托、怪物与掉落，另有一张[星球模板表](../GameData/World/PlanetTemplates.csv)决定生成参数。专服下发公开目录，[抽样权重](../Source/GalaxyHavenGameplay/Public/Journey/GHQuestCatalog.h)留在专服。接单锁定目标和报酬。 |
+| 技能、委托和生物 | [Combat](../GameData/Combat/) 两表定义技能与效果。[World](../GameData/World/) 中四表关联委托、怪物与掉落，另有一张[星球模板表](../GameData/World/PlanetTemplates.csv)决定生成参数。专服下发公开目录，[抽样权重](../Source/GalaxyHavenGameplay/Public/Rewards/GHLootTable.h)留在专服。接单锁定目标和报酬。 |
 | 业务数值 | [Business.csv](../GameData/Tuning/Business.csv) 有 76 个业务键。[调参索引](../Tests/debug_parameter_catalog.json)还包含非业务参数，运行 `python Tests/check_debug_catalog.py` 核对数量和引用。默认值装载与当前世界的运行时覆盖分开。 |
 
 1. **导入**　[workspace.py](../Scripts/workspace.py) 先检查参数键、业务引用和索引。[导入器](../Source/GalaxyHavenGameplay/Private/Data/GHImportDataCommandlet.cpp)构造并验证候选表与跨表约束。`data --check` 用于只读比对，`data` 写入变化资产。CSV 和对应 DataTable 一起维护。
@@ -197,7 +197,7 @@ flowchart LR
 
 | 能力 | 库负责 | GalaxyHaven 保留 |
 |---|---|---|
-| Math、Building、Destruction | 包围盒与格网查询、轮廓裁剪、旋转、弹簧张力、方材择料、刚体放置、拖建投影、[单次命中后的耐久](../Source/GalaxyHavenGameplay/Private/Building/GHBlockMaterial.cpp)、载荷、坍塌和连通分组 | [接面与断口](../Source/GalaxyHavenGameplay/Private/Building/GHStockContacts.cpp)、[设施覆盖](../Source/GalaxyHavenGameplay/Private/Journey/GHMillSupport.cpp)、[绞盘约束](../Source/GalaxyHavenGameplay/Private/Building/GHWinch.cpp)、材料规格、强度与物理移交 |
+| Math、Building、Destruction | 包围盒与格网查询、轮廓裁剪、旋转、弹簧张力、方材择料、刚体放置、拖建投影、[单次命中后的耐久](../Source/GalaxyHavenGameplay/Private/Building/GHBlockMaterial.cpp)、载荷、坍塌和连通分组 | [接面与断口](../Source/GalaxyHavenGameplay/Private/Building/GHStockContacts.cpp)、[设施覆盖](../Source/GalaxyHavenGameplay/Private/Facility/GHMillSupport.cpp)、[绞盘约束](../Source/GalaxyHavenGameplay/Private/Building/GHWinch.cpp)、材料规格、强度与物理移交 |
 | Action、Combat、Attributes、Skill、Equipment | 动作时序、连招、命中窗口、弹匣、拉弓与松弦、数值与资格计算 | 输入和预测、权威角色帧、命中对象、物品目录、GAS 与表现 |
 | Inventory、Crafting、Resource、Economy、Quest、Loot | 批量数量和格位运算、合成与工单阶段、采集、交易、进度和抽样 | 所有权、容量配置、工位、计时器、随机票号、真实入账与重放 |
 | Planet、Terrain | 球网、短弧与空间路径、[选点与间距](../Source/GalaxyHavenGameplay/Private/Planet/GHSurfaceSites.cpp)、顶点面积与汇流、密度及挖填 | 星球模板、随机种子、[降雨与湖泊](../Source/GalaxyHavenGameplay/Private/Planet/GHHomeClimate.cpp)、河床、矿层和采集结算 |
@@ -223,7 +223,7 @@ flowchart LR
 | 施工重复选料、扣费和展开 | 选料已移入 Building。普通[蓝图展开](../Source/GalaxyHavenGameplay/Private/Building/GHBlueprintPlan.cpp)成功后把草稿移交 `Added`，按组择料和付款复用候选。 | 改建比对、失败轮廓仍需草稿。保留旧件身份、复用摘要、局部跳过与整批超载拒绝。 |
 | 修复、炮击和校验重复 | [修复提交](../Source/GalaxyHavenGameplay/Private/Building/GHBlockRequest.cpp)使用规划结果。专服复核后才按实际命中点枚举炮击范围。批量校验直接按 ID 查重，已去掉旧索引类。 | 请求点与专服命中点用途不同。保留 [RebuildContacts](../Source/GalaxyHavenGameplay/Private/Building/GHSupportIndex.cpp) 和真实接面检查。 |
 | 构件、快照、残件互相搬字段 | `FPieceState` 统一现场和快照的共同数据，[残件成员](../Source/GalaxyHavenGameplay/Public/Building/GHBuildingDebris.h)复用 `FPartGeometry`。 | 不再维护双向复制清单。保留独立修订号、局部姿态、断口和删除记录，旧引用仍会用到。 |
-| 材料、装备、营地的重复入口 | [PrepareMaterials / PlanMaterials](../Source/GalaxyHavenGameplay/Private/Inventory/GHInventoryComponent.cpp)统一材料演算。[方材加工](../Source/GalaxyHavenGameplay/Private/Inventory/GHStock.cpp)由 `QuoteStockCraft` 统一计算费用、可做数量和状态，专服按权威快照重新报价。[接单资格](../Source/GalaxyHavenGameplay/Private/Journey/GHProgressPlans.cpp)由 `CheckAcceptQuest` 检查当前进度和领取历史。换装和目录命令分别按明确编号提交。 | 直接入账和普通计划对零变化的处理不同。禁止从手持动作反推同类武器型号，禁止为缺失编号补旧默认值。 |
+| 材料、装备、营地的重复入口 | [PrepareMaterials / PlanMaterials](../Source/GalaxyHavenGameplay/Private/Inventory/GHInventoryComponent.cpp)统一材料演算。[方材加工](../Source/GalaxyHavenGameplay/Private/Inventory/GHStock.cpp)由 `QuoteStockCraft` 统一计算费用、可做数量和状态，专服按权威快照重新报价。[接单资格](../Source/GalaxyHavenGameplay/Private/Quest/GHQuestPlans.cpp)由 `CheckAcceptQuest` 检查当前进度和领取历史。换装和目录命令分别按明确编号提交。 | 直接入账和普通计划对零变化的处理不同。禁止从手持动作反推同类武器型号，禁止为缺失编号补旧默认值。 |
 | 受击与进度混杂 | 角色受击和复活已从训练兽实现中分离。生物共用命中入口，工单、设施、掉落队列各自推进。 | 保留野兽和训练兽的预警、仇恨、贡献、奖励与复活差异。 |
 | 面板重复操作或判断同步 | 普通和组合施工已共享[放置确认](../Source/GalaxyHavenClient/Private/Building/GHBuildTool.cpp)、[预览绘制](../Source/GalaxyHavenClient/Private/Building/GHBlueprintPreview.cpp)与[费用文本](../Source/GalaxyHavenClient/Private/UI/Building/GHBuildText.cpp)。 | [蓝图面板](../Source/GalaxyHavenClient/Private/UI/Building/GHBlueprintInput.cpp)仍参与失效清理。上传取消、炮击反馈和普通放置有独立语义。 |
 | 旧协议与未使用的包装 | 项目版本以 [DefaultGame.ini](../Config/DefaultGame.ini) 的 `ProjectVersion` 为准。[蓝图格式](../Source/GalaxyHavenGameplay/Private/Building/GHBlueprintTransfer.h)为 `Format=10`、`Catalog=2`，解码只接收当前格式。原 `HandEntry`、`SendQuest`、`SendSkill`、`MakeInventory` 和 `MakePack` 已无调用。 | 按[开发约定](../AGENTS.md)只维护当前版本。会话内的旧断口、已开工快照和回执历史仍是当前玩法数据。 |
@@ -286,6 +286,19 @@ flowchart LR
 | 2 配置与协议 | 对照正式目录、调参索引与 DataTable，检查坏引用、过期报价和缺失编号。核对手持与蓝图版本。远程武器组件已挂接，弓枪的调用迁移、换装打断、自动装填和远端姿势仍需一起核对。 | 同版本三端能正确解析。非法请求在写入前拒绝，未授权调参无效，已锁定动作与旧工单不随改价漂移。 |
 | 3 余留入口 | 核对[相机自行落地](../Source/GalaxyHavenClient/Private/Planet/GHPlanetCamera.cpp)、地表视图关闭家园及[旧模式用例](../Source/GalaxyHavenClient/Private/Tests/GalaxyMapTest.cpp)。再检查蓝图面板在角色或相机失效时的 `Discard`。 | 移除旧单机路径时保留专服落地、空服卸载和联机轨道视角。异常清理不能解锁后来提交的操作。 |
 | 4 验证功能和成本 | 先复核调用链与失败路径，再按下表联调并复测首轮同步。 | 分开记录真实联机、注入故障、性能和打包结果。保留完整引用校验、快照恢复与调参双通道，直至有等价证据。 |
+
+### P1 营地与玩家职责拆分记录
+
+- 营地保留交互、请求分发与回执。[玩家结算](../Source/GalaxyHavenServer/Private/Players/GHPlayerTransactions.cpp)协调一次操作的提交，[会话](../Source/GalaxyHavenGameplay/Private/Players/GHPlayerSession.cpp)交还个人进度。[生产](../Source/GalaxyHavenServer/Private/Production/GHProductionService.cpp)统一处理玩家和工人的工单，设施报告工位与支撑状态。
+- 技能购买与换角恢复共用 GAS 授予入口，移除了仅授予疾步的旧路径、通用变更对象和营地内的格挡与工单计时逻辑。沿用 UE 组件复制与计时器，复用 GameTools 的技能资格、报价与余额、任务进度、掉落抽样、批量库存和工单规则。
+- 本次在 Linux 上通过 GameTools 105 项、GalaxyHaven 独立 C++ 5 项、工程布局 25 项、调试隔离 7 项和 Python 回归 38 项。未准备可选动画烘焙报告，跳过 1 项。另用临时 C++ 夹具验证授予失败、交单、掉落与失厂重试，替换了引擎容器、授予和库存提交等依赖。
+- 当前环境缺少 UE 5.9 编辑器与 Linux v26 SDK，尚未完成 UE 编译和专服双端验收。下一步在配齐引擎的环境执行下列命令，核对三种位移技能与测试被动技能的恢复、失败不扣款、重放不重付、奖励隔离和失厂前后的满包重试。
+
+```bash
+python3 Scripts/workspace.py build all --locked
+python3 Tests/verify_journey.py --quick SkillServer SkillVariant QuestServer QuestVariant QuestTradeSkill FightAndLoot JourneyIsolation TransactionReplay FieldHunt
+python3 Tests/verify_journey.py --quick WorkOrder FacilityServer FacilityVariant ProductionPose Mill ContactServer MeleeCancel Guard Mount
+```
 
 ### 一服双端必须覆盖的场景
 

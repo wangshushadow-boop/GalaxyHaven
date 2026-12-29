@@ -14,7 +14,7 @@
 #include "GameFramework/PlayerState.h"
 #include "GameFramework/WorldSettings.h"
 #include "Inventory/GHInventoryComponent.h"
-#include "Journey/GHJourney.h"
+#include "Players/GHPlayerSession.h"
 #include "Planet/GHGroundTransfer.h"
 #include "Planet/GHPlanetCharacter.h"
 
@@ -189,7 +189,7 @@ FGHDebugReply FGHDebugCommands::Run(APlayerController& Operator, const FGHDebugB
     }
     if (Is(TEXT("SpawnBeast")) || Is(TEXT("RefreshBeast")))
     {
-        const auto* Session = Target->FindComponentByClass<UGHJourney>();
+        const auto* Session = Target->FindComponentByClass<UGHPlayerSession>();
         auto* Camp = Session ? Session->State().Camp.Get() : nullptr;
         if (!IsValid(Camp)) return Result(TEXT("Busy"),TEXT("目标玩家需要先连接公共营地"));
         auto* Beast = Camp->Beast.Get();

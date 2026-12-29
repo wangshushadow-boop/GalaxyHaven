@@ -1,10 +1,10 @@
 #pragma once
 
-#include "Journey/GHQuestCatalog.h"
+#include "Quest/GHQuestCatalog.h"
 
 class AGHPlanetCharacter;
 class AGHWildBeast;
-class UGHJourney;
+class UGHPlayerSession;
 
 // 世界持有击败序号和场景规则，每只兽单独持有本次生命的贡献。
 class FGHFieldHunt
@@ -15,7 +15,7 @@ class FGHFieldHunt
         int32 Life;
         int32 QuestId;
         double LastHitTime;
-        TWeakObjectPtr<UGHJourney> Session;
+        TWeakObjectPtr<UGHPlayerSession> Session;
     };
 
 public:

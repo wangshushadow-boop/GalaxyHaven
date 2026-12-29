@@ -1,4 +1,6 @@
 #include "Journey/GHCampActions.h"
+#include "Quest/GHQuestPlans.h"
+#include "Production/GHProductionPlans.h"
 #include "Combat/GHTrainingBeast.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
@@ -11,7 +13,7 @@ namespace GH::Camp
     bool CanCommand(TWeakObjectPtr<UGHJourney> Journal, A Command)
     {
         if (!Journal.IsValid() || Journal->LastRequest().Id > Journal->Last().Id) return false;
-        if (Command == A::Collect) return Journey::CanCollectOrder(Journal->State().Order.Stage);
+        if (Command == A::Collect) return GH::Production::CanCollectOrder(Journal->State().Order.Stage);
         if (Command == A::Hunt) return Journal->State().Quest.CanSummon();
         if (Command != A::Guard && Command != A::MultiHit) return true;
         const auto* Camp = Journal->State().Camp.Get();
@@ -32,7 +34,7 @@ namespace GH::Camp
         const auto& Progress = Journal->State();
         if (Command == A::StartRecipe || Command == A::BuildMill)
         {
-            if (!Journey::CanStartOrder(Progress.Order.Stage)) return false;
+            if (!GH::Production::CanStartOrder(Progress.Order.Stage)) return false;
             const auto* Station = Progress.Mill.Get();
             if (Command == A::BuildMill && IsValid(Station)) return false;
             if (FacilityId && (!IsValid(Station) || Station->FacilityId != FacilityId)) return false;
@@ -41,7 +43,7 @@ namespace GH::Camp
         const auto* Game = World->GetGameState<AGHGalaxyGameState>();
         if (!Game || CatalogVersion(Command, Game) != Version) return false;
         if (Command == A::Learn || Command == A::Dash) return true;
-        if (Command == A::Accept) return Journey::CheckAcceptQuest(Progress.Quest, Id) == EGHResult::Success;
+        if (Command == A::Accept) return GH::Quests::CheckAcceptQuest(Progress.Quest, Id) == EGHResult::Success;
         return Journey::QuoteVersion(Command, World) == Quote;
     }
 

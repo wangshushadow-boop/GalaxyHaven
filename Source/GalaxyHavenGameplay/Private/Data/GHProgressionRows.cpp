@@ -1,7 +1,7 @@
 #include "Data/GHProgressionRows.h"
 #include "Abilities/GHSkillCatalog.h"
 #include "Data/GHDataTables.h"
-#include "Journey/GHQuestCatalog.h"
+#include "Quest/GHQuestCatalog.h"
 
 namespace GH::Data
 {
@@ -28,7 +28,16 @@ FString GH::Skills::FSkillRows::Read(bool bVariant)
 {
     auto Error = Data::Read(TEXT("Combat/Effects"), Effects, bVariant ? TEXT("SkillVariant/Effects") : nullptr);
     if (!Error.IsEmpty()) return Error;
-    return Data::Read(TEXT("Combat/Skills"), Skills, bVariant ? TEXT("SkillVariant/Skills") : nullptr);
+    Error = Data::Read(TEXT("Combat/Skills"), Skills);
+#if WITH_DEV_AUTOMATION_TESTS
+    if (bVariant && Error.IsEmpty())
+    {
+        const int32 First = Skills.Num();
+        Error = Data::AppendFixture(TEXT("SkillVariant/Skills"), Skills);
+        for (int32 I = First; I < Skills.Num(); ++I) Skills[I].bFromFixture = true;
+    }
+#endif
+    return Error;
 }
 
 FString GH::Quests::FQuestRows::Read(EFixture Fixture)

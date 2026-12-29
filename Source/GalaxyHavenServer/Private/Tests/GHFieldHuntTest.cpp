@@ -45,10 +45,11 @@ bool FGHFieldHuntTest::RunTest(const FString&)
             auto* PC = It->Get();
             auto* Pawn = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
             if (!IsValid(Pawn) || Pawn->Health() <= 0) continue;
-            const auto* Session = PC->FindComponentByClass<UGHJourney>();
+            const auto* Session = PC->FindComponentByClass<UGHPlayerSession>();
             // 以实际拒绝回执同步两端，不能靠固定等待时间猜测玩家是否完成接单和召唤。
-            if (!Session || Session->Receipts.IsEmpty()) continue;
-            const auto& Last = Session->Receipts.Last().Receipt;
+            const auto* Commands = PC->FindComponentByClass<UGHJourney>();
+            if (!Session || !Commands || Commands->Receipts.IsEmpty()) continue;
+            const auto& Last = Commands->Receipts.Last().Receipt;
             if (Last.Action != EGHAction::Hunt || Last.Result != EGHResult::Blocked) continue;
             const auto& J = Session->State();
             if (J.Quest.Id == 5191 && J.Quest.Stage == EGHQuest::Active && J.Quest.Kind == EGHQuestKind::FieldHunt)
@@ -75,7 +76,7 @@ bool FGHFieldHuntTest::RunTest(const FString&)
             for (const auto Item : {GH::Inventory::Wood, GH::Inventory::Stone})
                 Delta[Item] = Current.Limit(Item) - Current.Quantity(Item);
             if (!TestTrue(TEXT("填满野外掉落材料"), Next.PlanMaterials(Delta) == GH::Inventory::EChange::Success &&
-                Bag->CommitSnapshot(MoveTemp(Next), Current.Revision, Current.Layout.Version))) return true;
+                Bag->CommitSnapshot(MoveTemp(Next), Current.Revision, Current.Layout.Version, [] {}))) return true;
         }
 
         int32 Shot = 0;

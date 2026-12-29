@@ -6,6 +6,7 @@ import tempfile
 import unittest
 
 from journey_building import verify_race
+from journey_catalog import catalog_size
 from verify_journey import server_flags
 from journey_peers import verify_results
 
@@ -159,6 +160,26 @@ class JourneyResultsTest(unittest.TestCase):
         self.assertFalse(self.check("Traversal"))
         self.write("Client2", SCENE.replace("crc=a", "crc=c") + "NetworkTraversal remote OK")
         self.assertFalse(self.check("Traversal"))
+
+    def test_passive_skill_replay_and_private_balance(self):
+        count = catalog_size("SkillVariant", "Combat/Skills")
+        rows = [(5, 18, 0, 5, 3091), (5, 18, 1, 5, 3091), (7, 18, 0, 6, 3092),
+                (8, 18, 0, 7, 3093), (8, 18, 1, 7, 3093), (11, 19, 0, 7, 3091), (11, 19, 1, 7, 3091)]
+        log = SCENE + f"Skill catalog version=42 entries={count}\n" + "".join(
+            f"Journey id={seq} action={action} owner=A result=0 replay={replay} revision={rev} "
+            f"inventory=4 definition={skill} catalog=42\n" for seq, action, replay, rev, skill in rows)
+        driver = SCENE + "NetworkSkillVariant OK driver=1 balance=8 skill=3091 version=42"
+        self.write("Client1", driver)
+        self.write("Client2", SCENE + "NetworkSkillVariant OK driver=0 balance=0 skill=3091 version=42")
+        self.write("Server", log)
+        self.assertTrue(self.check("SkillVariant"))
+        self.write("Client1", driver.replace("balance=8", "balance=5"))
+        self.assertFalse(self.check("SkillVariant"))
+        self.write("Client1", driver)
+        for before, after in (("replay=1 revision=7", "replay=1 revision=8"), ("id=8", "id=9"),
+                              ("owner=A", "owner=B"), ("definition=3093", "definition=3092")):
+            self.write("Server", log.replace(before, after, 1))
+            self.assertFalse(self.check("SkillVariant"))
 
     def test_item_version_on_both_clients(self):
         self.write("Server", SCENE + "Item catalog version=42\n" + "".join(

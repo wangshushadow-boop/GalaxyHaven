@@ -10,7 +10,7 @@
 #include "GameFramework/PlayerState.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Journey/GHJourney.h"
-#include "Journey/GHQuestCatalog.h"
+#include "Quest/GHQuestCatalog.h"
 #include "Misc/AutomationTest.h"
 #include "Tests/ArcheryInput.h"
 #include "Tests/AutomationCommon.h"

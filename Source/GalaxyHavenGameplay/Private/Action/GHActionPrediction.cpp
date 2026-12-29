@@ -3,8 +3,15 @@
 #include "Abilities/GHSkillCatalog.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
+#include "GameFramework/Controller.h"
 #include "Journey/GHJourney.h"
 #include "Planet/GHPlanetCharacter.h"
+
+static UGHJourney* FindActionCommands(AGHPlanetCharacter& Pawn)
+{
+    auto* Controller = Pawn.GetController();
+    return Controller ? Controller->FindComponentByClass<UGHJourney>() : nullptr;
+}
 
 void UGHActions::OnRep_Action()
 {
@@ -61,7 +68,7 @@ void UGHActions::Predict(EGHAction Command, int32 Request, int32 PressId, int32 
         // 正在蓄力时保留原按压直到疾步获准，避免拒绝回执前松键或失焦丢失编号。
         if (Frame.PressId) return;
         const auto* Skill = GH::Skills::Resolve(GetWorld(), SkillId);
-        if (!Skill) return;
+        if (!Skill || !Skill->Supports(EGHAction::Dash)) return;
         Predicted = Next(M::Dash,Skill);
         break;
     }
@@ -89,7 +96,7 @@ void UGHActions::CancelLocalMelee()
     if (GetNetMode() != NM_Client || !Pawn.IsLocallyControlled()) return;
     const int32 Id = GH::Actions::PendingPress(Visible());
     if (!Id) return;
-    if (auto* Session = GH::Actions::Journal(Pawn)) Session->Send(EGHAction::CancelCharge, Id);
+    if (auto* Commands = FindActionCommands(Pawn)) Commands->Send(EGHAction::CancelCharge, Id);
 }
 
 void UGHActions::ClearBuffer()
@@ -102,8 +109,8 @@ void UGHActions::Dispatch(EGHMotion Move)
 {
     auto* Pawn = CastChecked<AGHPlanetCharacter>(GetOwner());
     if (Move == EGHMotion::Roll) Pawn->RequestRoll(true);
-    else if (auto* Session = GH::Actions::Journal(*Pawn))
-        Session->SendDefinition(EGHAction::Dash, GH::Skills::DefaultDash);
+    else if (auto* Commands = FindActionCommands(*Pawn))
+        Commands->SendDefinition(EGHAction::Dash, GH::Skills::DefaultDash);
 }
 
 void UGHActions::Input(EGHMotion Move)
@@ -127,7 +134,7 @@ void UGHActions::Input(EGHMotion Move)
     const int32 Priority = int32(GH::Debug::Read(GetWorld(), PriorityId));
     Slot Slots[1]{};
     Slots[0].pending = {uint32(Buffered.Move), Buffered.Priority, Buffered.ExpiresMs};
-    if (!GH::Actions::Journal(*Pawn)) return;
+    if (!FindActionCommands(*Pawn)) return;
     const int64 WindowMs = int64(GH::Debug::Read(GetWorld(), EGHParam::BufferMs));
     if (offer(Slots, 0, {uint32(Move), Priority, Local + WindowMs}, Local) != Status::Success) return;
     Buffered = {Move, Priority, Slots[0].pending.expires_ms};
@@ -138,11 +145,11 @@ void UGHActions::TickBuffer()
 {
     using namespace gametools::action;
     auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
-    auto* Session = GH::Actions::Journal(Pawn);
+    auto* Commands = FindActionCommands(Pawn);
     const int64 Local = FMath::FloorToInt64(GetWorld()->GetTimeSeconds()*1000.);
     Slot Slots[1]{};
     Slots[0].pending = {uint32(Buffered.Move), Buffered.Priority, Buffered.ExpiresMs};
-    if (!Session || !Pawn.IsLocallyControlled() || peek(Slots, 0, Local).status != Status::Success)
+    if (!Commands || !Pawn.IsLocallyControlled() || peek(Slots, 0, Local).status != Status::Success)
     {
         ClearBuffer();
         return;

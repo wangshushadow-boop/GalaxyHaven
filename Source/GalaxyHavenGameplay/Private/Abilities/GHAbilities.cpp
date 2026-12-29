@@ -102,11 +102,25 @@ bool GH::Debug::Refill(AGHPlanetCharacter& Character, bool bHealth)
     return true;
 }
 
-// 每个已学编号占一个 GAS 输入槽。按句柄激活，避免同类技能命中第一条授予记录。
-static FGameplayAbilitySpecHandle FindDash(const UAbilitySystemComponent& System, int32 SkillId)
+// 学习和换角只认目录编号。具体能力类型只在技能模块中选择。
+static TSubclassOf<UGameplayAbility> SkillClass(EGHSkillBehavior Behavior)
+{
+    switch (Behavior)
+    {
+    case EGHSkillBehavior::Dash: return UGHDashAbility::StaticClass();
+#if WITH_DEV_AUTOMATION_TESTS
+    case EGHSkillBehavior::Passive: return UGHPassiveAbility::StaticClass();
+#endif
+    default: return nullptr;
+    }
+}
+
+// 同类技能各占一个 GAS 输入槽，激活时另核对能力类型。
+static FGameplayAbilitySpecHandle FindSkill(const UAbilitySystemComponent& System, int32 SkillId,
+    const UGameplayAbility* Expected = nullptr)
 {
     for (const auto& Spec : System.GetActivatableAbilities())
-        if (Spec.InputID == SkillId && Spec.Ability == GetDefault<UGHDashAbility>() && !Spec.PendingRemove)
+        if (Spec.InputID == SkillId && !Spec.PendingRemove && (!Expected || Spec.Ability == Expected))
             return Spec.Handle;
     return {};
 }
@@ -157,6 +171,13 @@ UGHDashCooldown::UGHDashCooldown()
     FInheritedTagContainer Granted;
     Granted.AddTag(TAG_GHDashCooldown);
     Tags->SetAndApplyTargetTagChanges(Granted);
+}
+
+UGHPassiveAbility::UGHPassiveAbility()
+{
+    InstancingPolicy = EGameplayAbilityInstancingPolicy::InstancedPerActor;
+    NetExecutionPolicy = EGameplayAbilityNetExecutionPolicy::ServerOnly;
+    NetSecurityPolicy = EGameplayAbilityNetSecurityPolicy::ServerOnly;
 }
 
 UGHDashAbility::UGHDashAbility()
@@ -246,16 +267,31 @@ int32 AGHPlanetCharacter::Stamina() const
     return FMath::RoundToInt(Vitals->Stamina.GetCurrentValue());
 }
 
-bool AGHPlanetCharacter::KnowsDash(int32 SkillId) const
+bool AGHPlanetCharacter::HasSkill(int32 SkillId) const
 {
-    return FindDash(*Abilities,SkillId).IsValid();
+    return SkillId > 0 && FindSkill(*Abilities, SkillId).IsValid();
 }
 
-bool AGHPlanetCharacter::LearnDash(int32 SkillId)
+bool AGHPlanetCharacter::GrantSkill(int32 SkillId)
 {
-    if (!HasAuthority() || !IsPlayerControlled() || Health() <= 0 || KnowsDash(SkillId) ||
-        !GH::Skills::Resolve(GetWorld(),SkillId)) return false;
-    return Abilities->GiveAbility(FGameplayAbilitySpec(UGHDashAbility::StaticClass(),1,SkillId)).IsValid();
+    if (!HasAuthority() || !IsPlayerControlled() || Health() <= 0 || HasSkill(SkillId)) return false;
+    const auto* Definition = GH::Skills::Resolve(GetWorld(), SkillId);
+    if (!Definition) return false;
+    const auto Ability = SkillClass(Definition->Behavior);
+    return Ability && Abilities->GiveAbility(FGameplayAbilitySpec(Ability, 1, SkillId)).IsValid();
+}
+
+void AGHPlanetCharacter::RestoreSkills(TConstArrayView<int32> Learned)
+{
+    // 会话持有学习记录。重绑原角色时保留已有句柄和冷却，不再次购买。
+    for (const int32 Id : Learned)
+        if (!HasSkill(Id) && !GrantSkill(Id))
+            UE_LOG(LogTemp, Warning, TEXT("无法恢复已学技能 Id=%d"), Id);
+}
+
+bool AGHPlanetCharacter::KnowsDash(int32 SkillId) const
+{
+    return FindSkill(*Abilities, SkillId, GetDefault<UGHDashAbility>()).IsValid();
 }
 
 int64 AGHPlanetCharacter::DashCooldownMs(int32 SkillId) const
@@ -275,8 +311,8 @@ bool AGHPlanetCharacter::TryDash(int32 SkillId, bool* bInsufficientStamina)
     if (bInsufficientStamina) *bInsufficientStamina = false;
     if (!HasAuthority() || !IsPlayerControlled() || PendingDash) return false;
     const auto* Definition = GH::Skills::Resolve(GetWorld(),SkillId);
-    if (!Definition) return false;
-    FGHDashCast Attempt{FindDash(*Abilities,SkillId),*Definition};
+    if (!Definition || !Definition->Supports(EGHAction::Dash)) return false;
+    FGHDashCast Attempt{FindSkill(*Abilities, SkillId, GetDefault<UGHDashAbility>()), *Definition};
     if (GH::Debug::Enabled() && Actions().InfiniteStaminaLife == Actions().Life()) Attempt.Skill.Cost = 0;
     const bool bBlocked = !Actions().Allows(EGHMotion::Dash) ||
         !GetCharacterMovement()->IsMovingOnGround() || bIsCrouched;

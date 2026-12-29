@@ -3,7 +3,7 @@
 #include "Components/ActorComponent.h"
 #include "Abilities/GHSkillCatalog.h"
 #include "Journey/GHJourneyCatalog.h"
-#include "Journey/GHQuestCatalog.h"
+#include "Quest/GHQuestCatalog.h"
 #include "GHWorldCatalogs.generated.h"
 
 class UGHDebugTuning;

@@ -1,6 +1,9 @@
 #include "Journey/GHJourneyRules.h"
+#include "Players/GHProgressPlans.h"
+#include "Quest/GHQuestPlans.h"
+#include "Economy/GHTradePlans.h"
 #include "Inventory/GHInventoryComponent.h"
-#include "Journey/GHQuestCatalog.h"
+#include "Quest/GHQuestCatalog.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "Misc/AutomationTest.h"
@@ -13,6 +16,7 @@ bool FGHDebugJourneyTest::RunTest(const FString&)
 {
     using namespace GH::Journey;
     using namespace GH::Inventory;
+    using GH::Players::TurnIn;
     using P = EGHParam;
     using A = EGHAction;
     using Kind = EGHQuestKind;
@@ -62,25 +66,25 @@ bool FGHDebugJourneyTest::RunTest(const FString&)
             QuoteVersion(A::BuildMill, World) == QuoteVersion(A::StartRecipe, World) &&
             (OldQuote != QuoteVersion(A::BuildMill, World)) == bLive);
         int64 Balance = 100;
-        TestTrue(TEXT("只扣当前报价"),Exchange(ResolveDefinition(A::Trade, 1004, Catalog), Bag, Balance, World) == EGHResult::Success &&
+        TestTrue(TEXT("只扣当前报价"),GH::Economy::Exchange(ResolveDefinition(A::Trade, 1004, Catalog), Bag, Balance, World) == EGHResult::Success &&
             Balance == (bLive ? 82 : 85) && Bag.Quantity(Metal) == 1);
         FGHQuestProgress State;
         FGHWallet Wallet;
-        TestTrue(TEXT("接单"), AcceptQuest(State, Offers.Find(5001)) == EGHResult::Success &&
+        TestTrue(TEXT("接单"), GH::Quests::AcceptQuest(State, Offers.Find(5001)) == EGHResult::Success &&
             State.Kind == Kind::Defeat && State.CanSummon());
         TestTrue(TEXT("修改下一单"), Apply({{P::QuestReward,1},{P::QuestTarget,3}}) && Offers.CaptureValues(World));
         FGHQuestProgress Next;
-        TestTrue(TEXT("新接单使用新值"), AcceptQuest(Next, Offers.Find(5001)) == EGHResult::Success &&
+        TestTrue(TEXT("新接单使用新值"), GH::Quests::AcceptQuest(Next, Offers.Find(5001)) == EGHResult::Success &&
             Next.Reward == 1 && Next.Target == 3);
-        TestTrue(TEXT("非目标类型和怪物不计进度"), !CreditDefeat(State, Kind::FieldHunt, 6001) &&
-            !CreditDefeat(State, Kind::Defeat, 6091) && State.Progress == 0);
-        TestTrue(TEXT("第一场"), CreditDefeat(State, Kind::Defeat, 6001) && State.Stage == EGHQuest::Active &&
+        TestTrue(TEXT("非目标类型和怪物不计进度"), !GH::Quests::CreditDefeat(State, Kind::FieldHunt, 6001) &&
+            !GH::Quests::CreditDefeat(State, Kind::Defeat, 6091) && State.Progress == 0);
+        TestTrue(TEXT("第一场"), GH::Quests::CreditDefeat(State, Kind::Defeat, 6001) && State.Stage == EGHQuest::Active &&
             TurnIn(State, Wallet) == EGHResult::NotReady && Wallet.Balance == 0);
-        TestTrue(TEXT("旧单沿用原目标"), CreditDefeat(State, Kind::Defeat, 6001) && State.Stage == EGHQuest::Ready &&
-            !CreditDefeat(State, Kind::Defeat, 6001) && State.Progress == 2);
+        TestTrue(TEXT("旧单沿用原目标"), GH::Quests::CreditDefeat(State, Kind::Defeat, 6001) && State.Stage == EGHQuest::Ready &&
+            !GH::Quests::CreditDefeat(State, Kind::Defeat, 6001) && State.Progress == 2);
         TestTrue(TEXT("交单只发原奖励一次"), TurnIn(State, Wallet) == EGHResult::Success &&
             TurnIn(State, Wallet) == EGHResult::Already && Wallet.Balance == 125 &&
-            AcceptQuest(State, Offers.Find(5001)) == EGHResult::Already);
+            GH::Quests::AcceptQuest(State, Offers.Find(5001)) == EGHResult::Already);
 
         const int32 Before = Store->Revision(P::OrderWood);
         TestFalse(TEXT("木材超限拒绝整个配方批次"), Apply({{P::OrderWood,1001},{P::OrderPlanks,2}}));

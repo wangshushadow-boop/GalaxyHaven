@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Engine/DataTable.h"
-#include "Journey/GHQuestCatalog.h"
+#include "Quest/GHQuestCatalog.h"
 #include "GHProgressionRows.generated.h"
 
 struct FGHSkillCatalog;
@@ -32,6 +32,10 @@ struct FGHSkillRow : public FTableRowBase
     UPROPERTY(EditAnywhere) FString DurationMs;
     UPROPERTY(EditAnywhere) FString Speed;
     UPROPERTY(VisibleAnywhere) FString Comment;
+#if WITH_DEV_AUTOMATION_TESTS
+    // 该标记只由附加测试表的读取过程设置，正式 CSV 没有对应列。
+    bool bFromFixture = false;
+#endif
 };
 
 USTRUCT()

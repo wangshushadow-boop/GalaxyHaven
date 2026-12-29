@@ -4,20 +4,12 @@
 #include "AbilitySystemComponent.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
-#include "GameFramework/Controller.h"
 #include "GameFramework/GameStateBase.h"
-#include "Journey/GHJourney.h"
 #include "Net/UnrealNetwork.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHPlanetMovement.h"
 
 DEFINE_LOG_CATEGORY(LogGHMelee);
-
-UGHJourney* GH::Actions::Journal(AGHPlanetCharacter& Pawn)
-{
-    auto* Controller = Pawn.GetController();
-    return Controller ? Controller->FindComponentByClass<UGHJourney>() : nullptr;
-}
 
 UGHActions::UGHActions()
 {

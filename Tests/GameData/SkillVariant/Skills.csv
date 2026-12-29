@@ -1,3 +1,4 @@
 Name,Id,Enabled,Behavior,Label,LearnPrice,CostId,CooldownId,DurationMs,Speed,Comment
 Skill_3091,3091,On,Dash,轻步,7,4091,4092,200,1200,验证低消耗位移技能的学习和施放
 Skill_3092,3092,On,Dash,过载步,2,4093,4092,200,1200,验证体力不足时拒绝施放
+Skill_3093,3093,On,TestPassive,矿石识别,3,0,0,0,0,验证非位移技能的购买和换角恢复

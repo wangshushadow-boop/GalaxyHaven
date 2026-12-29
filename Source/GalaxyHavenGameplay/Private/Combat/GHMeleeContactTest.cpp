@@ -11,7 +11,7 @@
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "Inventory/GHInventoryComponent.h"
-#include "Journey/GHJourney.h"
+#include "Players/GHPlayerSession.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/CommandLine.h"
 #include "Misc/ScopeExit.h"
@@ -129,6 +129,9 @@ bool FGHMeleeContactTest::RunTest(const FString&)
         if (IsValid(Stage)) Stage->Destroy();
     };
     if (!TestTrue(TEXT("创建两端与野怪"), First && Second && Left && Right && Beast && Stage)) return false;
+    auto* Session = NewObject<UGHPlayerSession>(First);
+    Session->RegisterComponent();
+    Session->RestorePlayer({});
     First->Possess(Left);
     Second->Possess(Right);
     First->SetControlRotation(FRotator::ZeroRotator);
@@ -407,11 +410,9 @@ bool FGHMeleeContactTest::RunTest(const FString&)
     {
         auto* Camp = World->SpawnActor<AGHFieldStation>(Origin - FVector(800,0,0), FRotator::ZeroRotator);
         auto* Sparring = World->SpawnActor<AGHTrainingBeast>(NearPoint, FRotator::ZeroRotator);
-        auto* Session = NewObject<UGHJourney>(First);
-        Session->RegisterComponent();
         ON_SCOPE_EXIT
         {
-            Session->DestroyComponent();
+            Session->Journal.Camp = nullptr;
             if (IsValid(Sparring)) Sparring->Destroy();
             if (IsValid(Camp)) Camp->Destroy();
         };
@@ -448,6 +449,14 @@ bool FGHMeleeContactTest::RunTest(const FString&)
         TestTrue(TEXT("出队按连段原威力起招"), Moves.AuthorityFrame().OriginPress == 74 &&
             Moves.AuthorityFrame().Combo == 2 && Moves.Active.Power == SecondPower);
         GH::Combat::ClearRiposte(*Left);
+        Moves.Clear();
+        if (!TestTrue(TEXT("断线前已按下攻击"), Moves.Press(80, nullptr))) return false;
+        FGHSessionSnapshot Saved;
+        Session->ReleasePlayer(Saved);
+        Moves.AdvanceMeleeInputs(Time);
+        TestTrue(TEXT("会话交还后旧角色不能保留该次攻击"), !Moves.AuthorityFrame().PressId &&
+            !Moves.Release(80, 0, nullptr));
+        Session->RestorePlayer(MoveTemp(Saved));
         Moves.Clear();
     }
 

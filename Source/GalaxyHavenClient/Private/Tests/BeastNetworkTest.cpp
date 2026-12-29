@@ -11,7 +11,7 @@
 #include "Inventory/GHInventoryComponent.h"
 #include "Journey/GHJourney.h"
 #include "Journey/GHJourneyPlans.h"
-#include "Journey/GHQuestCatalog.h"
+#include "Quest/GHQuestCatalog.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Misc/AutomationTest.h"
 #include "Planet/GHPlanetCharacter.h"

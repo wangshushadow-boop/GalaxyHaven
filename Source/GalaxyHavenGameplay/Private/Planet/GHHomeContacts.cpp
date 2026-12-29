@@ -6,7 +6,7 @@
 #include "Building/GHBuildingSync.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Inventory/GHStorageChest.h"
-#include "Journey/GHFieldStation.h"
+#include "Facility/GHFieldStation.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
 #include "PhysicsEngine/BodyInstance.h"

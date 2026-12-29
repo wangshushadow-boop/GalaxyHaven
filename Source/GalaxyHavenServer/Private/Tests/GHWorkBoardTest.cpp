@@ -7,8 +7,9 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "Inventory/GHInventoryComponent.h"
-#include "Journey/GHJourney.h"
+#include "Players/GHPlayerSession.h"
 #include "Journey/GHJourneyService.h"
+#include "Production/GHProductionService.h"
 #include "Misc/AutomationTest.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "SmartObjectComponent.h"
@@ -26,7 +27,7 @@ namespace GH::WorkTests
     {
         int32 Id;
         AGHPlanetCharacter* Pawn;
-        UGHJourney* Session;
+        UGHPlayerSession* Session;
         UGHInventoryComponent* Bag;
     };
 
@@ -47,7 +48,7 @@ namespace GH::WorkTests
 
     static R Execute(const FWorkAssignment& Job)
     {
-        return FGHJourneyService::ExecuteWork(Job.Ticket, Job.Snapshot, Job.Claim);
+        return FGHProductionService::ExecuteWork(Job.Ticket, Job.Snapshot, Job.Claim);
     }
 
     static bool ChangePlanks(UGHInventoryComponent& Bag, int32 Delta)
@@ -57,14 +58,14 @@ namespace GH::WorkTests
         FAmounts Changes{};
         Changes[Plank] = Delta;
         return Next.PlanMaterials(Changes) == EChange::Success &&
-            Bag.CommitSnapshot(MoveTemp(Next), Current.Revision, Current.Layout.Version);
+            Bag.CommitSnapshot(MoveTemp(Next), Current.Revision, Current.Layout.Version, [] {});
     }
 
     struct FRun
     {
         double Start = FPlatformTime::Seconds();
         TWeakObjectPtr<AGHPlanetCharacter> First, Second;
-        TWeakObjectPtr<UGHJourney> Owner;
+        TWeakObjectPtr<UGHPlayerSession> Owner;
         int32 Journal = 0, Inventory = 0, Layout = 0, InitialWood = 0;
         TOptional<FWorkAssignment> Abandoned;
         TOptional<FWorkAssignment> Expiring;
@@ -103,7 +104,7 @@ bool FGHWorkBoardTest::RunTest(const FString&)
             auto* PC = It->Get();
             auto* Pawn = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
             if (!Pawn || !Pawn->GetPlayerState() || Pawn->Health() <= 0) continue;
-            auto* Session = PC->FindComponentByClass<UGHJourney>();
+            auto* Session = PC->FindComponentByClass<UGHPlayerSession>();
             auto* Bag = PC->FindComponentByClass<UGHInventoryComponent>();
             if (Session && Bag && IsValid(Session->State().Camp))
                 Players.Add({Pawn->GetPlayerState()->GetPlayerId(), Pawn, Session, Bag});
@@ -155,7 +156,7 @@ bool FGHWorkBoardTest::RunTest(const FString&)
                 if (!Work.Revoke(*Ticket.Session.Get(), Ticket.JobId)) return;
                 const auto Next = Work.Authorize(*Ticket.Session.Get(), *Ticket.Worker.Get(),
                     *Ticket.Station.Get(), Ticket.Action, Ticket.DefinitionId);
-                if (Next && FGHJourneyService::PerformWork(Next->JobId, *Ticket.Worker.Get()) == R::Busy)
+                if (Next && FGHProductionService::PerformWork(Next->JobId, *Ticket.Worker.Get()) == R::Busy)
                     *Reopened = Next;
             });
             if (!TestTrue(TEXT("释放回调可撤销末票再授权，嵌套占位返回忙，旧组件在广播后回收"),
@@ -196,8 +197,25 @@ bool FGHWorkBoardTest::RunTest(const FString&)
             if (!TestTrue(TEXT("篡改报价拒绝且不消耗原授权"), Execute(Forged) == R::Stale &&
                 J.Revision == Run->Journal && Bag.Revision == Run->Inventory && Bag.Layout.Version == Run->Layout &&
                 !J.Order.Id && !Camp.IsOperating())) return true;
-            if (!TestTrue(TEXT("重复提交只扣一次，开工锁定材料与时长"), Execute(*Start) == R::Success &&
-                Execute(*Start) == R::Success && Execute(Forged) == R::Stale && J.Revision == Run->Journal + 1 &&
+            // 沿用真实穿戴回调，确认库存通知期间已能读到工单，且重入不能再次开工。
+            auto OriginalWear = MoveTemp(Owner.Bag->WearChanged);
+            int32 Notifications = 0;
+            bool bCommittedTogether = false;
+            Owner.Bag->WearChanged.BindLambda([&](uint8 Worn, bool bPack)
+            {
+                ++Notifications;
+                bCommittedTogether = J.Revision == Run->Journal + 1 && J.Order.Stage == EGHOrder::Running &&
+                    J.Order.Id == 1 && Camp.IsOperating() && Bag.Revision == Run->Inventory + 1 &&
+                    Bag.Layout.Version == Run->Layout + 1 && Bag.Quantity(Wood) == Run->InitialWood - 2 &&
+                    Execute(*Start) == R::Busy;
+                OriginalWear.ExecuteIfBound(Worn, bPack);
+            });
+            const auto Started = Execute(*Start);
+            const auto Replayed = Execute(*Start);
+            Owner.Bag->WearChanged = MoveTemp(OriginalWear);
+            if (!TestTrue(TEXT("穿戴观察到整笔开工，重放不重复通知"), Notifications == 1 && bCommittedTogether)) return true;
+            if (!TestTrue(TEXT("重复提交只扣一次，开工锁定材料与时长"), Started == R::Success &&
+                Replayed == R::Success && Execute(Forged) == R::Stale && J.Revision == Run->Journal + 1 &&
                 Bag.Revision == Run->Inventory + 1 && Bag.Layout.Version == Run->Layout + 1 &&
                 Bag.Quantity(Wood) == Run->InitialWood - 2 && !Bag.Quantity(Plank) && Camp.IsOperating() &&
                 J.Order.Stage == EGHOrder::Running && J.Order.Id == 1 && J.Order.DefinitionId == SawPlank &&
@@ -259,7 +277,7 @@ bool FGHWorkBoardTest::RunTest(const FString&)
         Intent.Layout = Bag.Layout.Version;
         const auto Retry = Board.Authorize(Session, Worker, Camp, A::Collect, SawPlank);
         if (!TestTrue(TEXT("工人领取后拒绝同帧玩家请求，只交付一份木板"), Retry &&
-            FGHJourneyService::PerformWork(Retry->JobId, Worker) == R::Success &&
+            FGHProductionService::PerformWork(Retry->JobId, Worker) == R::Success &&
             FGHJourneyService::Decide(Session, Intent) == R::Stale && J.Order.Stage == EGHOrder::Collected &&
             J.Order.Id == 1 && J.Revision == Run->Journal + 3 && Bag.Quantity(Wood) == Run->InitialWood - 2 &&
             Bag.Quantity(Plank) == 1 && Bag.Revision == Run->Inventory + 4 &&

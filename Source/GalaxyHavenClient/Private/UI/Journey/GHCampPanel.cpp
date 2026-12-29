@@ -1,4 +1,5 @@
 #include "UI/Surface/SGHPlanetView.h"
+#include "Economy/GHTradePlans.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "Journey/GHCampActions.h"
 #include "Abilities/GHSkillCatalog.h"
@@ -15,7 +16,7 @@
 #include "Building/GHPartShape.h"
 #include "Journey/GHJourney.h"
 #include "Journey/GHJourneyPlans.h"
-#include "Journey/GHQuestCatalog.h"
+#include "Quest/GHQuestCatalog.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Layout/SBorder.h"
@@ -341,7 +342,7 @@ namespace GH::Camp
 
     static FText DefinitionText(const FGHJourneyDefinition& Entry, const UWorld* World)
     {
-        if (const auto Offer = Journey::Price(&Entry, World))
+        if (const auto Offer = GH::Economy::Price(&Entry, World))
         {
             // 主行按实际结算材料和方向展示，自定义名称不能代替报价。
             const FString Trade = FString::Printf(TEXT("%s%s"), Offer->Quantity > 0 ? TEXT("买入") : TEXT("出售"),
@@ -391,6 +392,7 @@ namespace GH::Camp
         auto Row = SNew(SHorizontalBox);
         for (A Op : {A::Learn, A::Dash})
         {
+            if (!Skill.Supports(Op)) continue;
             const FEntryAction Entry{Owner, Op, Skill.Id, Version};
             Row->AddSlot().Padding(3, 2)
             [

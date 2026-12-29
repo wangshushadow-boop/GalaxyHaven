@@ -3,7 +3,7 @@
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "GameFramework/PlayerController.h"
-#include "Journey/GHJourney.h"
+#include "Players/GHPlayerSession.h"
 #include "TimerManager.h"
 #include "Building/GHBlueprintTransfer.h"
 #include "Serialization/MemoryWriter.h"
@@ -139,7 +139,7 @@ void UGHBlueprintComponent::ServerCancelUpload_Implementation(int32 Serial)
 void UGHBlueprintComponent::ServerPart_Implementation(int32 Serial, int32 Total, uint32 Digest, int32 Offset,
     const TArray<uint8>& Bytes)
 {
-    const auto* Session = GetOwner()->FindComponentByClass<UGHJourney>();
+    const auto* Session = GetOwner()->FindComponentByClass<UGHPlayerSession>();
     if (GetNetMode() != NM_DedicatedServer || !Session || !Session->IsBound()) return;
     const double Now = FPlatformTime::Seconds();
     if (Now-Window >= 1.) { Window = Now; Attempts = 0; }

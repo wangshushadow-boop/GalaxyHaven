@@ -1,10 +1,11 @@
 #include "Rewards/GHQuestRewards.h"
-#include "Journey/GHJourneyPlans.h"
+#include "Quest/GHQuestPlans.h"
 #include "Combat/GHTrainingBeast.h"
 #include "Engine/World.h"
+#include "Facility/GHFieldStation.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "GameFramework/PlayerState.h"
-#include "Journey/GHOnlineSession.h"
+#include "Players/GHOnlineSession.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Rewards/GHRewardDraw.h"
 
@@ -16,7 +17,7 @@ void FGHQuestRewards::Defeated(AGHTrainingBeast& Beast, const TArray<AGHPlanetCh
     // 训练兽先按生命代次、距离和实际命中筛选参战者。这里只处理所属营地的个人结算。
     for (const auto* Player : Players)
     {
-        auto* Session = GH::Journey::Server::FindOnlineSession(Player, Beast.GetWorld());
+        auto* Session = GH::Players::FindOnlineSession(Player, Beast.GetWorld());
         if (!Session) continue;
         const auto* Camp = Session->Journal.Camp.Get();
         if (!IsValid(Camp) || Camp->Beast != &Beast) continue;
@@ -26,7 +27,7 @@ void FGHQuestRewards::Defeated(AGHTrainingBeast& Beast, const TArray<AGHPlanetCh
     }
 }
 
-bool FGHQuestRewards::GrantDefeat(UGHJourney& Session, const FGHQuestCatalog& Catalog,
+bool FGHQuestRewards::GrantDefeat(UGHPlayerSession& Session, const FGHQuestCatalog& Catalog,
     const FDefeatEvent& Event, int32 PlayerId, FDefeatEligibility Eligibility, uint64 Seed)
 {
     if (!IsValid(&Session) || PlayerId < 0 || Event.Encounter <= 0 || (!Eligibility.bDrop && !Eligibility.bCredit))
@@ -41,11 +42,11 @@ bool FGHQuestRewards::GrantDefeat(UGHJourney& Session, const FGHQuestCatalog& Ca
 
     // 先在副本上推进任务，随后抽取失败时仍可按原序号重试整笔结算。
     TOptional<FGHQuestProgress> Credit;
-    if (Eligibility.bCredit && J.Quest.Stage == EGHQuest::Active)
+    const auto Kind = GH::Quests::KindForSite(Event.Site);
+    if (Eligibility.bCredit && J.Quest.TracksDefeat(Kind, Event.MonsterId))
     {
-        const auto Kind = GH::Quests::KindForSite(Event.Site);
         Credit.Emplace(J.Quest);
-        if (!GH::Journey::CreditDefeat(*Credit, Kind, Event.MonsterId)) Credit.Reset();
+        if (!GH::Quests::CreditDefeat(*Credit, Kind, Event.MonsterId)) Credit.Reset();
     }
     if (!Credit && !Eligibility.bDrop) return false;
 

@@ -1,7 +1,10 @@
 #pragma once
 
-#include "CoreMinimal.h"
+#include "Shared/GHAction.h"
 #include "GHSkillCatalog.generated.h"
+
+UENUM()
+enum class EGHSkillBehavior : uint8 { None, Dash, Passive };
 
 // 专服按效果编号解析后，只发布可用技能及其本次生效的数值。
 USTRUCT()
@@ -9,6 +12,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHSkillDefinition
 {
     GENERATED_BODY()
     UPROPERTY() int32 Id = 0;
+    UPROPERTY() EGHSkillBehavior Behavior = EGHSkillBehavior::None;
     UPROPERTY() FString Label;
     UPROPERTY() int32 LearnPrice = 0;
     UPROPERTY() int32 Cost = 0;
@@ -16,6 +20,11 @@ struct GALAXYHAVENGAMEPLAY_API FGHSkillDefinition
     UPROPERTY() int32 DurationMs = 0;
     UPROPERTY() double Speed = 0;
     UPROPERTY(NotReplicated) uint8 Bindings = 0;
+
+    bool Supports(EGHAction Action) const
+    {
+        return Action == EGHAction::Learn || (Action == EGHAction::Dash && Behavior == EGHSkillBehavior::Dash);
+    }
 };
 
 USTRUCT()

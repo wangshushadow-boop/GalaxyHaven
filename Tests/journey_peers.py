@@ -12,7 +12,7 @@ ROLES = {
     "AllItems": (r"NetworkAllItems OK capacity=(\d+)", ["35", "35"]),
     "FacilityVariant": (r"NetworkFacilityVariant OK first=(\d) facility=8091 recipe=2097 brick=(\d+)\b", [("0", "0"), ("1", "2")]),
     "QuestVariant": (r"NetworkQuestVariant OK first=(\d) hits=2 quest=5091 monster=6091 table=7091 brick=2 balance=137\b", ["0", "1"]),
-    "SkillVariant": (r"NetworkSkillVariant OK driver=(\d) balance=(\d+) skill=3091", [("0", "0"), ("1", "11")]),
+    "SkillVariant": (r"NetworkSkillVariant OK driver=(\d) balance=(\d+) skill=3091", [("0", "0"), ("1", "8")]),
     "ItemVariant": (r"NetworkItemVariant OK driver=(\d) entry=128 window=110-230 healed=4\+6\b", ["0", "1"]),
     "RiposteKill": (r"NetworkRiposteKill OK driver=(\d) health=52 applied=12 healed=4\+2 loot=(\d)", [("0", "0"), ("1", "1")]),
     "JourneyIsolation": (r"NetworkJourneyIsolation OK driver=(\d) hp=60 order=(\d)", [("0", "0"), ("1", "1")]),

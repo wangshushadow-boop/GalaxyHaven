@@ -1,0 +1,37 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Quest/GHQuestCatalog.h"
+#include "GHQuestProgress.generated.h"
+
+UENUM()
+enum class EGHQuest : uint8 { Available, Active, Ready, Claimed };
+
+// 每人同时跟踪一份委托。接单时锁定类型、目标和报酬，已交单编号在本局内保留。
+USTRUCT()
+struct GALAXYHAVENGAMEPLAY_API FGHQuestProgress
+{
+    GENERATED_BODY()
+    UPROPERTY() EGHQuest Stage = EGHQuest::Available;
+    UPROPERTY() int32 Id = 0;
+    UPROPERTY() EGHQuestKind Kind = EGHQuestKind::None;
+    UPROPERTY() int32 MonsterId = 0;
+    UPROPERTY() FString Label;
+    UPROPERTY() int32 Target = 0;
+    UPROPERTY() int32 Progress = 0;
+    UPROPERTY() int32 Reward = 0;
+    UPROPERTY() TArray<int32> Claimed;
+
+    bool TracksDefeat(EGHQuestKind Source, int32 Monster) const
+    {
+        return Stage == EGHQuest::Active && Id > 0 && Kind == Source && MonsterId == Monster;
+    }
+
+    void RecordClaim()
+    {
+        Claimed.Add(Id);
+        Stage = EGHQuest::Claimed;
+    }
+
+    bool CanSummon() const { return Stage != EGHQuest::Active || Kind == EGHQuestKind::Defeat; }
+};

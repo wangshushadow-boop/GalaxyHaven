@@ -1,24 +1,22 @@
 #include "Rewards/GHFieldHunt.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerState.h"
-#include "Journey/GHOnlineSession.h"
+#include "Players/GHOnlineSession.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHWildBeast.h"
 #include "Rewards/GHQuestRewards.h"
 
 namespace
 {
-    UGHJourney* FieldSession(AGHPlanetCharacter* Pawn, const UWorld* World)
+    UGHPlayerSession* FieldSession(AGHPlanetCharacter* Pawn, const UWorld* World)
     {
         if (!IsValid(Pawn) || Pawn->Health() <= 0) return nullptr;
-        return GH::Journey::Server::FindOnlineSession(Pawn, World);
+        return GH::Players::FindOnlineSession(Pawn, World);
     }
 
-    bool HasFieldQuest(const UGHJourney& Session, int32 MonsterId)
+    bool HasFieldQuest(const UGHPlayerSession& Session, int32 MonsterId)
     {
-        const auto& Quest = Session.State().Quest;
-        return Quest.Stage == EGHQuest::Active && Quest.Kind == EGHQuestKind::FieldHunt &&
-            Quest.Id > 0 && Quest.MonsterId == MonsterId;
+        return Session.State().Quest.TracksDefeat(EGHQuestKind::FieldHunt, MonsterId);
     }
 }
 
@@ -86,7 +84,7 @@ void FGHFieldHunt::Defeated(FEncounter& Encounter, const AGHWildBeast& Beast, AG
 
     struct FBeneficiary
     {
-        UGHJourney* Session;
+        UGHPlayerSession* Session;
         int32 PlayerId;
         FDefeatEligibility Eligibility;
     };

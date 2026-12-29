@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Settings/GHRuleDefaults.h"
+#include "Shared/GHResult.h"
 #include <array>
 
 namespace GH::Inventory
@@ -11,6 +12,7 @@ namespace GH::Inventory
     using FAmounts = std::array<int32, ResourceCount>;
 
     enum class EChange : uint8 { Success, Invalid, Stale, Insufficient, NoCapacity, NoSlot, Already, Exhausted };
+    GALAXYHAVENGAMEPLAY_API EGHResult InventoryResult(EChange Change);
     enum class EGrant : uint8 { Materials, SurveyPack, Delivery };
 
     // 最后一次库存和格位变更留给已扣料工单的成品或退料。

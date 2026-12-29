@@ -13,7 +13,7 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/RootMotionSource.h"
 #include "Inventory/GHInventoryComponent.h"
-#include "Journey/GHJourney.h"
+#include "Players/GHPlayerSession.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/CommandLine.h"
 #include "Misc/ScopeExit.h"
@@ -114,7 +114,9 @@ bool FGHTrainingTest::RunTest(const FString&)
     const int64 Time = Moves.Now();
     auto& Frame = Moves.Authoritative;
     // 让预输入走真实会话和角色校验。各例只平移本次动作的时间戳，不推进整个世界。
-    NewObject<UGHJourney>(Player)->RegisterComponent();
+    auto* Session = NewObject<UGHPlayerSession>(Player);
+    Session->RegisterComponent();
+    Session->RestorePlayer({});
     auto* Movement = CastChecked<UGHPlanetMovement>(Walker->GetCharacterMovement());
     Movement->SetMovementMode(MOVE_Walking);
     const auto ResetMelee = [&]
@@ -416,10 +418,10 @@ bool FGHTrainingTest::RunTest(const FString&)
     TestTrue(TEXT("受击后进入预警"), Until(Phase::Windup));
     Advance(7);
     TestTrue(TEXT("预警阶段不提前结算"), Beast->Phase() == Phase::Windup && Walker->Health() == 100);
-    TestTrue(TEXT("未知编号不授予也不回退到默认技能"), !Walker->LearnDash(0) && !Walker->TryDash(0) &&
+    TestTrue(TEXT("未知编号不授予也不回退到默认技能"), !Walker->GrantSkill(0) && !Walker->TryDash(0) &&
         !Walker->KnowsDash(0) && Walker->Stamina() == 100);
-    TestTrue(TEXT("未学拒绝，学习只授予一次"), !Walker->TryDash(DefaultDash) && Walker->LearnDash(DefaultDash) &&
-        !Walker->LearnDash(DefaultDash) && Walker->KnowsDash(DefaultDash));
+    TestTrue(TEXT("未学拒绝，学习只授予一次"), !Walker->TryDash(DefaultDash) && Walker->GrantSkill(DefaultDash) &&
+        !Walker->GrantSkill(DefaultDash) && Walker->KnowsDash(DefaultDash));
     Player->UnPossess();
     Player->Possess(Walker);
     Walker->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
@@ -433,8 +435,8 @@ bool FGHTrainingTest::RunTest(const FString&)
     if (bVariants)
     {
         TestTrue(TEXT("同类技能分别授予，已学技能不能重复授予"), !Walker->KnowsDash(Quick) &&
-            Walker->LearnDash(Quick) && Walker->KnowsDash(Quick) && !Walker->LearnDash(Quick) &&
-            Walker->LearnDash(Overload) && Walker->KnowsDash(DefaultDash));
+            Walker->GrantSkill(Quick) && Walker->KnowsDash(Quick) && !Walker->GrantSkill(Quick) &&
+            Walker->GrantSkill(Overload) && Walker->KnowsDash(DefaultDash));
         TestTrue(TEXT("疾步动作未结束时禁止另一技能插入且不扣费"), !Walker->TryDash(Quick) &&
             Walker->Stamina() == 75 && !Walker->DashCooldownMs(Quick) && Frame.SkillId == DefaultDash);
     }

@@ -4,7 +4,7 @@
 #include "GameFramework/GameModeBase.h"
 #include "GameFramework/PlayerController.h"
 #include "Inventory/GHInventoryComponent.h"
-#include "Journey/GHJourney.h"
+#include "Players/GHPlayerSession.h"
 #include "Planet/GHPlanetGeneration.h"
 #include "GHInventoryGameMode.generated.h"
 
@@ -30,7 +30,7 @@ private:
     FTimerHandle LoginTimer;
 
     UPROPERTY() TObjectPtr<UGHInventoryComponent> Inventory;
-    UPROPERTY() TObjectPtr<UGHJourney> Journey;
+    UPROPERTY() TObjectPtr<UGHPlayerSession> Session;
 
     void ChooseLanding(bool bTryPeer);
     void BeginRegion(int32 InRegion, FVector FocusCm);
@@ -77,7 +77,7 @@ private:
 struct FGHOfflinePlayer
 {
     FGHPlayerInventory Inventory;
-    FGHPlayerJourney Journey;
+    FGHSessionSnapshot Session;
 };
 
 struct FGHPlayerSlot

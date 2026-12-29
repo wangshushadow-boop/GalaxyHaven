@@ -457,9 +457,9 @@ StockHouse 检查普通开局两人各自在工作台加工并接力拖建。Sto
 3. **狩猎与交单**　先接单，再召唤训练兽，关闭营地面板并按 **X** 收起工具。环视模式下，按 **W** 靠近、对准后轻点**左键**普攻。15 米是训练兽的警戒和近战准入范围。独立普攻造成 20 点伤害，连击和蓄力见下表。训练兽有 120 点生命，击败约 8 秒后刷新。接取同一营地委托的玩家组成公开狩猎队。实际命中并在击败时仍在场的参与者各自获得进度和个人战利品。战利品每次为 1 至 3 份金属，背包满时保留原结果。交单获得 100 星币，每人一次。旁观者不会获得奖励。
 4. **交易与技能**　卖 2 金属得 20 星币，卖 2 木得 4 星币。买 1 砖需 10 星币，买 1 金属需 15 星币。花 10 星币学习疾步，站立在地面时按 **L**，每次消耗 25 体力、冷却 2 秒。专用服通过 GAS 判定和施加消耗，角色移动组件处理位移与碰撞。
 
-[营地面板](Source/GalaxyHavenClient/Private/UI/Journey/GHCampPanel.cpp)和专服共用[方材加工报价](Source/GalaxyHavenGameplay/Private/Inventory/GHStock.cpp)，按原料和对应规格的剩余仓位计算最大根数。`--all-items` 开局建材仓已满，先消耗该规格方材才能继续加工。[专服提交前](Source/GalaxyHavenServer/Private/Journey/GHJourneyTransactions.cpp)复核报价和库存版本，再按当前库存重算用料。
+[营地面板](Source/GalaxyHavenClient/Private/UI/Journey/GHCampPanel.cpp)和专服共用[方材加工报价](Source/GalaxyHavenGameplay/Private/Inventory/GHStock.cpp)，按原料和对应规格的剩余仓位计算最大根数。`--all-items` 开局建材仓已满，先消耗该规格方材才能继续加工。[专服提交前](Source/GalaxyHavenServer/Private/Players/GHPlayerTransactions.cpp)复核报价和库存版本，再按当前库存重算用料。
 
-[营地请求处理](Source/GalaxyHavenGameplay/Private/Journey/GHJourney.cpp)按玩家缓存最近 32 次操作结果，重放原请求不会再次扣料。采集点、设施与训练兽状态公开，钱包、工单和个人奖励只发给本人。重复请求、对同一工单再次领取、超出回执窗口分别检查。当前不含跨进程存档、旅途切服、购星、玩家市场或离线生产。
+[营地请求处理](Source/GalaxyHavenGameplay/Private/Journey/GHJourney.cpp)按连接缓存最近 32 次操作结果，重放原请求不会再次扣料。采集点、设施与训练兽状态公开，钱包、工单和个人奖励只发给本人。重复请求、对同一工单再次领取、超出回执窗口分别检查。当前不含跨进程存档、旅途切服、购星、玩家市场或离线生产。
 
 #### CSV 配置与 DataTable 导入
 
@@ -512,7 +512,7 @@ python Scripts/workspace.py data --check
 
 **建筑输入**　回执超时与拖动阈值的初值来自 [GHBuildParams.inl](Source/GalaxyHavenGameplay/Public/Debug/GHBuildParams.inl)。鼠标移动超过阈值后才计算拖动选区，返回起点仍按单件确认。
 
-下文变体使用 [Tests/GameData](Tests/GameData/) 下的独立样例。手工试用时把各文件的数据行追加到正式同名表，保留一份表头，再导入。运行自动化前恢复默认数据并重新导入，避免重复编号。
+下文变体使用 [Tests/GameData](Tests/GameData/) 下的独立样例。手工试用时跳过仅供自动化使用的技能 3093，将其余示例数据行追加到正式同名表，保留一份表头，再导入。运行自动化前恢复默认数据并重新导入，避免重复编号。
 
 #### 增加营地商品和配方
 
@@ -547,7 +547,7 @@ python Scripts/workspace.py data --check
 
 按[巡猎测试配置](Tests/GameData/QuestVariant/)分别向 Quests、Monsters、LootTables、LootEntries 加入对应行。按 **J** 接取「巡猎」，召唤巡猎兽。两名玩家若各命中两次普通攻击并在击败时仍有贡献资格，就能各领 2 份砖块并交单获得 137 星币。
 
-- `Quests` 在行名后填写编号、开关、目标类型、名称、怪物编号、击败次数和星币奖励。正式表使用 `Defeat`，野外 `FieldHunt` 仅在[专用测试配置](Tests/GameData/FieldHunt/Quests.csv)中启用。面板和专服共用[接单条件](Source/GalaxyHavenGameplay/Private/Journey/GHProgressPlans.cpp)。进行中或待交单时均不能接新单，交单后可接其他委托，同一编号本局只领奖一次。怪物编号、目标次数和报酬沿用接单时的值。
+- `Quests` 在行名后填写编号、开关、目标类型、名称、怪物编号、击败次数和星币奖励。正式表使用 `Defeat`，野外 `FieldHunt` 仅在[专用测试配置](Tests/GameData/FieldHunt/Quests.csv)中启用。面板和专服共用[接单条件](Source/GalaxyHavenGameplay/Private/Quest/GHQuestPlans.cpp)。进行中或待交单时均不能接新单，交单后可接其他委托，同一编号本局只领奖一次。怪物编号、目标次数和报酬沿用接单时的值。
 - `Monsters` 用 `Site` 区分营地 `Camp` 和野外 `Field`，用 `Brain` 指定行为。营地同时只保留一只训练兽。接到不同目标的委托后，可在原目标未受伤、无人参战且没有在途箭矢时重新召唤。切换会更新遭遇编号，旧攻击不能命中新目标。两类怪物共用怪物表和掉落表。野外物种按开阔地、林地、岸带、高地填写 1～100 的整数偏好，营地四项均为 0。详见[配置说明](GameData/README.md)。
 - `LootTables` 定义编号。`LootEntries` 每行指定表编号、顺序、材料、数量和整数权重。每张表至少一项权重大于零，按 `SortOrder` 分配票号。例如三行分别配置 1、2、3 份金属，权重设为 6、3、1 时对应概率为 60%、30%、10%。专服抽样后只向本人同步待领结果。满包时队列保留原材料、数量和表版本。
 - 保留默认委托 5001 和训练兽 6001，可用 `Off` 停用委托。三类编号必须为互不重复的正整数。启用的委托和怪物各不超过 128 条，掉落表最多 256 张，每张最多 64 项。加载时允许先写引用，再写定义。错误配置会在日志标出失败位置，整批校验成功后才发布。
@@ -564,10 +564,10 @@ Skill_3091,3091,On,Dash,轻步,7,4091,4092,200,1200,低消耗短距离位移
 ```
 
 - 轻步的学习费用为 7 星币。学习费用与备注之间的四项依次为体力消耗效果 ID、冷却效果 ID、动作时长（毫秒）和速度（厘米/秒）。本例每次消耗 15 体力，冷却 3 秒，以 1200 厘米/秒移动 200 毫秒。技能可共用效果定义，学习和冷却按技能 ID 分开计算。
-- 保留 3001 这一行，可用 `Off` 停用。技能和效果的正整数 ID 不能重复。技能 ID 最大为 16777216，保证 GAS 冷却效果使用的浮点等级能精确表示编号。最多启用 128 项技能，效果最多 256 行。当前只支持 `Dash` 行为、`StaminaCost` 和 `Cooldown` 两种效果。专服拒绝错误类型、引用或越界数值，日志会标明错误行和字段。
+- 保留 3001 这一行，可用 `Off` 停用。技能和效果的正整数 ID 不能重复。技能 ID 最大为 16777216，保证 GAS 冷却效果使用的浮点等级能精确表示编号。最多启用 128 项技能，效果最多 256 行。正式表只支持 `Dash` 行为、`StaminaCost` 和 `Cooldown` 两种效果。专服拒绝错误类型、引用或越界数值，日志会标明错误行和字段。
 - 默认配置引用 F10 中的 `Journey.LearnPrice`、`Dash.Cost`、`Dash.CooldownMs`、`Dash.DurationMs` 和 `Dash.SpeedCmS`。每项也可直接填写常量。专服下发数值和版本，调参只影响后续操作，已提交的消耗和冷却在动作打断后保留。
 
-使用仓库默认配置运行 `python Tests/verify_journey.py --quick SkillServer SkillVariant QuestTradeSkill MeleeCancel`。前两项仅给专服开启 `-GHSkillVariantTest`，从 [测试配置](Tests/GameData/SkillVariant/) 加载轻步和体力不足时无法施放的过载步。运行前请移除手动追加的同编号示例。
+使用仓库默认配置运行 `python Tests/verify_journey.py --quick SkillServer SkillVariant QuestTradeSkill MeleeCancel`。前两项仅给专服开启 `-GHSkillVariantTest`，从 [测试配置](Tests/GameData/SkillVariant/) 加载轻步、过载步与仅用于验证非位移授予的被动技能“矿石识别”（3093）。后者不改变采矿产量。专服测试检查授予失败不扣款和换角恢复，双端测试检查重复请求、余额与隔离。运行前请移除手动追加的同编号示例。
 
 ### 动作与训练兽
 
@@ -864,8 +864,8 @@ Item_129,129,练习头盔,Helmet,-,-,-,true,练习同槽换装
 | [构件受击](Source/GalaxyHavenGameplay/Private/Building/GHBlockMaterial.cpp) | 单次命中扣减防护并计算剩余耐久 | 材质、耐久上限、减伤值、命中判断和损毁提交 |
 | [支撑与分载](Source/GalaxyHavenGameplay/Private/Building/GHBuildingSupport.cpp) | 有向支撑图索引、最优路径、整数分载及连锁失效 | 选取影响域、识别接面与地锚、计算自重和容量、映射现场槽位并提交 |
 | [组合层级](Source/GalaxyHavenGameplay/Private/Building/GHAssemblyGroups.cpp)与[编辑](Source/GalaxyHavenGameplay/Private/Building/GHAssemblyEdit.cpp) | 父子关系与路径预算、现场路径展开和重建、成组与拆组、提取、嵌入和替换时的编号映射 | 实例编号、基准件和位姿、支点重映射、碰撞复核、现场损伤、蓝图编解码与专服提交 |
-| [生产工单](Source/GalaxyHavenGameplay/Private/Journey/GHProductionPlans.cpp) | 按开工时的用量决定完工领成品或中途失厂退原料 | 设施支撑复核、计时和库存提交，整单成功入包后确认领取 |
-| [任务进度](Source/GalaxyHavenGameplay/Private/Journey/GHProgressPlans.cpp) | 接单、累计进度、达标与交单的阶段转换 | 委托目录、接单资格、领取历史、奖励和日志提交 |
+| [生产工单](Source/GalaxyHavenGameplay/Private/Production/GHProductionPlans.cpp) | 按开工时的用量决定完工领成品或中途失厂退原料 | 设施支撑复核、计时和库存提交，整单成功入包后确认领取 |
+| [任务进度](Source/GalaxyHavenGameplay/Private/Quest/GHQuestPlans.cpp) | 接单、累计进度、达标与交单的阶段转换 | 委托目录、接单资格、领取历史、奖励和日志提交 |
 
 GameTools 的锁定提交见[依赖锁](dependencies.yaml)中的 `gametools.revision`。首次运行 `python Scripts/workspace.py setup` 时，若平级目录没有 GameTools，脚本会克隆仓库并检出锁定提交。已有工作树会保留原来的提交和改动。
 

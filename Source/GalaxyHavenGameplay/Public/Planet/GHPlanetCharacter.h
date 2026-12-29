@@ -55,9 +55,10 @@ public:
     int32 Health() const;
     int32 Stamina() const;
     bool RiposteReady() const;
+    bool GrantSkill(int32 SkillId);
+    bool HasSkill(int32 SkillId) const;
     bool KnowsDash(int32 SkillId) const;
     int64 DashCooldownMs(int32 SkillId) const;
-    bool LearnDash(int32 SkillId);
     bool TryDash(int32 SkillId, bool* bInsufficientStamina = nullptr);
     bool PrepareTransfer(const FBox& Area);
     UGHActions& Actions() const { return *ActionState; }
@@ -95,6 +96,7 @@ public:
     virtual void UnPossessed() override;
 
 private:
+    void RestoreSkills(TConstArrayView<int32> Learned);
     friend class UGHDashAbility;
     FGHDashCast* PendingDash = nullptr;
     friend class AGHBeast;

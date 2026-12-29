@@ -14,6 +14,21 @@
 
 namespace GH::Inventory
 {
+    EGHResult InventoryResult(EChange Change)
+    {
+        switch (Change)
+        {
+        case EChange::Success: return EGHResult::Success;
+        case EChange::Insufficient: return EGHResult::Missing;
+        case EChange::Already: return EGHResult::Already;
+        case EChange::NoCapacity:
+        case EChange::NoSlot: return EGHResult::NoRoom;
+        case EChange::Stale:
+        case EChange::Exhausted: return EGHResult::Stale;
+        default: return EGHResult::Invalid;
+        }
+    }
+
     static int32 TransferLimit(const UWorld* World, uint8 Item)
     {
         return int32(Debug::Read(World,Item == Wood ? EGHParam::WoodTransfer : EGHParam::MaterialTransfer));
@@ -76,13 +91,15 @@ GH::Inventory::EChange FGHInventorySnapshot::PlanSurveyPack(bool bEquip)
     return MoveSlot(From,To,1,Layout.Version);
 }
 
-bool UGHInventoryComponent::CommitSnapshot(FGHInventorySnapshot&& Next, int32 ExpectedRevision, int32 ExpectedLayoutVersion)
+bool UGHInventoryComponent::CommitSnapshot(FGHInventorySnapshot&& Next, int32 ExpectedRevision, int32 ExpectedLayoutVersion,
+    TFunctionRef<void()> CommitRelated)
 {
     if (!GetOwner()->HasAuthority() || ExpectedRevision <= 0 || ExpectedRevision == MAX_int32 ||
         ExpectedLayoutVersion <= 0 || ExpectedLayoutVersion == MAX_int32 ||
         Snapshot.Revision != ExpectedRevision || Snapshot.Layout.Version != ExpectedLayoutVersion ||
         Next.Revision != ExpectedRevision + 1 || Next.Layout.Version != ExpectedLayoutVersion + 1) return false;
     Snapshot = MoveTemp(Next);
+    CommitRelated();
     PublishLayout();
     return true;
 }

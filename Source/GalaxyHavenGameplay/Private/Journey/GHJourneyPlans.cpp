@@ -1,7 +1,8 @@
 #include "Journey/GHJourneyPlans.h"
 #include "Journey/GHJourneyRules.h"
-#include "Journey/GHJourney.h"
-#include "Journey/GHQuestCatalog.h"
+#include "Players/GHPlayerSession.h"
+#include "Production/GHProductionPlans.h"
+#include "Quest/GHQuestCatalog.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
@@ -111,7 +112,7 @@ namespace GH::Journey
                 const int32 Limit = int32(Values[uint16(Item == Wood ? P::WoodLimit : P::MaterialLimit)]);
                 if ((*Materials)[Item] > Limit || Stock.Quantity(Item, false) > Limit)
                     return TEXT("新上限低于现有背包或箱子数量，请先整理物品");
-                if (!OrderFits(Order, Item, Limit))
+                if (!GH::Production::OrderFits(Order, Item, Limit))
                     return TEXT("容量无法容纳待退原料或工单成品");
             }
             return {};
@@ -120,7 +121,7 @@ namespace GH::Journey
         {
             if (!It->IsValid()) continue;
             const auto* Bag = It->Get()->FindComponentByClass<UGHInventoryComponent>();
-            const auto* Session = It->Get()->FindComponentByClass<UGHJourney>();
+            const auto* Session = It->Get()->FindComponentByClass<UGHPlayerSession>();
             if (!Bag || !Session || !Bag->GetSnapshot().Revision) continue;
             if (auto Error = CheckPlayer(Bag->GetSnapshot(),Session->State().Order); !Error.IsEmpty()) return Error;
         }
@@ -130,7 +131,7 @@ namespace GH::Journey
             {
                 const auto& Saved = Pair.Value.Offline;
                 if (!Saved) continue;
-                if (auto Error = CheckPlayer(Saved->Inventory.Snapshot,Saved->Journey.Journal.Order); !Error.IsEmpty()) return Error;
+                if (auto Error = CheckPlayer(Saved->Inventory.Snapshot,Saved->Session.Journal.Order); !Error.IsEmpty()) return Error;
             }
         }
         return {};
@@ -157,7 +158,10 @@ namespace GH::Journey
         switch (Action)
         {
         case A::Accept: Find(State.Catalogs().Quests(), Selected.Quest); break;
-        case A::Learn: case A::Dash: Find(State.Catalogs().Skills(), Selected.Skill); break;
+        case A::Learn: case A::Dash:
+            Find(State.Catalogs().Skills(), Selected.Skill);
+            if (Selected.Skill && !Selected.Skill->Supports(Action)) Selected.Result = R::Invalid;
+            break;
         case A::Trade: case A::StartRecipe: case A::CraftRecipe: case A::BuildMill:
             Find(State.Catalogs().Journey(), Selected.Line);
             if (Selected.Line && !MatchesAction(Action, *Selected.Line)) Selected.Result = R::Invalid;
@@ -210,26 +214,11 @@ namespace GH::Journey
         using K = EGHJourneyKind;
         switch (Action)
         {
-        case EGHAction::Trade: return Line.Kind == K::Buy || Line.Kind == K::Sell;
+        case EGHAction::Trade: return Line.IsTrade();
         case EGHAction::StartRecipe: return Line.Kind == K::Work;
         case EGHAction::BuildMill: return Line.Kind == K::Facility;
         case EGHAction::CraftRecipe: return Line.Kind == K::Craft;
         default: return false;
-        }
-    }
-
-    EGHResult InventoryResult(EChange Change)
-    {
-        switch (Change)
-        {
-        case EChange::Success: return EGHResult::Success;
-        case EChange::Insufficient: return EGHResult::Missing;
-        case EChange::Already: return EGHResult::Already;
-        case EChange::NoCapacity:
-        case EChange::NoSlot: return EGHResult::NoRoom;
-        case EChange::Stale:
-        case EChange::Exhausted: return EGHResult::Stale;
-        default: return EGHResult::Invalid;
         }
     }
 

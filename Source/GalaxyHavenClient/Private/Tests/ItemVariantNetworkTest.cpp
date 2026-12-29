@@ -12,6 +12,7 @@
 #include "GameFramework/PlayerState.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Journey/GHJourney.h"
+#include "Combat/GHSwordGuard.h"
 #include "Misc/AutomationTest.h"
 #include "Tests/AutomationCommon.h"
 #include "Tests/GHMeleeApproach.h"
@@ -169,7 +170,8 @@ namespace GH::ItemVariantTest
             auto* Local = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
             auto* Journey = PC ? PC->FindComponentByClass<UGHJourney>() : nullptr;
             auto* Bag = PC ? PC->FindComponentByClass<UGHInventoryComponent>() : nullptr;
-            if (!Game || !Local || !Journey || !Bag || !Local->GetPlayerState() || World->GetNetMode() != NM_Client ||
+            auto* Guard = PC ? PC->FindComponentByClass<UGHSwordGuard>() : nullptr;
+            if (!Game || !Local || !Journey || !Guard || !Bag || !Local->GetPlayerState() || World->GetNetMode() != NM_Client ||
                 !Game->Catalogs().ItemVersion() || !Bag->GetSnapshot().Revision) return false;
             if (Step == EStep::Kill) return CheckKill(*Journey, *Local);
             AGHPlanetCharacter* Peer = nullptr;
@@ -291,14 +293,14 @@ namespace GH::ItemVariantTest
                 if (Reply.Result != EGHResult::Success || Beast->Health() != HealthLimit() - 40 || Local->Health() != Wounded + 4)
                     return Fail(TEXT("重放改变吸血结果"));
                 // 收招期允许排队举剑。
-                GuardPress = Journey->BeginSwordGuard(*Local);
+                GuardPress = Guard->BeginSwordGuard(*Local);
                 if (!GuardPress) return Fail(TEXT("举剑请求未发出"));
                 Step = EStep::Guard;
                 break;
             case EStep::Guard:
             case EStep::RaiseAgain:
             {
-                const auto& Ack = Journey->LastGuard();
+                const auto& Ack = Guard->LastGuard();
                 const auto& Frame = Moves.AuthorityFrame();
                 if (Ack.Press < GuardPress) return false;
                 if (Ack.Press != GuardPress || !Ack.Serial) return Fail(TEXT("举剑回执错配或被拒绝"));
@@ -310,17 +312,17 @@ namespace GH::ItemVariantTest
                     if (Beast->Counterattacks() != 2) return false;
                     // 同帧松开再按下，旧按压的迟到松键不能解除新防御。
                     const int32 Previous = GuardPress;
-                    Journey->EndSwordGuard(*Local, Previous, Moves.Life(), Local->Hands().HeldEntry());
-                    GuardPress = Journey->BeginSwordGuard(*Local);
+                    Guard->EndSwordGuard(*Local, Previous, Moves.Life(), Local->Hands().HeldEntry());
+                    GuardPress = Guard->BeginSwordGuard(*Local);
                     if (GuardPress <= Previous) return Fail(TEXT("二次举剑复用了旧按压号"));
-                    Journey->EndSwordGuard(*Local, Previous, Moves.Life(), Local->Hands().HeldEntry());
+                    Guard->EndSwordGuard(*Local, Previous, Moves.Life(), Local->Hands().HeldEntry());
                     Step = EStep::RaiseAgain;
                     break;
                 }
                 if (Local->Health() != Wounded + 4 || Beast->Health() != HealthLimit() - 40)
                     return Fail(TEXT("重放或持剑招架改变生命"));
                 // 不等空闲帧复制，专服必须先松防再接受攻击。
-                Journey->EndSwordGuard(*Local, GuardPress, Moves.Life(), Local->Hands().HeldEntry());
+                Guard->EndSwordGuard(*Local, GuardPress, Moves.Life(), Local->Hands().HeldEntry());
                 return Strike(*Journey, EStep::Riposte);
             }
             case EStep::Riposte:

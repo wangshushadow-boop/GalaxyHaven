@@ -1,4 +1,4 @@
-#include "Journey/GHJourneyHandlers.h"
+#include "Players/GHPlayerTransactions.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
@@ -9,29 +9,30 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHJourneyRoutesTest, "GalaxyHaven.Server.Journ
 bool FGHJourneyRoutesTest::RunTest(const FString&)
 {
     using namespace GH::Journey::Server;
+    using namespace GH::Players;
     using A = EGHAction;
     using D = ERoute;
     // 每项操作单独给出预期去向。
-    const struct { A Action; D Domain; bool bChanges; } Cases[] = {
-        {A::Open,D::Camp,false}, {A::Hunt,D::Camp,false},
-        {A::Charge,D::Melee,false}, {A::ReleaseCharge,D::Melee,false}, {A::CancelCharge,D::Melee,false},
-        {A::Guard,D::Training,false}, {A::MultiHit,D::Training,false},
-        {A::Dash,D::Movement,false}, {A::Mount,D::Movement,false}, {A::Dismount,D::Movement,false},
-        {A::Harvest,D::Resource,true}, {A::Mine,D::Resource,true},
-        {A::StartRecipe,D::Production,true},
-        {A::Collect,D::Production,true}, {A::BuildMill,D::Production,true},
-        {A::CraftRecipe,D::Equipment,true},
-        {A::StockCraft,D::StockCraft,true},
-        {A::Wear,D::Equipment,true}, {A::Remove,D::Equipment,true},
-        {A::Accept,D::Progress,true}, {A::TurnIn,D::Progress,true}, {A::Loot,D::Progress,true},
-        {A::Learn,D::Learning,true}, {A::Trade,D::Trade,true}
+    const struct { A Action; D Domain; } Cases[] = {
+        {A::Open,D::Camp}, {A::Hunt,D::Camp},
+        {A::Charge,D::Melee}, {A::ReleaseCharge,D::Melee}, {A::CancelCharge,D::Melee},
+        {A::Guard,D::Training}, {A::MultiHit,D::Training},
+        {A::Dash,D::Skill}, {A::Mount,D::Mount}, {A::Dismount,D::Mount},
+        {A::Harvest,D::Resource}, {A::Mine,D::Resource},
+        {A::StartRecipe,D::Production},
+        {A::Collect,D::Production}, {A::BuildMill,D::Production},
+        {A::CraftRecipe,D::Equipment},
+        {A::StockCraft,D::StockCraft},
+        {A::Wear,D::Equipment}, {A::Remove,D::Equipment},
+        {A::Accept,D::Quest}, {A::TurnIn,D::Quest}, {A::Loot,D::Reward},
+        {A::Learn,D::Learning}, {A::Trade,D::Trade}
     };
     TSet<EGHAction> Seen;
     for (const auto& Case : Cases)
     {
         const auto Actual = Route(Case.Action);
-        TestTrue(*FString::Printf(TEXT("操作 %d 的唯一处理领域与提交类型"), int32(Case.Action)),
-            !Seen.Contains(Case.Action) && Actual == Case.Domain && IsTransaction(Actual) == Case.bChanges);
+        TestTrue(*FString::Printf(TEXT("操作 %d 的唯一处理领域"), int32(Case.Action)),
+            !Seen.Contains(Case.Action) && Actual == Case.Domain);
         Seen.Add(Case.Action);
     }
     const UEnum* Actions = StaticEnum<EGHAction>();

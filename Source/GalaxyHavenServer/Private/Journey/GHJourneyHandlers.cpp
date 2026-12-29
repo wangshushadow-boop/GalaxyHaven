@@ -2,7 +2,7 @@
 #include "Combat/GHTrainingBeast.h"
 #include "EngineUtils.h"
 #include "Planet/GHPlanetCharacter.h"
-#include "Journey/GHQuestCatalog.h"
+#include "Quest/GHQuestCatalog.h"
 
 namespace GH::Journey::Server
 {
@@ -16,25 +16,17 @@ namespace GH::Journey::Server
         case A::Open: case A::Hunt: return ERoute::Camp;
         case A::Charge: case A::ReleaseCharge: case A::CancelCharge: return ERoute::Melee;
         case A::Guard: case A::MultiHit: return ERoute::Training;
-        case A::Dash: case A::Mount: case A::Dismount: return ERoute::Movement;
+        case A::Dash: return ERoute::Skill;
+        case A::Mount: case A::Dismount: return ERoute::Mount;
         case A::Harvest: case A::Mine: return ERoute::Resource;
         case A::StockCraft: return ERoute::StockCraft;
         case A::StartRecipe: case A::Collect: case A::BuildMill: return ERoute::Production;
         case A::CraftRecipe: case A::Wear: case A::Remove: return ERoute::Equipment;
-        case A::Accept: case A::TurnIn: case A::Loot: return ERoute::Progress;
+        case A::Accept: case A::TurnIn: return ERoute::Quest;
+        case A::Loot: return ERoute::Reward;
         case A::Learn: return ERoute::Learning;
         case A::Trade: return ERoute::Trade;
         default: return ERoute::Invalid;
-        }
-    }
-
-    bool IsTransaction(ERoute Kind)
-    {
-        switch (Kind)
-        {
-        case ERoute::StockCraft: case ERoute::Resource: case ERoute::Production: case ERoute::Equipment:
-        case ERoute::Progress: case ERoute::Learning: case ERoute::Trade: return true;
-        default: return false;
         }
     }
 

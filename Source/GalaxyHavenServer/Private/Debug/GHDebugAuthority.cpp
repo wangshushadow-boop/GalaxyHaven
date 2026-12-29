@@ -332,7 +332,7 @@ namespace GH::Debug
         };
         Pawn->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
         using GH::Skills::DefaultDash;
-        TestTrue(TEXT("真实疾步扣费后只补足目标体力"), Pawn->LearnDash(DefaultDash) && Pawn->TryDash(DefaultDash) &&
+        TestTrue(TEXT("真实疾步扣费后只补足目标体力"), Pawn->GrantSkill(DefaultDash) && Pawn->TryDash(DefaultDash) &&
             Pawn->Stamina()==75 && Command(TEXT("Stamina"),0) && Pawn->Stamina()==100 && Host->Stamina()==100 &&
             Pawn->DashCooldownMs(DefaultDash)>0);
         Pawn->Actions().Clear();

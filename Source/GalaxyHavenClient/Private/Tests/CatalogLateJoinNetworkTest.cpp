@@ -1,4 +1,5 @@
 #include "Journey/GHJourneyPlans.h"
+#include "Economy/GHTradePlans.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Debug/GHDebug.h"
@@ -58,7 +59,7 @@ namespace GH::CatalogLateJoin
             const bool bWriter = Service->CanWrite();
             constexpr int32 RecipeId = 2001;
             constexpr int32 MetalId = 1004;
-            const auto Price = Journey::Price(Catalog.Find(MetalId), World);
+            const auto Price = GH::Economy::Price(Catalog.Find(MetalId), World);
             const auto* Recipe = Journey::ResolveDefinition(A::StartRecipe, RecipeId, World);
             if (!Price || !Recipe) return Fail(TEXT("缺失基础价格或配方"));
 

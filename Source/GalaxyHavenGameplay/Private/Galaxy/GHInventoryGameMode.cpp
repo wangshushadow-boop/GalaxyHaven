@@ -1,4 +1,6 @@
 #include "Galaxy/GHInventoryGameMode.h"
+#include "Journey/GHJourney.h"
+#include "Combat/GHSwordGuard.h"
 #include "Building/GHBlueprintComponent.h"
 #include "Building/GHBuildingSync.h"
 #include "Debug/GHDebug.h"
@@ -31,7 +33,7 @@ void AGHInventoryGameMode::HandleStartingNewPlayer_Implementation(APlayerControl
     if (GetNetMode() != NM_DedicatedServer) return Super::HandleStartingNewPlayer_Implementation(NewPlayer);
     // 登录完成前不发物资、不打开场景。登录超时也走同一个断开入口。
     auto* Player = CastChecked<AGHInventoryPlayerController>(NewPlayer);
-    if (!Player->Journey->IsBound())
+    if (!Player->Session->IsBound())
         GetWorldTimerManager().SetTimer(Player->LoginTimer, Player, &AGHInventoryPlayerController::Disconnect, 30.f, false);
 }
 
@@ -48,7 +50,7 @@ bool AGHInventoryGameMode::Join(AGHInventoryPlayerController& Player, const FStr
     auto Data = Slot.Offline ? MoveTemp(*Slot.Offline) : FGHOfflinePlayer{};
     Slot.Offline.Reset();
     Player.Inventory->RestorePlayer(MoveTemp(Data.Inventory));
-    Player.Journey->RestorePlayer(MoveTemp(Data.Journey));
+    Player.Session->RestorePlayer(MoveTemp(Data.Session));
     return true;
 }
 
@@ -59,7 +61,7 @@ void AGHInventoryGameMode::Leave(AGHInventoryPlayerController& Player)
     Player.PlayerSlot = INDEX_NONE;
     Player.StopSync();
     auto& Data = Slot->Offline.Emplace();
-    Player.Journey->ReleasePlayer(Data.Journey);
+    Player.Session->ReleasePlayer(Data.Session);
     Player.Inventory->ReleasePlayer(Data.Inventory);
     Slot->Online.Reset();
 }
@@ -94,7 +96,9 @@ AGHInventoryPlayerController::AGHInventoryPlayerController()
     BuildingSync = CreateDefaultSubobject<UGHBuildingSync>(TEXT("BuildingSync"));
     CreateDefaultSubobject<UGHBlueprintComponent>(TEXT("Blueprints"));
     Inventory = CreateDefaultSubobject<UGHInventoryComponent>(TEXT("Inventory"));
-    Journey = CreateDefaultSubobject<UGHJourney>(TEXT("Journey"));
+    Session = CreateDefaultSubobject<UGHPlayerSession>(TEXT("PlayerSession"));
+    CreateDefaultSubobject<UGHJourney>(TEXT("Journey"));
+    CreateDefaultSubobject<UGHSwordGuard>(TEXT("SwordGuard"));
 }
 
 void AGHInventoryPlayerController::BeginPlay()

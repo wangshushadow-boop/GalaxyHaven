@@ -4,6 +4,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Journey/GHJourney.h"
+#include "Combat/GHSwordGuard.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHWildBeast.h"
 
@@ -38,8 +39,8 @@ void SGHPlanetView::SetSwordGuard(bool bRaised)
     }
     if (Walker.IsValid() && GuardPress)
     {
-        if (auto* Journal = Player.IsValid() ? Player->FindComponentByClass<UGHJourney>() : nullptr)
-            Journal->EndSwordGuard(*Walker.Get(), GuardPress, GuardLife, GuardEntry);
+        if (auto* Guard = Player.IsValid() ? Player->FindComponentByClass<UGHSwordGuard>() : nullptr)
+            Guard->EndSwordGuard(*Walker.Get(), GuardPress, GuardLife, GuardEntry);
     }
     ClearSwordGuard();
 }
@@ -54,12 +55,12 @@ void SGHPlanetView::ClearSwordGuard()
 void SGHPlanetView::UpdateSwordGuard()
 {
     auto& Moves = Walker->Actions();
-    auto* Journal = Player.IsValid() ? Player->FindComponentByClass<UGHJourney>() : nullptr;
-    if (!Journal) return ClearSwordGuard();
+    auto* Guard = Player.IsValid() ? Player->FindComponentByClass<UGHSwordGuard>() : nullptr;
+    if (!Guard) return ClearSwordGuard();
     if (GuardPress)
     {
         // 回执和角色帧独立复制。旧回执、旧动作和排队都不能确认本轮举剑。
-        const auto& Ack = Journal->LastGuard();
+        const auto& Ack = Guard->LastGuard();
         if (Ack.Press < GuardPress) return;
         if (Ack.Press != GuardPress || !Ack.Serial) return ClearSwordGuard();
         const auto& Frame = Moves.AuthorityFrame();
@@ -81,7 +82,7 @@ void SGHPlanetView::UpdateSwordGuard()
         if (Melee.HasRequest()) return;
         if (Melee.IsHeld() || (!bPreviousGuard && !Moves.Allows(EGHMotion::Guard))) return ClearSwordGuard();
     }
-    GuardPress = Journal->BeginSwordGuard(*Walker.Get());
+    GuardPress = Guard->BeginSwordGuard(*Walker.Get());
     if (!GuardPress) return ClearSwordGuard();
     if (!bAttacking) Walker->SetAiming(true);
 }

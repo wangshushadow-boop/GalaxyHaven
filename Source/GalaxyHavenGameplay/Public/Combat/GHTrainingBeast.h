@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 #include "Combat/GHBeast.h"
 #include "Combat/GHTrainingRules.h"
-#include "Journey/GHQuestCatalog.h"
+#include "Quest/GHQuestCatalog.h"
 #include "GHTrainingBeast.generated.h"
 
 class AController;

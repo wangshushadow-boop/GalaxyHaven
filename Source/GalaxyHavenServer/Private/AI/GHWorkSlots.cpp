@@ -1,6 +1,6 @@
 #include "AI/GHWorkSlots.h"
 #include "Engine/World.h"
-#include "Journey/GHFieldStation.h"
+#include "Facility/GHFieldStation.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "SmartObjectComponent.h"
 #include "SmartObjectRequestTypes.h"

@@ -2,7 +2,7 @@
 #include "Data/GHProgressionRows.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
-#include "Journey/GHJourneyPlans.h"
+#include "Players/GHProgressPlans.h"
 #include "Misc/AutomationTest.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -25,26 +25,26 @@ bool FGHSkillCatalogTest::RunTest(const FString&)
         return false;
     }
     const auto* Dash = Catalog.Find(DefaultDash);
-    TestTrue(TEXT("默认疾步保留原规则"), Catalog.Version > 0 && Dash &&
+    TestTrue(TEXT("默认疾步保留原规则"), Catalog.Version > 0 && Dash && Dash->Supports(EGHAction::Dash) &&
         Dash->LearnPrice == 10 && Dash->Cost == 25 && Dash->CooldownMs == 2000 &&
         Dash->DurationMs == 250 && Dash->Speed == 1600);
     FGHSkillBook Student;
     FGHWallet Wallet;
     Wallet.Balance = 9;
-    TestTrue(TEXT("学费不足不扣款也不授予"), GH::Journey::Learn(Student, Wallet, Dash) == EGHResult::Funds &&
+    TestTrue(TEXT("学费不足不扣款也不授予"), GH::Players::Learn(Student, Wallet, Dash) == EGHResult::Funds &&
         Wallet.Balance == 9 && !Student.Knows(DefaultDash));
     Wallet.Balance = 10;
-    TestTrue(TEXT("余额刚好够用，重复学习不再扣款"), GH::Journey::Learn(Student, Wallet, Dash) == EGHResult::Success &&
-        Student.Knows(DefaultDash) && GH::Journey::Learn(Student, Wallet, Dash) == EGHResult::Already && !Wallet.Balance);
+    TestTrue(TEXT("余额刚好够用，重复学习不再扣款"), GH::Players::Learn(Student, Wallet, Dash) == EGHResult::Success &&
+        Student.Knows(DefaultDash) && GH::Players::Learn(Student, Wallet, Dash) == EGHResult::Already && !Wallet.Balance);
     const int32 BaseVersion = Catalog.Version;
-    const int32 Expected = Catalog.Entries.Num() + 1; // 变体中仅启用轻步。
+    const int32 Expected = Catalog.Entries.Num() + 2; // 保留轻步和被动技能。
     const int32 SkillCount = Rows.Skills.Num(), EffectCount = Rows.Effects.Num();
     if (const auto Error = Rows.Read(true); !Error.IsEmpty())
     {
         AddError(Error);
         return false;
     }
-    if (!TestTrue(TEXT("默认表和变体合并"), Rows.Skills.Num() == SkillCount + 2 &&
+    if (!TestTrue(TEXT("默认表和变体合并"), Rows.Skills.Num() == SkillCount + 3 &&
         Rows.Effects.Num() == EffectCount + 3)) return false;
     // 让下方的异常输入始终修改指定样例，新增正式行不改变测试对象。
     const auto Place = [](auto& Lines, int32 Id, int32 At)
@@ -55,7 +55,7 @@ bool FGHSkillCatalogTest::RunTest(const FString&)
         return true;
     };
     if (!TestTrue(TEXT("定位疾步和测试变体"), Place(Rows.Skills, DefaultDash, 0) &&
-        Place(Rows.Skills, 3091, 1) && Place(Rows.Skills, 3092, 2) &&
+        Place(Rows.Skills, 3091, 1) && Place(Rows.Skills, 3092, 2) && Place(Rows.Skills, 3093, 3) &&
         Place(Rows.Effects, 4091, 2) && Place(Rows.Effects, 4092, 3))) return false;
     Rows.Skills[1].Speed = TEXT("1200.5");
     Rows.Skills[2].Enabled = TEXT("Off");
@@ -66,6 +66,11 @@ bool FGHSkillCatalogTest::RunTest(const FString&)
     }
     const int32 Version = Catalog.Version;
     const auto* Light = Catalog.Find(3091);
+    const auto* Passive = Catalog.Find(3093);
+    TestTrue(TEXT("被动技能不使用疾步效果参数"), Passive && Passive->Behavior == EGHSkillBehavior::Passive &&
+        Passive->Supports(EGHAction::Learn) && !Passive->Supports(EGHAction::Dash) &&
+        Passive->LearnPrice == 3 && !Passive->DurationMs && !Passive->Speed &&
+        !Passive->Cost && !Passive->CooldownMs);
     TestTrue(TEXT("按编号前向引用效果，停用条目不发布"), Version > 0 && Version != BaseVersion &&
         Catalog.Entries.Num() == Expected && !Catalog.Find(3092) && Light && Light->Cost == 15 &&
         Light->CooldownMs == 3000 && Light->LearnPrice == 7 && Light->DurationMs == 200 && Light->Speed == 1200.5);
@@ -98,6 +103,8 @@ bool FGHSkillCatalogTest::RunTest(const FString&)
     Invalid(TEXT("字段 Id"), [](auto& Bad){ Bad.Skills[1].Id = 16777217; });
     Invalid(TEXT("Enabled"), [](auto& Bad){ Bad.Skills[1].Enabled = TEXT("Yes"); });
     Invalid(TEXT("Behavior"), [](auto& Bad){ Bad.Skills[1].Behavior = TEXT("Jump"); });
+    Invalid(TEXT("Behavior"), [](auto& Bad){ Bad.Skills[3].bFromFixture = false; });
+    Invalid(TEXT("TestPassive"), [](auto& Bad){ Bad.Skills[3].CostId = 4091; });
     Invalid(TEXT("LearnPrice"), [](auto& Bad){ Bad.Skills[1].LearnPrice = TEXT("Dash.Cost"); });
     Invalid(TEXT("LearnPrice"), [](auto& Bad){ Bad.Skills[1].LearnPrice = TEXT("1.5"); });
     Invalid(TEXT("CostId"), [](auto& Bad){ Bad.Skills[1].CostId = 4092; });

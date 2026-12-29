@@ -132,7 +132,9 @@ public:
     void RestorePlayer(FGHPlayerInventory&& Saved);
     void ReleasePlayer(FGHPlayerInventory& Out);
     const FGHInventorySnapshot& GetSnapshot() const { return Snapshot; }
-    bool CommitSnapshot(FGHInventorySnapshot&& Next, int32 ExpectedRevision, int32 ExpectedLayoutVersion);
+    // 校验通过后写入库存，同步提交其余已确认变更，最后才向穿戴和界面观察者发布。
+    bool CommitSnapshot(FGHInventorySnapshot&& Next, int32 ExpectedRevision, int32 ExpectedLayoutVersion,
+        TFunctionRef<void()> CommitRelated);
     // 控制器保留库存。当前角色在接管时订阅，只接收专服提交后的结果。
     DECLARE_DELEGATE_TwoParams(FWearChanged, uint8, bool);
     DECLARE_DELEGATE_OneParam(FArrowAvailabilityChanged, bool);

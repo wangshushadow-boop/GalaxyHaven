@@ -41,6 +41,8 @@ struct GALAXYHAVENGAMEPLAY_API FGHJourneyDefinition
     UPROPERTY() FGHJourneyNumber UnitPrice;
     UPROPERTY() FGHJourneyNumber DurationMs;
     UPROPERTY() TArray<FGHJourneyIngredient> Inputs;
+
+    bool IsTrade() const { return Kind == EGHJourneyKind::Buy || Kind == EGHJourneyKind::Sell; }
 };
 
 USTRUCT()

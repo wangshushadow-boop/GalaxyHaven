@@ -1,4 +1,5 @@
 #include "Journey/GHJourneyPlans.h"
+#include "Economy/GHTradePlans.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Debug/GHDebug.h"
@@ -164,14 +165,14 @@ namespace GH::CatalogTests
                     if (Other->GetLocalRole() == ROLE_SimulatedProxy)
                         bPeer = Pair.Ready(*Pawn, *Other, !bObserver);
                 if (!bPeer) return false;
-                const auto Price = Journey::Price(Catalog.Find(1091), World);
+                const auto Price = GH::Economy::Price(Catalog.Find(1091), World);
                 if (!Price || Price->Coins != -7 || Price->Item != Plank || Price->Quantity != 1 ||
                     !Catalog.Find(2091) || Catalog.Find(2091)->DurationMs.Get(World) != 2000)
                     return Fail(TEXT("没有收到服务端独有的商品和配方"));
                 if (!bReject)
                 {
                     // 专服测试 INI 故意保留冲突的旧键。无调试权限的客户端仍应看到 CSV 基线。
-                    const auto MetalPrice = Journey::Price(Catalog.Find(1004), World);
+                    const auto MetalPrice = GH::Economy::Price(Catalog.Find(1004), World);
                     const auto* Basic = Catalog.Find(2001);
                     if (!MetalPrice || MetalPrice->Coins != -GH::Debug::Read(nullptr, EGHParam::BuyMetalPrice) ||
                         !Basic || Basic->Quantity.Get(World) != GH::Debug::Read(nullptr, EGHParam::OrderPlanks))

@@ -1,4 +1,5 @@
-#include "Journey/GHQuestCatalog.h"
+#include "Quest/GHQuestCatalog.h"
+#include "Quest/GHQuestPlans.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Data/GHProgressionRows.h"
@@ -76,8 +77,6 @@ bool FGHQuestCatalogTest::RunTest(const FString&)
             Changed.FindTable(Wolf->TableId)->Version == Catalog.FindTable(Wolf->TableId)->Version)) return false;
     }
     {
-        using GH::Journey::AcceptQuest;
-        using GH::Journey::CreditDefeat;
         FQuestRows FieldRows;
         FGHQuestCatalog Field;
         if (const auto Error = FieldRows.Read(FQuestRows::EFixture::FieldHunt); !Error.IsEmpty())
@@ -108,19 +107,19 @@ bool FGHQuestCatalogTest::RunTest(const FString&)
         FGHQuestProgress Progress;
         auto Offer = *Hunt;
         Offer.Kind = Kind::None;
-        TestTrue(TEXT("无类型委托拒绝接取"), AcceptQuest(Progress, &Offer) == EGHResult::Invalid &&
+        TestTrue(TEXT("无类型委托拒绝接取"), GH::Quests::AcceptQuest(Progress, &Offer) == EGHResult::Invalid &&
             Progress.Stage == EGHQuest::Available && Progress.CanSummon());
-        TestTrue(TEXT("接取野外委托后不能召唤"), AcceptQuest(Progress, Hunt) == EGHResult::Success &&
+        TestTrue(TEXT("接取野外委托后不能召唤"), GH::Quests::AcceptQuest(Progress, Hunt) == EGHResult::Success &&
             Progress.Kind == Kind::FieldHunt && !Progress.CanSummon());
         const int32 TableVersion = Field.FindTable(7001)->Version;
         for (auto& Quest : Field.Entries)
             if (Quest.Id == 5191) Quest.Kind = Kind::Defeat;
         TestTrue(TEXT("仅类型变化也更新总版本，不改掉落表或旧单"), Field.CaptureValues(nullptr) &&
             Field.FindTable(7001)->Version == TableVersion && Progress.Kind == Kind::FieldHunt);
-        TestTrue(TEXT("营地击杀和其他野兽不推进野外委托"), !CreditDefeat(Progress, Kind::Defeat, Wolf->Id) &&
-            !CreditDefeat(Progress, Kind::FieldHunt, RockWolf->Id) && Progress.Progress == 0);
-        TestTrue(TEXT("按锁定类型完成两次后恢复默认召唤"), CreditDefeat(Progress, Kind::FieldHunt, Wolf->Id) &&
-            !Progress.CanSummon() && CreditDefeat(Progress, Kind::FieldHunt, Wolf->Id) &&
+        TestTrue(TEXT("营地击杀和其他野兽不推进野外委托"), !GH::Quests::CreditDefeat(Progress, Kind::Defeat, Wolf->Id) &&
+            !GH::Quests::CreditDefeat(Progress, Kind::FieldHunt, RockWolf->Id) && Progress.Progress == 0);
+        TestTrue(TEXT("按锁定类型完成两次后恢复默认召唤"), GH::Quests::CreditDefeat(Progress, Kind::FieldHunt, Wolf->Id) &&
+            !Progress.CanSummon() && GH::Quests::CreditDefeat(Progress, Kind::FieldHunt, Wolf->Id) &&
             Progress.Stage == EGHQuest::Ready && Progress.Progress == 2 && Progress.CanSummon());
     }
     {

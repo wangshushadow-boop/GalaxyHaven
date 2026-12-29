@@ -11,7 +11,7 @@
 #include "Planet/GHPlanetMovement.h"
 #include "Planet/GHCharacterMesh.h"
 #include "Inventory/GHInventoryComponent.h"
-#include "Journey/GHJourney.h"
+#include "Players/GHPlayerSession.h"
 #include "Components/CapsuleComponent.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
@@ -262,10 +262,8 @@ void AGHPlanetCharacter::PossessedBy(AController* NewController)
         Ranged().SetArrowAvailability(Bag->ArrowCount() > 0);
         Bag->ArrowAvailabilityChanged.BindUObject(&Ranged(), &UGHRangedComponent::SetArrowAvailability);
     }
-    // 旅程进度归玩家。替换角色时只恢复已学技能，不重复扣费。
-    const auto* Journey = NewController->FindComponentByClass<UGHJourney>();
-    if (Journey)
-        for (const int32 Id : Journey->State().Skills.Learned) LearnDash(Id);
+    if (const auto* Session = NewController->FindComponentByClass<UGHPlayerSession>())
+        RestoreSkills(Session->State().Skills.Learned);
 }
 
 void AGHPlanetCharacter::OnRep_Controller()

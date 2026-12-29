@@ -1,8 +1,10 @@
 #include "Rewards/GHQuestRewards.h"
+#include "Inventory/GHMaterials.h"
+#include "Players/GHProgressPlans.h"
+#include "Quest/GHQuestPlans.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
-#include "Journey/GHJourneyPlans.h"
-#include "Journey/GHQuestCatalog.h"
+#include "Quest/GHQuestCatalog.h"
 #include "Misc/AutomationTest.h"
 #include "Rewards/GHRewardDraw.h"
 
@@ -11,7 +13,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHQuestRewardsTest, "GalaxyHaven.Server.QuestR
 
 bool FGHQuestRewardsTest::RunTest(const FString&)
 {
-    using namespace GH::Journey;
+    using GH::Players::TurnIn;
     using R = EGHResult;
     using Site = EGHMonsterSite;
     using Kind = EGHQuestKind;
@@ -23,7 +25,7 @@ bool FGHQuestRewardsTest::RunTest(const FString&)
         AddError(Error);
         return false;
     }
-    auto* Session = NewObject<UGHJourney>();
+    auto* Session = NewObject<UGHPlayerSession>();
     const auto& State = Session->State();
     const auto Grant = [&](int32 Monster, int32 Encounter)
     {
@@ -34,19 +36,19 @@ bool FGHQuestRewardsTest::RunTest(const FString&)
         !State.Loot.Pending && State.Revision == 1);
     const auto* CampQuest = Catalog.Find(5001);
     TestTrue(TEXT("训练兽同时推进委托并保存掉落表和实际材料"),
-        CheckAcceptQuest(State.Quest, 5001) == R::Success && AcceptQuest(Session->Journal.Quest, CampQuest) == R::Success &&
+        GH::Quests::CheckAcceptQuest(State.Quest, 5001) == R::Success && GH::Quests::AcceptQuest(Session->Journal.Quest, CampQuest) == R::Success &&
         Grant(6001, 1) && State.Loot.Pending == 1 && State.Quest.Stage == EGHQuest::Ready &&
         State.QuestChanged == 2 && State.LootChanged == 2 &&
         State.Loot.Material == GH::Inventory::Metal && State.Loot.TableId == 7001 && State.Loot.Version > 0);
     {
         auto Quest = State.Quest;
         TestTrue(TEXT("待交单时重接原单保留进度"),
-            CheckAcceptQuest(Quest, 5001) == R::Already && AcceptQuest(Quest, CampQuest) == R::Already &&
+            GH::Quests::CheckAcceptQuest(Quest, 5001) == R::Already && GH::Quests::AcceptQuest(Quest, CampQuest) == R::Already &&
             Quest.Id == 5001 && Quest.Progress == State.Quest.Progress &&
             Quest.Stage == EGHQuest::Ready && Quest.Claimed.IsEmpty());
         Quest.Stage = static_cast<EGHQuest>(255);
         TestTrue(TEXT("非法阶段拒绝接单且不重置任务"),
-            CheckAcceptQuest(Quest, 5001) == R::Invalid && AcceptQuest(Quest, CampQuest) == R::Invalid &&
+            GH::Quests::CheckAcceptQuest(Quest, 5001) == R::Invalid && GH::Quests::AcceptQuest(Quest, CampQuest) == R::Invalid &&
             Quest.Stage == static_cast<EGHQuest>(255) && Quest.Progress == State.Quest.Progress);
     }
     const int32 Original = State.Loot.Amount, Version = State.Loot.Version;
@@ -59,21 +61,21 @@ bool FGHQuestRewardsTest::RunTest(const FString&)
             State.Loot.Material == GH::Inventory::Metal && State.Loot.Version == Version && State.Loot.Amount == Original);
         FGHQuestProgress Player;
         FGHWallet Wallet;
-        TestTrue(TEXT("委托不能相互覆盖"), AcceptQuest(Player, Catalog.Find(5091)) == R::Success &&
-            CheckAcceptQuest(Player, 5001) == R::Busy && AcceptQuest(Player, CampQuest) == R::Busy &&
-            !CreditDefeat(Player, Kind::Defeat, 6001) && CreditDefeat(Player, Kind::Defeat, 6091) &&
-            AcceptQuest(Player, CampQuest) == R::Busy && Player.Id == 5091);
+        TestTrue(TEXT("委托不能相互覆盖"), GH::Quests::AcceptQuest(Player, Catalog.Find(5091)) == R::Success &&
+            GH::Quests::CheckAcceptQuest(Player, 5001) == R::Busy && GH::Quests::AcceptQuest(Player, CampQuest) == R::Busy &&
+            !GH::Quests::CreditDefeat(Player, Kind::Defeat, 6001) && GH::Quests::CreditDefeat(Player, Kind::Defeat, 6091) &&
+            GH::Quests::AcceptQuest(Player, CampQuest) == R::Busy && Player.Id == 5091);
         Wallet.Balance = MAX_int64;
         TestTrue(TEXT("余额溢出不消耗交单资格"), TurnIn(Player, Wallet) == R::WalletLimit && Wallet.Balance == MAX_int64 &&
             Player.Stage == EGHQuest::Ready && Player.Claimed.IsEmpty());
         Wallet.Balance = 0;
         TestTrue(TEXT("交单后可接另一单，两份奖励均只发一次"), TurnIn(Player, Wallet) == R::Success &&
-            CheckAcceptQuest(Player, 5001) == R::Success && AcceptQuest(Player, CampQuest) == R::Success &&
-            CheckAcceptQuest(Player, 5091) == R::Already && CreditDefeat(Player, Kind::Defeat, 6001) &&
-            TurnIn(Player, Wallet) == R::Success && AcceptQuest(Player, Catalog.Find(5091)) == R::Already &&
+            GH::Quests::CheckAcceptQuest(Player, 5001) == R::Success && GH::Quests::AcceptQuest(Player, CampQuest) == R::Success &&
+            GH::Quests::CheckAcceptQuest(Player, 5091) == R::Already && GH::Quests::CreditDefeat(Player, Kind::Defeat, 6001) &&
+            TurnIn(Player, Wallet) == R::Success && GH::Quests::AcceptQuest(Player, Catalog.Find(5091)) == R::Already &&
             Player.Claimed.Num() == 2 && Wallet.Balance == 237);
     }
-    auto* Hunter = NewObject<UGHJourney>();
+    auto* Hunter = NewObject<UGHPlayerSession>();
     const auto& Wild = Hunter->State();
     const auto Hunt = [&](int32 Id, int32 Serial)
     {
@@ -96,7 +98,7 @@ bool FGHQuestRewardsTest::RunTest(const FString&)
         auto Variant = Catalog;
         for (auto& Monster : Variant.Monsters)
             if (Monster.Id == 6101) Monster.Brain = EGHMonsterBrain::CautiousHunter;
-        auto* Other = NewObject<UGHJourney>();
+        auto* Other = NewObject<UGHPlayerSession>();
         const auto& Loot = Other->State().Loot;
         TestTrue(TEXT("同种狼仅改变策略时保留野外掉落与委托规则"),
             FGHQuestRewards::GrantDefeat(*Other, Variant, Wolf, 13, Both, 2026) &&
@@ -124,18 +126,18 @@ bool FGHQuestRewardsTest::RunTest(const FString&)
     if (FParse::Param(FCommandLine::Get(), TEXT("GHFieldHunt")))
     {
         const auto* Offer = Catalog.Find(5191);
-        auto* First = NewObject<UGHJourney>();
-        auto* Second = NewObject<UGHJourney>();
+        auto* First = NewObject<UGHPlayerSession>();
+        auto* Second = NewObject<UGHPlayerSession>();
         auto& A = First->Journal;
         auto& B = Second->Journal;
         if (!TestTrue(TEXT("两人独立接取同一野外委托"),
-            AcceptQuest(A.Quest, Offer) == R::Success && AcceptQuest(B.Quest, Offer) == R::Success &&
+            GH::Quests::AcceptQuest(A.Quest, Offer) == R::Success && GH::Quests::AcceptQuest(B.Quest, Offer) == R::Success &&
             A.Quest.Kind == Kind::FieldHunt && A.Quest.MonsterId == 6101 && A.Quest.Target == 2)) return false;
 
         TestTrue(TEXT("无资格、目标不符或委托种类不符时不提交进度"),
             !FGHQuestRewards::GrantDefeat(*First, Catalog, Wolf, 13, {}, 2026) &&
             !FGHQuestRewards::GrantDefeat(*First, Catalog, {Site::Field, 6102, 1, 1}, 13, Assist, 2026) &&
-            !CreditDefeat(A.Quest, Kind::Defeat, 6101) && !A.Quest.Progress && A.Revision == 1);
+            !GH::Quests::CreditDefeat(A.Quest, Kind::Defeat, 6101) && !A.Quest.Progress && A.Revision == 1);
         auto Invalid = Catalog;
         for (auto& Table : Invalid.Tables)
             if (Table.Id == 7101) Table.Weights.Reset();

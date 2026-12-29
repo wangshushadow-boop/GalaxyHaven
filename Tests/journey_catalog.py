@@ -61,13 +61,22 @@ def published_version(case, data):
             print("专服技能条数不符")
             return None
         serial = published[1]
-        # 18 学习、19 施放。回执可以重放，成功提交只有两次学习、一次轻步。
+        # 18 学习、19 施放。两次位移学习、一次被动学习、一次轻步，重放不能再次提交。
         accepted = re.findall(
-            rf"Journey id=\d+ action=(18|19) owner=\S+ result=0 replay=(\d) .*? definition=(\d+) catalog={serial}\b", data)
-        if accepted != [("18", "0", "3091"), ("18", "1", "3091"), ("18", "0", "3092"),
-                        ("19", "0", "3091"), ("19", "1", "3091")]:
+            rf"Journey id=(\d+) action=(18|19) owner=(\S+) result=0 replay=(\d) revision=(\d+) "
+            rf".*? definition=(\d+) catalog={serial}\b", data)
+        steps = [(action, replay, skill) for _, action, _, replay, _, skill in accepted]
+        if steps != [("18", "0", "3091"), ("18", "1", "3091"), ("18", "0", "3092"),
+                     ("18", "0", "3093"), ("18", "1", "3093"), ("19", "0", "3091"), ("19", "1", "3091")]:
             print("技能学习、施放或回执重放不符", accepted)
             return None
+        if len({row[2] for row in accepted}) != 1:
+            print("其他玩家也成功学习或施放了技能")
+            return None
+        for previous, current in zip(accepted, accepted[1:]):
+            if current[3] == "1" and (current[0], current[4]) != (previous[0], previous[4]):
+                print("技能重放未沿用原请求编号和日志版本", previous, current)
+                return None
         return serial
     if case == "ItemVariant":
         published = re.search(r"Item catalog version=([1-9]\d*)", data)

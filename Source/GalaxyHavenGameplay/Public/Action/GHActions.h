@@ -10,7 +10,6 @@
 class AGHPlanetCharacter;
 class AGHTrainingBeast;
 class AGHBeast;
-class UGHJourney;
 class UGHDebugTuning;
 struct FGHSkillDefinition;
 enum class EGHParam : uint16;
