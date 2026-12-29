@@ -3,7 +3,7 @@
 #include "Data/GHCatalogLimits.h"
 #include "Data/GHProgressionRows.h"
 #include "Debug/GHDebug.h"
-#include "Inventory/GHBagSlots.h"
+#include "Inventory/GHItemCatalog.h"
 #include "Inventory/GHMaterials.h"
 #include "Misc/Crc.h"
 #include <gametools/loot/draw.hpp>
@@ -29,7 +29,7 @@ void FGHLootTable::CaptureValues(const UWorld* World)
     for (int32 I = 0; I < Entries.Num(); ++I)
     {
         const auto& Entry = Entries[I];
-        if (Entry.WeightKey != EGHParam::Count) Weights[I] = uint32(GH::Debug::Read(World, Entry.WeightKey));
+        if (Entry.WeightKey != EGHParam::Invalid) Weights[I] = uint32(GH::Debug::Read(World, Entry.WeightKey));
         const int32 ItemId = Materials.IsValidIndex(Entry.Material) ? int32(Materials[Entry.Material]) : INDEX_NONE;
         const int32 Fields[] = {ItemId, Entry.Amount, int32(Weights[I])};
         TableHash = FCrc::MemCrc32(Fields, sizeof(Fields), TableHash);
@@ -79,7 +79,7 @@ namespace GH::Rewards
             for (int32 I = 0; I < Table.Entries.Num(); ++I)
             {
                 const P Key = Table.Entries[I].WeightKey;
-                if (Key == P::Count ? Table.Weights[I] > 0 : ReadWeight(Key) > 0)
+                if (Key == P::Invalid ? Table.Weights[I] > 0 : ReadWeight(Key) > 0)
                 {
                     bPositive = true;
                     break;

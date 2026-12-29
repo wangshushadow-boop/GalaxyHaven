@@ -13,7 +13,7 @@
 
 int32 FGHOfferNumber::Get(const UWorld* World) const
 {
-    return Parameter < uint16(EGHParam::Count) ? int32(GH::Debug::Read(World, EGHParam(Parameter))) : Constant;
+    return GH::Debug::Valid(EGHParam(Parameter)) ? int32(GH::Debug::Read(World, EGHParam(Parameter))) : Constant;
 }
 
 uint8 FGHOffer::Material() const
@@ -68,17 +68,16 @@ namespace GH::Offers
     namespace Catalog
     {
         using namespace GH::Inventory;
-        using F = Debug::EOfferField;
+        using F = EGHOfferField;
         using K = EGHOfferKind;
 
         // 常量直接使用。调参键在注册表声明用途和材料，数字编号与名称先统一成同一材料。
-        static bool Number(const FString& Text, FGHOfferNumber& Out, F Field, uint8 Material,
-                           int32 Maximum = 2048, int32 Minimum = 1)
+        static bool Number(const FString& Text, FGHOfferNumber& Out, F Field, uint8 Material)
         {
-            if (Data::ParseInteger(Text, Minimum, Maximum, Out.Constant)) return true;
+            const auto Range = NumberRange(Field);
+            if (Data::ParseInteger(Text, Range.Min, Range.Max, Out.Constant)) return true;
             const auto* Def = Debug::Find(Text);
-            if (!Def || Def->Field != Field || !Def->Material || MaterialIndex(Def->Material) != Material ||
-                !Def->Integer || Def->Min < Minimum || Def->Max > Maximum) return false;
+            if (!Def || Def->Field != Field || !Def->Material || MaterialIndex(Def->Material) != Material) return false;
             Out.Parameter = uint16(Def->Id);
             return true;
         }
@@ -102,7 +101,7 @@ namespace GH::Offers
             const bool Sell = Entry.Kind == K::Sell;
             if (!Number(Row.Quantity, Entry.Quantity, Sell ? F::SellQuantity : F::BuyQuantity, Entry.Material()))
                 return TEXT("Quantity");
-            if (!Number(Row.UnitPrice, Entry.UnitPrice, Sell ? F::SellPrice : F::BuyPrice, Entry.Material(), 100000))
+            if (!Number(Row.UnitPrice, Entry.UnitPrice, Sell ? F::SellPrice : F::BuyPrice, Entry.Material()))
                 return TEXT("UnitPrice");
             return nullptr;
         }
@@ -122,7 +121,7 @@ namespace GH::Offers
             if (!ResolveProduct(Row.Product, Entry)) return TEXT("Product");
             if (Work ? !Number(Row.Quantity, Entry.Quantity, F::WorkOutput, Entry.Material())
                      : !Data::ParseInteger(Row.Quantity, 1, 1, Entry.Quantity.Constant)) return TEXT("Quantity");
-            if (Work ? !Number(Row.DurationMs, Entry.DurationMs, F::WorkDuration, Entry.Material(), 600000, 10)
+            if (Work ? !Number(Row.DurationMs, Entry.DurationMs, F::WorkDuration, Entry.Material())
                      : Row.DurationMs != TEXT("-")) return TEXT("DurationMs");
             return nullptr;
         }
@@ -287,6 +286,17 @@ namespace GH::Offers
 
     FString FCatalogRows::Read()
     {
+#if WITH_DEV_AUTOMATION_TESTS
+        if (Data::UseItemFixture())
+        {
+            ShopError = Data::ReadFixture(TEXT("ItemVariant/Shops"), Shops);
+            RecipeError = Data::ReadFixture(TEXT("ItemVariant/Recipes"), Recipes);
+            RecipeError += Data::ReadFixture(TEXT("ItemVariant/RecipeInputs"), RecipeInputs);
+            FacilityError = Data::ReadFixture(TEXT("ItemVariant/Facilities"), Facilities);
+            FacilityError += Data::ReadFixture(TEXT("ItemVariant/FacilityCosts"), FacilityCosts);
+            return ShopError + FacilityError + RecipeError;
+        }
+#endif
         ShopError = Data::Read(TEXT("Economy/Shops"), Shops);
         RecipeError = Data::Read(TEXT("Economy/Recipes"), Recipes);
         if (RecipeError.IsEmpty()) RecipeError = Data::Read(TEXT("Economy/RecipeInputs"), RecipeInputs);
@@ -315,12 +325,6 @@ namespace GH::Offers
                     }
                 }
             }
-        }
-        if (IsRunningDedicatedServer() && FParse::Param(FCommandLine::Get(), TEXT("GHItemVariantTest")))
-        {
-            ShopError += Data::AppendFixture(TEXT("ItemVariant/Shops"), Shops);
-            RecipeError += Data::AppendFixture(TEXT("ItemVariant/Recipes"), Recipes);
-            RecipeError += Data::AppendFixture(TEXT("ItemVariant/RecipeInputs"), RecipeInputs);
         }
         if (IsRunningDedicatedServer() && FParse::Param(FCommandLine::Get(), TEXT("GHFacilityVariantTest")))
         {

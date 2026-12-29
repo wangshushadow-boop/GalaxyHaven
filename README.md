@@ -33,7 +33,7 @@ Workspace/
 
 启动脚本优先使用 `UE_ROOT`，未设置时依次查找 `../ThirdPart/UnrealEngine` 和 `../UnrealEngine`。
 
-**首次构建请先核对 [GameTools 依赖](docs/module-boundaries.md#lock)。** 当前锁定提交缺少游戏已使用的接口。已有配套工作树时可直接用本地开发模式。仅运行 `setup` 检出的版本还无法构建当前游戏。
+**首次构建请先核对 [GameTools 依赖](docs/module-boundaries.md#lock)。** [依赖锁](dependencies.yaml)指定了物品、制作、装备和工单交付使用的规则库版本。
 
 在游戏仓库根目录操作。需要 Git、Python 3.9+、CMake 和 CTest。两个平台均使用 C++20，在当前系统原生构建。运行 `build tools` 可独立验证规则库，无需编译编辑器。
 
@@ -503,7 +503,7 @@ python Scripts/workspace.py data --check
 #### 扩展配置与验证
 
 1. 新增物品、怪物时，可在可调列填独立数值或该列允许的业务键。`Comment` 可为空，备注中的键不算业务引用。
-2. 新增 F10 业务键时，在 `GH*Params.inl` 声明稳定键、范围、单位、作用域和生效时机，把默认值位置写为 `GH_CSV`。在 `Business.csv` 填同名键和唯一数值，让业务表实际引用它。同步接入 UE 的字段校验和玩法逻辑。若增加可调列，还要更新行结构与 [BUSINESS_FIELDS](Tests/check_debug_catalog.py)。新增列不会自动获得联机写入权限。
+2. 商店、工单、随身制作与建厂的独立报价键在 [GHOfferTuning](Config/DefaultGame.ini) 声明用途和材料，按[配置示例](GameData/README.md#offer-tuning)填写默认值和业务引用。新增同类报价无需修改或重编 C++。其他业务键在 `GH*Params.inl` 声明稳定键、范围、单位、作用域和生效时机，把默认值位置写为 `GH_CSV`。在 `Business.csv` 填同名键和唯一数值，让业务表实际引用它。同步接入 UE 的字段校验和玩法逻辑。若增加可调列，还要更新行结构与 [BUSINESS_FIELDS](Tests/check_debug_catalog.py)。新增列不会自动获得联机写入权限。
 3. 非业务参数只在注册项填写初值。无世界的构造函数通过 [GH::Defaults](Source/GalaxyHavenGameplay/Public/Settings/GHRuleDefaults.h) 取初值，游戏中的逻辑通过 `GH::Debug::Read(World, Id)` 或世界的参数快照取生效值。业务键需要运行时从表里读取。
 4. 新增注册项、调整标签或改变引用点后，运行 `python Tests/check_debug_catalog.py --write` 并检查索引差异。日常检查运行 `python Tests/check_debug_catalog.py` 和 `python Tests/test_debug_catalog.py`。索引核对业务键、实际引用列、数值格式和范围，UE 导入器继续核对各列的允许键及跨字段约束。修改代码后先编译 Editor，修改表值后按上文导入，再运行 `python Scripts/workspace.py data --check`。
 5. 运行 `python Tests/verify_journey.py --quick DebugServer DebugSave Terrain` 可验证默认值、F10 保存与重置、关闭调试重启和地形联机操作。保存测试读写隔离的项目配置。
@@ -662,7 +662,7 @@ L0 至 L2 可加 `--changed-since building-p10`，覆盖暂存、未暂存和未
 | 选项 | 核对内容 |
 | --- | --- |
 | Server | 背包布局、装备、Philox 官方向量、GAS 战斗和锯木厂失去支撑 |
-| CraftAndWear、Mill | 满包待领、购买纤维、制作两款背包、满包换装与卸装回滚、整理重试、建厂占地、加工中拆除拒绝 |
+| CraftAndWear、Mill | 满包待领、购买纤维、制作两款背包、剩一格时卸装与满包换装回滚、整理重试、建厂占地、加工中拆除拒绝 |
 | HarvestRace、TransactionReplay | 两人争抢、资源代次、重复回执、改参和过期报价 |
 | FightAndLoot、QuestTradeSkill | 围观无奖励、共同击败、个人掉落、交单与疾步 |
 | FieldHuntServer、FieldHunt | 追加野外委托，核对野兽击败者掉落与符合条件的参战者任务进度 |
@@ -727,7 +727,7 @@ Item_129,129,练习头盔,Helmet,-,-,-,true,练习同槽换装
 - 保留[物品目录](Source/GalaxyHavenGameplay/Private/Inventory/GHItemCatalog.cpp)要求的固定编号和槽位。新增变体从 128–191 中选未占用的编号，跳过枪械专用的 142–144。可选 `Hand` 配 `Sword`，或选 `Helmet`、`Armor`、`Gloves`、`Guards`、`Pendant`、`Pack`、`Shield`、`Boots`。普通材料使用 `Bag`。按[物品定义](GameData/README.md#items)配置堆叠与扩容。
 - 八种材料时初始背包最多发放 16 件变体，每新增一种材料预留一格。巡林短剑和三把枪共占 4 个名额。`bStarter=false` 只关闭初始发放。
 - 目录加载拒绝重复编号、未知攻击和外观、槽位与行为不匹配、超出容量的初始发放。模型和贴图需要在客户端已有对应资源。新增普通材料或改变背包扩容格数只改配置。专服恢复库存前核对两端物品目录版本。
-- 仓库默认不发放上述两件物品。`python Tests/verify_journey.py --quick ItemServer ItemVariant` 会通过 `-GHItemVariantTest` 追加 [独立测试条目](Tests/GameData/ItemVariant/Items.csv)。运行时请保留默认物品表，避免重复编号。`AllItems` 按目录中最大的扩容值核对穿戴和卸下后的容量、实例和分类页位置。`CraftAndWear` 使用普通开局库存，从营地取得材料，验证同号商品与配方、两款背包互换以及满包拒绝后整理重试。`ItemServer` 验证目录、纤维的跨表引用、装备制作、两款背包互换与满包回滚、近战快照，`ItemVariant` 验证一服双端换装、迟到输入、实际出手窗口、吸血与招架反击。`ItemVariant` 和 `RiposteKill` 延长招架窗以适应联机波动，`ContactServer` 和 `ItemServer` 仍按默认 100 毫秒检查边界。
+- 仓库默认不发放上述两件物品。`python Tests/verify_journey.py --quick ItemServer ItemVariant` 通过 `-GHItemVariantTest` 在三端加载[独立样例](Tests/GameData/ItemVariant/)，包含完整的物品、报价和关联世界表。样例与正式表可使用相同的编号、物品键和扩容数。正式目录由 `Server` 单独校验。`AllItems` 按目录中最大的扩容值核对穿戴和卸下后的容量、实例和分类页位置。`CraftAndWear` 使用普通开局库存，从营地取得材料，验证同号商品与配方、两款背包互换以及缩容拒绝后整理重试。`ItemServer` 验证目录、纤维的跨表引用、装备制作、两款背包互换与满包回滚、近战快照，`ItemVariant` 验证一服双端换装、迟到输入、实际出手窗口、吸血与招架反击。`ItemVariant` 和 `RiposteKill` 延长招架窗以适应联机波动，`ContactServer` 和 `ItemServer` 仍按默认 100 毫秒检查边界。
 
 ### 长剑和弓箭
 
@@ -872,7 +872,7 @@ Item_129,129,练习头盔,Helmet,-,-,-,true,练习同槽换装
 
 GameTools 的锁定提交见[依赖锁](dependencies.yaml)中的 `gametools.revision`。首次运行 `python Scripts/workspace.py setup` 时，若平级目录没有 GameTools，脚本会克隆仓库并检出锁定提交。已有工作树会保留原来的提交和改动。
 
-[依赖缺口](docs/module-boundaries.md#lock)补齐并更新依赖锁后，可将 `GAMETOOLS_ROOT` 指向一个新目录，再运行 `python Scripts/workspace.py setup`、`python Scripts/workspace.py build tools --locked` 和 `python Scripts/workspace.py build all --locked`。锁定模式要求 GameTools 的提交号与依赖文件一致且工作树干净。
+验证[锁定依赖](docs/module-boundaries.md#lock)时，可将 `GAMETOOLS_ROOT` 指向一个新目录，再运行 `python Scripts/workspace.py setup`、`python Scripts/workspace.py build tools --locked` 和 `python Scripts/workspace.py build all --locked`。锁定模式要求 GameTools 的提交号与依赖文件一致且工作树干净。
 
 ### 空间数据转换
 

@@ -148,8 +148,8 @@ namespace GH::Building
         auto Duplicate = Supply;
         int32 Commits = 0;
         if (!Test.TestTrue(TEXT("同一笔加工重复确认只能提交一次"),
-            Bag.CommitSnapshot(MoveTemp(Supply),BeforeCraft.Revision,BeforeCraft.Layout.Version, [&] { ++Commits; }) &&
-            !Bag.CommitSnapshot(MoveTemp(Duplicate),BeforeCraft.Revision,BeforeCraft.Layout.Version, [&] { ++Commits; }) &&
+            Bag.CommitSnapshot(MoveTemp(Supply),BeforeCraft.Revision,BeforeCraft.Layout.Version, [&] { ++Commits; }) == EGHResult::Success &&
+            Bag.CommitSnapshot(MoveTemp(Duplicate),BeforeCraft.Revision,BeforeCraft.Layout.Version, [&] { ++Commits; }) == EGHResult::Stale &&
             Commits == 1 && Bag.GetSnapshot().Revision == BeforeCraft.Revision+1 &&
             Bag.GetSnapshot().Quantity(GH::Inventory::Stone) == BeforeCraft.Quantity(GH::Inventory::Stone)-70 &&
             Bag.GetSnapshot().StockCount(2,EGHShape::Cube)==70)) return false;
@@ -265,7 +265,7 @@ namespace GH::Building
             Bag.ApplyMaterials(Materials,Bag.GetSnapshot().Revision,Error))) return false;
         Supply = Bag.GetSnapshot();
         if (!Test.TestTrue(TEXT("批量加工两根四米石方"),Supply.PlanStockCraft(2,EGHShape::Rod4,2) == GH::Inventory::EChange::Success &&
-            Bag.CommitSnapshot(MoveTemp(Supply),Bag.GetSnapshot().Revision,Bag.GetSnapshot().Layout.Version, [] {}) &&
+            Bag.CommitSnapshot(MoveTemp(Supply),Bag.GetSnapshot().Revision,Bag.GetSnapshot().Layout.Version, [] {}) == EGHResult::Success &&
             Bag.GetSnapshot().StockCount(2,EGHShape::Rod4)==2)) return false;
         FGHBuildRequest Intent,Actual;
         const auto& Foot = State.Structures().Pieces()[FootIndex];
@@ -694,7 +694,7 @@ bool FGHHomeSceneTest::RunTest(const FString&)
             auto Supply = Bag->GetSnapshot();
             const int32 Initial = Supply.StockCount(1,EGHShape::Cube);
             if (!TestTrue(TEXT("用开局木材加工两块方材"), Supply.PlanStockCraft(1,EGHShape::Cube,2) == GH::Inventory::EChange::Success &&
-                Bag->CommitSnapshot(MoveTemp(Supply),Bag->GetSnapshot().Revision,Bag->GetSnapshot().Layout.Version, [] {}))) return true;
+                Bag->CommitSnapshot(MoveTemp(Supply),Bag->GetSnapshot().Revision,Bag->GetSnapshot().Layout.Version, [] {}) == EGHResult::Success)) return true;
             FHitResult Before, After;
             TestTrue(TEXT("远端伪造视点无效"), Walker->TerrainTool().EditTerrain(ETool::Dig, Eye + Up * 3000, Aim).IsEmpty());
             if (TestTrue(TEXT("服务端独立命中地表"), Walker->TerrainTool().TraceBrush(ETool::Dig, Eye, Aim, Before) == EBrushResult::Ready))

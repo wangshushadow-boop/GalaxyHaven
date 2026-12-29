@@ -1,0 +1,14 @@
+Name,Key,Field,Material,Label
+BuyMetalPrice,Economy.BuyMetalPrice,BuyPrice,Metal,金属买价
+BuyBrickPrice,Economy.BuyBrickPrice,BuyPrice,Brick,砖块买价
+SellMetalPrice,Economy.SellMetalPrice,SellPrice,Metal,金属单价
+SellWoodPrice,Economy.SellWoodPrice,SellPrice,Wood,木材单价
+SellMetalCount,Economy.SellMetalCount,SellQuantity,Metal,每次卖金属
+SellWoodCount,Economy.SellWoodCount,SellQuantity,Wood,每次卖木材
+OrderDurationMs,Crafting.OrderDurationMs,WorkDuration,Plank,木板加工时长
+OrderWood,Crafting.OrderWood,WorkInput,Wood,每单投入木材
+OrderPlanks,Crafting.OrderPlanks,WorkOutput,Plank,每单木板产出
+GearPlank,Crafting.GearPlank,CraftInput,Plank,随身制作木板用量
+GearMetal,Crafting.GearMetal,CraftInput,Metal,随身制作金属用量
+MillWood,Crafting.MillWood,FacilityInput,Wood,锯木厂木材
+BuyFiberPrice,Economy.BuyFiberPrice,BuyPrice,Fiber,纤维买价

@@ -58,7 +58,7 @@ namespace GH::WorkTests
         FAmounts Changes{};
         Changes[Plank] = Delta;
         return Next.PlanMaterials(Changes) == EChange::Success &&
-            Bag.CommitSnapshot(MoveTemp(Next), Current.Revision, Current.Layout.Version, [] {});
+            Bag.CommitSnapshot(MoveTemp(Next), Current.Revision, Current.Layout.Version, [] {}) == EGHResult::Success;
     }
 
     struct FRun

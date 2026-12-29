@@ -2189,186 +2189,6 @@
       ]
     },
     {
-      "id": "BuyMetalPrice",
-      "key": "Economy.BuyMetalPrice",
-      "label": "金属买价",
-      "domain": "Economy",
-      "unit": "星币",
-      "policy": "下次交易",
-      "offerField": "BuyPrice",
-      "material": "Metal",
-      "definition": "GHJourneyParams.inl",
-      "scenario": "DebugDomains",
-      "consumers": [
-        "GalaxyHavenGameplay/Private/Data/GHOfferCatalog.cpp"
-      ]
-    },
-    {
-      "id": "BuyBrickPrice",
-      "key": "Economy.BuyBrickPrice",
-      "label": "砖块买价",
-      "domain": "Economy",
-      "unit": "星币",
-      "policy": "下次交易",
-      "offerField": "BuyPrice",
-      "material": "Brick",
-      "definition": "GHJourneyParams.inl",
-      "scenario": "DebugDomains",
-      "consumers": [
-        "GalaxyHavenGameplay/Private/Data/GHOfferCatalog.cpp"
-      ]
-    },
-    {
-      "id": "SellMetalPrice",
-      "key": "Economy.SellMetalPrice",
-      "label": "金属单价",
-      "domain": "Economy",
-      "unit": "星币",
-      "policy": "下次交易",
-      "offerField": "SellPrice",
-      "material": "Metal",
-      "definition": "GHJourneyParams.inl",
-      "scenario": "DebugDomains",
-      "consumers": [
-        "GalaxyHavenGameplay/Private/Data/GHOfferCatalog.cpp"
-      ]
-    },
-    {
-      "id": "SellWoodPrice",
-      "key": "Economy.SellWoodPrice",
-      "label": "木材单价",
-      "domain": "Economy",
-      "unit": "星币",
-      "policy": "下次交易",
-      "offerField": "SellPrice",
-      "material": "Wood",
-      "definition": "GHJourneyParams.inl",
-      "scenario": "DebugDomains",
-      "consumers": [
-        "GalaxyHavenGameplay/Private/Data/GHOfferCatalog.cpp"
-      ]
-    },
-    {
-      "id": "SellMetalCount",
-      "key": "Economy.SellMetalCount",
-      "label": "每次卖金属",
-      "domain": "Economy",
-      "unit": "份",
-      "policy": "下次交易",
-      "offerField": "SellQuantity",
-      "material": "Metal",
-      "definition": "GHJourneyParams.inl",
-      "scenario": "DebugDomains",
-      "consumers": [
-        "GalaxyHavenGameplay/Private/Data/GHOfferCatalog.cpp"
-      ]
-    },
-    {
-      "id": "SellWoodCount",
-      "key": "Economy.SellWoodCount",
-      "label": "每次卖木材",
-      "domain": "Economy",
-      "unit": "份",
-      "policy": "下次交易",
-      "offerField": "SellQuantity",
-      "material": "Wood",
-      "definition": "GHJourneyParams.inl",
-      "scenario": "DebugDomains",
-      "consumers": [
-        "GalaxyHavenGameplay/Private/Data/GHOfferCatalog.cpp"
-      ]
-    },
-    {
-      "id": "OrderDurationMs",
-      "key": "Crafting.OrderDurationMs",
-      "label": "木板加工时长",
-      "domain": "Crafting",
-      "unit": "ms",
-      "policy": "下次开工",
-      "offerField": "WorkDuration",
-      "material": "Plank",
-      "definition": "GHJourneyParams.inl",
-      "scenario": "Mill",
-      "consumers": [
-        "GalaxyHavenGameplay/Private/Data/GHOfferCatalog.cpp"
-      ]
-    },
-    {
-      "id": "OrderWood",
-      "key": "Crafting.OrderWood",
-      "label": "每单投入木材",
-      "domain": "Crafting",
-      "unit": "份",
-      "policy": "下次开工",
-      "offerField": "WorkInput",
-      "material": "Wood",
-      "definition": "GHJourneyParams.inl",
-      "scenario": "Mill",
-      "consumers": [
-        "GalaxyHavenGameplay/Private/Data/GHOfferCatalog.cpp"
-      ]
-    },
-    {
-      "id": "OrderPlanks",
-      "key": "Crafting.OrderPlanks",
-      "label": "每单木板产出",
-      "domain": "Crafting",
-      "unit": "份",
-      "policy": "下次开工",
-      "offerField": "WorkOutput",
-      "material": "Plank",
-      "definition": "GHJourneyParams.inl",
-      "scenario": "Mill",
-      "consumers": [
-        "GalaxyHavenGameplay/Private/Data/GHOfferCatalog.cpp"
-      ]
-    },
-    {
-      "id": "GearPlank",
-      "key": "Crafting.GearPlank",
-      "label": "随身制作木板用量",
-      "domain": "Crafting",
-      "unit": "份",
-      "policy": "下次开工",
-      "offerField": "CraftInput",
-      "material": "Plank",
-      "definition": "GHJourneyParams.inl",
-      "scenario": "Mill",
-      "consumers": [
-        "GalaxyHavenGameplay/Private/Data/GHOfferCatalog.cpp"
-      ]
-    },
-    {
-      "id": "GearMetal",
-      "key": "Crafting.GearMetal",
-      "label": "随身制作金属用量",
-      "domain": "Crafting",
-      "unit": "份",
-      "policy": "下次开工",
-      "offerField": "CraftInput",
-      "material": "Metal",
-      "definition": "GHJourneyParams.inl",
-      "scenario": "Mill",
-      "consumers": [
-        "GalaxyHavenGameplay/Private/Data/GHOfferCatalog.cpp"
-      ]
-    },
-    {
-      "id": "MillWood",
-      "key": "Crafting.MillWood",
-      "label": "锯木厂木材",
-      "domain": "Facility",
-      "unit": "份",
-      "policy": "下次开工",
-      "offerField": "FacilityInput",
-      "material": "Wood",
-      "definition": "GHJourneyParams.inl",
-      "scenario": "FacilityVariant",
-      "consumers": [
-        "GalaxyHavenGameplay/Private/Data/GHOfferCatalog.cpp"
-      ]
-    },
-    {
       "id": "CampReach",
       "key": "Journey.CampReach",
       "label": "营地与工坊交互距离",
@@ -4597,6 +4417,186 @@
       "scenario": "DebugLocal",
       "consumers": [
         "GalaxyHavenClient/Private/Planet/GHCombatInput.cpp"
+      ]
+    },
+    {
+      "id": "Crafting.GearMetal",
+      "key": "Crafting.GearMetal",
+      "label": "随身制作金属用量",
+      "domain": "Crafting",
+      "unit": "份",
+      "policy": "下次开工",
+      "offerField": "CraftInput",
+      "material": "Metal",
+      "definition": "DefaultGame.ini",
+      "scenario": "Mill",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Data/GHOfferCatalog.cpp"
+      ]
+    },
+    {
+      "id": "Crafting.GearPlank",
+      "key": "Crafting.GearPlank",
+      "label": "随身制作木板用量",
+      "domain": "Crafting",
+      "unit": "份",
+      "policy": "下次开工",
+      "offerField": "CraftInput",
+      "material": "Plank",
+      "definition": "DefaultGame.ini",
+      "scenario": "Mill",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Data/GHOfferCatalog.cpp"
+      ]
+    },
+    {
+      "id": "Crafting.MillWood",
+      "key": "Crafting.MillWood",
+      "label": "锯木厂木材",
+      "domain": "Facility",
+      "unit": "份",
+      "policy": "下次开工",
+      "offerField": "FacilityInput",
+      "material": "Wood",
+      "definition": "DefaultGame.ini",
+      "scenario": "FacilityVariant",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Data/GHOfferCatalog.cpp"
+      ]
+    },
+    {
+      "id": "Crafting.OrderDurationMs",
+      "key": "Crafting.OrderDurationMs",
+      "label": "木板加工时长",
+      "domain": "Crafting",
+      "unit": "ms",
+      "policy": "下次开工",
+      "offerField": "WorkDuration",
+      "material": "Plank",
+      "definition": "DefaultGame.ini",
+      "scenario": "Mill",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Data/GHOfferCatalog.cpp"
+      ]
+    },
+    {
+      "id": "Crafting.OrderPlanks",
+      "key": "Crafting.OrderPlanks",
+      "label": "每单木板产出",
+      "domain": "Crafting",
+      "unit": "份",
+      "policy": "下次开工",
+      "offerField": "WorkOutput",
+      "material": "Plank",
+      "definition": "DefaultGame.ini",
+      "scenario": "Mill",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Data/GHOfferCatalog.cpp"
+      ]
+    },
+    {
+      "id": "Crafting.OrderWood",
+      "key": "Crafting.OrderWood",
+      "label": "每单投入木材",
+      "domain": "Crafting",
+      "unit": "份",
+      "policy": "下次开工",
+      "offerField": "WorkInput",
+      "material": "Wood",
+      "definition": "DefaultGame.ini",
+      "scenario": "Mill",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Data/GHOfferCatalog.cpp"
+      ]
+    },
+    {
+      "id": "Economy.BuyBrickPrice",
+      "key": "Economy.BuyBrickPrice",
+      "label": "砖块买价",
+      "domain": "Economy",
+      "unit": "星币",
+      "policy": "下次交易",
+      "offerField": "BuyPrice",
+      "material": "Brick",
+      "definition": "DefaultGame.ini",
+      "scenario": "DebugDomains",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Data/GHOfferCatalog.cpp"
+      ]
+    },
+    {
+      "id": "Economy.BuyMetalPrice",
+      "key": "Economy.BuyMetalPrice",
+      "label": "金属买价",
+      "domain": "Economy",
+      "unit": "星币",
+      "policy": "下次交易",
+      "offerField": "BuyPrice",
+      "material": "Metal",
+      "definition": "DefaultGame.ini",
+      "scenario": "DebugDomains",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Data/GHOfferCatalog.cpp"
+      ]
+    },
+    {
+      "id": "Economy.SellMetalCount",
+      "key": "Economy.SellMetalCount",
+      "label": "每次卖金属",
+      "domain": "Economy",
+      "unit": "份",
+      "policy": "下次交易",
+      "offerField": "SellQuantity",
+      "material": "Metal",
+      "definition": "DefaultGame.ini",
+      "scenario": "DebugDomains",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Data/GHOfferCatalog.cpp"
+      ]
+    },
+    {
+      "id": "Economy.SellMetalPrice",
+      "key": "Economy.SellMetalPrice",
+      "label": "金属单价",
+      "domain": "Economy",
+      "unit": "星币",
+      "policy": "下次交易",
+      "offerField": "SellPrice",
+      "material": "Metal",
+      "definition": "DefaultGame.ini",
+      "scenario": "DebugDomains",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Data/GHOfferCatalog.cpp"
+      ]
+    },
+    {
+      "id": "Economy.SellWoodCount",
+      "key": "Economy.SellWoodCount",
+      "label": "每次卖木材",
+      "domain": "Economy",
+      "unit": "份",
+      "policy": "下次交易",
+      "offerField": "SellQuantity",
+      "material": "Wood",
+      "definition": "DefaultGame.ini",
+      "scenario": "DebugDomains",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Data/GHOfferCatalog.cpp"
+      ]
+    },
+    {
+      "id": "Economy.SellWoodPrice",
+      "key": "Economy.SellWoodPrice",
+      "label": "木材单价",
+      "domain": "Economy",
+      "unit": "星币",
+      "policy": "下次交易",
+      "offerField": "SellPrice",
+      "material": "Wood",
+      "definition": "DefaultGame.ini",
+      "scenario": "DebugDomains",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Data/GHOfferCatalog.cpp"
       ]
     }
   ],

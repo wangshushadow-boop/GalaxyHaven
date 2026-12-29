@@ -1,7 +1,26 @@
 #pragma once
 
 #include "Engine/DataTable.h"
+#include "Debug/GHDebug.h"
 #include "GHBusinessDefaults.generated.h"
+
+USTRUCT()
+struct FGHOfferBinding : public FTableRowBase
+{
+    GENERATED_BODY()
+    UPROPERTY() FString Key;
+    UPROPERTY() EGHOfferField Field = EGHOfferField::None;
+    UPROPERTY() FString Material;
+    UPROPERTY() FString Label;
+};
+
+UCLASS(Config=Game)
+class UGHOfferTuning final : public UObject
+{
+    GENERATED_BODY()
+public:
+    UPROPERTY(Config) TArray<FGHOfferBinding> Bindings;
+};
 
 USTRUCT()
 struct FGHBusinessDefaultRow : public FTableRowBase
@@ -13,10 +32,16 @@ struct FGHBusinessDefaultRow : public FTableRowBase
     UPROPERTY(VisibleAnywhere) FString Comment;
 };
 
+namespace GH::Debug
+{
+    const FString& BindingError();
+}
+
 namespace GH::Data
 {
     struct FRegistry;
     void RegisterBusiness(FRegistry& Registry);
     FString BuildBusinessDefaults(TConstArrayView<FGHBusinessDefaultRow> Rows, TArray<double>& InOut);
+    FString ReadBusinessRows(TArray<FGHBusinessDefaultRow>& Rows);
     FString ReadBusinessDefaults(TArray<double>& InOut);
 }

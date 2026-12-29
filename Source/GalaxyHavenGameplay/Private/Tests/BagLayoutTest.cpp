@@ -84,8 +84,8 @@ bool FGHBagLayoutTest::RunTest(const FString&)
     Totals[Stone] = 1;
     TestTrue(TEXT("满格不自动合并拆开的材料堆"),Bag.Reconcile(Totals) == EChange::NoSlot &&
         Bag.Version == Full.Version && Bag.Slots == Full.Slots && Bag.NextInstance == Full.NextInstance);
-    TestFalse(TEXT("不能用旧版本整理"),Bag.Sort(First));
-    TestTrue(TEXT("手动整理只推进一次版本且总量不变"),Bag.Sort(Bag.Version) &&
+    TestTrue(TEXT("不能用旧版本整理"), Bag.Sort(First) == EChange::Stale);
+    TestTrue(TEXT("手动整理只推进一次版本且总量不变"),Bag.Sort(Bag.Version) == EChange::Success &&
         Bag.Version == Full.Version+1 && Bag.Materials() == Expected);
     Expected[Stone] = 1;
     TestTrue(TEXT("整理后可以存入新材料"),Bag.Reconcile(Totals) == EChange::Success &&
@@ -93,7 +93,7 @@ bool FGHBagLayoutTest::RunTest(const FString&)
     Bag.Version = LastRegularVersion;
     const auto Before = Bag;
     TestTrue(TEXT("移动与整理不会占用最后一次工单入库版本"),
-        Bag.Move(0,Bag.FreeSlot(),1,Bag.Version) == EChange::Exhausted && !Bag.Sort(Bag.Version) &&
+        Bag.Move(0,Bag.FreeSlot(),1,Bag.Version) == EChange::Exhausted && Bag.Sort(Bag.Version) == EChange::Exhausted &&
         Bag.Slots == Before.Slots && Bag.NextInstance == Before.NextInstance && Bag.Version == Before.Version);
     return true;
 }

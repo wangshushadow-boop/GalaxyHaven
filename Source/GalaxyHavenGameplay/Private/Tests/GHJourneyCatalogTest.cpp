@@ -44,6 +44,13 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
         AddError(Error);
         return false;
     }
+    // 先核对完整目录。后续要注入重号、越界和额外工厂，只保留约定的基础条目。
+    Rows.Shops.RemoveAll([](const auto& Row){ return Row.Id < 1001 || Row.Id > 1004; });
+    Rows.Recipes.RemoveAll([](const auto& Row){ return Row.Id != 2001 && Row.Id != 2002; });
+    Rows.RecipeInputs.RemoveAll([](const auto& Row){ return Row.OwnerId != 2001 && Row.OwnerId != 2002; });
+    Rows.Facilities.RemoveAll([](const auto& Row){ return Row.Id != 8001; });
+    Rows.FacilityCosts.RemoveAll([](const auto& Row){ return Row.OwnerId != 8001; });
+    if (!TestTrue(TEXT("基础条目能独立加载"), BuildCatalog(Rows, Catalog).IsEmpty())) return false;
     const int32 TradeVersion = Catalog.Shops.Version;
     const int32 RecipeVersion = Catalog.Recipes.Version;
     const int32 FacilityVersion = Catalog.Facilities.Version;
@@ -146,17 +153,28 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
     Invalid(TEXT("RecipeInputs.Quantity"), [](auto& R)
     {
         for (auto& Cost : R.RecipeInputs)
-            if (Cost.Material == TEXT("Wood")) Cost.Quantity = TEXT("1001");
+            if (MaterialIndex(Cost.Material) == Wood) Cost.Quantity = TEXT("1001");
     });
     Invalid(TEXT("FacilityCosts.Quantity"), [](auto& R)
     {
         for (auto& Cost : R.FacilityCosts)
-            if (Cost.Material == TEXT("Wood")) Cost.Quantity = TEXT("1001");
+            if (MaterialIndex(Cost.Material) == Wood) Cost.Quantity = TEXT("1001");
     });
     Invalid(TEXT("Recipes.Quantity"), [](auto& R)
     {
-        for (auto& Recipe : R.Recipes)
-            if (Recipe.Product == TEXT("Wood")) Recipe.Quantity = TEXT("1001");
+        // 不依赖正式表是否配置了回收木材的工单。
+        auto Recipe = R.Recipes[0];
+        Recipe.Id = 9001;
+        Recipe.Kind = TEXT("Work");
+        Recipe.Station = TEXT("Mill");
+        Recipe.Product = TEXT("Wood");
+        Recipe.DurationMs = TEXT("1000");
+        Recipe.Quantity = TEXT("1001");
+        R.Recipes.Add(Recipe);
+        auto& Input = R.RecipeInputs.AddDefaulted_GetRef();
+        Input.OwnerId = Recipe.Id;
+        Input.Material = TEXT("Plank");
+        Input.Quantity = TEXT("1");
     });
 
     // 直接在行副本上修改，不依赖 DataTable 的遍历次序。
@@ -370,14 +388,14 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
         Full.Layout.Version = LastRegularVersion - 1;
         const auto Old = Full;
         TestTrue(TEXT("开工后将无法腾格，拒绝扣料和创建工单"),
-            GH::Production::StartOrder(Work, 8091, Full, Order, World) == EGHResult::NoRoom &&
+            GH::Production::StartOrder(Work, 8091, Full, Order, World) == EGHResult::DeliveryBlocked &&
             FGHInventorySnapshot::StaticStruct()->CompareScriptStruct(&Full, &Old, 0) &&
             Order.Stage == EGHOrder::Idle && Order.Inputs.IsEmpty());
         --Full.Layout.Version;
         FGHProductionOrder Pending;
         TestTrue(TEXT("还可腾一格时允许开工，整理后使用保留的交付版本"),
             GH::Production::StartOrder(Work, 8091, Full, Pending, World) == EGHResult::Success &&
-            Full.Layout.Sort(Full.Layout.Version) && Full.Layout.Version == LastRegularVersion &&
+            Full.Layout.Sort(Full.Layout.Version) == EChange::Success && Full.Layout.Version == LastRegularVersion &&
             GH::Production::CanDeliver(Pending, Full));
         Pending.Stage = EGHOrder::Ready;
         TestTrue(TEXT("最后一版只领取一次"), GH::Production::CollectOrder(Pending, Full) == EGHResult::Success &&

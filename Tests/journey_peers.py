@@ -505,18 +505,21 @@ def verify_peers(session, case):
 
 
 def verify_pack_orders(log):
-    # 每名玩家独立制作两件装备。首次缩容和卸装均拒绝，整理后才能按顺序成功。
+    # 剩一格时卸装、拆堆填满后换小包均被拒，二者之间只有一次成功拆堆。
     actions = {}
-    for action, owner, result, definition in re.findall(
-            r"Journey id=\d+ action=(6|7|27|29) owner=(\S+) result=(\d+) replay=0 .*? definition=(\d+) ", log):
-        actions.setdefault(owner, []).append((int(action), int(result), int(definition)))
+    for action, owner, result, layout, definition in re.findall(
+            r"Journey id=\d+ action=(6|7|27|29) owner=(\S+) result=(\d+) replay=0 .*? layout=(\d+) .*?definition=(\d+) ", log):
+        actions.setdefault(owner, []).append((int(action), int(result), int(definition), int(layout)))
     if len(actions) != 2:
         return False
     for steps in actions.values():
-        if [(op, result) for op, result, _ in steps] != [
-                (27, 0), (27, 0), (29, 0), (6, 0), (29, 0), (6, 0), (6, 4), (7, 4), (6, 0), (7, 0)]:
+        if [(op, result) for op, result, _, _ in steps] != [
+                (27, 0), (27, 0), (29, 0), (6, 0), (29, 0), (6, 0), (7, 4), (6, 4), (6, 0), (7, 0)]:
             return False
-        crafted = {key for op, _, key in steps if op == 29}
+        remove, swap = (layout for _, result, _, layout in steps if result == 4)
+        if swap != remove + 1:
+            return False
+        crafted = {key for op, _, key, _ in steps if op == 29}
         if len(crafted) != 2 or 0 in crafted or steps[1][2] not in crafted:
             return False
     return True

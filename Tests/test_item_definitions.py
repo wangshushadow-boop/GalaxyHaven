@@ -27,12 +27,7 @@ def default_rules():
 
 
 class ItemDefinitionsTest(unittest.TestCase):
-    def catalog(self, variant=False):
-        items = rows(DATA / "Items/Items.csv")
-        rules = list(default_rules())
-        if variant:
-            items += rows(VARIANT / "Items.csv")
-            rules += rows(VARIANT / "Rules.csv")
+    def catalog(self, items, rules):
         slots = {int(row["Id"]): row["Slot"] for row in items}
         self.assertEqual(len(slots), len(items), "Items 存在重复编号")
         self.assertTrue(all(0 <= item <= 255 for item in slots), "物品编号超出传输范围")
@@ -57,6 +52,7 @@ class ItemDefinitionsTest(unittest.TestCase):
             by_key[key] = (item, stackable, extra)
         required = {item for item, slot in slots.items() if slot in ("Bag", "Pack")}
         self.assertFalse(required - seen, f"材料或背包缺少规则 {required - seen}")
+        self.assertLessEqual(sum(slot == "Bag" for slot in slots.values()), 16, "材料超过库存上限")
         return by_key, slots
 
     def check_references(self, catalog, slots, root, tables):
@@ -75,32 +71,48 @@ class ItemDefinitionsTest(unittest.TestCase):
                     self.assertEqual(slots[item] == "Bag", not craft, "便携制作产出装备，其余引用材料")
 
     def test_item_references(self):
-        catalog, slots = self.catalog()
-        self.assertTrue(any(extra > 0 for _, _, extra in catalog.values()))
+        catalog, slots = self.catalog(rows(DATA / "Items/Items.csv"), default_rules())
         self.check_references(catalog, slots, DATA, (
             ("Economy/Shops", "Item"), ("Economy/Recipes", "Product"),
             ("Economy/RecipeInputs", "Material"), ("Building/FacilityCosts", "Material"),
             ("World/LootEntries", "Material")))
 
     def test_item_variant(self):
-        baseline, _ = self.catalog()
-        catalog, slots = self.catalog(variant=True)
+        # 测试目录完全独立，正式目录可使用相同编号、键和容量，也可用满材料名额。
+        catalog, slots = self.catalog(rows(VARIANT / "Items.csv"), rows(VARIANT / "Rules.csv"))
         for key, slot in (("PracticeHelmet", "Helmet"), ("TrailPack", "Pack"), ("Fiber", "Bag")):
-            self.assertNotIn(key, baseline)
             self.assertEqual(slots[catalog[key][0]], slot)
         pack, _, bonus = catalog["TrailPack"]
-        self.assertTrue(any(extra and extra != bonus for _, _, extra in baseline.values()))
+        self.assertGreater(bonus, catalog["SurveyPack"][2])
+        self.assertGreater(catalog["SurveyPack"][2], 0)
         self.check_references(catalog, slots, VARIANT, (
-            ("Shops", "Item"), ("Recipes", "Product"), ("RecipeInputs", "Material")))
-        shops = rows(VARIANT / "Shops.csv")
-        recipes = rows(VARIANT / "Recipes.csv")
-        self.assertTrue({r["Id"] for r in shops} & {r["Id"] for r in recipes}, "需要覆盖商品和配方同号")
-        for cost in rows(VARIANT / "RecipeInputs.csv"):
-            if cost["Material"] in baseline:
-                continue
-            self.assertTrue(any(row["Item"] == cost["Material"] and row["Kind"] == "Buy" and
-                                int(row["Quantity"]) >= int(cost["Quantity"]) for row in shops))
-        self.assertIn(str(pack), {row["Product"] for row in rows(VARIANT / "Recipes.csv")})
+            ("Shops", "Item"), ("Recipes", "Product"), ("RecipeInputs", "Material"),
+            ("FacilityCosts", "Material"), ("LootEntries", "Material"), ("OfferBindings", "Material")))
+        shops = {r["Id"]: r for r in rows(VARIANT / "Shops.csv")}
+        recipes = {r["Id"]: r for r in rows(VARIANT / "Recipes.csv")}
+        fiber = shops["2073"]
+        self.assertEqual((fiber["Kind"], fiber["Item"], fiber["UnitPrice"]),
+                         ("Buy", "Fiber", "Economy.BuyFiberPrice"))
+        bindings = {r["Key"]: r for r in rows(VARIANT / "OfferBindings.csv")}
+        defaults = {r["Key"]: r["Value"] for r in rows(VARIANT / "Business.csv")}
+        binding = bindings[fiber["UnitPrice"]]
+        self.assertEqual((binding["Field"], binding["Material"], defaults[binding["Key"]]),
+                         ("BuyPrice", fiber["Item"], "1"))
+        self.assertEqual(recipes["2073"]["Product"], str(pack), "测试商品和配方必须同号")
+        self.assertEqual(recipes["2074"]["Product"], "Fiber")
+        self.assertTrue(any(cost["OwnerId"] == "2073" and cost["Material"] == "Fiber" and
+                            int(cost["Quantity"]) == int(fiber["Quantity"])
+                            for cost in rows(VARIANT / "RecipeInputs.csv")))
+        self.assertTrue(any(r["Material"] == "Fiber" for r in rows(VARIANT / "FacilityCosts.csv")))
+        self.assertTrue(any(r["Material"] == "Fiber" for r in rows(VARIANT / "LootEntries.csv")))
+        for child, field, parent in (("RecipeInputs", "OwnerId", "Recipes"),
+                                     ("FacilityCosts", "OwnerId", "Facilities"),
+                                     ("LootEntries", "TableId", "LootTables"),
+                                     ("Monsters", "TableId", "LootTables"),
+                                     ("Quests", "MonsterId", "Monsters")):
+            required = {r[field] for r in rows(VARIANT / (child + ".csv"))}
+            available = {r["Id"] for r in rows(VARIANT / (parent + ".csv"))}
+            self.assertFalse(required - available, f"{child} 缺少对应的 {parent} 行")
 
 
 if __name__ == "__main__":

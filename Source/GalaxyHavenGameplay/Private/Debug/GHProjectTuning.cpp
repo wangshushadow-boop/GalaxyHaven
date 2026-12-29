@@ -12,7 +12,7 @@ namespace GH::Debug
 {
     bool Persistent(P Id)
     {
-        return Id < P::Count && !Def(Id).Business() &&
+        return GH::Debug::Valid(Id) && !Def(Id).Business() &&
             Id != P::FrameCap && Id != P::NetDelay && Id != P::NetVariance &&
             Id != P::NetLoss && Id != P::InspectShot;
     }

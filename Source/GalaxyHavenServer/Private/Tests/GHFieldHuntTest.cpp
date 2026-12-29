@@ -85,7 +85,7 @@ namespace
                 Delta[GH::Inventory::Metal] = Metal - Stock.Quantity(GH::Inventory::Metal);
                 Test.TestTrue(TEXT("野外测试开始前清除训练掉落"),
                     Next.PlanMaterials(Delta) == GH::Inventory::EChange::Success &&
-                    Bag->CommitSnapshot(MoveTemp(Next), Stock.Revision, Stock.Layout.Version, [] {}) &&
+                    Bag->CommitSnapshot(MoveTemp(Next), Stock.Revision, Stock.Layout.Version, [] {}) == EGHResult::Success &&
                     Stock.Quantity(GH::Inventory::Metal) == Metal);
             }
         };
@@ -192,7 +192,7 @@ bool FGHFieldHuntTest::RunTest(const FString&)
                 for (const auto Item : {GH::Inventory::Wood, GH::Inventory::Stone})
                     Delta[Item] = Current.Limit(Item) - Current.Quantity(Item);
                 if (!TestTrue(TEXT("填满野外掉落材料"), Next.PlanMaterials(Delta) == GH::Inventory::EChange::Success &&
-                    Bag->CommitSnapshot(MoveTemp(Next), Current.Revision, Current.Layout.Version, [] {}))) return true;
+                    Bag->CommitSnapshot(MoveTemp(Next), Current.Revision, Current.Layout.Version, [] {}) == EGHResult::Success)) return true;
             }
         }
         const int32 I = int32(bWaiting);

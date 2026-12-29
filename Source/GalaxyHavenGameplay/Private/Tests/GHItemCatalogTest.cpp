@@ -5,7 +5,6 @@
 #include "Data/GHItemRows.h"
 #include "Inventory/GHBagSlots.h"
 #include "Misc/AutomationTest.h"
-#include "Misc/CommandLine.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHItemCatalogTest, "GalaxyHaven.Inventory.ItemCatalog",
     EAutomationTestFlags::ClientContext | EAutomationTestFlags::EditorContext |
@@ -15,10 +14,25 @@ bool FGHItemCatalogTest::RunTest(const FString&)
 {
     using namespace GH::Pack;
     FItemRows Rows;
-    if (!TestTrue(TEXT("从原生数据表读取物品、近战、远程和外观"), LoadItemRows(Rows).IsEmpty())) return false;
     FItemCatalog Catalog;
-    if (!TestTrue(TEXT("默认物品目录有效"), BuildItemCatalog(Rows, Catalog).IsEmpty() && Catalog.Version))
-        return false;
+    const bool bVariants = GH::Data::UseItemFixture();
+    if (!bVariants)
+    {
+        if (!TestTrue(TEXT("原生物品、武器和外观表与运行时目录一致"), LoadItemRows(Rows).IsEmpty() &&
+            BuildItemCatalog(Rows, Catalog).IsEmpty() && Catalog.Version && Catalog.Version == ItemCatalogVersion())) return false;
+#if WITH_EDITOR
+        const auto* Runtime = &ItemCatalog();
+        const FString Result = GH::Data::ValidateItems([Runtime]() -> FString
+        {
+            return &ItemCatalog() != Runtime && ItemCatalogVersion() == Runtime->Version ? TEXT("Rejected") : TEXT("WrongCatalog");
+        });
+        TestTrue(TEXT("跨表校验读取候选物品，拒绝后恢复运行时目录"), Result == TEXT("Rejected") && &ItemCatalog() == Runtime);
+#endif
+    }
+    // 变体测试在同一份可控样例中移除、再加回练习剑，正式目录可以使用相同编号或键。
+    if (!TestTrue(TEXT("读取独立变体样例"), LoadItemRows(Rows, true).IsEmpty())) return false;
+    Rows.Items.RemoveAll([](const auto& Row){ return Row.Id == 128; });
+    if (!TestTrue(TEXT("未追加练习剑的样例有效"), BuildItemCatalog(Rows, Catalog).IsEmpty())) return false;
     const int32 Original = Catalog.Version;
     const auto OriginalMaterials = Catalog.Materials;
     const int32 WeaponVersion = Catalog.Weapons.Version;
@@ -30,30 +44,21 @@ bool FGHItemCatalogTest::RunTest(const FString&)
     TestTrue(TEXT("物品、规则与武器表重排不改变版本"), BuildItemCatalog(Rows, Catalog).IsEmpty() &&
         Original == Catalog.Version && Catalog.Materials == OriginalMaterials &&
         Catalog.Materials[GH::Inventory::Metal] == EEntry::Metal);
-    for (const auto& Rule : Rows.Rules)
+    for (const auto& Pair : ItemCatalog().Items)
     {
-        if (!Rule.ExtraSlots) continue;
-        const auto* Pack = FindItem(Rule.Key);
-        TestTrue(TEXT("扩容背包由规则指定背槽和容量"), Pack && Pack == FindItem(FString::FromInt(Rule.Id)) &&
-            Pack->ExtraSlots == Rule.ExtraSlots && !Pack->bStackable && Pack->Slot == EWearSlot::Pack &&
-            GH::Inventory::MaterialIndex(Rule.Key) == GH::Inventory::ResourceCount);
+        const auto& Item = Pair.Value;
+        if (!Item.ExtraSlots) continue;
+        TestTrue(TEXT("扩容背包由规则指定背槽和容量"), FindItem(Item.Key) == &Item &&
+            FindItem(FString::FromInt(int32(Item.Entry))) == &Item && !Item.bStackable &&
+            Item.Slot == EWearSlot::Pack && GH::Inventory::MaterialIndex(Item.Key) == GH::Inventory::ResourceCount);
     }
     TestTrue(TEXT("物品键精确匹配，十进制编号不得截断"), FindItem(TEXT("Wood")) == FindItem(EEntry::Wood) &&
         GH::Inventory::MaterialIndex(TEXT("0")) == GH::Inventory::Wood &&
         WearSlot(EEntry::Sword) == INDEX_NONE &&
         !FindItem(TEXT("wood")) && !FindItem(TEXT("17")) && !FindItem(TEXT("256")) && !FindItem(TEXT("0x20")));
-#if WITH_EDITOR
-    const auto* Runtime = &ItemCatalog();
-    const FString Result = GH::Data::ValidateItems([Runtime, Original]() -> FString
-    {
-        return &ItemCatalog() != Runtime && ItemCatalogVersion() == Original && !FindItem(TEXT("Fiber"))
-            ? TEXT("Rejected") : TEXT("WrongCatalog");
-    });
-    TestTrue(TEXT("跨表校验读取候选物品，拒绝后恢复运行时目录"), Result == TEXT("Rejected") && &ItemCatalog() == Runtime);
-#endif
     for (const auto& Pair : Catalog.Items)
         if (Pair.Value.Hand == EGHHeldItem::Sword)
-            TestTrue(TEXT("正式剑默认不吸血"), Catalog.Weapons.Rows.FindChecked(Pair.Value.Attack).DrainBp == 0);
+            TestTrue(TEXT("样例基础剑不吸血"), Catalog.Weapons.Rows.FindChecked(Pair.Value.Attack).DrainBp == 0);
     const int32 Rifle = Rows.Ranged.IndexOfByPredicate([](const auto& Row){return Row.ItemId == int32(EEntry::Rifle);});
     if (!TestTrue(TEXT("步枪有独立的远程定义"), Rifle != INDEX_NONE)) return false;
     auto Changed = Rows;
@@ -92,7 +97,7 @@ bool FGHItemCatalogTest::RunTest(const FString&)
         TestTrue(TEXT("吸血比例越界时拒绝整批并保留上版"), BuildItemCatalog(Changed, Catalog).Contains(TEXT("DrainBp")) &&
             Catalog.Version == FullDrainVersion && Catalog.Weapons.Rows.FindChecked(PracticeKey).DrainBp == 10000);
     }
-    if (!TestTrue(TEXT("重新载入默认表和独立变体"), LoadItemRows(Rows, TEXT("ItemVariant/Items")).IsEmpty()))
+    if (!TestTrue(TEXT("重新载入完整变体样例"), LoadItemRows(Rows, true).IsEmpty()))
         return false;
     const auto* Metal = FindItem(EEntry::Metal);
     TestTrue(TEXT("材料显示采用目录名，越界不读数组"), Metal && Metal->Label == GH::Inventory::MaterialName(GH::Inventory::Metal) &&
@@ -179,7 +184,11 @@ bool FGHItemCatalogTest::RunTest(const FString&)
         auto& Rule = Changed.Rules.Add_GetRef(Rows.Rules[FiberRule]);
         Rule.Id = Id;
         Rule.Key += FString::FromInt(Id);
-        if (Expected.Num() + Changed.Items.Num() - Rows.Items.Num() > GH::Inventory::ResourceCount) break;
+        const int32 Count = Expected.Num() + Changed.Items.Num() - Rows.Items.Num();
+        if (Count == GH::Inventory::ResourceCount)
+            TestTrue(TEXT("材料数达到上限仍可加载"), BuildItemCatalog(Changed, Other).IsEmpty() &&
+                Other.Materials.Num() == Count);
+        if (Count > GH::Inventory::ResourceCount) break;
     }
     RejectRule(TEXT("拒绝超过材料数量上限"));
     for (int32 Invalid : {17, 128, Spare[0]})
@@ -260,13 +269,17 @@ bool FGHItemCatalogTest::RunTest(const FString&)
     using GH::Inventory::EChange;
     FGHBagLayout Bag;
     Bag.Initialize({});
-    const bool bVariants = FParse::Param(FCommandLine::Get(),TEXT("GHItemVariantTest"));
-    TestTrue(TEXT("运行时目录按启动选项隔离测试材料和装备"), bVariants ?
-        (GH::Inventory::MaterialCount() == Expected.Num() && MaterialIndex(Fiber) == FiberIndex &&
-            GH::Inventory::MaterialIndex(TEXT("Fiber")) == FiberIndex && MaterialEntries()[FiberIndex] == Fiber &&
-            FindItem(TEXT("TrailPack")) == FindItem(Trail) && !Bag.Has(Trail) && !Bag.Has(Fiber)) :
-        (!FindItem(TEXT("Fiber")) && !FindItem(TEXT("TrailPack")) && !FindItem(TEXT("PracticeHelmet"))));
-    const EEntry Blade = bVariants ? EEntry(128) : EEntry::Sword;
+    if (!bVariants)
+    {
+        for (const auto& Pair : ItemCatalog().Items)
+            TestTrue(TEXT("普通开局仅发放配置的随身物品"), Bag.Has(Pair.Key) == Pair.Value.bStarter);
+        return true;
+    }
+    TestTrue(TEXT("测试场景使用完整独立样例"), ItemCatalogVersion() == Version &&
+        GH::Inventory::MaterialCount() == Expected.Num() && MaterialIndex(Fiber) == FiberIndex &&
+        GH::Inventory::MaterialIndex(TEXT("Fiber")) == FiberIndex && MaterialEntries()[FiberIndex] == Fiber &&
+        FindItem(TEXT("TrailPack")) == FindItem(Trail) && !Bag.Has(Trail) && !Bag.Has(Fiber));
+    const EEntry Blade = EEntry(128);
     const int32 Index = Bag.Slots.IndexOfByPredicate([Blade](const auto& Cell){return Cell.Item() == Blade;});
     if (!TestTrue(TEXT("按配置发放到普通背包"), Bag.IsBagSlot(Index) && HandItem(Blade) == EGHHeldItem::Sword))
         return false;
@@ -276,7 +289,6 @@ bool FGHItemCatalogTest::RunTest(const FString&)
     TestTrue(TEXT("非法槽位拒绝且装备、库存与版本不变"), Bag.Move(Index, HeadSlot, 1, Before) == EChange::Invalid &&
         Bag.Version == Before && Bag.Slots[Index].Item() == Blade && Bag.Slots[Index].Count == 1 &&
         Bag.Slots[HeadSlot].Item() == EEntry::Helmet && Bag.Worn() == 255);
-    if (bVariants)
     {
         const int32 Origin = Bag.Slots.IndexOfByPredicate([Helmet](const auto& Cell){return Cell.Item() == Helmet;});
         if (!TestTrue(TEXT("新头盔在普通格独立发放"), Bag.IsBagSlot(Origin))) return false;

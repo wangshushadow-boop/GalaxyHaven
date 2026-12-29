@@ -59,7 +59,6 @@ namespace GH::Players
         auto Bag = Inventory->GetSnapshot();
         const auto Result = Plan(Bag);
         if (Result != R::Success) return Result;
-        return Inventory->CommitSnapshot(MoveTemp(Bag), C.Intent.Inventory, C.Intent.Layout, Commit)
-            ? R::Success : R::Stale;
+        return Inventory->CommitSnapshot(MoveTemp(Bag), C.Intent.Inventory, C.Intent.Layout, Commit);
     }
 }

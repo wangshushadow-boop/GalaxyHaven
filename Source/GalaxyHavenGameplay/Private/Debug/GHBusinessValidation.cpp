@@ -61,7 +61,7 @@ namespace GH::Debug
         // 运行中只读取本局目录。导入、启动和显式保存时还没有本局目录，从当前批次的表构造。
         bool bCheckOffers = bLimits;
         for (const auto& Item : Definitions())
-            if (Item.Field != EOfferField::None && Changed(Item.Id))
+            if (Item.Field != EGHOfferField::None && Changed(Item.Id))
             {
                 bCheckOffers = true;
                 break;

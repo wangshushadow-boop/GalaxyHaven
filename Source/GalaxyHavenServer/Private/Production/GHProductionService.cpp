@@ -57,8 +57,7 @@ EGHResult FGHProductionService::CommitOrder(UGHPlayerSession& Session, UGHInvent
     return Inventory.CommitSnapshot(MoveTemp(Bag), ExpectedInventory, ExpectedLayout, [&]
     {
         Session.CommitOrder(MoveTemp(Order));
-    }, Action == EGHAction::Collect ? GH::Inventory::EGrant::Delivery : GH::Inventory::EGrant::Materials)
-        ? R::Success : R::Stale;
+    }, Action == EGHAction::Collect ? GH::Inventory::EGrant::Delivery : GH::Inventory::EGrant::Materials);
 }
 
 EGHResult FGHProductionService::Execute(UGHPlayerSession& Session, const GH::Journey::Server::FContext& C)
@@ -93,13 +92,10 @@ EGHResult FGHProductionService::Execute(UGHPlayerSession& Session, const GH::Jou
     auto* Mill = World->SpawnActor<AGHFieldStation>(Site.Transform.GetLocation(), Site.Transform.Rotator());
     if (!IsValid(Mill)) return R::Blocked;
     Mill->SetMillFloor(Session, Site.FloorId, Intent.DefinitionId, MoveTemp(Site.Supports));
-    if (!Inventory->CommitSnapshot(MoveTemp(Bag), Intent.Inventory, Intent.Layout, [&]
+    const auto Result = Inventory->CommitSnapshot(MoveTemp(Bag), Intent.Inventory, Intent.Layout, [&]
     {
         Session.InstallMill(*Mill);
-    }))
-    {
-        Mill->Destroy();
-        return R::Stale;
-    }
-    return R::Success;
+    });
+    if (Result != R::Success) Mill->Destroy();
+    return Result;
 }

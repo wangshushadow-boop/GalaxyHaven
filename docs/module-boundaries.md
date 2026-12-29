@@ -191,7 +191,7 @@ flowchart LR
 <a id="rules"></a>
 <a id="lock"></a>
 
-### 4.2 GameTools 的复用范围和依赖缺口
+### 4.2 GameTools 的复用范围和依赖锁
 
 抽取的判断依据是，去掉 UE 对象、游戏编号和网络会话后，普通数据能否完整表达输入、结果和失败原因，并有实际调用者。按 GalaxyHaven 生产源码的直接头文件引用，当前游戏覆盖 GameTools [全部 17 个模块](../../GameTools/cmake/Modules.cmake)。
 
@@ -203,12 +203,7 @@ flowchart LR
 | Planet、Terrain | 球网、短弧与空间路径、[选点与间距](../Source/GalaxyHavenGameplay/Private/Planet/GHSurfaceSites.cpp)、顶点面积与汇流、密度及挖填 | 星球模板、随机种子、[降雨与湖泊](../Source/GalaxyHavenGameplay/Private/Planet/GHHomeClimate.cpp)、河床、矿层和采集结算 |
 | Voxel | 单元分块、格点采样范围与受影响块反查 | [区块加载](../Source/GalaxyHavenGameplay/Private/Planet/GHChunkStreaming.cpp)、[地形编辑](../Source/GalaxyHavenGameplay/Private/Planet/GHHomeTerrain.cpp)、碰撞和同步 |
 
-**锁定版本尚未覆盖本地接口。** [dependencies.yaml](../dependencies.yaml) 中的 `d205774` 缺少以下生产代码直接引用的头文件，路径相对 `gametools/`。
-
-- `building/anchors.hpp`、`building/projection.hpp`、`building/rigid.hpp`。
-- `math/grid.hpp`、`math/rotation.hpp`、`planet/drainage.hpp`、`planet/sampling.hpp`。
-
-同名头文件也可能缺少接口。例如该提交的 `destruction/damage.hpp` 没有 `remaining_durability`，`voxel/chunk.hpp` 没有 `chunk_samples` 和 `chunks_for_sample`。
+[依赖锁](../dependencies.yaml)指向 GameTools `663e5dc`。已验证 Linux 独立安装包及游戏侧的安装消费测试。UE 链接仍需对应平台的引擎工具链。
 
 [UE 外部模块](../Source/ThirdParty/GameTools/GameTools.Build.cs)读取游戏侧 `BuildArtifacts/GameTools/<平台>` 中的安装头和静态库。开发构建允许使用平级工作树。锁定构建要求干净的指定提交，需先确认包含所需接口的 GameTools 版本已发布，再更新锁并从干净环境验证[安装消费](../Tests/gametools_install_test.cpp)。仅有本机头文件或旧安装包不足以证明可以复现。
 
@@ -305,17 +300,18 @@ python3 Tests/verify_journey.py --quick Catalog CatalogReject CatalogLateJoin
 
 ### P2 物品、制作、装备与库存
 
-- **P2.1**　[物品目录](../Source/GalaxyHavenGameplay/Private/Inventory/GHItemCatalog.cpp)合并 UE 数据表和配置，定义稳定编号、堆叠、穿戴部位与能力。库存负责初始摆放和部位到格号的转换。商店、配方、设施和掉落共用目录。报价键的用途和材料由[调参注册表](../Source/GalaxyHavenGameplay/Public/Debug/GHJourneyParams.inl)声明，删除逐个材料的分支。
-- **P2.2**　[制作](../Source/GalaxyHavenGameplay/Private/Production/GHProductionPlans.cpp)计算投入和产物。[装备规则](../Source/GalaxyHavenGameplay/Private/Inventory/GHEquipmentRules.cpp)计算新容量。[库存](../Source/GalaxyHavenGameplay/Private/Inventory/GHBagSlots.cpp)负责入格、换装与缩容。营地与背包共用角色穿戴条件，切换手持物仍可收弓。沿用 GameTools 的配方、装备、整理和缩容计算，新增 `minimum_clears` 估算最少整堆移出次数。版本将耗尽时校验成品或失厂退料能否入包，按整堆移出预留次数，可能比一次合堆整理更保守。
-- **P2.3**　删除按型号发放、穿脱和提示的专用入口。营地按操作与定义编号定位，显示实际用料、库存、缺口和容量。两款背包共用扩容外观。[联机用例](../Source/GalaxyHavenClient/Private/Tests/JourneyNetworkTest.cpp)从开工、交易做到两次制作，核对满包换装与卸装拒绝后的全部格位、实例、数量和版本，再整理、换回、卸下。
+- **P2.1**　[物品目录](../Source/GalaxyHavenGameplay/Private/Inventory/GHItemCatalog.cpp)合并 UE 数据表和配置，定义稳定编号、堆叠、穿戴部位与能力。库存负责初始摆放和部位到格号的转换。商店、配方、设施和掉落共用目录。[报价绑定](../GameData/README.md#offer-tuning)通过 UE 配置声明用途和材料，默认值来自 Business 表。相同用途新增独立键无需改代码。
+- **P2.2**　[制作](../Source/GalaxyHavenGameplay/Private/Production/GHProductionPlans.cpp)计算投入和产物。[装备规则](../Source/GalaxyHavenGameplay/Private/Inventory/GHEquipmentRules.cpp)计算新容量。[库存](../Source/GalaxyHavenGameplay/Private/Inventory/GHBagSlots.cpp)负责入格、换装与缩容。营地与背包共用角色穿戴条件，切换手持物仍可收弓。沿用 GameTools 的配方、装备、整理和缩容计算。临近版本上限时先用 `minimum_clears` 检查逐堆移出的可行性，必要时在副本上调用实际整理，再核算剩余操作和交付空间。整理只消耗格位版本。
+- **P2.3**　删除按型号发放、穿脱和提示的专用入口。营地按操作与定义编号定位，显示实际用料、库存、缺口和容量。两款背包共用扩容外观。营地和直接操作分别提示空间不足、工单交付受阻、版本耗尽或状态过期。[联机用例](../Source/GalaxyHavenClient/Private/Tests/JourneyNetworkTest.cpp)在剩一个空格时卸下大背包，随后填满再换小背包，两次均验证拒绝后格位、实例、数量和版本保持原样。整理后再换回和卸下。
 
-Linux 离线验证通过 GameTools 108 项、GalaxyHaven 独立 C++ 5 项。用模拟 UE 容器和会话回调运行真实规则，验证同号商品与配方、两种容量、满包回滚及工单交付。另改动测试材料编号和背包容量复测。当前缺少 UE 5.9 编辑器与 Linux v26 SDK，引擎编译、数据表复核及一服双端实测尚未完成。引擎环境下依次运行以下命令。
+Linux 离线验证通过 GameTools 108 项、GalaxyHaven 独立 C++ 5 项。模拟 UE 容器与会话回调运行实际规则，覆盖双背包制作与缩容、合堆交付及调价重置。另将正式材料增至 16 种、删除可选商品 1005 和工单 2008、把正式背包改为扩容四格，并加入 65 个新报价键。[独立物品样例](../Tests/GameData/ItemVariant/)仍能单独加载。当前缺少 UE 5.9 编辑器与 Linux v26 SDK，引擎编译、数据表复核及一服双端实测尚未完成。
 
 ```bash
 python3 Scripts/workspace.py build all --locked
 python3 Scripts/workspace.py data --check
 python3 Tests/verify_journey.py --quick ItemServer ItemVariant AllItems CraftAndWear PackActions FieldPack
 python3 Tests/verify_journey.py --quick Server ArcheryInterrupt WorkOrder JourneyIsolation TransactionReplay Catalog CatalogReject CatalogLateJoin
+python3 Tests/verify_journey.py --quick DebugServer DebugDomains DebugPreset DebugRace
 ```
 
 ### 一服双端必须覆盖的场景

@@ -172,7 +172,7 @@ namespace GH::Production
         Job.Outputs = TArray<int32>(Produced.data(), MaterialCount());
         if (Pending)
         {
-            if (!CanDeliver(Job, *Pending)) return EGHResult::NoRoom;
+            if (!CanDeliver(Job, *Pending)) return EGHResult::DeliveryBlocked;
             Bag = MoveTemp(*Pending);
         }
         Order = MoveTemp(Job);

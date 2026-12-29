@@ -68,7 +68,8 @@ bool FGHAllItemsNetworkTest::RunTest(const FString&)
         }
         TestFalse(TEXT("沿用正常采集上限"), Stock.bFreeTerrain);
         Original = Layout.Slots[Back];
-        TestTrue(TEXT("开局穿戴未扩容的背包"), Original.Count == 1 && Original.InstanceId && !Layout.BonusSlots());
+        if (!TestTrue(TEXT("独立物品夹具开局穿戴普通背包，并为卸装留出空格"),
+            Original.Count == 1 && Original.InstanceId && !Layout.BonusSlots() && Layout.FreeSlot() != INDEX_NONE)) return true;
         int32 Items = 0, LargestBonus = 0;
         EEntry Largest = EEntry::Empty;
         for (int32 Id = 0; Id <= MAX_uint8; ++Id)

@@ -23,7 +23,8 @@ QUICK_CASES = ("Server", "JourneyIsolation", "Catalog", "TransactionReplay")
 JOURNEY = ("AirCombo", "HitFeedback", "HitControl", "HitRace", "MeleeInput", "MeleeCancel", "ArcheryInput", "Firearms", "ArcheryParty", "WildArchery", "ArcheryQuiver", "Archery", "ArcheryInterrupt", "WeaponArt", "PoseMix", "ProductionPose", "CraftAndWear", "HarvestRace", "FightAndLoot", "QuestTradeSkill", "TransactionReplay", "Mill",
            "Actions", "Mount", "BeastAI", "PackHunt", "FieldHunt", "WorkOrder", "Guard", "MultiHit", "JourneyIsolation", "Catalog", "CatalogReject")
 PREVIOUS = ("PlayerSettings", "PoseFallback", "WorkPose", "ToolPose", "Traversal", "Climb", "PackActions", "Terrain", "FieldPack", "Hotbar", "Wildlife")
-SERVER = ("Inventory.Layout", "Inventory.EquipmentSlots", "Server.Philox", "Server.TrainingFight", "Server.OrderLoss",
+ITEM_RULES = ("Inventory.ItemCatalog", "Inventory.ItemReferences", "Inventory.EquipmentCraft")
+SERVER = (*ITEM_RULES, "Inventory.Layout", "Inventory.EquipmentSlots", "Server.Philox", "Server.TrainingFight", "Server.OrderLoss",
           "Server.ProductionPose", "Server.JourneyRoutes", "Journey.CatalogRules")
 
 
@@ -38,7 +39,7 @@ SERVER_CASES = {
                     "Debug.World", "Server.TrainingFight"),
     "TrainingServer": ("Server.TrainingFight",),
     "ContactServer": ("Server.MeleeContact",),
-    "ItemServer": ("Inventory.ItemCatalog", "Inventory.ItemReferences", "Inventory.EquipmentCraft", "Server.MeleeContact"),
+    "ItemServer": (*ITEM_RULES, "Server.MeleeContact"),
     "SkillServer": ("Skills.Catalog", "Server.SkillGrant", "Server.JourneyRoutes", "Server.TrainingFight"),
     "FacilityServer": ("Data.Tables",
                        "GameTools.Blast", "GameTools.BlockMaterial", "GameTools.BlueprintRules", "Journey.CatalogRules",

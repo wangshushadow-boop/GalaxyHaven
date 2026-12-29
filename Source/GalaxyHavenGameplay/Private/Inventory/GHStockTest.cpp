@@ -157,7 +157,7 @@ bool FGHStockTest::RunTest(const FString&)
     Old = State;
     TestTrue(TEXT("满格进位失败，余数与各堆不变"), Payment.Prepare(State,Carry) == EChange::NoSlot &&
         !Payment.Apply(State) && Same(Old));
-    if (!TestTrue(TEXT("整理腾位后重新试算"), State.Layout.Sort(State.Layout.Version) &&
+    if (!TestTrue(TEXT("整理腾位后重新试算"), State.Layout.Sort(State.Layout.Version) == EChange::Success &&
         Payment.Prepare(State,Carry) == EChange::Success)) return false;
     if (!TestTrue(TEXT("试算后拆堆"), State.MoveSlot(0,State.Layout.FreeSlot(),1,State.Layout.Version) == EChange::Success)) return false;
     Old = State;

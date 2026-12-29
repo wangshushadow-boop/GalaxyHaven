@@ -17,7 +17,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHOfferNumber
     GENERATED_BODY()
     UPROPERTY() int32 Constant = 0;
     // 只有专服保留调参绑定，客户端只读随目录一起发布的有效值。
-    UPROPERTY(NotReplicated) uint16 Parameter = uint16(EGHParam::Count);
+    UPROPERTY(NotReplicated) uint16 Parameter = uint16(EGHParam::Invalid);
     int32 Get(const UWorld* World) const;
 };
 

@@ -1,3 +1,7 @@
 Name,OwnerId,Material,Quantity,Comment
+SawPlank_Wood,2001,Wood,Crafting.OrderWood,每笔锯木工单开工时扣除的木材
+SurveyPack_Plank,2002,Plank,Crafting.GearPlank,制作勘探背包需要的木板，可在锯木厂加工
+SurveyPack_Metal,2002,Metal,Crafting.GearMetal,制作勘探背包需要的金属，可采集或在营地购买
 TrailPack_Fiber,2073,Fiber,2,编织背包布料
 TrailPack_Metal,2073,Metal,1,制作背包扣具
+SpinFiber_Wood,2074,Wood,1,纺制纤维投入

@@ -2,6 +2,7 @@
 #include "Data/GHBusinessDefaults.h"
 #include "Data/GHPlanetRows.h"
 #include "Debug/GHDebug.h"
+#include "Misc/CommandLine.h"
 
 #if WITH_EDITOR || WITH_DEV_AUTOMATION_TESTS
 #include "DataTableUtils.h"
@@ -21,6 +22,16 @@ namespace GH::Data
     // 仅在导入命令同步校验期间替换读源，绝不混用旧资产与本批候选表。
     static const FCandidates* Pending = nullptr;
     static const TArray<double>* PendingDefaults = nullptr;
+#endif
+
+#if WITH_DEV_AUTOMATION_TESTS
+    bool UseItemFixture()
+    {
+#if WITH_EDITOR
+        if (Pending) return false;
+#endif
+        return FParse::Param(FCommandLine::Get(), TEXT("GHItemVariantTest"));
+    }
 #endif
 
     static FString ReadDefaults(TArray<double>& Out)

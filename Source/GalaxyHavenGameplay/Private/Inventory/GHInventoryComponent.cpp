@@ -22,10 +22,11 @@ namespace GH::Inventory
         case EChange::Success: return EGHResult::Success;
         case EChange::Insufficient: return EGHResult::Missing;
         case EChange::Already: return EGHResult::Already;
+        case EChange::DeliveryBlocked: return EGHResult::DeliveryBlocked;
         case EChange::NoCapacity:
         case EChange::NoSlot: return EGHResult::NoRoom;
-        case EChange::Stale:
-        case EChange::Exhausted: return EGHResult::Stale;
+        case EChange::Stale: return EGHResult::Stale;
+        case EChange::Exhausted: return EGHResult::InventoryLimit;
         default: return EGHResult::Invalid;
         }
     }
@@ -71,10 +72,22 @@ bool FGHInventorySnapshot::CanDeliver(TConstArrayView<int32> Amounts) const
 {
     using namespace GH::Inventory;
     using namespace GH::Pack;
-    using namespace gametools::inventory;
     const int32 Left = ChangesLeft();
     if (Left >= Cells + MaxBonusCells) return true;
     if (Left < 0 || Amounts.Num() != MaterialCount() || Layout.Slots.Num() != Total) return false;
+    if (CanDeliverByClearing(Amounts)) return true;
+
+    // 整理可一次合并多堆，只占一个格位版本。先保留原有逐堆方案，再试算整理后的剩余步骤。
+    auto Sorted = *this;
+    return Sorted.Layout.Sort(Layout.Version) == EChange::Success && Sorted.CanDeliverByClearing(Amounts);
+}
+
+bool FGHInventorySnapshot::CanDeliverByClearing(TConstArrayView<int32> Amounts) const
+{
+    using namespace GH::Inventory;
+    using namespace GH::Pack;
+    using namespace gametools::inventory;
+    const int32 Left = ChangesLeft();
     if (!Left || !Layout.NextInstance || Layout.NextInstance > MAX_uint64 - ResourceCount)
     {
         // 不能再腾格时，直接沿用领取规划，同时复核新堆的实例编号。
@@ -138,24 +151,38 @@ GH::Inventory::EChange UGHInventoryComponent::ChangeInventory(TFunctionRef<GH::I
     // 只在此处变更库存本身，地上物、设备状态和网络通知须在成功之后发布。
     auto Before = Snapshot;
     const auto Result = Change();
-    if (Result != EChange::Success || DeliveryCheck.Execute(Snapshot)) return Result;
-    Snapshot = MoveTemp(Before);
-    return EChange::NoCapacity;
+    if (Result != EChange::Success) return Result;
+    const auto Status = CheckDelivery(Snapshot);
+    if (Status != EChange::Success) Snapshot = MoveTemp(Before);
+    return Status;
 }
 
-bool UGHInventoryComponent::CommitSnapshot(FGHInventorySnapshot&& Next, int32 ExpectedRevision, int32 ExpectedLayoutVersion,
+GH::Inventory::EChange UGHInventoryComponent::CheckDelivery(const FGHInventorySnapshot& Next) const
+{
+    using GH::Inventory::EChange;
+    if (Next.NeedsDeliveryCheck() && DeliveryCheck.IsBound() && !DeliveryCheck.Execute(Next))
+        return EChange::DeliveryBlocked;
+    return EChange::Success;
+}
+
+EGHResult UGHInventoryComponent::CommitSnapshot(FGHInventorySnapshot&& Next, int32 ExpectedRevision, int32 ExpectedLayoutVersion,
     TFunctionRef<void()> CommitRelated, GH::Inventory::EGrant Grant)
 {
+    using namespace GH::Inventory;
     if (!GetOwner()->HasAuthority() || ExpectedRevision <= 0 || ExpectedRevision == MAX_int32 ||
         ExpectedLayoutVersion <= 0 || ExpectedLayoutVersion == MAX_int32 ||
         Snapshot.Revision != ExpectedRevision || Snapshot.Layout.Version != ExpectedLayoutVersion ||
-        Next.Revision != ExpectedRevision + 1 || Next.Layout.Version != ExpectedLayoutVersion + 1) return false;
-    if (Grant != GH::Inventory::EGrant::Delivery && Next.NeedsDeliveryCheck() && (Next.ChangesLeft() < 0 ||
-        (DeliveryCheck.IsBound() && !DeliveryCheck.Execute(Next)))) return false;
+        Next.Revision != ExpectedRevision + 1 || Next.Layout.Version != ExpectedLayoutVersion + 1) return EGHResult::Stale;
+    if (Grant != EGrant::Delivery)
+    {
+        if (Next.ChangesLeft() < 0) return InventoryResult(EChange::Exhausted);
+        const auto Status = CheckDelivery(Next);
+        if (Status != EChange::Success) return InventoryResult(Status);
+    }
     Snapshot = MoveTemp(Next);
     CommitRelated();
     PublishLayout();
-    return true;
+    return EGHResult::Success;
 }
 
 AGHPlanetCharacter* UGHInventoryComponent::OwnerCharacter() const
@@ -359,11 +386,11 @@ void UGHInventoryComponent::ClientMoveRejected_Implementation(EGHResult Reason)
 
 void UGHInventoryComponent::ServerSort_Implementation(int32 LayoutVersion)
 {
-    using GH::Inventory::EChange;
-    if (Snapshot.Revision && ChangeInventory([&]
-    {
-        return Snapshot.Layout.Sort(LayoutVersion) ? EChange::Success : EChange::Stale;
-    }) == EChange::Success) GetOwner()->ForceNetUpdate();
+    using namespace GH::Inventory;
+    if (!Snapshot.Revision) return;
+    const auto Result = InventoryResult(ChangeInventory([&] { return Snapshot.Layout.Sort(LayoutVersion); }));
+    if (Result == EGHResult::Success) GetOwner()->ForceNetUpdate();
+    else ClientMoveRejected(Result);
 }
 
 bool UGHInventoryComponent::CanAccessChest() const
@@ -490,6 +517,10 @@ bool UGHInventoryComponent::ApplyMaterials(const GH::Inventory::FAmounts& Amount
     }
     if (Result == EChange::Insufficient)
         Error = NSLOCTEXT("GHInventory", "Short", "材料不足，请先采集或从箱子取出");
+    else if (Result == EChange::Exhausted)
+        Error = INVTEXT("本局库存操作次数已达上限");
+    else if (Result == EChange::DeliveryBlocked)
+        Error = INVTEXT("请先移出材料，为工单成品或退料留出空间");
     else if (Result == EChange::NoCapacity)
         Error = NSLOCTEXT("GHInventory", "Full", "背包容量不足，可在自己建造的箱子旁按 E 存放");
     else if (Result == EChange::NoSlot)

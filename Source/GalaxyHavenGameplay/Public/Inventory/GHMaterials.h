@@ -11,7 +11,7 @@ namespace GH::Inventory
     enum EResource : uint8 { Wood, Soil, Stone, IronOre, CopperOre, Plank, Metal, Brick, BaseResourceCount, ResourceCount = 16 };
     using FAmounts = std::array<int32, ResourceCount>;
 
-    enum class EChange : uint8 { Success, Invalid, Stale, Insufficient, NoCapacity, NoSlot, Already, Exhausted };
+    enum class EChange : uint8 { Success, Invalid, Stale, Insufficient, NoCapacity, NoSlot, Already, Exhausted, DeliveryBlocked };
     GALAXYHAVENGAMEPLAY_API EGHResult InventoryResult(EChange Change);
     enum class EGrant : uint8 { Materials, Delivery };
 

@@ -1,0 +1,3 @@
+Name,Id,Site,Brain,Label,Health,Power,RespawnMs,TableId,OpenWeight,GroveWeight,BankWeight,HighlandWeight,Comment
+Monster_6001,6001,Camp,Counter,训练兽,Training.MaxHealth,Combat.CounterPower,Training.RespawnMs,7001,0,0,0,0,林地清障的狩猎目标，击败后按配置计时刷新
+Monster_6101,6101,Field,Hunter,荒原狼,Wildlife.MaxHealth,Wildlife.BitePower,Wildlife.RespawnMs,7101,3,4,4,1,野外群落的普通猎食者，生命、撕咬与复活时间可通过 F10 调整

@@ -137,6 +137,9 @@ namespace GH::CatalogTests
 
         bool Tick()
         {
+            const auto* BuyMetalPrice = GH::Debug::Find(TEXT("Economy.BuyMetalPrice"));
+            const auto* OrderPlanks = GH::Debug::Find(TEXT("Crafting.OrderPlanks"));
+            if (!BuyMetalPrice || !OrderPlanks) return Fail(TEXT("未找到测试所需的报价参数"));
             if (FPlatformTime::Seconds() - Started > 85.) return Fail(TEXT("等待同步超时"));
             auto* World = GEngine->GameViewport ? GEngine->GameViewport->GetWorld() : nullptr;
             auto* PC = World ? World->GetFirstPlayerController() : nullptr;
@@ -181,8 +184,8 @@ namespace GH::CatalogTests
                     // 专服测试 INI 故意保留冲突的旧键。无调试权限的客户端仍应看到 CSV 基线。
                     const auto MetalPrice = GH::Economy::Price(Catalog.Shops.Find(1004), World);
                     const auto* Basic = Catalog.Recipes.Find(2001);
-                    if (!MetalPrice || MetalPrice->Coins != -GH::Debug::Read(nullptr, EGHParam::BuyMetalPrice) ||
-                        !Basic || Basic->Quantity.Get(World) != GH::Debug::Read(nullptr, EGHParam::OrderPlanks))
+                    if (!MetalPrice || MetalPrice->Coins != -GH::Debug::Read(nullptr, BuyMetalPrice->Id) ||
+                        !Basic || Basic->Quantity.Get(World) != GH::Debug::Read(nullptr, OrderPlanks->Id))
                         return Fail(TEXT("旧 INI 覆盖了 CSV 业务基线"));
                 }
                 InitialWood = Bag.Quantity(Wood);

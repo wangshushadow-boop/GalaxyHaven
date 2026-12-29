@@ -219,16 +219,19 @@ GH::Inventory::EChange FGHBagLayout::Move(int32 From, int32 To, int32 Amount, in
     return EChange::Success;
 }
 
-bool FGHBagLayout::Sort(int32 ExpectedVersion)
+GH::Inventory::EChange FGHBagLayout::Sort(int32 ExpectedVersion)
 {
     using namespace GH::Pack;
-    if (Version != ExpectedVersion || Version >= GH::Inventory::LastRegularVersion || Slots.Num() != Total) return false;
+    using GH::Inventory::EChange;
+    if (Version != ExpectedVersion) return EChange::Stale;
+    if (Version >= GH::Inventory::LastRegularVersion) return EChange::Exhausted;
+    if (Slots.Num() != Total) return EChange::Invalid;
     auto Next = ReadBag(Slots);
     auto Bag = std::span(Next).first(Capacity());
-    if (Inv::sort_slots(Bag) != Inv::SlotStatus::Success) return false;
+    if (Inv::sort_slots(Bag) != Inv::SlotStatus::Success) return EChange::Invalid;
     WriteBag(Slots, Bag);
     ++Version;
-    return true;
+    return EChange::Success;
 }
 
 uint8 FGHBagLayout::Worn() const

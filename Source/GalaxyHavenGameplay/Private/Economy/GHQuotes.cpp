@@ -26,14 +26,14 @@ namespace GH::Offers
         const auto First = [](const TCHAR* Domain)
         {
             for (const auto& Def : Debug::Definitions())
-                if (Def.Field != Debug::EOfferField::None && !FCString::Strcmp(Def.Domain, Domain)) return Def.Id;
-            return EGHParam::Count;
+                if (Def.Field != EGHOfferField::None && !FCString::Strcmp(Def.Domain, Domain)) return Def.Id;
+            return EGHParam::Invalid;
         };
         static const auto Shops = First(TEXT("Economy"));
         static const auto Recipes = First(TEXT("Crafting"));
         static const auto Facilities = First(TEXT("Facility"));
         const auto Id = Action == EGHAction::Trade ? Shops : Action == EGHAction::BuildMill ? Facilities : Recipes;
-        return Id == EGHParam::Count ? 0 : Store->Revision(Id);
+        return Id == EGHParam::Invalid ? 0 : Store->Revision(Id);
     }
 
     int64 QuoteVersion(EGHAction Action, const UWorld* World, int32 CatalogVersion)

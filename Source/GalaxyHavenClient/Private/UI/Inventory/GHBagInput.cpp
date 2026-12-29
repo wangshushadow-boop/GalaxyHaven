@@ -105,6 +105,8 @@ namespace GH::Pack
             {
             case EGHResult::Blocked: Notify(INVTEXT("当前动作无法换装，请稍后再试")); break;
             case EGHResult::Stale: Notify(INVTEXT("格位已变化，请重新选择物品")); break;
+            case EGHResult::InventoryLimit: Notify(INVTEXT("本局库存操作次数已达上限")); break;
+            case EGHResult::DeliveryBlocked: Notify(INVTEXT("请先移出材料，为工单成品或退料留出空间")); break;
             case EGHResult::NoRoom: Notify(INVTEXT("背包空间不足，请先整理或存放物品")); break;
             case EGHResult::Invalid: Notify(INVTEXT("目标格位不可用，请重新选择")); break;
             default: break;

@@ -6,13 +6,16 @@
 #include "Debug/GHParamId.h"
 #include "GHDebug.generated.h"
 
+UENUM()
+enum class EGHOfferField : uint8
+{
+    None, BuyPrice, SellPrice, BuyQuantity, SellQuantity, WorkOutput, WorkDuration, WorkInput, CraftInput, FacilityInput
+};
+
 namespace GH::Debug
 {
     using P = EGHParam;
-    enum class EOfferField : uint8
-    {
-        None, BuyPrice, SellPrice, BuyQuantity, SellQuantity, WorkOutput, WorkDuration, WorkInput, CraftInput, FacilityInput
-    };
+    inline constexpr int32 MaxBatchChanges = 64;
 
     struct FDef
     {
@@ -26,7 +29,7 @@ namespace GH::Debug
         double Min, Max, Step;
         bool Integer;
         const TCHAR* Policy;
-        EOfferField Field = EOfferField::None;
+        EGHOfferField Field = EGHOfferField::None;
         const TCHAR* Material = nullptr;
         bool Business() const { return !Setting.IsSet(); }
         bool Local() const { return FCString::Strcmp(Policy, TEXT("本机")) == 0; }
@@ -39,6 +42,7 @@ namespace GH::Debug
         }
     };
     GALAXYHAVENGAMEPLAY_API TConstArrayView<FDef> Definitions();
+    inline bool Valid(P Id) { return uint16(Id) < Definitions().Num(); }
     GALAXYHAVENGAMEPLAY_API const FDef* Find(const FString& Key);
     GALAXYHAVENGAMEPLAY_API const FDef& Def(P Id);
     GALAXYHAVENGAMEPLAY_API bool Enabled();

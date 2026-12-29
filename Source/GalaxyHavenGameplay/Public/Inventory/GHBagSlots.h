@@ -68,7 +68,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHBagLayout
     GH::Inventory::EChange Reconcile(const GH::Inventory::FAmounts& Totals,
         GH::Pack::EEntry Product = GH::Pack::EEntry::Empty);
     GH::Inventory::EChange Move(int32 From, int32 To, int32 Amount, int32 ExpectedVersion);
-    bool Sort(int32 ExpectedVersion);
+    GH::Inventory::EChange Sort(int32 ExpectedVersion);
     uint8 Worn() const;
     int32 BonusSlots() const;
     int32 Capacity() const { return GH::Pack::Cells + BonusSlots(); }

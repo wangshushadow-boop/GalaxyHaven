@@ -38,6 +38,15 @@ bool FGHDebugContractTest::RunTest(const FString&)
             Store->SetBaseline(D.Id, Base + 1.);
             TestEqual(TEXT("场景不得覆盖业务基线"), Store->Baseline(D.Id), Base);
         }
+        for (const P Invalid : {P(GH::Debug::Definitions().Num()), P::Invalid})
+        {
+            Batch.Changes = {{Invalid, 1}};
+            TestFalse(TEXT("拒绝注册表末尾以外的调参请求"), Store->Apply(Batch, false).Ok());
+            TestFalse(TEXT("拒绝越界增量"), Store->ReceivePatch(1, Batch.Changes));
+            auto Wrong = Store->Snapshot(0);
+            Wrong.Values[0].Index = uint16(Invalid);
+            TestFalse(TEXT("拒绝越界快照"), Store->Receive(Wrong));
+        }
         Batch.Changes = {{P::BaseFov,100}};
         Batch.Base = Store->Revision(P::BaseFov);
         TestTrue(TEXT("本机视野"),Store->Apply(Batch,true).Ok());

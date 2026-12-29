@@ -104,6 +104,16 @@ bool FGHDebugPresetTest::RunTest(const FString&)
                 Panel->Undo(true);
                 TestEqual(TEXT("重做末值"),Store->Get(P::BaseFov),100.);
                 const int32 Version = Store->Revision(P::BaseFov);
+                // 用占位项构造临界长度，只检查分批，不把重复参数提交给专服。
+                Presets::FGroups Batches;
+                Presets::GroupFor(Batches, *Store, P::BaseFov).Changes.Init(
+                    FGHDebugChange(P::BaseFov, Read(P::BaseFov)), MaxBatchChanges - 1);
+                for (const P Id : {P::AimFov, P::Sensitivity, P::AimSensitivity})
+                    Presets::GroupFor(Batches, *Store, Id).Changes.Emplace(Id, Read(Id));
+                TestTrue(TEXT("同组预设填满后另起一批并保留领域基版"), Batches.Num() == 2 &&
+                    Batches[0].Changes.Num() == MaxBatchChanges && Batches[0].Changes.Last().Id() == P::AimFov &&
+                    Batches[1].Changes.Num() == 2 && Batches[1].Changes[0].Id() == P::Sensitivity &&
+                    Batches[1].Changes[1].Id() == P::AimSensitivity && Batches[1].Base == Version && Version > 0);
                 TestTrue(TEXT("整份预设可回读"),Panel->Import(Panel->Export(TEXT("当前"))));
                 Panel->Apply();
                 TestEqual(TEXT("相同内容不升版"),Store->Revision(P::BaseFov),Version);
@@ -134,6 +144,8 @@ bool FGHDebugPresetTest::RunTest(const FString&)
                 TestTrue(TEXT("完整写入后重新加载"),File.Poll(Name,Content,Error));
                 TestFalse(TEXT("重复保存不重放"),File.Poll(Name,Content,Error));
                 IFileManager::Get().Delete(*Path);
+                const FString Oversized = Json.Replace(TEXT("建造宽吸附"), *FString::ChrN(90 * 1024, TEXT('宽')));
+                TestFalse(TEXT("多字节预设按 UTF-8 文件大小限制"), Panel->Import(Oversized));
                 TestFalse(TEXT("旧版本"),Panel->Import(Json.Replace(TEXT("Version\":1"),TEXT("Version\":0"))));
                 TestFalse(TEXT("未知键"),Panel->Import(Json.Replace(TEXT("SnapEnterCm"),TEXT("NoSuchKey"))));
                 TestFalse(TEXT("数字类型"),Panel->Import(Json.Replace(TEXT(":14,"),TEXT(":\"14\","))));

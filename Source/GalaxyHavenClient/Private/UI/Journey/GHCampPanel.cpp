@@ -45,6 +45,8 @@ namespace GH::Camp
             return TEXT("操作无效");
         case EGHResult::Stale: return TEXT("状态已更新，请重新确认");
         case EGHResult::TooFar: return TEXT("请靠近对应站点并避开遮挡");
+        case EGHResult::InventoryLimit: return TEXT("本局库存操作次数已达上限");
+        case EGHResult::DeliveryBlocked: return TEXT("请先移出材料，为工单成品或退料留出空间");
         case EGHResult::NoRoom:
             if (Command == A::StockCraft) return TEXT("随身建材仓已满");
             if (Command == A::Wear) return TEXT("换装后格位不足，请先整理背包");

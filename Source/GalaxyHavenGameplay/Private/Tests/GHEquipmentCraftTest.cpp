@@ -1,11 +1,11 @@
 #include "Production/GHProductionPlans.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Data/GHDataTables.h"
 #include "Data/GHOfferCatalog.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Inventory/GHItemCatalog.h"
 #include "Misc/AutomationTest.h"
-#include "Misc/CommandLine.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHEquipmentCraftTest, "GalaxyHaven.Inventory.EquipmentCraft",
     EAutomationTestFlags::ServerContext | EAutomationTestFlags::EngineFilter)
@@ -22,9 +22,14 @@ bool FGHEquipmentCraftTest::RunTest(const FString&)
         AddError(Error);
         return false;
     }
+    if (!GH::Data::UseItemFixture())
+    {
+        for (const auto& Line : Catalog.Recipes.Entries)
+            if (Line.Kind == EGHOfferKind::Craft && !TestNotNull(TEXT("正式配方产物可穿戴"), Line.EquipmentProduct()))
+                return false;
+        return true;
+    }
     const auto* Variant = FindItem(TEXT("TrailPack"));
-    if (!FParse::Param(FCommandLine::Get(), TEXT("GHItemVariantTest")))
-        return TestTrue(TEXT("正式目录不发布测试背包"), !Variant);
     if (!TestNotNull(TEXT("读取测试背包定义"), Variant)) return false;
     const auto* Larger = Catalog.Recipes.Entries.FindByPredicate([Variant](const auto& Line)
         { return Line.EquipmentProduct() == Variant; });
@@ -34,7 +39,7 @@ bool FGHEquipmentCraftTest::RunTest(const FString&)
         return Product && !Product->bStarter && Product->Slot == EWearSlot::Pack &&
             Product->ExtraSlots != Variant->ExtraSlots;
     });
-    if (!TestTrue(TEXT("正式和测试配方提供两种不同容量的背包"), Larger && Smaller)) return false;
+    if (!TestTrue(TEXT("测试配方提供两种不同容量的背包"), Larger && Smaller)) return false;
     if (Variant->ExtraSlots < Smaller->EquipmentProduct()->ExtraSlots) Swap(Larger, Smaller);
     const auto* Big = Larger->EquipmentProduct();
     const auto* Little = Smaller->EquipmentProduct();
@@ -109,7 +114,7 @@ bool FGHEquipmentCraftTest::RunTest(const FString&)
     Before = Bag;
     TestTrue(TEXT("满包无法放入成品，所有原料和版本不变"), Recipe(Larger, Bag, nullptr) == R::NoRoom && Unchanged());
 
-    if (!TestTrue(TEXT("整理腾出制作空间"), Layout.Sort(Layout.Version))) return false;
+    if (!TestTrue(TEXT("整理腾出制作空间"), Layout.Sort(Layout.Version) == EChange::Success)) return false;
     Before = Bag;
     const uint64 LargeId = Layout.NextInstance;
     if (!TestTrue(TEXT("一次结算原料和配方指定的独立实例"), Recipe(Larger, Bag, nullptr) == R::Success &&
@@ -135,7 +140,7 @@ bool FGHEquipmentCraftTest::RunTest(const FString&)
 
     // 保留一份材料在即将失效的格位，验证换装时真实迁移。
     const int32 LastSlot = BagSlot(Layout.Capacity() - 1);
-    if (!TestTrue(TEXT("腾出搬移空间"), Layout.Sort(Layout.Version) &&
+    if (!TestTrue(TEXT("腾出搬移空间"), Layout.Sort(Layout.Version) == EChange::Success &&
         Bag.MoveSlot(Find(EEntry::Soil), LastSlot, 1, Layout.Version) == EChange::Success)) return false;
     const auto Contents = Layout.Materials();
     if (!TestTrue(TEXT("换为小背包后迁移材料并保留两件实例"),

@@ -11,7 +11,7 @@ namespace GH::Debug::Presets
     FGHDebugBatch& GroupFor(FGroups& Groups, const UGHDebugTuning& Store, P Id)
     {
         for (auto& Group : Groups)
-            if (Def(Group.Changes[0].Id()).SameGroup(Def(Id))) return Group;
+            if (Group.Changes.Num() < MaxBatchChanges && Def(Group.Changes[0].Id()).SameGroup(Def(Id))) return Group;
         auto& Group = Groups.AddDefaulted_GetRef();
         Group.Base = Store.Revision(Id);
         return Group;
@@ -57,7 +57,7 @@ namespace GH::Debug::Presets
     // DOM 解析会用后值覆盖重名字段，因此先检查原始记号，包含转义后同名的键。
     static bool UniqueFields(const FString& Json)
     {
-        if (Json.IsEmpty() || Json.Len() > MaxBytes) return false;
+        if (Json.IsEmpty() || Json.Len() > MaxBytes || FTCHARToUTF8(*Json, Json.Len()).Length() > MaxBytes) return false;
         const auto Reader = TJsonReaderFactory<>::Create(Json);
         TArray<TSet<FString>> Keys;
         EJsonNotation Kind;
@@ -89,7 +89,7 @@ namespace GH::Debug::Presets
     {
         for (const auto& Group : Groups)
         {
-            if (Group.Changes.IsEmpty() || Group.Changes.Num()>64 || Group.Changes[0].Id()>=P::Count)
+            if (Group.Changes.IsEmpty() || Group.Changes.Num() > MaxBatchChanges || !GH::Debug::Valid(Group.Changes[0].Id()))
             {
                 Error = TEXT("分组为空、超限或参数无效");
                 return false;
@@ -121,7 +121,7 @@ namespace GH::Debug::Presets
         const TArray<TSharedPtr<FJsonValue>>* Groups = nullptr;
         if (!Root->HasTypedField<EJson::Number>(TEXT("schemaVersion")) || Root->GetNumberField(TEXT("schemaVersion"))!=1 ||
             !Root->HasTypedField<EJson::String>(TEXT("name")) || Root->Values.Num()!=3 ||
-            !Root->TryGetArrayField(TEXT("groups"),Groups) || Groups->IsEmpty() || Groups->Num()>int32(P::Count))
+            !Root->TryGetArrayField(TEXT("groups"),Groups) || Groups->IsEmpty() || Groups->Num()>GH::Debug::Definitions().Num())
             return false;
 
         TSet<P> Seen;
@@ -215,7 +215,7 @@ namespace GH::Debug::Presets
         const int64 Length = Files.FileSize(*Src);
         if (Length<=0 || Length>MaxBytes || !FFileHelper::LoadFileToString(Json,*Src))
         {
-            Error = FString::Printf(TEXT("无法读取 %s，文件须完整且小于 256 KiB"),*Src);
+            Error = FString::Printf(TEXT("无法读取 %s，文件须完整且不超过 %d KiB"),*Src, MaxBytes / 1024);
             return false;
         }
         Observed = Src;

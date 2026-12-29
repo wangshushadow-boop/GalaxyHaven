@@ -258,9 +258,16 @@ bool FGHOrderLossTest::RunTest(const FString&)
     bool bCommitted = false;
     Delta = {};
     Delta[Brick] = 1;
-    TestTrue(TEXT("只整理布局和跨模块提交都不能挤掉最后的清理机会"),
-        Extra.PlanMaterials(Delta) == EChange::Success &&
-        !Inventory->CommitSnapshot(MoveTemp(Extra), Current.Revision, Current.Layout.Version, [&] { bCommitted = true; }) &&
+    TestTrue(TEXT("只整理布局和直接写入都不能挤掉最后的清理机会"),
+        !Inventory->ApplyMaterials(Delta, Current.Revision, Error) &&
+        FGHInventorySnapshot::StaticStruct()->CompareScriptStruct(&Current, &Blocked, 0));
+    if (!TestTrue(TEXT("背包本身可放入砖块"), Extra.PlanMaterials(Delta) == EChange::Success)) return false;
+    auto Stale = Extra;
+    TestTrue(TEXT("旧请求和占用工单容量分别返回过期和交付受阻，均不提交"),
+        Inventory->CommitSnapshot(MoveTemp(Stale), Current.Revision - 1, Current.Layout.Version,
+            [&] { bCommitted = true; }) == EGHResult::Stale &&
+        Inventory->CommitSnapshot(MoveTemp(Extra), Current.Revision, Current.Layout.Version,
+            [&] { bCommitted = true; }) == EGHResult::DeliveryBlocked &&
         !bCommitted && FGHInventorySnapshot::StaticStruct()->CompareScriptStruct(&Current, &Blocked, 0));
     Delta = {};
     Delta[Metal] = -1;
@@ -271,7 +278,7 @@ bool FGHOrderLossTest::RunTest(const FString&)
     TestTrue(TEXT("真实库存和工单一次提交，失厂退料不会再次入包"),
         GH::Production::CollectOrder(Refund, Received) == EGHResult::Success &&
         Inventory->CommitSnapshot(MoveTemp(Received), Current.Revision, Current.Layout.Version,
-            [&] { Job->CommitOrder(MoveTemp(Refund)); }, EGrant::Delivery) &&
+            [&] { Job->CommitOrder(MoveTemp(Refund)); }, EGrant::Delivery) == EGHResult::Success &&
         Current.Revision == MAX_int32 && Current.Layout.Version == MAX_int32 &&
         Current.Quantity(Wood) == Current.WoodLimit && Current.Quantity(Metal) == Current.MaterialLimit &&
         J.Order.Stage == EGHOrder::Collected && GH::Production::CollectOrder(J.Order, Bag) == EGHResult::NotReady);

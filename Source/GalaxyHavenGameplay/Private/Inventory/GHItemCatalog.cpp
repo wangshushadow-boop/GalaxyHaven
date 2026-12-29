@@ -2,7 +2,6 @@
 #include "Data/GHCatalogInteger.h"
 #include "Data/GHDataTables.h"
 #include "Data/GHItemRows.h"
-#include "Misc/CommandLine.h"
 
 namespace GH::Inventory
 {
@@ -134,14 +133,21 @@ namespace GH::Pack
         }
     }
 
-    FString LoadItemRows(FItemRows& Rows, const TCHAR* Fixture)
+    FString LoadItemRows(FItemRows& Rows, bool bVariant)
     {
-        if (FString Error = Data::Read(TEXT("Items/Items"), Rows.Items, Fixture); !Error.IsEmpty()) return Error;
-        Rows.Rules = GetDefault<UGHItemRules>()->Rules;
 #if WITH_DEV_AUTOMATION_TESTS
-        if (Fixture)
-            if (FString Error = Data::AppendFixture(TEXT("ItemVariant/Rules"), Rows.Rules); !Error.IsEmpty()) return Error;
+        // 独立测试表不占用正式物品编号、规则键、材料上限或初始格位。
+        if (bVariant)
+        {
+            if (auto Error = Data::ReadFixture(TEXT("ItemVariant/Items"), Rows.Items); !Error.IsEmpty()) return Error;
+            if (auto Error = Data::ReadFixture(TEXT("ItemVariant/Rules"), Rows.Rules); !Error.IsEmpty()) return Error;
+            if (auto Error = Data::ReadFixture(TEXT("ItemVariant/Weapons"), Rows.Weapons); !Error.IsEmpty()) return Error;
+            if (auto Error = Data::ReadFixture(TEXT("ItemVariant/RangedWeapons"), Rows.Ranged); !Error.IsEmpty()) return Error;
+            return Data::ReadFixture(TEXT("ItemVariant/WeaponVisuals"), Rows.Visuals);
+        }
 #endif
+        if (FString Error = Data::Read(TEXT("Items/Items"), Rows.Items); !Error.IsEmpty()) return Error;
+        Rows.Rules = GetDefault<UGHItemRules>()->Rules;
         if (FString Error = Data::Read(TEXT("Items/Weapons"), Rows.Weapons); !Error.IsEmpty()) return Error;
         if (FString Error = Data::Read(TEXT("Items/RangedWeapons"), Rows.Ranged); !Error.IsEmpty()) return Error;
         return Data::Read(TEXT("Items/WeaponVisuals"), Rows.Visuals);
@@ -204,13 +210,13 @@ namespace GH::Pack
 #endif
         static const FItemCatalog Catalog = []
         {
-            const TCHAR* Fixture = nullptr;
+            bool bVariant = false;
 #if WITH_DEV_AUTOMATION_TESTS
-            if (FParse::Param(FCommandLine::Get(), TEXT("GHItemVariantTest"))) Fixture = TEXT("ItemVariant/Items");
+            bVariant = Data::UseItemFixture();
 #endif
             FItemCatalog Result;
             FItemRows Rows;
-            FString Error = LoadItemRows(Rows, Fixture);
+            FString Error = LoadItemRows(Rows, bVariant);
             if (Error.IsEmpty()) Error = BuildItemCatalog(Rows, Result);
             if (!Error.IsEmpty()) UE_LOG(LogTemp, Error, TEXT("物品目录加载失败 %s"), *Error);
             return Result;

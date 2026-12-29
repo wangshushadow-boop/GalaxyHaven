@@ -75,7 +75,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHInventorySnapshot
             Revision > 0 && Revision < LastRegularVersion && Layout.Version > 0 && Layout.Version < LastRegularVersion;
     }
 
-    // 每次清理一整堆，最多需要清空全部普通格。更早的变更不必逐格核算。
+    // 清理材料同时消耗库存和格位版本。整理只消耗格位版本，须按整理后的状态重新计数。
     int32 ChangesLeft() const { return GH::Inventory::LastRegularVersion - FMath::Max(Revision, Layout.Version); }
     bool NeedsDeliveryCheck() const { return ChangesLeft() <= GH::Pack::Cells + GH::Pack::MaxBonusCells; }
     bool CanDeliver(TConstArrayView<int32> Amounts) const;
@@ -89,6 +89,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHInventorySnapshot
 
 private:
     friend struct FGHStockPayment;
+    bool CanDeliverByClearing(TConstArrayView<int32> Amounts) const;
     GH::Inventory::EChange PrepareMaterials(TOptional<GH::Inventory::FAmounts> Totals,
         const GH::Inventory::FAmounts& Deltas, GH::Inventory::EGrant Grant, FGHBagLayout& Candidate,
         GH::Pack::EEntry Product = GH::Pack::EEntry::Empty) const;
@@ -140,7 +141,7 @@ public:
     void ReleasePlayer(FGHPlayerInventory& Out);
     const FGHInventorySnapshot& GetSnapshot() const { return Snapshot; }
     // 校验通过后写入库存，同步提交其余已确认变更，最后才向穿戴和界面观察者发布。
-    bool CommitSnapshot(FGHInventorySnapshot&& Next, int32 ExpectedRevision, int32 ExpectedLayoutVersion,
+    EGHResult CommitSnapshot(FGHInventorySnapshot&& Next, int32 ExpectedRevision, int32 ExpectedLayoutVersion,
         TFunctionRef<void()> CommitRelated, GH::Inventory::EGrant Grant = GH::Inventory::EGrant::Materials);
     // 已扣料的业务在专服绑定。只在普通写入接近耗尽时复核候选库存。
     DECLARE_DELEGATE_RetVal_OneParam(bool, FDeliveryCheck, const FGHInventorySnapshot&);
@@ -195,6 +196,7 @@ protected:
 private:
     AGHPlanetCharacter* OwnerCharacter() const;
     GH::Inventory::EChange ChangeInventory(TFunctionRef<GH::Inventory::EChange()> Change);
+    GH::Inventory::EChange CheckDelivery(const FGHInventorySnapshot& Next) const;
     void PublishLayout();
     bool ApplyMaterial(GH::Inventory::EResource Item, int32 Amount, int32 ExpectedRevision);
 

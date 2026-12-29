@@ -7,7 +7,7 @@ struct FGHLootEntry
 {
     int32 Material = INDEX_NONE;
     int32 Amount = 0;
-    EGHParam WeightKey = EGHParam::Count;
+    EGHParam WeightKey = EGHParam::Invalid;
 };
 
 struct GALAXYHAVENGAMEPLAY_API FGHLootTable

@@ -147,7 +147,7 @@ namespace GH::Pack
         TMap<FName, FWeaponVisual> Visuals;
         int32 Version = 0;
     };
-    FString LoadItemRows(FItemRows& Rows, const TCHAR* Fixture = nullptr);
+    FString LoadItemRows(FItemRows& Rows, bool bVariant = false);
     FString BuildItemCatalog(const FItemRows& Rows, FItemCatalog& Out);
     FString BuildWeaponVisuals(TConstArrayView<FGHWeaponVisualRow> Rows, FItemCatalog& Candidate);
     FString BuildRangedProfiles(TConstArrayView<FGHRangedWeaponRow> Rows, FItemCatalog& Candidate);

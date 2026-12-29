@@ -97,14 +97,8 @@ def definitions(path, business):
             yield from definitions(TABLES / include[1], business)
         if line.startswith("GH_PARAM("):
             fields = [f.strip() for f in re.sub(r'TEXT\("([^"]*)"\)', r"\1", line[9:-1]).split(",")]
-            assert len(fields) in (11, 13), line
-            ident, key, label, domain, unit, default, low, high, step, integer, policy, *binding = fields
-            if binding:
-                role, material = binding
-                field = role.removeprefix("EOfferField::")
-                expected = ("Economy" if field.startswith(("Buy", "Sell"))
-                            else "Facility" if field == "FacilityInput" else "Crafting")
-                assert domain == expected and material and default == "GH_CSV" and integer == "true", line
+            assert len(fields) == 11, line
+            ident, key, label, domain, unit, default, low, high, step, integer, policy = fields
             if default == "GH_CSV":
                 assert key in business, f"缺少业务默认值 {key}"
                 default = business.pop(key)
@@ -115,7 +109,6 @@ def definitions(path, business):
                 f"{key} 默认值 {default} 应在 [{low}, {high}] 内且步长 {step} 须为正")
             assert integer in ("true", "false")
             yield dict(id=ident, key=key, label=label, domain=domain, unit=unit, policy=policy,
-                       **({"offerField": field, "material": material} if binding else {}),
                        definition=path.name, scenario="Archery" if path.name == "GHArcheryParams.inl"
                        else "ArcheryParty" if path.name == "GHTrainingArcheryParams.inl"
                        else "WildArchery" if path.name == "GHWildArcheryParams.inl"
@@ -127,15 +120,47 @@ def definitions(path, business):
                        else "DebugServer" if policy == "重算" else SCENARIOS[domain])
 
 
+def offer_bindings():
+    section = ""
+    for line in (ROOT / "Config/DefaultGame.ini").read_text(encoding="utf-8-sig").splitlines():
+        line = line.strip()
+        if line.startswith("["):
+            section = line
+        if section == "[/Script/GalaxyHavenGameplay.GHOfferTuning]" and line.startswith("+Bindings="):
+            fields = re.findall(r'(\w+)\s*=\s*(?:"([^"]+)"|(\w+))', line.removeprefix("+Bindings="))
+            assert len(fields) == 4, f"报价参数声明无效 {line}"
+            yield {name: text or token for name, text, token in fields}
+
+
+def offer_definitions(bindings, business):
+    # 与 UE 一样按键名排序。参数编号只有同一套配置的客户端与专服之间能互用。
+    for row in sorted(bindings, key=lambda r: r["Key"]):
+        key, field, material, label = (row[name] for name in ("Key", "Field", "Material", "Label"))
+        assert field in ("BuyPrice", "SellPrice", "BuyQuantity", "SellQuantity", "WorkOutput",
+                         "WorkDuration", "WorkInput", "CraftInput", "FacilityInput"), f"{key} 调参用途无效"
+        trade = field.startswith(("Buy", "Sell"))
+        domain = "Economy" if trade else "Facility" if field == "FacilityInput" else "Crafting"
+        price, duration = field.endswith("Price"), field == "WorkDuration"
+        low, high = (1, 100000) if price else (10, 600000) if duration else (1, 2048)
+        assert re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_.]{0,99}", key), f"报价调参键格式无效 {key}"
+        assert material and label and key in business, f"报价声明不完整或缺少业务默认值 {key}"
+        value = business.pop(key)
+        assert INTEGER.fullmatch(value or "") and low <= int(value) <= high, f"Business.csv {key} 应为 [{low}, {high}] 内的整数"
+        yield dict(id=key, key=key, label=label, domain=domain, unit="星币" if price else "ms" if duration else "份",
+                   policy="下次交易" if trade else "下次开工", offerField=field, material=material,
+                   definition="DefaultGame.ini", scenario=SCENARIOS[domain])
+
+
 def generate(business=None):
     if business is None:
         business = business_defaults()
     unused = business.copy()
     rows = list(definitions(TABLES / "GHParams.inl", unused))
+    rows.extend(offer_definitions(offer_bindings(), unused))
     assert not unused, f"未绑定或重复定义的业务默认值 {list(unused)}"
     check_references(business)
     for field in ("id", "key"):
-        assert len({r[field] for r in rows}) == len(rows), f"{field} 重复"
+        assert len({r[field].casefold() for r in rows}) == len(rows), f"{field} 重复"
     sources = {}
     for module in ["GalaxyHavenClient", "GalaxyHavenGameplay", "GalaxyHavenServer"]:
         for p in sorted((SOURCE / module).rglob("*")):

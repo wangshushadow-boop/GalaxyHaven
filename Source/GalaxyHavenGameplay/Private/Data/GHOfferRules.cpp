@@ -23,7 +23,7 @@ namespace GH::Offers
         // 对同料工单也分别校验全额投入和产出，净额无法判定能否开工和领取。
         const auto Quantity = [Values](const FGHOfferNumber& N)
         {
-            return N.Parameter < uint16(P::Count) ? int32(Values[N.Parameter]) : N.Constant;
+            return N.Parameter < Values.Num() ? int32(Values[N.Parameter]) : N.Constant;
         };
         using K = EGHOfferKind;
         for (const auto& Entry : Catalog.Entries)

@@ -1,2 +1,5 @@
 Name,Id,SortOrder,Enabled,Kind,Station,Label,Product,Quantity,DurationMs,Comment
+SawPlank,2001,10,On,Work,Mill,加工木板,Plank,Crafting.OrderPlanks,Crafting.OrderDurationMs,开工时扣除木材并锁定产量，完工后领取木板
+CraftSurveyPack,2002,10,On,Craft,Portable,制作勘探背包,SurveyPack,1,-,随身消耗木板和金属制作扩容背包
 CraftTrailPack,2073,130,On,Craft,Portable,制作远行背包,130,1,-,用数字编号制作扩展四格的测试背包
+SpinFiber,2074,140,On,Work,Mill,纺制纤维,Fiber,1,1000,独立工单与购买、掉落使用同一种扩展材料

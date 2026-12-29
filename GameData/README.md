@@ -105,7 +105,7 @@ Loot_7003,7003,"铁背兽,矿物掉落"
 | 委托、怪物、掉落表 | 三表共用正整数编号。委托最多启用 128 行，怪物最多 128 行，掉落组最多 256 行。保留默认委托 `5001` 和训练兽 `6001` |
 | 物品 | 沿用已有固定编号和槽位。新增普通材料、装备使用 `128–191` 中未占用的编号，`142–144` 专供三种枪械 |
 
-各表目前使用的千位分段便于辨认。选新编号时也要避开 [Tests/GameData](../Tests/GameData/) 中的样例编号。自动化场景可能将样例追加到正式数据中，普通游戏只加载正式配置。
+物品回归使用[独立目录](../Tests/GameData/ItemVariant/)，与正式物品不共享编号空间或材料名额。其他采用追加方式的联测场景仍需避开对应[样例](../Tests/GameData/)的编号。
 
 有启用开关的目录只统计启用条目，停用行也要通过编号、字段和引用检查。营地按操作类型筛选后每页显示 16 项。翻页只改变界面显示，服务端仍整批同步已发布的目录。调整上限前请核对 [目录限制](../Source/GalaxyHavenGameplay/Private/Data/GHCatalogLimits.h)，并用 `Catalog` 双端场景检查复制、翻页与实际交易。
 
@@ -440,7 +440,23 @@ LootEntries  TableId=7003 的三行   铁矿、铜矿、金属
 
 同一列可以出现固定数值和已注册的调参键。例如疾步的速度填 `Dash.SpeedCmS`，运行时使用对应 F10 参数。奔袭的速度填 `1900`，调整该参数不会改变奔袭。新增独立条目时可直接填数字。每个注册的业务键都需要至少一处有效引用，若把最后一处引用改成数字，调参索引检查会报错。写在 `Label` 或 `Comment` 里的键不计入引用。
 
-普通材料用固定值时，只需改物品和业务配置。需要独立的 F10 参数时，在[调参注册表](../Source/GalaxyHavenGameplay/Public/Debug/GHJourneyParams.inl)按同类条目声明键、字段和材料，在 [Business.csv](Tuning/Business.csv) 设置基线并从业务表引用。注册表是编译期声明，新增键后须更新调参索引并重建双端。现有键的默认值仍走数据表。
+<a id="offer-tuning"></a>
+### 给新材料配置独立报价
+
+固定价格可直接填数字。需要单独调价时，以下三处使用同一稳定键。以已配置的纤维材料为例。
+
+1. 在 [DefaultGame.ini](../Config/DefaultGame.ini) 的 `[/Script/GalaxyHavenGameplay.GHOfferTuning]` 段添加 `+Bindings=(Key="Economy.BuyFiberPrice",Field=BuyPrice,Material="Fiber",Label="纤维买价")`。
+2. 在 [Business.csv](Tuning/Business.csv) 添加 `BuyFiberPrice,Economy.BuyFiberPrice,1,每份纤维的购买价格`。在 [Shops.csv](Economy/Shops.csv) 的纤维购买行将 `UnitPrice` 填成 `Economy.BuyFiberPrice`。
+3. 运行 `python Tests/check_debug_catalog.py --write` 更新索引，再运行 `python Scripts/workspace.py data` 导入。向专服和客户端分发相同配置和资产后重启。新增同类键无需重编 C++。本局按 F10 调价，重置时恢复表值。
+
+`Key` 用英文字母开头，可包含英文字母、数字、点和下划线，最长 100 个字符。键名不可重复。首次加载时按键名排序分配编号，联机同步同时核对用途和材料。
+
+| `Field` | 业务列 | 范围 |
+|---|---|---|
+| `BuyPrice`、`SellPrice` | Shops.UnitPrice | 1–100000 星币 |
+| `BuyQuantity`、`SellQuantity` | Shops.Quantity | 1–2048 份 |
+| `WorkOutput`、`WorkDuration` | Recipes.Quantity、Recipes.DurationMs | 1–2048 份、10–600000 毫秒 |
+| `WorkInput`、`CraftInput`、`FacilityInput` | RecipeInputs.Quantity、FacilityCosts.Quantity | 1–2048 份 |
 
 交易按买卖方向分别绑定数量和单价。加工产量与工时绑定产物，工单、随身制作、建厂的投入各自绑定所耗材料。物品编号和材料键可互换，误用另一种材料的键会使该目录校验失败。
 
@@ -474,7 +490,7 @@ LootEntries  TableId=7003 的三行   铁矿、铜矿、金属
 
 F10 的「保存配置」只保存允许持久化的项目设置。旧 [DefaultTuning.ini](../Config/DefaultTuning.ini) 里的业务键会被跳过，其他合法设置继续生效。移动、镜头等手感参数直接使用 [UE 项目设置与参数声明](../README.md#业务默认值与手感调参)，不需要补入 Business。
 
-新增业务键时按[扩展配置与验证](../README.md#扩展配置与验证)登记 `GH_CSV`、填写默认值并接入对应业务字段。新增可调列还需同步 [BUSINESS_FIELDS](../Tests/check_debug_catalog.py)。在项目根目录执行 `python3.14 Tests/check_debug_catalog.py` 可检查注册表、默认值和实际引用。导入时 UE 会再检查各列允许的键及跨表约束。
+新增其他业务键时按[扩展配置与验证](../README.md#扩展配置与验证)登记 `GH_CSV`、填写默认值并接入对应业务字段。新增可调列还需同步 [BUSINESS_FIELDS](../Tests/check_debug_catalog.py)。在项目根目录执行 `python3.14 Tests/check_debug_catalog.py` 可检查注册表、默认值和实际引用。导入时 UE 会再检查各列允许的键及跨表约束。
 
 <a id="errors"></a>
 ## 9. 常见问题

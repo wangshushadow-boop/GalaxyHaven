@@ -210,16 +210,17 @@ class JourneyResultsTest(unittest.TestCase):
         header = SCENE + "Item catalog version=42\n"
         # 故意换容量与目录编号，商品和配方共用一个编号。
         steps = [(27, 0, 1002), (27, 0, 501), (29, 0, 502), (6, 0, 0), (29, 0, 501),
-                 (6, 0, 0), (6, 4, 0), (7, 4, 0), (6, 0, 0), (7, 0, 0)]
+                 (6, 0, 0), (7, 4, 0), (6, 4, 0), (6, 0, 0), (7, 0, 0)]
         log = header + "".join(f"Journey id={i} action={op} owner={owner} result={result} replay=0 "
-                               f"revision=1 definition={key} catalog=8\n"
+                               f"revision=1 layout={i} definition={key} catalog=8\n"
                                for owner in ("A", "B") for i, (op, result, key) in enumerate(steps, 1))
         self.write("Server", log)
         for i in range(2):
             self.write(f"Client{i+1}", SCENE + f"Pack cycle first={i} small=3 large=7 version=42 rollback=2\n"
                        f"NetworkCraftAndWear OK first={i}\n")
         self.assertTrue(self.check("CraftAndWear"))
-        for before, after in (("result=4", "result=0"), ("owner=A", "owner=B"), ("definition=502", "definition=501")):
+        for before, after in (("result=4", "result=0"), ("owner=A", "owner=B"), ("definition=502", "definition=501"),
+                              ("layout=8 ", "layout=7 "), ("action=7 owner=A result=4", "action=6 owner=A result=4")):
             self.write("Server", log.replace(before, after, 1))
             self.assertFalse(self.check("CraftAndWear"))
         self.write("Server", header)

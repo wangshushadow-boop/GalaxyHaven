@@ -60,7 +60,7 @@ private:
     EEditSource EditSource = EEditSource::Manual;
     FGHDebugBatch Before;
     GH::Debug::Presets::FGroups Past, Future, Pending;
-    EGHParam Drag = EGHParam::Count;
+    EGHParam Drag = EGHParam::Invalid;
     bool bMerged = false;
     bool bReleased = false;
     bool bFlushing = false;
