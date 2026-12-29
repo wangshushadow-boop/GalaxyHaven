@@ -86,12 +86,12 @@ namespace GH::BridgeWorkshop
     };
 
     constexpr int32 BridgeCount = 7, PlatformCount = 7;
-    enum class EStep { Bridge, Mill, Join, Start, Refund, Wear, Leave, Return };
+    enum class EBridgeWorkshopStep { Bridge, Mill, Join, Start, Refund, Wear, Leave, Return };
 
     struct FRun
     {
         double Start = FPlatformTime::Seconds();
-        EStep Step = EStep::Bridge;
+        EBridgeWorkshopStep Step = EBridgeWorkshopStep::Bridge;
         TWeakObjectPtr<UGHPlayerSession> Owner, Peer;
         TWeakObjectPtr<AGHFieldStation> Camp, Mill;
         TWeakObjectPtr<AGHHomeScene> Scene;
@@ -144,7 +144,7 @@ bool FGHBridgeWorkshopTest::RunTest(const FString&)
                 Players.Add({Session, Inventory});
         }
         if (Players.Num() > 2) return Fail(TEXT("多余玩家"));
-        if (R.Step == EStep::Bridge && R.Owner.IsExplicitlyNull())
+        if (R.Step == EBridgeWorkshopStep::Bridge && R.Owner.IsExplicitlyNull())
         {
             if (Players.IsEmpty()) return false;
             if (Players.Num() != 1 || Build || Players[0].Bag().Revision != 1) return Fail(TEXT("甲未独立开局"));
@@ -161,29 +161,29 @@ bool FGHBridgeWorkshopTest::RunTest(const FString&)
         if (!R.Peer.IsExplicitlyNull() && (Players.IsEmpty() || Players.Last().Session != R.Peer.Get()))
             return Fail(TEXT("乙的在线会话中断"));
 
-        if (R.Step == EStep::Leave)
+        if (R.Step == EBridgeWorkshopStep::Leave)
         {
             if (Build != 3 || !R.Guest.Matches(Players.Last())) return Fail(TEXT("离服期间乙的权益或建筑变化"));
             // 临时失去角色不代表登出。GameMode 交接离线快照后才会解除会话绑定。
             if (Players.Num() == 2 || (R.Owner.IsValid() && R.Owner->IsBound())) return false;
             UE_LOG(LogTemp, Display, TEXT("ServerBridgeWorkshop offline"));
-            R.Step = EStep::Return;
+            R.Step = EBridgeWorkshopStep::Return;
             return false;
         }
-        if (R.Step == EStep::Return && Players.Num() != 2) return false;
-        if (Players.IsEmpty() || (R.Step != EStep::Return && Players[0].Session != R.Owner.Get()))
+        if (R.Step == EBridgeWorkshopStep::Return && Players.Num() != 2) return false;
+        if (Players.IsEmpty() || (R.Step != EBridgeWorkshopStep::Return && Players[0].Session != R.Owner.Get()))
             return Fail(TEXT("甲提前离服"));
         const auto& Owner = Players[0];
         const auto& J = Owner.Journal();
         const auto& Bag = Owner.Bag();
-        if (R.Step == EStep::Bridge)
+        if (R.Step == EBridgeWorkshopStep::Bridge)
         {
             if (!Build) return false;
             if (Build != 1 || Parts.Num() != BridgeCount || !R.Builder.Construction(Parts, 0) || !SameBag(R.Builder.Bag, Bag))
                 return Fail(TEXT("首笔建桥或方材扣款错误"));
-            R.Step = EStep::Mill;
+            R.Step = EBridgeWorkshopStep::Mill;
         }
-        if (R.Step == EStep::Mill)
+        if (R.Step == EBridgeWorkshopStep::Mill)
         {
             if (!J.Mill) return false;
             if (Build != 2 || Parts.Num() != BridgeCount + PlatformCount || !R.Builder.Construction(Parts, BridgeCount) ||
@@ -194,12 +194,12 @@ bool FGHBridgeWorkshopTest::RunTest(const FString&)
             R.Floor = J.Mill->FloorId;
             UE_LOG(LogTemp, Display, TEXT("ServerBridgeWorkshop built build=2 bridge=%d floor=%d wood=%d"),
                 BridgeCount, R.Floor, Bag.Quantity(Wood));
-            R.Step = EStep::Join;
+            R.Step = EBridgeWorkshopStep::Join;
         }
         if (Players.Num() != 2) return false;
         const auto& Peer = Players[1];
         const int32 PeerWood = Peer.Bag().Quantity(Wood);
-        if (R.Step == EStep::Join)
+        if (R.Step == EBridgeWorkshopStep::Join)
         {
             if (Peer.Bag().Revision != 1 || PeerWood != Bag.Quantity(Wood) + 4 ||
                 !Peer.PackId() || Peer.Bag().Layout.Slots[GH::Pack::BackSlot].Item() != GH::Pack::EEntry::Pack ||
@@ -211,9 +211,9 @@ bool FGHBridgeWorkshopTest::RunTest(const FString&)
             R.Peer = Peer.Session;
             R.Guest.Save(Peer);
             if (!R.Guest.ChangeWood(1)) return Fail(TEXT("乙无法试算采木"));
-            R.Step = EStep::Start;
+            R.Step = EBridgeWorkshopStep::Start;
         }
-        if (R.Step == EStep::Start)
+        if (R.Step == EBridgeWorkshopStep::Start)
         {
             if (J.Order.Stage == EGHOrder::Idle) return false;
             auto* Mill = R.Mill.Get();
@@ -249,12 +249,12 @@ bool FGHBridgeWorkshopTest::RunTest(const FString&)
                 !SameBag(R.Builder.Bag, Bag)) return Fail(TEXT("承重件未击毁或开工扣费异常"));
             UE_LOG(LogTemp, Display, TEXT("ServerBridgeWorkshop hit build=3 floor=%d supports=%d order=%d wood=%d peerWood=%d"),
                 R.Floor, Mask, R.Order, Bag.Quantity(Wood), PeerWood);
-            R.Step = EStep::Refund;
+            R.Step = EBridgeWorkshopStep::Refund;
             return false;
         }
         if (Build != 3 || J.Order.Id != R.Order || !R.Guest.Matches(Peer))
             return Fail(TEXT("工单、乙的私人权益或建筑版本改变"));
-        if (R.Step == EStep::Refund)
+        if (R.Step == EBridgeWorkshopStep::Refund)
         {
             if (J.Order.Stage == EGHOrder::Running || R.Mill.IsValid()) return false;
             if (J.Mill || J.FacilityChanged != R.RunningRevision + 1 ||
@@ -262,9 +262,9 @@ bool FGHBridgeWorkshopTest::RunTest(const FString&)
                 (J.Order.Stage == EGHOrder::Refund && !SameBag(R.Builder.Bag, Bag)) ||
                 !R.Builder.ChangeWood(2)) return Fail(TEXT("失厂未转退料或提前入包"));
             UE_LOG(LogTemp, Display, TEXT("ServerBridgeWorkshop refund order=%d"), R.Order);
-            R.Step = EStep::Wear;
+            R.Step = EBridgeWorkshopStep::Wear;
         }
-        if (R.Step == EStep::Wear)
+        if (R.Step == EBridgeWorkshopStep::Wear)
         {
             if (J.Order.Stage != EGHOrder::Collected || !Bag.Layout.BonusSlots()) return false;
             const auto& Worn = Bag.Layout.Slots[GH::Pack::BackSlot];
@@ -274,9 +274,9 @@ bool FGHBridgeWorkshopTest::RunTest(const FString&)
                 !SameBag(R.Builder.Bag, Bag) || J.Revision != R.RunningRevision + 3)
                 return Fail(TEXT("领料未恰好一次或扩容装备错误"));
             R.Builder.Save(Owner);
-            R.Step = EStep::Leave;
+            R.Step = EBridgeWorkshopStep::Leave;
         }
-        else if (R.Step != EStep::Return || R.Owner.Get() == Owner.Session || !R.Builder.Matches(Owner))
+        else if (R.Step != EBridgeWorkshopStep::Return || R.Owner.Get() == Owner.Session || !R.Builder.Matches(Owner))
             return Fail(TEXT("重连没有恢复甲的原始库存或工单"));
         int32 Fixed = 0;
         for (const auto& P : Parts)
@@ -287,9 +287,9 @@ bool FGHBridgeWorkshopTest::RunTest(const FString&)
         }
         if (Fixed != BridgeCount + PlatformCount - 1) return Fail(TEXT("固定构件数量不符"));
         UE_LOG(LogTemp, Display, TEXT("ServerBridgeWorkshop %s build=3 wood=%d peerWood=%d pack=%llu peerPack=%llu journal=%d terrain=%d seed=%u surface=%08x fixed=%d"),
-            R.Step == EStep::Leave ? TEXT("snapshot") : TEXT("OK"), Bag.Quantity(Wood), PeerWood,
+            R.Step == EBridgeWorkshopStep::Leave ? TEXT("snapshot") : TEXT("OK"), Bag.Quantity(Wood), PeerWood,
             Owner.PackId(), Peer.PackId(), J.Revision, Game->Planet().Revision(), Generation.TerrainSeed, Scene->PlateauCRC(), Fixed);
-        return R.Step == EStep::Return;
+        return R.Step == EBridgeWorkshopStep::Return;
     }));
     return true;
 }
