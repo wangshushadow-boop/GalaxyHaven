@@ -59,6 +59,25 @@ namespace GH::Building
         Bag.ServerMove(First,Last,1,Layout.Version);
         if (!Test.TestTrue(TEXT("拆成三堆"), Middle > First && Last > Middle &&
             Layout.Slots[Middle].Count == 2 && Layout.Slots[Last].Count == 1)) return false;
+        // 生成钩子内移动一份原石，让丢包请求过期。新布局不能被旧试算覆盖。
+        auto* World = Bag.GetWorld();
+        const int32 Before = Layout.Version;
+        const uint64 StackId = Layout.Slots[Middle].InstanceId;
+        TWeakObjectPtr<AActor> Pending;
+        const auto Hook = World->AddOnActorPreSpawnInitialization(FOnActorSpawned::FDelegate::CreateLambda(
+            [&](AActor* Actor)
+            {
+                if (!Actor->IsA<AGHGroundItem>()) return;
+                Pending = Actor;
+                Bag.ServerMove(Middle, Last, 1, Before);
+            }));
+        Bag.ServerDrop(Middle, 2, Before, false);
+        World->RemoveOnActorPreSpawnInitialization(Hook);
+        if (!Test.TestTrue(TEXT("延迟生成时布局改变，撤销包裹且保留移堆结果"),
+            !Pending.IsExplicitlyNull() && !Pending.IsValid() && Stock.Quantity(Stone) == Limit &&
+            Layout.Version == Before + 1 && Layout.Slots[Middle].Count == 1 && Layout.Slots[Last].Count == 2))
+            return false;
+        Bag.ServerMove(Last, Middle, 1, Layout.Version);
         auto Expected = Layout.Slots;
         Expected[Middle] = {};
         const int32 Revision = Stock.Revision, Version = Layout.Version;
@@ -67,7 +86,7 @@ namespace GH::Building
         auto* Parcel = Option.Selected<AGHGroundItem>();
         if (!Test.TestTrue(TEXT("只丢中间堆，两侧数量和实例不变"), Layout.Slots == Expected &&
             Stock.Quantity(Stone) == Limit-2 && Stock.Revision == Revision+1 && Layout.Version == Version+1 &&
-            Parcel && Parcel->Contents.Count == 2)) return false;
+            Parcel && Parcel->Contents.Count == 2 && Parcel->Contents.InstanceId == StackId)) return false;
         const FVector Origin = Parcel->GetActorLocation();
         Parcel->SetActorLocation(Origin + FVector(0.,0.,100000.));
         if (!Test.TestTrue(TEXT("提示后包裹移远，执行重新检查距离"), Bag.PickUp(Parcel) == EGHResult::TooFar &&

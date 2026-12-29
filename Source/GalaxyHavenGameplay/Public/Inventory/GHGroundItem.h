@@ -13,7 +13,7 @@ class GALAXYHAVENGAMEPLAY_API AGHGroundItem : public AActor
     GENERATED_BODY()
 public:
     AGHGroundItem();
-    static AGHGroundItem* Drop(AGHPlanetCharacter& Character, FGHBagSlot Stack);
+    static TOptional<FTransform> FindSite(AGHPlanetCharacter& Character);
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
 
     UPROPERTY(Replicated)

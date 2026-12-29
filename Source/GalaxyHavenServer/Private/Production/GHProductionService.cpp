@@ -4,7 +4,7 @@
 #include "Facility/GHMillPlacement.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
-#include "Inventory/GHInventoryComponent.h"
+#include "Inventory/GHInventoryPlacement.h"
 #include "Players/GHPlayerTransactions.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Players/GHPlayerSession.h"
@@ -28,20 +28,8 @@ EGHResult FGHProductionService::CommitOrder(UGHPlayerSession& Session, UGHInvent
     const auto& J = Session.State();
     auto Bag = Inventory.GetSnapshot();
     auto Order = J.Order;
-    if (Action == EGHAction::StartRecipe)
-    {
-        if (Order.Id == MAX_int32) return R::Busy;
-        const auto Status = GH::Production::StartOrder(Recipe, Station.FacilityId, Bag, Order, Session.GetWorld());
-        if (Status != R::Success) return Status;
-        ++Order.Id;
-    }
-    else if (Action == EGHAction::Collect)
-    {
-        // 成品和失厂退料都只读开工快照。满包拒绝时整单保留。
-        const auto Status = GH::Production::CollectOrder(Order, Bag);
-        if (Status != R::Success) return Status;
-    }
-    else return R::Invalid;
+    const auto Status = GH::Production::PlanOrder(Action, Recipe, Station.FacilityId, Bag, Order, Session.GetWorld());
+    if (Status != R::Success) return Status;
 
     // 玩家与工人竞争同一份库存。装备回调只能看到工单与库存都已提交的状态。
     return Inventory.CommitSnapshot(MoveTemp(Bag), ExpectedInventory, ExpectedLayout, [&]
@@ -73,21 +61,20 @@ EGHResult FGHProductionService::Execute(UGHPlayerSession& Session, const GH::Jou
     if (J.Mill) return R::Already;
     if (!GH::Production::CanStartOrder(J.Order.Stage)) return R::Busy;
     if (Intent.Building != C.State.Planet().Structures().Revision()) return R::Stale;
+    const int32 Revision = J.Revision;
+    FGHInventoryPlacement Plan(*Inventory);
     GH::Facility::FMillSite Site;
     const auto Status = GH::Facility::SelectMillSite(C.Player, C.State, Site);
     if (Status != R::Success) return Status;
-    auto Bag = Inventory->GetSnapshot();
-    auto* World = Session.GetWorld();
-    const auto Payment = GH::Production::Recipe(C.Selection.Line, Bag, World);
+    const auto Payment = GH::Production::Recipe(C.Selection.Line, Plan.Next, Session.GetWorld());
     if (Payment != R::Success) return Payment;
-
-    auto* Mill = World->SpawnActor<AGHFieldStation>(Site.Transform.GetLocation(), Site.Transform.Rotator());
-    if (!IsValid(Mill)) return R::Blocked;
-    Mill->SetMillFloor(Session, Site.FloorId, Intent.DefinitionId, MoveTemp(Site.Supports));
-    const auto Result = Inventory->CommitSnapshot(MoveTemp(Bag), Intent.Inventory, Intent.Layout, [&]
+    return Plan.Commit<AGHFieldStation>(C.Player, Site.Transform, [&]
     {
-        Session.InstallMill(*Mill);
+        return Session.IsBound() && J.Revision == Revision && !J.Mill &&
+            Intent.Building == C.State.Planet().Structures().Revision();
+    }, [&](AGHFieldStation& Mill)
+    {
+        Mill.SetMillFloor(Session, Site.FloorId, Intent.DefinitionId, MoveTemp(Site.Supports));
+        Session.InstallMill(Mill);
     });
-    if (Result != R::Success) Mill->Destroy();
-    return Result;
 }

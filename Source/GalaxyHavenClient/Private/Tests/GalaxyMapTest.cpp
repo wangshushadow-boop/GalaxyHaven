@@ -767,6 +767,8 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
                 Run->Next = Now + .25;
                 return false;
             }
+            FGHChestPreview Preview;
+            const auto Option = Bag->ChestOption(&Preview);
             for (uint8 Item = Soil; Item < GH::Inventory::MaterialCount(); ++Item)
                 if (Stock.Quantity(Item) > Stock.Quantity(Run->Stored)) Run->Stored = Item;
             if (!Run->bSelected)
@@ -774,7 +776,7 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
                 if (!FindWidget(PlanetView().ToSharedRef(),"BagUse"))
                 {
                     if (!TestTrue(TEXT("点击新采集的材料格"), ClickButton(FName(*FString::Printf(TEXT("PackResource%d"),Run->Stored))))) return true;
-                    if (!TestTrue(TEXT("未建造时没有随身箱子"),!Bag->HasChest() && !Bag->PreviewTransfer(Run->Stored,true) &&
+                    if (!TestTrue(TEXT("未建造时没有随身箱子"),!Bag->HasChest() && !Option.Available() && !Preview.Deposit[Run->Stored] &&
                         Stock.Quantity(Wood,false) == 0)) return true;
                 }
                 if (!UsePackItem("PackChest")) return false;
@@ -782,7 +784,7 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
                 Run->Next = Now + .15;
                 return false;
             }
-            if (!Bag->HasChest() || !Bag->ChestOption().Available())
+            if (!Bag->HasChest() || !Option.Available())
             {
                 if (Now - Run->Next < 3.) return false;
                 AddError(FString::Printf(TEXT("无法开箱：建造=%d 木材=%d 反馈=%s"),Bag->HasChest(),Stock.Quantity(Wood),
@@ -796,7 +798,7 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
                     if (Chest->GetOwner() == PC)
                     {
                         TestTrue(TEXT("开箱目标必须是已激活的自有箱子"),
-                            Chest->IsAreaActive() && Bag->ChestOption().Selected<AGHStorageChest>() == Chest);
+                            Chest->IsAreaActive() && Option.Selected<AGHStorageChest>() == Chest);
                         const auto Region = Chest->LocalRegionBounds();
                         for (const auto* Part : TInlineComponentArray<UStaticMeshComponent*>(Chest))
                         {
@@ -814,8 +816,11 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
                 Run->Next = Now + .25;
                 return false;
             }
-            Run->BeforeStore = Stock.Quantity(Run->Stored);
-            Run->Moved = Bag->PreviewTransfer(Run->Stored, true);
+            Run->BeforeStore = Preview.Held[Run->Stored];
+            Run->Moved = Preview.Deposit[Run->Stored];
+            TestTrue(TEXT("同页材料总量和存取方向与库存一致"),
+                Run->BeforeStore == Stock.Quantity(Run->Stored) && Preview.Held[Wood] == Stock.Quantity(Wood) &&
+                !Preview.Stored[Run->Stored] && !Preview.Withdraw[Run->Stored]);
             if (!TestTrue(TEXT("点击存入新采集的材料"), Run->Stored != Wood && Run->Moved > 0 &&
                 ClickButton(FName(*FString::Printf(TEXT("Store%d"), Run->Stored))))) return true;
             ++Run->Step;
@@ -824,9 +829,13 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
         if (Run->Step == 5)
         {
             if (Stock.Revision != 5) return false;
+            // 等待背包面板按新库存刷新整页预览后再点击取回。
+            const FName Take(*FString::Printf(TEXT("Take%d"), Run->Stored));
+            const auto Button = FindWidget(PlanetView().ToSharedRef(), Take);
+            if (!Button || !Button->IsEnabled()) return false;
             TestTrue(TEXT("私人箱子与背包守恒"), Stock.Quantity(Run->Stored, false) == Run->Moved &&
                 Stock.Quantity(Run->Stored) == Run->BeforeStore - Run->Moved);
-            if (!TestTrue(TEXT("取回采集物"), ClickButton(FName(*FString::Printf(TEXT("Take%d"), Run->Stored))))) return true;
+            if (!TestTrue(TEXT("取回采集物"), ClickButton(Take))) return true;
             ++Run->Step;
             return false;
         }

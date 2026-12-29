@@ -6,8 +6,26 @@ class AGHGalaxyGameState;
 
 namespace GH::Camp
 {
-    Interaction::FOption WorkOption(const UGHJourney& Journal, EGHAction Command);
-    bool CanCommand(TWeakObjectPtr<UGHJourney> Journal, EGHAction Command);
+    // 仅由当前营地面板持有。每帧复核工位，背包、工单或报价变化时才重新试算。
+    struct FWorkPreview
+    {
+        EGHResult Check(const UGHJourney& Journal, EGHAction Command, int32 RecipeId = 0);
+
+    private:
+        uint64 Frame = MAX_uint64;
+        int32 AccessRevision = 0;
+        Interaction::FOption Access{Interaction::EVerb::StartWork};
+        struct FInputs
+        {
+            int32 Journal, Inventory, Layout, Facility, Catalog;
+            int64 Quote;
+            bool operator==(const FInputs&) const = default;
+        } Inputs{};
+        TMap<int32, EGHResult> Results;
+    };
+
+    bool CanCommand(TWeakObjectPtr<UGHJourney> Journal, EGHAction Command,
+        FWorkPreview* Preview = nullptr, int32 RecipeId = 0);
     int32 CatalogVersion(EGHAction Command, const AGHGalaxyGameState* Game);
 
     // 只保留展示时的编号和版本。目录刷新后，旧按钮不能用新报价成交。
@@ -18,9 +36,8 @@ namespace GH::Camp
         int32 Id;
         int32 Version;
         int64 Quote = 0;
-        int32 FacilityId = 0;
 
-        bool Enabled(const Interaction::FOption* Preview = nullptr) const;
+        bool Enabled(FWorkPreview* Preview = nullptr) const;
         void Submit() const;
     };
 }

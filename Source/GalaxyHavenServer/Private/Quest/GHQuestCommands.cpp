@@ -19,6 +19,8 @@ EGHResult GH::Quests::HandleQuest(UGHPlayerSession& Session, const GH::Journey::
     }
     const auto Result = C.Intent.Action == EGHAction::Accept
         ? AcceptQuest(Quest, Offer, Revision) : Players::TurnIn(Quest, Wallet);
-    if (Result == EGHResult::Success) Session.CommitQuest(MoveTemp(Quest), Wallet);
-    return Result;
+    if (Result != EGHResult::Success) return Result;
+    if (!C.Journal.CanAdvance(C.Intent.Action, &Quest)) return EGHResult::JournalLimit;
+    Session.CommitQuest(MoveTemp(Quest), Wallet);
+    return EGHResult::Success;
 }

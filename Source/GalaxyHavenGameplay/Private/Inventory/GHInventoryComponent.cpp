@@ -1,4 +1,5 @@
 #include "Inventory/GHInventoryComponent.h"
+#include "Inventory/GHInventoryPlacement.h"
 #include "Combat/GHRangedWeapons.h"
 #include "Inventory/WoodTransfer.h"
 #include "Debug/GHDebug.h"
@@ -394,8 +395,9 @@ void UGHInventoryComponent::ServerSort_Implementation(int32 LayoutVersion)
     else ClientMoveRejected(Result);
 }
 
-GH::Interaction::FOption UGHInventoryComponent::ChestOption() const
+GH::Interaction::FOption UGHInventoryComponent::ChestOption(FGHChestPreview* Out) const
 {
+    using namespace GH::Inventory;
     GH::Interaction::FOption Option(GH::Interaction::EVerb::OpenChest);
     if (const auto* Pawn = OwnerCharacter())
         Option.Consider(*Pawn, Storage.Get(), {EGHParam::ChestReach}, [&]
@@ -403,6 +405,23 @@ GH::Interaction::FOption UGHInventoryComponent::ChestOption() const
             if (Storage->GetOwner() != GetOwner()) return EGHResult::Stale;
             return Storage->IsAreaActive() ? EGHResult::Success : EGHResult::NotReady;
         });
+    if (!Out) return Option;
+    *Out = {};
+    if (!Option.Available()) return Option;
+    const auto Totals = Snapshot.Layout.Materials();
+    if (!Totals || Snapshot.Chest.Num() != MaterialCount()) return Option;
+    Out->Held = *Totals;
+    const bool bTransfer = Snapshot.CanTransfer();
+    const bool bFree = Snapshot.Layout.FreeSlot() != INDEX_NONE;
+    for (uint8 Item = 0; Item < Snapshot.Chest.Num(); ++Item)
+    {
+        const int32 Held = (*Totals)[Item], Stored = Snapshot.Chest[Item];
+        Out->Stored[Item] = Stored;
+        if (!bTransfer || (!Held && !Stored)) continue;
+        const int32 Batch = TransferLimit(GetWorld(), Item), Limit = Snapshot.Limit(Item);
+        if (Held) Out->Deposit[Item] = Preview(Held, Stored, Batch, Limit, Batch);
+        if (Stored && (Held || bFree)) Out->Withdraw[Item] = Preview(Stored, Held, Batch, Limit, Batch);
+    }
     return Option;
 }
 
@@ -411,50 +430,48 @@ int32 UGHInventoryComponent::ChestCost() const
     return int32(GH::Debug::Read(GetWorld(),EGHParam::ChestCost));
 }
 
+EGHResult UGHInventoryComponent::BuildChest(int32 ExpectedRevision, int32 ExpectedWoodCost)
+{
+    using namespace GH::Inventory;
+    using R = EGHResult;
+    auto* Pawn = OwnerCharacter();
+    if (!Pawn || ExpectedRevision != Snapshot.Revision || ExpectedWoodCost != ChestCost()) return R::Stale;
+    if (HasChest()) return R::Already;
+    FGHInventoryPlacement Plan(*this);
+    FAmounts Cost{};
+    Cost[Wood] = -ExpectedWoodCost;
+    if (auto Result = Plan.Next.PlanMaterials(Cost); Result != EChange::Success) return InventoryResult(Result);
+    const auto Site = AGHStorageChest::FindSite(*Pawn);
+    if (!Site) return R::Blocked;
+    return Plan.Commit<AGHStorageChest>(*Pawn, *Site, [&]{ return !HasChest() && ChestCost() == ExpectedWoodCost; },
+        [&](AGHStorageChest& Chest)
+        {
+            Storage = &Chest;
+            Chest.SetOwner(GetOwner());
+        });
+}
+
 void UGHInventoryComponent::ServerBuildChest_Implementation(int32 ExpectedRevision, int32 ExpectedWoodCost)
 {
-    using namespace GH::Inventory;
-    if (!Snapshot.Revision) return;
-    auto* Pawn = OwnerCharacter();
-    // 调参可能只改变费用而不改变库存版本。仅按专服复核过的本次报价建造。
-    const int32 WoodCost = ChestCost();
-    if (!HasChest() && Pawn && Snapshot.Revision == ExpectedRevision &&
-        WoodCost == ExpectedWoodCost && Snapshot.Quantity(Wood) >= WoodCost)
-    {
-        Storage = AGHStorageChest::Build(*Pawn);
-        if (HasChest() && !ApplyMaterial(Wood,-WoodCost,ExpectedRevision))
-        {
-            Storage->Destroy();
-            Storage = nullptr;
-        }
-    }
+    const auto Result = BuildChest(ExpectedRevision, ExpectedWoodCost);
     UE_LOG(LogTemp,Display,TEXT("GalaxyHaven chest built=%d accessible=%d wood=%d"),
-        HasChest(),ChestOption().Available(),Snapshot.Quantity(Wood));
-    ClientChestResult(HasChest());
+        Result == EGHResult::Success,ChestOption().Available(),Snapshot.Quantity(GH::Inventory::Wood));
+    ClientChestResult(Result);
 }
 
-void UGHInventoryComponent::ClientChestResult_Implementation(bool bBuilt)
+void UGHInventoryComponent::ClientChestResult_Implementation(EGHResult Result)
 {
-    TransferFeedback = bBuilt ? INVTEXT("箱子已建好，靠近后按 E 打开") :
-        INVTEXT("建造失败，请核对最新费用和附近的平整空地");
-}
-
-int32 UGHInventoryComponent::PreviewTransfer(uint8 Item, bool bToChest) const
-{
-    using namespace GH::Inventory;
-    if (Item >= MaterialCount() || !Snapshot.CanTransfer() || !ChestOption().Available()) return 0;
-    const auto Totals = Snapshot.Layout.Materials();
-    if (!Totals) return 0;
-    const int32 Held = (*Totals)[Item], Stored = Snapshot.Chest[Item];
-    if (!bToChest && !Held && Snapshot.Layout.FreeSlot() == INDEX_NONE) return 0;
-    const int32 Limit = TransferLimit(GetWorld(),Item);
-    return Preview(bToChest ? Held : Stored, bToChest ? Stored : Held, Limit, Snapshot.Limit(Item), Limit);
+    if (Result == EGHResult::Success) TransferFeedback = INVTEXT("箱子已建好，靠近后按 E 打开");
+    else if (Result == EGHResult::Blocked) TransferFeedback = INVTEXT("建造失败，请检查附近是否有平整空地");
+    else TransferFeedback = GH::Interaction::Failure(GH::Interaction::EVerb::OpenChest, Result);
 }
 
 void UGHInventoryComponent::RequestTransfer(uint8 Item, bool bToChest)
 {
     const auto* Player = Cast<APlayerController>(GetOwner());
-    if (!Player || !Player->IsLocalController() || IsPending() || !PreviewTransfer(Item, bToChest)) return;
+    if (!Player || !Player->IsLocalController() || IsPending()) return;
+    FGHChestPreview Current;
+    if (!ChestOption(&Current).Available() || !Current.Amount(Item, bToChest)) return;
     bPending = true;
     ServerTransfer(Item, bToChest, Snapshot.Revision);
 }
@@ -500,15 +517,6 @@ void UGHInventoryComponent::ClientTransferResult_Implementation(uint8 Item, int3
         GH::Interaction::Failure(GH::Interaction::EVerb::OpenChest, Result);
     ConfirmedRevision = ServerRevision;
     bPending = false;
-}
-
-bool UGHInventoryComponent::ApplyMaterial(GH::Inventory::EResource Item, int32 Amount, int32 ExpectedRevision)
-{
-    GH::Inventory::FAmounts Delta{};
-    if (Item >= GH::Inventory::MaterialCount()) return false;
-    Delta[Item] = Amount;
-    FText Error;
-    return ApplyMaterials(Delta,ExpectedRevision,Error);
 }
 
 bool UGHInventoryComponent::ApplyMaterials(const GH::Inventory::FAmounts& Amounts, int32 ExpectedRevision, FText& Error)

@@ -342,11 +342,11 @@ namespace GH::Pack
                 return SNew(SButton).IsFocusable(false).ButtonStyle(Button()).HAlign(HAlign_Center)
                     .Tag(FName(*FString::Printf(TEXT("%s%d"),bStore ? TEXT("Store") : TEXT("Take"),I)))
                     .IsEnabled_Lambda([this,I,bStore]{
-                        return Bag.IsValid() && !Bag->IsPending() && Bag->PreviewTransfer(I,bStore)>0;
+                        return Bag.IsValid() && !Bag->IsPending() && Chest.Amount(I,bStore)>0;
                     })
                     .ButtonColorAndOpacity(bStore ? Cyan : Gold).ForegroundColor(Ink)
                     .TextStyle(Action()).Text_Lambda([this,I,bStore]{
-                        const int32 N = Bag.IsValid() ? Bag->PreviewTransfer(I,bStore) : 0;
+                        const int32 N = Chest.Amount(I,bStore);
                         return FText::FromString(FString::Printf(TEXT("%s %d"),bStore ? TEXT("存入") : TEXT("取出"),N));
                     })
                     .OnClicked_Lambda([this,I,bStore]{
@@ -363,9 +363,8 @@ namespace GH::Pack
                     SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",11)).ColorAndOpacity(Light)
                     .Text_Lambda([this,I]{
                         if (!Bag.IsValid()) return FText::GetEmpty();
-                        const auto& Stock = Bag->GetSnapshot();
                         return FText::FromString(FString::Printf(TEXT("%s    %d   /   %d"),
-                            Building::BuildText::Ingredient(I),Stock.Quantity(I),Stock.Quantity(I,false)));
+                            Building::BuildText::Ingredient(I),Chest.Held[I],Chest.Stored[I]));
                     })
                 ]
                 + SHorizontalBox::Slot().Padding(3,2)[Transfer(true)]

@@ -540,6 +540,15 @@ namespace GH::DebugTests
                         if (Phase==7)
                         {
                             if (!Bag->HasChest() || Wood) return false;
+                            Bag->ServerBuildChest(Stock.Revision, Bag->ChestCost());
+                            ++Phase;
+                            return false;
+                        }
+                        if (Phase==8)
+                        {
+                            const auto Already = Interaction::Failure(Interaction::EVerb::OpenChest, EGHResult::Already);
+                            if (!Bag->GetTransferFeedback().EqualTo(Already)) return false;
+                            if (!Bag->HasChest() || Wood) return Fail(TEXT("重复建箱改变了库存或箱子归属"));
                             Request = Service->Submit({{P::ChestCost,3}});
                             ++Phase;
                             return false;

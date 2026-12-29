@@ -9,7 +9,24 @@ namespace GH::Resource
     using namespace GH::Inventory;
     using P = EGHParam;
 
+    FHarvestReceipt::FCheck FHarvestReceipt::Admission;
     FHarvestReceipt::FConfirmed FHarvestReceipt::Confirmed;
+
+    bool FHarvestReceipt::CanCommit(AActor& Player, int32 Previous, const FAmounts& Gains)
+    {
+        return Previous > 0 && Previous < MAX_int32 &&
+            (!Admission.IsBound() || Admission.Execute(FHarvestReceipt{Player, Previous + 1, Gains}));
+    }
+
+    bool DepositHarvest(UGHInventoryComponent& Bag, int32 Previous, const FAmounts& Gains, FText& Error)
+    {
+        if (!FHarvestReceipt::CanCommit(*Bag.GetOwner(), Previous, Gains))
+        {
+            Error = INVTEXT("无法记录本次采集，资源未消耗");
+            return false;
+        }
+        return Bag.ApplyMaterials(Gains, Previous, Error);
+    }
 
     void FHarvestReceipt::Publish(AActor& Player, int32 Previous, const FAmounts& Gains)
     {

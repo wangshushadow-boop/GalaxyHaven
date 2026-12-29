@@ -1,4 +1,4 @@
-#include "Inventory/GHInventoryComponent.h"
+#include "Inventory/GHInventoryPlacement.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "EngineUtils.h"
 #include <gametools/inventory/transfer.hpp>
@@ -112,33 +112,27 @@ bool UGHInventoryComponent::TryDrop(int32 Index, int32 Count, int32 LayoutVersio
     // 工具留在手里时不可移出背包。先收起可以保证装备与丢下跨通道到达时不会复制工具。
     if (Pawn->Hands().HeldEntry() == uint8(Entry))
         return false;
-    AGHGroundItem* Item = nullptr;
-    if (!bDiscard)
+    using GH::Inventory::EChange;
+    const auto Take = [&](FGHInventorySnapshot& Stock, FGHBagSlot* Parcel)
     {
-        const int32 Revision = Snapshot.Revision;
-        Item = AGHGroundItem::Drop(*Pawn,FGHBagSlot(Entry,Count,Slot.InstanceId));
-        if (!Item) return false;
-        if (Snapshot.Revision != Revision || Layout.Version != LayoutVersion)
-        {
-            Item->Destroy();
-            return false;
-        }
+        const auto Result = Stock.Layout.MoveStack(Index, Parcel, Count);
+        if (bResource && Result == EChange::Success) ++Stock.Revision;
+        return Result;
+    };
+    if (bDiscard)
+    {
+        if (ChangeInventory([&]{ return Take(Snapshot, nullptr); }) != EChange::Success) return false;
+        GetOwner()->ForceNetUpdate();
+        return true;
     }
-    if (ChangeInventory([&]
-    {
-        auto& Selected = Layout.Slots[Index];
-        Selected.Count -= Count;
-        if (!Selected.Count) Selected = {};
-        if (bResource) ++Snapshot.Revision;
-        ++Layout.Version;
-        return GH::Inventory::EChange::Success;
-    }) != GH::Inventory::EChange::Success)
-    {
-        if (Item) Item->Destroy();
-        return false;
-    }
-    GetOwner()->ForceNetUpdate();
-    return true;
+
+    FGHInventoryPlacement Plan(*this);
+    FGHBagSlot Parcel;
+    if (Take(Plan.Next, &Parcel) != EChange::Success) return false;
+    const auto Site = AGHGroundItem::FindSite(*Pawn);
+    return Site && Plan.Commit<AGHGroundItem>(*Pawn, *Site,
+        [&]{ return Pawn->Hands().HeldEntry() != uint8(Entry); },
+        [&](AGHGroundItem& Item){ Item.Contents = Parcel; }) == EGHResult::Success;
 }
 
 void UGHInventoryComponent::ServerDropStock_Implementation(uint8 Material, EGHShape Shape, int32 Count, int32 ExpectedRevision)
@@ -153,21 +147,18 @@ bool UGHInventoryComponent::TryDropStock(uint8 Material, EGHShape Shape, int32 C
     if (!Pawn || !Pawn->Actions().Allows(EGHMotion::Interact) || Snapshot.Revision != ExpectedRevision ||
         Index == INDEX_NONE || Count <= 0 || Count > GH::Stock::Capacity) return false;
 
-    // 复用建造扣料事务。包裹有合法落点才提交，创建期间库存发生变化则撤回包裹。
+    FGHInventoryPlacement Plan(*this);
     GH::Stock::FDelta Cost;
     Cost.Changes[Index] = -Count;
     FGHStockPayment Payment;
-    if (PrepareConstruction(Cost,&Payment) != GH::Inventory::EChange::Success) return false;
-    auto* Item = AGHGroundItem::Drop(*Pawn,FGHBagSlot(GH::Pack::EEntry::Stock,Count));
-    if (!Item) return false;
-    Item->StockMaterial = Material;
-    Item->StockShape = Shape;
-    if (!CommitConstruction(MoveTemp(Payment),ExpectedRevision))
+    if (Payment.Prepare(Plan.Next, Cost) != GH::Inventory::EChange::Success || !Payment.Apply(Plan.Next)) return false;
+    const auto Site = AGHGroundItem::FindSite(*Pawn);
+    return Site && Plan.Commit<AGHGroundItem>(*Pawn, *Site, []{ return true; }, [&](AGHGroundItem& Item)
     {
-        Item->Destroy();
-        return false;
-    }
-    return true;
+        Item.Contents = FGHBagSlot(GH::Pack::EEntry::Stock, Count);
+        Item.StockMaterial = Material;
+        Item.StockShape = Shape;
+    }) == EGHResult::Success;
 }
 
 void UGHInventoryComponent::ClientDropResult_Implementation(EGHDropSource Source, bool bSuccess)

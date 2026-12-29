@@ -303,7 +303,7 @@ TArray<FIntVector> UGHTerrainToolComponent::EditTerrain(GH::Planet::FTerrainBrus
     FText Error;
     auto Dirty = State->Planet().CommitBrush(Plan, [&]
     {
-        return bFreeFill || Brush.Harvest <= 0 || Bag->ApplyMaterials(Plan.Amounts, InventoryRevision, Error);
+        return bFreeFill || Brush.Harvest <= 0 || GH::Resource::DepositHarvest(*Bag, InventoryRevision, Plan.Amounts, Error);
     }, &Error);
     if (Dirty.IsEmpty())
     {
@@ -344,7 +344,7 @@ bool UGHTerrainToolComponent::DrillObject(const FHitResult& Hit, const FGHTerrai
         GH::Inventory::FAmounts Reward{};
         Reward[GH::Inventory::Wood] = State->Planet().Terrain()->TreeWood();
         if (!State->Planet().ChopTree(Request.TreeId, [&]
-            { return Bag->ApplyMaterials(Reward, Request.InventoryRevision, Feedback); })) return false;
+            { return GH::Resource::DepositHarvest(*Bag, Request.InventoryRevision, Reward, Feedback); })) return false;
         GH::Resource::FHarvestReceipt::Publish(*Bag->GetOwner(), Request.InventoryRevision, Reward);
         Feedback = FText::Format(INVTEXT("木材 +{0}"), FText::AsNumber(Reward[GH::Inventory::Wood]));
         return true;

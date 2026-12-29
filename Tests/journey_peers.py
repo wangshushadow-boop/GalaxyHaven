@@ -15,7 +15,7 @@ ROLES = {
     "QuestVariant": (r"NetworkQuestVariant OK first=(\d) hits=2 quest=5091 monster=6091 table=7091 brick=2 balance=137\b", ["0", "1"]),
     "GatherQuest": (r"NetworkGatherQuest OK first=(\d) quest=5291 progress=(\d+) metal=(\d+) stored=0 balance=(\d+)\b",
                     [("0", "0", "0", "0"), ("1", "5", "6", "75")]),
-    "GatherOff": (r"NetworkGatherOff OK first=(\d) quest=0 progress=0 metal=0 stored=(\d+) balance=(\d+)\b",
+    "GatherOff": (r"NetworkGatherOff OK first=(\d) quest=0 progress=0 metal=0 stored=(\d+) balance=(\d+) camp=[67]\b",
                   [("0", "0", "0"), ("1", "1", "20")]),
     "SkillVariant": (r"NetworkSkillVariant OK driver=(\d) balance=(\d+) skill=3091", [("0", "0"), ("1", "8")]),
     "ItemVariant": (r"NetworkItemVariant OK driver=(\d) entry=128 window=110-230 healed=4\+6\b", ["0", "1"]),
@@ -514,16 +514,26 @@ def verify_peers(session, case):
 
 def verify_gather(log, enabled):
     # 双方分别采矿和伐木。核对专服实际裁决，尤其是同号重放与新号旧代次的区别。
-    actions, mines = {}, []
-    for key, action, owner, result, replay, versions, definition in re.findall(
+    actions, mines, timeline = {}, [], []
+    for key, action, owner, result, replay, journal, inventory, layout, definition in re.findall(
             r"Journey id=(\d+) action=(1|2|9|12|27) owner=(\S+) result=(\d+) replay=(\d) "
-            r"(revision=\d+ inventory=\d+ layout=\d+) .*?definition=(\d+)\b", log):
-        actions.setdefault(owner, []).append((int(action), int(result), int(replay), int(definition)))
+            r"revision=(\d+) inventory=(\d+) layout=(\d+) .*?definition=(\d+)\b", log):
+        event = (int(action), int(result), int(replay), int(definition))
+        actions.setdefault(owner, []).append(event)
+        versions = (int(journal), int(inventory), int(layout))
+        timeline.append((owner, event, versions))
         if action == "2":
             mines.append((key, versions))
     wood, metal = (1, 0, 0, 0), (2, 0, 0, 0)
     if not enabled:
-        return sorted(actions.values()) == [[wood], [metal, (27, 0, 0, 1001)]]
+        if len(timeline) != 5:
+            return False
+        observer, miner = timeline[0][0], timeline[1][0]
+        # 出售后甲依次建箱、存入、采木。乙等第六代后交单被拒，权益版本仍与首轮采木一致。
+        order = [(observer, wood), (miner, metal), (miner, (27, 0, 0, 1001)), (miner, wood), (observer, (12, 7, 0, 0))]
+        _, inventory, layout = timeline[2][2]
+        return (observer != miner and [(who, event) for who, event, _ in timeline] == order and
+                timeline[3][2][1:] == (inventory + 3, layout + 3) and timeline[4][2] == timeline[0][2])
     accept = (9, 0, 0, 5291)
     observer = [accept, wood, (12, 7, 0, 0)]
     miner = [accept, metal, (2, 0, 1, 0), (2, 2, 0, 0), (12, 1, 0, 0), metal, (12, 0, 0, 0), (12, 10, 0, 0), wood]

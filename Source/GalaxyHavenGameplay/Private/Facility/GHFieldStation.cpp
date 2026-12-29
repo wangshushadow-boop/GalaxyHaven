@@ -45,6 +45,7 @@ void AGHFieldStation::BeginPlay()
     }
     Presence->Watch(LocalRegionBounds().TransformBy(GetActorTransform()),
         UGHRegionPresence::FChanged::CreateUObject(this, &ThisClass::OnRegionChanged));
+    RefreshWorkArea();
     if (!HasAuthority()) SetActorTickEnabled(false);
 }
 
@@ -118,7 +119,7 @@ void AGHFieldStation::SetMillFloor(UGHPlayerSession& Session, int32 Id, int32 De
     FloorId = Id;
     MillMembers = MoveTemp(Supports);
     MillMount = GetActorTransform();
-    RefreshWorkArea();
+    if (HasActorBegunPlay()) RefreshWorkArea();
 }
 
 void AGHFieldStation::OnRegionChanged(EGHRegionState State)

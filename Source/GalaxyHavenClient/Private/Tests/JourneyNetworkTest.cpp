@@ -967,13 +967,10 @@ namespace GH::JourneyTests
                     return Fail(TEXT("非目标材料或他人的采集改变了乙的权益"));
                 if (Step == 2) return Send(Journey, Action::Harvest, 3);
                 if (Wood != InitialWood + 1) return Fail(TEXT("乙采木结算异常"));
-                if (bEnabled)
-                {
-                    if (Camp.Revision < 8) return false;
-                    if (Step == 3) return Send(Journey, Action::TurnIn, 4, EExpect::NotReady);
-                }
-                // 箱体公开，存取权限和库存仍归建造者。
-                else if (!TActorIterator<AGHStorageChest>(Journey.GetWorld())) return false;
+                // 甲确认存箱或交单后才采木。乙等到该次采木，再经专服回执复核私人权益。
+                if (Camp.Revision < (bEnabled ? 8 : 6)) return false;
+                if (!bEnabled && !TActorIterator<AGHStorageChest>(Journey.GetWorld())) return false;
+                if (Step == 3) return Send(Journey, Action::TurnIn, 4, EExpect::NotReady);
             }
             else switch (Step)
             {
@@ -1018,20 +1015,30 @@ namespace GH::JourneyTests
                 Step = 12;
                 return false;
             case 12:
+            {
+                FGHChestPreview Preview;
                 if (Wood != InitialWood - PackComponent.ChestCost() || !PackComponent.HasChest() ||
-                    PackComponent.PreviewTransfer(Inventory::Metal, true) != 1) return false;
+                    !PackComponent.ChestOption(&Preview).Available() || Preview.Deposit[Inventory::Metal] != 1) return false;
                 PackComponent.RequestTransfer(Inventory::Metal, true);
                 Step = 13;
                 return false;
+            }
             case 13:
                 if (PackComponent.IsPending()) return false;
                 if (Metal || Stored != 1 || Wood != InitialWood - PackComponent.ChestCost() || State.Wallet.Balance != 20)
                     return Fail(TEXT("关闭委托后私人箱存入或造箱扣费异常"));
+                // 等待首轮采矿刷新，保证第六代只可能来自入箱确认后的采木。
+                if (Camp.Revision < 5) return false;
+                return Send(Journey, Action::Harvest, 14);
+            case 14:
+                if (Camp.Revision < 6) return false;
+                if (Metal || Stored != 1 || Wood != InitialWood - PackComponent.ChestCost() + 1 || State.Wallet.Balance != 20)
+                    return Fail(TEXT("存箱后的采木改变了已确认的交易或私人库存"));
                 break;
             default: return Fail(TEXT("采集委托阶段无效"));
             }
-            UE_LOG(LogTemp, Display, TEXT("Network%s OK first=%d quest=%d progress=%d metal=%d stored=%d balance=%lld"),
-                Name, bFirst, Quest.Id, Quest.Progress, Metal, Stored, State.Wallet.Balance);
+            UE_LOG(LogTemp, Display, TEXT("Network%s OK first=%d quest=%d progress=%d metal=%d stored=%d balance=%lld camp=%d"),
+                Name, bFirst, Quest.Id, Quest.Progress, Metal, Stored, State.Wallet.Balance, Camp.Revision);
             return true;
         }
 

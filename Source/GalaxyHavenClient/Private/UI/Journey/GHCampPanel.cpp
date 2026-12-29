@@ -46,6 +46,7 @@ namespace GH::Camp
             return TEXT("操作无效");
         case EGHResult::Stale: return TEXT("状态已更新，请重新确认");
         case EGHResult::TooFar: return TEXT("请靠近对应站点并避开遮挡");
+        case EGHResult::JournalLimit: return TEXT("本局日志剩余次数不足，无法保证委托结算");
         case EGHResult::InventoryLimit: return TEXT("本局库存操作次数已达上限");
         case EGHResult::DeliveryBlocked: return TEXT("请先移出材料，为工单成品或退料留出空间");
         case EGHResult::NoRoom:
@@ -266,7 +267,8 @@ namespace GH::Camp
         ];
     }
 
-    static TSharedRef<SWidget> Commands(TWeakObjectPtr<UGHJourney> Journal, std::initializer_list<A> Actions)
+    static TSharedRef<SWidget> Commands(TWeakObjectPtr<UGHJourney> Journal, std::initializer_list<A> Actions,
+        TSharedPtr<FWorkPreview> Work = {})
     {
         auto Row = SNew(SHorizontalBox);
         for (A Command : Actions)
@@ -279,7 +281,7 @@ namespace GH::Camp
                 .TextStyle(Action()).ButtonStyle(Button()).ContentPadding(FMargin(4,7))
                 .ButtonColorAndOpacity(Ink).ForegroundColor(Light)
                 .Text_Lambda([Journal,Command]{return Journal.IsValid() ? Label(Command,*Journal.Get()) : FText::GetEmpty();})
-                .IsEnabled_Lambda([Journal,Command]{ return CanCommand(Journal, Command); })
+                .IsEnabled_Lambda([Journal,Command,Work]{ return CanCommand(Journal, Command, Work.Get()); })
                 .OnClicked_Lambda([Journal,Command]{
                     if (CanCommand(Journal, Command)) Journal->Send(Command);
                     return FReply::Handled();
@@ -560,12 +562,14 @@ namespace GH::Camp
     {
     public:
         SLATE_BEGIN_ARGS(SCampEntries) {}
+            SLATE_ARGUMENT(TSharedPtr<FWorkPreview>, WorkPreview)
         SLATE_END_ARGS()
 
-        void Construct(const FArguments&, TWeakObjectPtr<UGHJourney> InJournal, A InCommand)
+        void Construct(const FArguments& Args, TWeakObjectPtr<UGHJourney> InJournal, A InCommand)
         {
             Journal = InJournal;
             Command = InCommand;
+            WorkPreview = Args._WorkPreview;
             if (Journal.IsValid() && (Command == A::CraftRecipe || Command == A::StartRecipe || Command == A::BuildMill))
                 Bag = Journal->GetOwner()->FindComponentByClass<UGHInventoryComponent>();
             Refresh();
@@ -580,7 +584,7 @@ namespace GH::Camp
         int64 Quote = 0;
         int32 InventoryRevision = 0;
         TWeakObjectPtr<UGHInventoryComponent> Bag;
-        TSharedPtr<Interaction::FOption> WorkPreview;
+        TSharedPtr<FWorkPreview> WorkPreview;
         TWeakPtr<SScrollBox> Scroll;
         static constexpr int32 PageSize = 16;
         int32 Page = 0;
@@ -629,14 +633,21 @@ namespace GH::Camp
         TSharedRef<SWidget> DefinitionButton(const FGHOffer& Entry, const UWorld* World,
             const TOptional<Inventory::FAmounts>& Held) const
         {
-            const FEntryAction Choice{Journal, Command, Entry.Id, Version, Quote, Entry.FacilityId};
+            const FEntryAction Choice{Journal, Command, Entry.Id, Version, Quote};
             const auto Text = DefinitionText(Entry, World, Held);
             if (Command == A::CraftRecipe) return CraftRow(Choice, Entry, Text);
             const bool Trade = Command == A::Trade;
             return SNew(SButton).Tag(DefinitionTag(Choice.Command, Entry.Id)).IsFocusable(false).HAlign(HAlign_Center)
                 .TextStyle(Action()).ButtonStyle(Button()).ContentPadding(FMargin(4, 5))
                 .ButtonColorAndOpacity(Trade ? Ink : Cyan).ForegroundColor(Trade ? Light : Ink)
-                .ToolTipText(Text).IsEnabled_Lambda([Choice, Preview = WorkPreview]{ return Choice.Enabled(Preview.Get()); })
+                .ToolTipText_Lambda([Choice, Preview = WorkPreview, Text]
+                {
+                    if (!Preview || !Choice.Journal.IsValid()) return Text;
+                    const auto Status = Preview->Check(*Choice.Journal.Get(), Choice.Command, Choice.Id);
+                    if (Status == EGHResult::Success || Status == EGHResult::Invalid) return Text;
+                    return FText::Format(INVTEXT("{0}\n{1}"), Text, Interaction::Failure(Interaction::EVerb::StartWork, Status));
+                })
+                .IsEnabled_Lambda([Choice, Preview = WorkPreview]{ return Choice.Enabled(Preview.Get()); })
                 .OnClicked_Static(&ClickEntry, Choice)
                 [
                     SNew(STextBlock).TextStyle(Action()).Text(Text).Justification(ETextJustify::Center)
@@ -648,12 +659,6 @@ namespace GH::Camp
         {
             const auto* World = Journal.IsValid() ? Journal->GetWorld() : nullptr;
             const auto* Game = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
-            // 一页配方共用一次射线和支撑检查。点击时 Submit 不使用预览，重新查询。
-            if (Command == A::StartRecipe && Journal.IsValid())
-            {
-                if (!WorkPreview) WorkPreview = MakeShared<Interaction::FOption>(Interaction::EVerb::StartWork);
-                *WorkPreview = WorkOption(*Journal.Get(), Command);
-            }
             const bool bSkills = Command == A::Learn;
             const bool bQuests = Command == A::Accept;
             const int32 Current = CatalogVersion(Command, Game);
@@ -851,7 +856,8 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
         return SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular",12)).ColorAndOpacity(Color)
             .Text_Lambda(Text);
     };
-    const auto StationText = [this,Journal]
+    const auto Work = MakeShared<FWorkPreview>();
+    const auto StationText = [this,Journal,Work]
     {
         if (!Journal.IsValid() || !Walker.IsValid()) return FText::GetEmpty();
         const auto& State = Journal->State();
@@ -864,8 +870,9 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
         Text += TEXT("    ·    ") + OrderText(*Journal.Get());
         if (State.Order.Stage != EGHOrder::Running)
         {
-            const auto Option = WorkOption(*Journal.Get(), Command);
-            if (!Option.Available()) Text += TEXT("    ·    ") + GH::Interaction::Failure(Option.Verb, Option.Status()).ToString();
+            const auto Status = Work->Check(*Journal.Get(), Command);
+            if (Status != EGHResult::Success)
+                Text += TEXT("    ·    ") + GH::Interaction::Failure(GH::Production::WorkVerb(Command), Status).ToString();
         }
         return FText::FromString(Text);
     };
@@ -887,8 +894,8 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
             SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular",12)).ColorAndOpacity(Gold)
             .Text_Lambda(StationText).ToolTipText_Lambda(StationText).OverflowPolicy(ETextOverflowPolicy::Ellipsis)
         ]
-        + SVerticalBox::Slot().AutoHeight()[SNew(SCampEntries, Journal, A::StartRecipe)]
-        + SVerticalBox::Slot().AutoHeight()[Commands(Journal,{A::Collect})];
+        + SVerticalBox::Slot().AutoHeight()[SNew(SCampEntries, Journal, A::StartRecipe).WorkPreview(Work)]
+        + SVerticalBox::Slot().AutoHeight()[Commands(Journal,{A::Collect},Work)];
 
     auto Encounter = SNew(SVerticalBox)
         + SVerticalBox::Slot().AutoHeight()

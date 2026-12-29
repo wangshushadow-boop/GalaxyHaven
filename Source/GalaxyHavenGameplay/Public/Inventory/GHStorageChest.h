@@ -19,7 +19,7 @@ public:
     // 金属条及锁扣伸出物理箱体，订阅完整外观，碰撞仍取箱体尺寸。
     static FBox LocalRegionBounds() { return FBox(FVector(-34,-50,-31.5), FVector(30.5,50,31.5)); }
     bool IsAreaActive() const { return Presence->IsPresent(); }
-    static AGHStorageChest* Build(AGHPlanetCharacter& Builder);
+    static TOptional<FTransform> FindSite(AGHPlanetCharacter& Builder);
 
 private:
     UPROPERTY() TObjectPtr<UGHRegionPresence> Presence;

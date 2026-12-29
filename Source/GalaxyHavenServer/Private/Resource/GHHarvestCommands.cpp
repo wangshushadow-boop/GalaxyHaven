@@ -10,7 +10,10 @@ EGHResult GH::Resource::Gather(UGHPlayerSession& Session, const GH::Journey::Ser
     return Players::WithInventory(Session, C, true, [&](FGHInventorySnapshot& Bag)
     {
         if (C.Intent.Resource != Camp->Revision || Camp->Revision == MAX_int32) return EGHResult::Stale;
-        return PlanHarvest(bWood, bWood ? Camp->Wood : Camp->Metal, Bag, Plan, Session.GetWorld());
+        const auto Result = PlanHarvest(bWood, bWood ? Camp->Wood : Camp->Metal, Bag, Plan, Session.GetWorld());
+        if (Result != EGHResult::Success) return Result;
+        return FHarvestReceipt::CanCommit(*Session.GetOwner(), C.Intent.Inventory, Plan.Gains)
+            ? EGHResult::Success : EGHResult::JournalLimit;
     }, [&]
     {
         // 此时库存已写入。完成点位结算后才通知观察者，进度改变时由任务更新玩家日志。

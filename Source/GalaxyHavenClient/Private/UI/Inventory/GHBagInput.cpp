@@ -75,6 +75,7 @@ namespace GH::Pack
         NoticeUntil = 0;
         LastNotice = FText::GetEmpty();
         bChest = Page == EPage::Chest;
+        Chest = {};
         Tab = bChest || Page == EPage::Resume ? Memory->Tab : Page;
         if (Tab != Memory->Tab) SelectSlot(INDEX_NONE);
         Message = FText::GetEmpty();
@@ -92,7 +93,7 @@ namespace GH::Pack
         }
         if (bChest && Bag.IsValid())
         {
-            const auto Option = Bag->ChestOption();
+            const auto Option = Bag->ChestOption(&Chest);
             bChest = Option.Available();
             if (!bChest) Message = Interaction::Failure(Option.Verb, Option.Status());
         }
@@ -302,7 +303,7 @@ namespace GH::Pack
         }
         if (Item == EEntry::Chest)
         {
-            const auto Option = Bag->ChestOption();
+            const auto Option = Bag->ChestOption(&Chest);
             if (Option.Available()) bChest = true;
             else if (Bag->HasChest()) Message = Interaction::Failure(Option.Verb, Option.Status());
             else

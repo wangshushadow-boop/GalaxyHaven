@@ -16,6 +16,16 @@ enum class EGHShape : uint8;
 UENUM()
 enum class EGHDropSource : uint8 { Bag, Stock };
 
+// 箱子面板的一次查询结果。只用于展示，提交时重新计算。
+struct FGHChestPreview
+{
+    GH::Inventory::FAmounts Held{}, Stored{}, Deposit{}, Withdraw{};
+    int32 Amount(uint8 Item, bool bToChest) const
+    {
+        return Item < Deposit.size() ? (bToChest ? Deposit : Withdraw)[Item] : 0;
+    }
+};
+
 USTRUCT()
 struct GALAXYHAVENGAMEPLAY_API FGHInventorySnapshot
 {
@@ -174,7 +184,7 @@ public:
     const FGHAmmunition& Ammunition() const { return Ammo; }
     bool CommitMagazine(int32 Index, int32 Spent, int32 Loaded = 0);
     bool HasChest() const { return IsValid(Storage); }
-    GH::Interaction::FOption ChestOption() const;
+    GH::Interaction::FOption ChestOption(FGHChestPreview* Out = nullptr) const;
     int32 ChestCost() const;
     UFUNCTION(Server, Reliable)
     void ServerBuildChest(int32 ExpectedRevision, int32 ExpectedWoodCost);
@@ -182,7 +192,6 @@ public:
     void ServerMove(int32 From, int32 To, int32 Amount, int32 LayoutVersion);
     UFUNCTION(Server, Reliable)
     void ServerSort(int32 LayoutVersion);
-    int32 PreviewTransfer(uint8 Item, bool bToChest) const;
     void RequestTransfer(uint8 Item, bool bToChest);
     bool IsPending() const { return bPending || Snapshot.Revision < ConfirmedRevision; }
     FText GetTransferFeedback() const { return TransferFeedback; }
@@ -199,7 +208,8 @@ private:
     GH::Inventory::EChange ChangeInventory(TFunctionRef<GH::Inventory::EChange()> Change);
     GH::Inventory::EChange CheckDelivery(const FGHInventorySnapshot& Next) const;
     void PublishLayout();
-    bool ApplyMaterial(GH::Inventory::EResource Item, int32 Amount, int32 ExpectedRevision);
+    friend struct FGHInventoryPlacement;
+    EGHResult BuildChest(int32 ExpectedRevision, int32 ExpectedWoodCost);
 
     UPROPERTY(Replicated) FGHAmmunition Ammo;
     void RefreshLimits(EGHParam Id);
@@ -209,7 +219,7 @@ private:
     TObjectPtr<AGHStorageChest> Storage;
 
     UFUNCTION(Client, Reliable)
-    void ClientChestResult(bool bBuilt);
+    void ClientChestResult(EGHResult Result);
     UFUNCTION(Client, Reliable)
     void ClientMoveRejected(EGHResult Reason);
     EGHResult MoveFailure = EGHResult::Success;

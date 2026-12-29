@@ -31,9 +31,9 @@ void AGHStorageChest::OnRegionChanged(EGHRegionState State)
     Display.ExecuteIfBound(*this);
 }
 
-AGHStorageChest* AGHStorageChest::Build(AGHPlanetCharacter& Builder)
+TOptional<FTransform> AGHStorageChest::FindSite(AGHPlanetCharacter& Builder)
 {
-    if (!Builder.HasAuthority() || !Builder.Actions().Allows(EGHMotion::Interact)) return nullptr;
+    if (!Builder.HasAuthority() || !Builder.Actions().Allows(EGHMotion::Interact)) return {};
     auto* World = Builder.GetWorld();
     const FVector Up = Builder.GetActorUpVector();
     const FVector Origin = Builder.GetActorLocation();
@@ -42,7 +42,7 @@ AGHStorageChest* AGHStorageChest::Build(AGHPlanetCharacter& Builder)
     const FVector Half(31,51,32);
     const auto* State = World->GetGameState<AGHGalaxyGameState>();
     if (auto* Scene = State ? State->Planet().Scene() : nullptr;
-        !Scene || !Scene->IsReady() || !Scene->EnsureArea(FBox::BuildAABB(Origin, FVector(Reach)), Lift + Half.Size())) return nullptr;
+        !Scene || !Scene->IsReady() || !Scene->EnsureArea(FBox::BuildAABB(Origin, FVector(Reach)), Lift + Half.Size())) return {};
     const FCollisionQueryParams Query(SCENE_QUERY_STAT(ChestPlacement),true,&Builder);
     // 从正前方开始检查附近空位，沿球面重力方向落地，不能隔墙放置。
     for (double Turn : {0.,45.,-45.,90.,-90.,135.,-135.,180.})
@@ -60,10 +60,7 @@ AGHStorageChest* AGHStorageChest::Build(AGHPlanetCharacter& Builder)
         Obstructions.AddObjectTypesToQuery(ECC_Pawn);
         if (World->LineTraceTestByChannel(Origin,Center,ECC_Visibility,Query) ||
             World->OverlapAnyTestByObjectType(Center,Pose,Obstructions,FCollisionShape::MakeBox(Half))) continue;
-        FActorSpawnParameters Params;
-        Params.Owner = Builder.GetController();
-        Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-        return World->SpawnActor<AGHStorageChest>(Center,Pose.Rotator(),Params);
+        return FTransform(Pose, Center);
     }
-    return nullptr;
+    return {};
 }

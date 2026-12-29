@@ -28,7 +28,9 @@ namespace GH::Players
 
     bool TransactionMatches(FTransactionVersions Expected, const FGHJournal& Journal, const FGHInventorySnapshot* Bag)
     {
-        return Journal.CanAdvance(Expected.Action) && JournalMatches(Expected, Journal) &&
+        // 采集只在实得材料匹配委托时写日志，由采集试算复核该次写入。
+        const bool bGather = Expected.Action == A::Harvest || Expected.Action == A::Mine;
+        return (bGather || Journal.CanAdvance(Expected.Action)) && JournalMatches(Expected, Journal) &&
             (!Bag || (Expected.Inventory == Bag->Revision && Expected.Layout == Bag->Layout.Version));
     }
 

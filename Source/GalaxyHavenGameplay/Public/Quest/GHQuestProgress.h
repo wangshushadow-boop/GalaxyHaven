@@ -30,6 +30,13 @@ struct GALAXYHAVENGAMEPLAY_API FGHQuestProgress
         return Stage == EGHQuest::Active && Id > 0 && Kind == Source && Monster > 0 && MonsterId == Monster;
     }
 
+    // 每次有效采集至少推进一份，多份合并时会释放多余的预留。交单还需一次写入。
+    int64 ReservedRevisions() const
+    {
+        return Kind == EGHQuestKind::Gather && (Stage == EGHQuest::Active || Stage == EGHQuest::Ready)
+            ? int64(Target) - Progress + 1 : 0;
+    }
+
     void RecordClaim()
     {
         Claimed.Add(Id);

@@ -84,7 +84,8 @@ void UGHPlayerSession::EndPlay(const EEndPlayReason::Type Reason)
     Super::EndPlay(Reason);
 }
 
-bool FGHJournal::CanAdvance(TOptional<EGHAction> Action) const
+bool FGHJournal::CanAdvance(TOptional<EGHAction> Action, const FGHQuestProgress* NextQuest) const
 {
-    return Revision < MAX_int32 - GH::Production::ReservedRevisions(Order.Stage, Mill != nullptr, Action);
+    const int64 Pending = Action == EGHAction::TurnIn ? 0 : (NextQuest ? *NextQuest : Quest).ReservedRevisions();
+    return Revision + Pending < MAX_int32 - GH::Production::ReservedRevisions(Order.Stage, Mill != nullptr, Action);
 }

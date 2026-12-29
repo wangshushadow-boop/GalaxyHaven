@@ -14,6 +14,8 @@ namespace GH::Production
     GALAXYHAVENGAMEPLAY_API bool CanCollectOrder(EGHOrder Stage);
     GALAXYHAVENGAMEPLAY_API int32 ReservedRevisions(EGHOrder Stage, bool bHasMill, TOptional<EGHAction> Action);
     // 开工与领取同时修改候选库存和候选工单，任何一项失败都保留原值。
+    GALAXYHAVENGAMEPLAY_API EGHResult PlanOrder(EGHAction Action, const FGHOffer* Line, int32 FacilityId,
+        FGHInventorySnapshot& Bag, FGHProductionOrder& Order, const UWorld* World);
     GALAXYHAVENGAMEPLAY_API EGHResult StartOrder(const FGHOffer* Line, int32 FacilityId,
         FGHInventorySnapshot& Bag, FGHProductionOrder& Order, const UWorld* World);
     GALAXYHAVENGAMEPLAY_API EGHResult CollectOrder(FGHProductionOrder& Order, FGHInventorySnapshot& Bag);

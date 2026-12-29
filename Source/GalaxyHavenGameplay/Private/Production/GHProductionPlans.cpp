@@ -139,13 +139,22 @@ namespace GH::Production
         return InventoryResult(Bag.PlanMaterials(Plan.Deltas, EGrant::Materials, Plan.Equipment));
     }
 
+    EGHResult PlanOrder(EGHAction Action, const FGHOffer* Line, int32 FacilityId, FGHInventorySnapshot& Bag,
+        FGHProductionOrder& Order, const UWorld* World)
+    {
+        if (Action == EGHAction::StartRecipe) return StartOrder(Line, FacilityId, Bag, Order, World);
+        // 完工或退料只使用开工时的快照，改价、失厂不重新解析配方。
+        if (Action == EGHAction::Collect) return CollectOrder(Order, Bag);
+        return EGHResult::Invalid;
+    }
+
     EGHResult StartOrder(const FGHOffer* Line, int32 FacilityId, FGHInventorySnapshot& Bag,
         FGHProductionOrder& Order, const UWorld* World)
     {
         using namespace crafting;
         const auto Rule = ToRuleStage(Order.Stage);
         if (!Rule) return EGHResult::Invalid;
-        if (!can_start_order(*Rule)) return EGHResult::Busy;
+        if (!can_start_order(*Rule) || Order.Id == MAX_int32) return EGHResult::Busy;
         if (!Line || Line->Kind != EGHOfferKind::Work ||
             (Line->FacilityId && Line->FacilityId != FacilityId)) return EGHResult::Invalid;
         FRecipePlan Plan;
@@ -163,7 +172,7 @@ namespace GH::Production
         const auto Paid = InventoryResult((Pending ? *Pending : Bag).PlanMaterials(Plan.Deltas));
         if (Paid != EGHResult::Success) return Paid;
         FGHProductionOrder Job;
-        Job.Id = Order.Id;
+        Job.Id = Order.Id + 1;
         Job.Stage = *Next;
         Job.FacilityId = FacilityId;
         Job.DurationMs = Line->DurationMs.Get(World);

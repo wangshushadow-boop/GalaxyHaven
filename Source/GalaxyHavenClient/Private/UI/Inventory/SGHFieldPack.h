@@ -1,6 +1,7 @@
 #pragma once
 
 #include "UI/Inventory/GHFieldPack.h"
+#include "Inventory/GHInventoryComponent.h"
 #include "Widgets/SCompoundWidget.h"
 #include "Widgets/Input/SButton.h"
 #include "Engine/Texture2D.h"
@@ -9,7 +10,6 @@ class SBorder;
 class SBox;
 class SUniformGridPanel;
 class SGHMovableWindow;
-class UGHInventoryComponent;
 class UGHPlayerSettings;
 class UTexture2D;
 
@@ -124,6 +124,7 @@ namespace GH::Pack
         int32 Selected = INDEX_NONE;
         FText Message;
         bool bChest = false;
+        FGHChestPreview Chest;
         FBagDrag Drag;
     };
 }

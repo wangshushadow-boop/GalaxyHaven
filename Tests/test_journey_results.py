@@ -139,18 +139,29 @@ class JourneyResultsTest(unittest.TestCase):
     def test_gather_off_preserves_trade_and_private_storage(self):
         self.assertIn("GatherOff", JOURNEY)
         self.assertNotIn("-GHGatherQuest", server_flags("GatherOff", "Automation RunTests", None, False))
-        server = SCENE + "".join(
-            f"Journey id={key} action={action} owner={owner} result=0 replay=0 "
-            f"revision=2 inventory=3 layout=3 order=0 definition={definition} catalog=0\n"
-            for owner, key, action, definition in [("B", 2, 1, 0), ("A", 2, 2, 0), ("A", 3, 27, 1001)])
-        miner = SCENE + "NetworkGatherOff OK first=1 quest=0 progress=0 metal=0 stored=1 balance=20\n"
+        steps = [
+            f"Journey id={key} action={action} owner={owner} result={result} replay=0 "
+            f"revision=2 inventory={version} layout={version} order=0 definition={definition} catalog=0\n"
+            for owner, key, action, result, version, definition in [
+                ("B", 2, 1, 0, 2, 0), ("A", 2, 2, 0, 2, 0), ("A", 3, 27, 0, 3, 1001),
+                ("A", 4, 1, 0, 6, 0), ("B", 3, 12, 7, 2, 0)]]
+        server = SCENE + "".join(steps)
+        miner = SCENE + "NetworkGatherOff OK first=1 quest=0 progress=0 metal=0 stored=1 balance=20 camp=6\n"
+        observer = SCENE + "NetworkGatherOff OK first=0 quest=0 progress=0 metal=0 stored=0 balance=0 camp=7\n"
         self.write("Server", server)
         self.write("Client1", miner)
-        self.write("Client2", SCENE + "NetworkGatherOff OK first=0 quest=0 progress=0 metal=0 stored=0 balance=0\n")
+        self.write("Client2", observer)
         self.assertTrue(self.check("GatherOff"))
-        self.write("Server", server.replace("action=27", "action=9"))
-        self.assertFalse(self.check("GatherOff"))
+        for bad in (server.replace("action=27", "action=9"), server.replace(steps[3], ""),
+                    SCENE + "".join(steps[:3] + steps[3:][::-1]), server.replace("inventory=6", "inventory=5"),
+                    server.replace(steps[4], steps[4].replace("layout=2", "layout=3"))):
+            self.write("Server", bad)
+            self.assertFalse(self.check("GatherOff"))
         self.write("Server", server)
+        for old, wrong in (("camp=7", "camp=5"), ("stored=0", "stored=1"), ("balance=0", "balance=20")):
+            self.write("Client2", observer.replace(old, wrong))
+            self.assertFalse(self.check("GatherOff"))
+        self.write("Client2", observer)
         for old, wrong in (("quest=0", "quest=5291"), ("stored=1", "stored=0"), ("balance=20", "balance=0")):
             self.write("Client1", miner.replace(old, wrong))
             self.assertFalse(self.check("GatherOff"))

@@ -20,16 +20,16 @@ void AGHGroundItem::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLif
     DOREPLIFETIME(AGHGroundItem,StockShape);
 }
 
-AGHGroundItem* AGHGroundItem::Drop(AGHPlanetCharacter& Character, FGHBagSlot Stack)
+TOptional<FTransform> AGHGroundItem::FindSite(AGHPlanetCharacter& Character)
 {
-    if (!Character.HasAuthority()) return nullptr;
+    if (!Character.HasAuthority()) return {};
     const FVector Origin = Character.GetActorLocation(), Up = Character.GetActorUpVector();
     auto* World = Character.GetWorld();
     constexpr double Offset = 90., Lift = 16.;
     const FVector Probe = Up*195.;
     const auto* State = World->GetGameState<AGHGalaxyGameState>();
     if (auto* Scene = State ? State->Planet().Scene() : nullptr;
-        Scene && !Scene->EnsureMovement(Origin, Origin - Probe, Offset + Lift)) return nullptr;
+        Scene && !Scene->EnsureMovement(Origin, Origin - Probe, Offset + Lift)) return {};
     const FCollisionQueryParams Query(SCENE_QUERY_STAT(GroundItem),true,&Character);
     for (double Turn : {0.,60.,-60.,120.,-120.,180.})
     {
@@ -40,9 +40,7 @@ AGHGroundItem* AGHGroundItem::Drop(AGHPlanetCharacter& Character, FGHBagSlot Sta
             Hit.ImpactNormal.Dot(Up) < .48) continue;
         const FVector Pos = Hit.ImpactPoint + Hit.ImpactNormal * Lift;
         if (World->LineTraceTestByChannel(Origin,Pos,ECC_Visibility,Query)) continue;
-        auto* Item = World->SpawnActor<AGHGroundItem>(Pos,FRotationMatrix::MakeFromZX(Hit.ImpactNormal,Forward).Rotator());
-        if (Item) Item->Contents = Stack;
-        return Item;
+        return FTransform(FRotationMatrix::MakeFromZX(Hit.ImpactNormal,Forward).ToQuat(), Pos);
     }
-    return nullptr;
+    return {};
 }

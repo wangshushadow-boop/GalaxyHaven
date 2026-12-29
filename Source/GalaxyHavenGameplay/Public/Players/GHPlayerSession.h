@@ -17,7 +17,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHJournal
 {
     GENERATED_BODY()
     UPROPERTY() int32 Revision = 1;
-    bool CanAdvance(TOptional<EGHAction> Action = {}) const;
+    bool CanAdvance(TOptional<EGHAction> Action = {}, const FGHQuestProgress* NextQuest = nullptr) const;
     // 只在专服记录这些数据最后变更时的日志版本。客户端仍只提交自己读到的 Revision。
     UPROPERTY(NotReplicated) int32 WalletChanged = 1;
     UPROPERTY(NotReplicated) int32 QuestChanged = 1;
