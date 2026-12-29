@@ -26,6 +26,9 @@
 #include "Widgets/Layout/SScrollBox.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/Text/STextBlock.h"
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Tests/GHCampTest.h"
+#endif
 
 namespace GH::Camp
 {
@@ -77,6 +80,7 @@ namespace GH::Camp
         case EGHResult::NoTarget: return Command == A::Hunt ? TEXT("附近没有合适的空地") : TEXT("没有可攻击的目标");
         case EGHResult::NoFloor: return Command == A::Open ? TEXT("请移至平坦空地重新连接") : TEXT("请靠近有连续水平支撑面的平台，并确保能看到台面");
         case EGHResult::Blocked:
+            if (Command == A::Wear || Command == A::Remove) return TEXT("当前无法换装，请先收弓、下车或结束动作");
             if (Command == A::Mount) return TEXT("收起工具和绞盘，站在平地上再试");
             if (Command == A::Dismount) return TEXT("请在平地上下车");
             if (Command == A::Guard || Command == A::MultiHit)
@@ -195,7 +199,7 @@ namespace GH::Camp
         return FString::Printf(TEXT("%.1f m"),FVector::Dist(Character.GetActorLocation(),Station.GetActorLocation()) / 100.);
     }
 
-    static FString OrderMaterials(TConstArrayView<int32> Amounts)
+    static FString MaterialSummary(TConstArrayView<int32> Amounts)
     {
         FString Items;
         for (int32 Item = 0; Item < Amounts.Num(); ++Item)
@@ -216,10 +220,10 @@ namespace GH::Camp
         {
             const auto* Game = Journal.GetWorld()->GetGameState();
             const double Left = Game ? Order.EndTime - Game->GetServerWorldTimeSeconds() : 0.;
-            return FString::Printf(TEXT("%s  加工中  %.1f 秒"), *OrderMaterials(Order.Outputs), FMath::Max(0., Left));
+            return FString::Printf(TEXT("%s  加工中  %.1f 秒"), *MaterialSummary(Order.Outputs), FMath::Max(0., Left));
         }
-        case EGHOrder::Ready: return OrderMaterials(Order.Outputs) + TEXT(" 待领");
-        case EGHOrder::Refund: return TEXT("设施已毁，待退 ") + OrderMaterials(Order.Inputs);
+        case EGHOrder::Ready: return MaterialSummary(Order.Outputs) + TEXT(" 待领");
+        case EGHOrder::Refund: return TEXT("设施已毁，待退 ") + MaterialSummary(Order.Inputs);
         case EGHOrder::Collected: return TEXT("已领取");
         default: return TEXT("可开工");
         }
@@ -352,13 +356,13 @@ namespace GH::Camp
                     if (!Bag.IsValid()) return FText::GetEmpty();
                     const auto Plan = Quote();
                     return FText::Format(INVTEXT("消耗 {0}     ·     最多可做 {1} 根     ·     随身建材仓现有 {2} 根"),
-                        FText::FromString(OrderMaterials(MakeArrayView(Plan.Cost.data(),int32(Plan.Cost.size())))),
+                        FText::FromString(MaterialSummary(MakeArrayView(Plan.Cost.data(),int32(Plan.Cost.size())))),
                         Plan.Maximum,Bag->GetSnapshot().StockCount(Pick->Material,Pick->Shape));
                 })
             ];
     }
 
-    static FText DefinitionText(const FGHOffer& Entry, const UWorld* World)
+    static FText DefinitionText(const FGHOffer& Entry, const UWorld* World, const TOptional<Inventory::FAmounts>& Held)
     {
         if (Entry.IsTrade())
         {
@@ -376,7 +380,15 @@ namespace GH::Camp
         for (const auto& Cost : Entry.Inputs)
         {
             if (!Inputs.IsEmpty()) Inputs += TEXT(" + ");
-            Inputs += FString::Printf(TEXT("%d %s"), Cost.Quantity.Get(World), GH::Inventory::MaterialName(Cost.Item));
+            const int32 Required = Cost.Quantity.Get(World);
+            Inputs += FString::Printf(TEXT("%s ×%d"), Inventory::MaterialName(Cost.Item), Required);
+            if (Held && Cost.Item < Inventory::MaterialCount())
+            {
+                const int32 Have = (*Held)[Cost.Item];
+                Inputs += FString::Printf(TEXT("（有%d"), Have);
+                if (Have < Required) Inputs += FString::Printf(TEXT("，缺%d"), Required - Have);
+                Inputs += TEXT("）");
+            }
         }
         if (Entry.Kind == EGHOfferKind::Facility)
             return FText::FromString(TEXT("建造") + Entry.Label + TEXT("   ·   ") + Inputs);
@@ -395,9 +407,9 @@ namespace GH::Camp
         return FText::FromString(Title + TEXT("\n") + Inputs);
     }
 
-    static FName DefinitionTag(int32 Id)
+    static FName DefinitionTag(A Command, int32 Id)
     {
-        return FName(*FString::Printf(TEXT("CampDefinition%d"), Id));
+        return FName(*FString::Printf(TEXT("CampDefinition_%d_%d"), int32(Command), Id));
     }
 
     static FName EquipmentTag(int32 Id)
@@ -412,15 +424,9 @@ namespace GH::Camp
         const TWeakObjectPtr<UGHInventoryComponent> Bag =
             Choice.Journal->GetOwner()->FindComponentByClass<UGHInventoryComponent>();
         // 配方行不缓存格号。整理、换装或复制更新后始终按该产物定位，优先选中已穿戴的实例。
-        const auto Source = [Bag, Item = Product->Entry, Worn = Product->Slot]
+        const auto Source = [Bag, Item = Product->Entry]
         {
-            if (!Bag.IsValid()) return INDEX_NONE;
-            const auto& Layout = Bag->GetSnapshot().Layout;
-            if (Layout.Slots.IsValidIndex(Worn) && Layout.Slots[Worn].Count == 1 && Layout.Slots[Worn].Item() == Item)
-                return Worn;
-            const int32 Index = Layout.Slots.IndexOfByPredicate([Item](const FGHBagSlot& Slot)
-                { return Slot.Count == 1 && Slot.Item() == Item; });
-            return Layout.IsBagSlot(Index) ? Index : INDEX_NONE;
+            return Bag.IsValid() ? Bag->GetSnapshot().Layout.EquipmentSource(Item) : INDEX_NONE;
         };
         const auto Ready = [Choice, Bag]
         {
@@ -434,7 +440,7 @@ namespace GH::Camp
         return SNew(SHorizontalBox)
             + SHorizontalBox::Slot()
             [
-                SNew(SButton).Tag(DefinitionTag(Entry.Id)).IsFocusable(false).HAlign(HAlign_Center)
+                SNew(SButton).Tag(DefinitionTag(Choice.Command, Entry.Id)).IsFocusable(false).HAlign(HAlign_Center)
                 .ButtonStyle(Button()).ContentPadding(FMargin(4, 4)).ButtonColorAndOpacity(Cyan).ForegroundColor(Ink)
                 .ToolTipText(Text).IsEnabled_Lambda(CanMake)
                 .OnClicked_Lambda([CanMake, Choice]
@@ -537,7 +543,7 @@ namespace GH::Camp
         return FName(*FString::Printf(TEXT("CampPage_%d_%d"), int32(Command), Step));
     }
 
-    // 目录或报价更新、切页才重建当前页，条目仍按服务端排序，提交使用稳定编号。
+    // 只在当前页数据变化时重建。用料页按库存版本刷新，保留玩家的滚动位置。
     class SCampEntries final : public SCompoundWidget
     {
     public:
@@ -548,6 +554,8 @@ namespace GH::Camp
         {
             Journal = InJournal;
             Command = InCommand;
+            if (Journal.IsValid() && (Command == A::CraftRecipe || Command == A::StartRecipe || Command == A::BuildMill))
+                Bag = Journal->GetOwner()->FindComponentByClass<UGHInventoryComponent>();
             Refresh();
         }
 
@@ -558,6 +566,9 @@ namespace GH::Camp
         A Command = A::Trade;
         int32 Version = INDEX_NONE;
         int64 Quote = 0;
+        int32 InventoryRevision = 0;
+        TWeakObjectPtr<UGHInventoryComponent> Bag;
+        TWeakPtr<SScrollBox> Scroll;
         static constexpr int32 PageSize = 16;
         int32 Page = 0;
 
@@ -602,13 +613,14 @@ namespace GH::Camp
             ];
         }
 
-        TSharedRef<SWidget> DefinitionButton(const FGHOffer& Entry, const UWorld* World) const
+        TSharedRef<SWidget> DefinitionButton(const FGHOffer& Entry, const UWorld* World,
+            const TOptional<Inventory::FAmounts>& Held) const
         {
             const FEntryAction Choice{Journal, Command, Entry.Id, Version, Quote, Entry.FacilityId};
-            const auto Text = DefinitionText(Entry, World);
+            const auto Text = DefinitionText(Entry, World, Held);
             if (Command == A::CraftRecipe) return CraftRow(Choice, Entry, Text);
             const bool Trade = Command == A::Trade;
-            return SNew(SButton).Tag(DefinitionTag(Entry.Id)).IsFocusable(false).HAlign(HAlign_Center)
+            return SNew(SButton).Tag(DefinitionTag(Choice.Command, Entry.Id)).IsFocusable(false).HAlign(HAlign_Center)
                 .TextStyle(Action()).ButtonStyle(Button()).ContentPadding(FMargin(4, 5))
                 .ButtonColorAndOpacity(Trade ? Ink : Cyan).ForegroundColor(Trade ? Light : Ink)
                 .ToolTipText(Text).IsEnabled_Lambda([Choice]{ return Choice.Enabled(); })
@@ -627,7 +639,12 @@ namespace GH::Camp
             const bool bQuests = Command == A::Accept;
             const int32 Current = CatalogVersion(Command, Game);
             const int64 CurrentQuote = bSkills || bQuests ? 0 : Offers::QuoteVersion(Command, World);
-            if (Current == Version && CurrentQuote == Quote) return;
+            const auto* Stock = Bag.IsValid() ? &Bag->GetSnapshot() : nullptr;
+            const int32 Revision = Stock ? Stock->Revision : 0;
+            if (Current == Version && CurrentQuote == Quote && InventoryRevision == Revision) return;
+            const auto Previous = Scroll.Pin();
+            const float Offset = Previous && Current == Version ? Previous->GetScrollOffset() : 0.f;
+            InventoryRevision = Revision;
             TRACE_CPUPROFILER_EVENT_SCOPE(GHUI_CampList);
             Version = Current;
             Quote = CurrentQuote;
@@ -637,6 +654,8 @@ namespace GH::Camp
                 return;
             }
             auto List = SNew(SScrollBox);
+            Scroll = List;
+            if (Offset > 0.f) List->SetScrollOffset(Offset);
             const auto First = [this](int32 Count)
             {
                 Page = FMath::Clamp(Page, 0, FMath::Max(0, Count - 1) / PageSize);
@@ -658,6 +677,7 @@ namespace GH::Camp
             TArray<const FGHOffer*> Entries;
             for (const auto& Entry : Game->Catalogs().Offers().For(Command).Entries)
                 if (Offers::MatchesAction(Command, Entry)) Entries.Add(&Entry);
+            const auto Held = Stock ? Stock->Layout.Materials() : TOptional<Inventory::FAmounts>{};
             const int32 Begin = First(Entries.Num());
             TSharedPtr<SHorizontalBox> Row;
             const bool Trade = Command == A::Trade;
@@ -669,7 +689,7 @@ namespace GH::Camp
                     Row = SNew(SHorizontalBox);
                     List->AddSlot()[Row.ToSharedRef()];
                 }
-                Row->AddSlot().Padding(3, 2)[DefinitionButton(Entry, World)];
+                Row->AddSlot().Padding(3, 2)[DefinitionButton(Entry, World, Held)];
             }
             if (Entries.IsEmpty())
             {
@@ -699,9 +719,9 @@ namespace GH::Camp
         return true;
     }
 
-    bool ClickDefinition(const TSharedRef<SWidget>& Root, int32 Id)
+    bool ClickDefinition(const TSharedRef<SWidget>& Root, A Command, int32 Id)
     {
-        return ClickButton(Root, DefinitionTag(Id));
+        return ClickButton(Root, DefinitionTag(Command, Id));
     }
 
     bool ClickEquipment(const TSharedRef<SWidget>& Root, int32 Id)
@@ -948,14 +968,15 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
                             SNew(SHorizontalBox)
                             + SHorizontalBox::Slot()
                             [
-                                Line([Bag]{
+                                SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular",12))
+                                .ColorAndOpacity(Light).AutoWrapText(true)
+                                .Text_Lambda([Bag]
+                                {
                                     if (!Bag.IsValid()) return FText::GetEmpty();
-                                    using namespace GH::Inventory;
                                     const auto Held = Bag->GetSnapshot().Layout.Materials();
-                                    if (!Held) return FText::GetEmpty();
-                                    return FText::FromString(FString::Printf(TEXT("%s  %d     %s  %d     %s  %d     %s  %d"),
-                                        MaterialName(Wood),(*Held)[Wood],MaterialName(Metal),(*Held)[Metal],
-                                        MaterialName(Plank),(*Held)[Plank],MaterialName(Brick),(*Held)[Brick]));
+                                    if (!Held) return INVTEXT("正在同步材料");
+                                    const auto Items = MaterialSummary(MakeArrayView(Held->data(), GH::Inventory::MaterialCount()));
+                                    return Items.IsEmpty() ? INVTEXT("暂无随身材料") : FText::FromString(Items);
                                 })
                             ]
                             + SHorizontalBox::Slot().AutoWidth()

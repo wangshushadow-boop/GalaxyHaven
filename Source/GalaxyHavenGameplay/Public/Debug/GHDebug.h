@@ -9,6 +9,11 @@
 namespace GH::Debug
 {
     using P = EGHParam;
+    enum class EOfferField : uint8
+    {
+        None, BuyPrice, SellPrice, BuyQuantity, SellQuantity, WorkOutput, WorkDuration, WorkInput, CraftInput, FacilityInput
+    };
+
     struct FDef
     {
         P Id;
@@ -21,6 +26,8 @@ namespace GH::Debug
         double Min, Max, Step;
         bool Integer;
         const TCHAR* Policy;
+        EOfferField Field = EOfferField::None;
+        const TCHAR* Material = nullptr;
         bool Business() const { return !Setting.IsSet(); }
         bool Local() const { return FCString::Strcmp(Policy, TEXT("本机")) == 0; }
         bool SameDomain(const FDef& Other) const { return !FCString::Strcmp(Domain, Other.Domain); }

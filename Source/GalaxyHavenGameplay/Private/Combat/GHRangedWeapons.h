@@ -2,7 +2,7 @@
 
 #include "Combat/GHArrowEffect.h"
 #include "Debug/GHParamId.h"
-#include "Inventory/GHBagSlots.h"
+#include "Inventory/GHItemTypes.h"
 
 namespace GH::Pack
 {

@@ -107,6 +107,14 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
     Invalid(TEXT("Id 非正或重复"), [](auto& R){ R.Facilities.Add(FGHFacilityRow(R.Facilities[0])); });
     Invalid(TEXT("Item"), [](auto& R){ R.Shops[0].Item = TEXT("BadItem"); });
     Invalid(TEXT("UnitPrice"), [](auto& R){ R.Shops[0].UnitPrice = TEXT("Crafting.OrderWood"); });
+    Invalid(TEXT("UnitPrice"), [](auto& R)
+    {
+        for (auto& Shop : R.Shops) if (Shop.Id == 1002) Shop.UnitPrice = TEXT("Economy.SellMetalPrice");
+    });
+    Invalid(TEXT("Quantity"), [](auto& R)
+    {
+        for (auto& Shop : R.Shops) if (Shop.Id == 1001) Shop.Quantity = TEXT("Economy.SellWoodCount");
+    });
     Invalid(TEXT("Quantity"), [](auto& R){ R.Shops[0].Quantity = TEXT("0"); });
     Invalid(TEXT("Quantity"), [](auto& R){ R.Shops[0].Quantity.Reset(); R.Shops[0].UnitPrice.Reset(); });
     Invalid(TEXT("UnitPrice"), [](auto& R){ R.Shops[0].UnitPrice = TEXT("9223372036854775807"); });
@@ -182,7 +190,7 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
     Invalid(TEXT("DurationMs"), [&](auto& R){ WorkRow(R).DurationMs = TEXT("1"); });
     Invalid(TEXT("DurationMs"), [&](auto& R){ WorkRow(R).DurationMs = TEXT("crafting.orderdurationms"); });
     Invalid(TEXT("Quantity"), [&](auto& R){ Craft(R).Quantity = TEXT("2"); });
-    Invalid(TEXT("Kind/Item"), [&](auto& R){ WorkRow(R).Product = TEXT("Brick"); WorkRow(R).Quantity = TEXT("1"); });
+    Invalid(TEXT("Kind/Item"), [&](auto& R){ WorkRow(R).Product = TEXT("Brick"); WorkRow(R).Quantity = TEXT("1"); WorkRow(R).DurationMs = TEXT("10"); });
     Invalid(TEXT("Kind/Item"), [&](auto& R){ WorkRow(R).Station = TEXT("8001"); });
     {
         auto Shared = Rows;
@@ -323,6 +331,7 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
     SameItem.Id = 2098;
     SameItem.Product = TEXT("Wood");
     SameItem.Quantity = TEXT("3");
+    SameItem.DurationMs = TEXT("1000");
     Rows.Recipes.Add(SameItem);
     auto& WoodCost = Rows.RecipeInputs.AddDefaulted_GetRef();
     WoodCost.OwnerId = 2098;
@@ -346,6 +355,35 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
         EGHResult::Success && Bag.Quantity(Wood) == 2 && Bag.Quantity(Metal) == 1 && Bag.Revision == 2);
     FGHProductionOrder Order;
     const auto* Work = Catalog.Recipes.Find(2097);
+    {
+        // 扣料后木材和金属都还有剩余，砖块须另占一格。
+        auto Full = Stock;
+        auto Counts = Initial;
+        Counts[Metal] = 3;
+        Counts[Soil] = GH::Pack::Cells;
+        Full.Layout.Initialize(Counts);
+        const int32 From = Full.Layout.Slots.IndexOfByPredicate([](const auto& Cell)
+            { return Cell.Item() == GH::Pack::EEntry::Soil; });
+        while (Full.Layout.FreeSlot() != INDEX_NONE)
+            if (!TestTrue(TEXT("拆堆至满格"),
+                Full.MoveSlot(From, Full.Layout.FreeSlot(), 1, Full.Layout.Version) == EChange::Success)) return false;
+        Full.Layout.Version = LastRegularVersion - 1;
+        const auto Old = Full;
+        TestTrue(TEXT("开工后将无法腾格，拒绝扣料和创建工单"),
+            GH::Production::StartOrder(Work, 8091, Full, Order, World) == EGHResult::NoRoom &&
+            FGHInventorySnapshot::StaticStruct()->CompareScriptStruct(&Full, &Old, 0) &&
+            Order.Stage == EGHOrder::Idle && Order.Inputs.IsEmpty());
+        --Full.Layout.Version;
+        FGHProductionOrder Pending;
+        TestTrue(TEXT("还可腾一格时允许开工，整理后使用保留的交付版本"),
+            GH::Production::StartOrder(Work, 8091, Full, Pending, World) == EGHResult::Success &&
+            Full.Layout.Sort(Full.Layout.Version) && Full.Layout.Version == LastRegularVersion &&
+            GH::Production::CanDeliver(Pending, Full));
+        Pending.Stage = EGHOrder::Ready;
+        TestTrue(TEXT("最后一版只领取一次"), GH::Production::CollectOrder(Pending, Full) == EGHResult::Success &&
+            Full.Layout.Version == MAX_int32 && Full.Quantity(Brick) == 2 &&
+            GH::Production::CollectOrder(Pending, Full) == EGHResult::NotReady);
+    }
     TestTrue(TEXT("营地和其他设施不能办理专用工单"), GH::Production::StartOrder(Work, 0, Bag, Order, World) == EGHResult::Invalid &&
         GH::Production::StartOrder(Work, 8001, Bag, Order, World) == EGHResult::Invalid);
     TestTrue(TEXT("缺一项原料不扣费、不建单"), GH::Production::StartOrder(Work, 8091, Bag, Order, World) == EGHResult::Missing &&

@@ -57,7 +57,8 @@ EGHResult FGHProductionService::CommitOrder(UGHPlayerSession& Session, UGHInvent
     return Inventory.CommitSnapshot(MoveTemp(Bag), ExpectedInventory, ExpectedLayout, [&]
     {
         Session.CommitOrder(MoveTemp(Order));
-    }) ? R::Success : R::Stale;
+    }, Action == EGHAction::Collect ? GH::Inventory::EGrant::Delivery : GH::Inventory::EGrant::Materials)
+        ? R::Success : R::Stale;
 }
 
 EGHResult FGHProductionService::Execute(UGHPlayerSession& Session, const GH::Journey::Server::FContext& C)

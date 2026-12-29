@@ -1,6 +1,7 @@
 #include "Inventory/GHInventoryComponent.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Data/GHItemRows.h"
 #include "Misc/AutomationTest.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHEquipmentSlotsTest, "GalaxyHaven.Inventory.EquipmentSlots",
@@ -11,12 +12,20 @@ bool FGHEquipmentSlotsTest::RunTest(const FString&)
 {
     using namespace GH::Pack;
     using namespace GH::Inventory;
-    constexpr EEntry Product = EEntry(34);
+    const FItemDefinition* Expansion = nullptr;
+    for (const auto& Pair : ItemCatalog().Items)
+        if (Pair.Value.ExtraSlots > 0)
+        {
+            Expansion = &Pair.Value;
+            break;
+        }
+    if (!TestNotNull(TEXT("目录中存在扩容装备"), Expansion)) return false;
+    const EEntry Product = Expansion->Entry;
     FGHInventorySnapshot Stock;
     Stock.Revision = 1;
     Stock.Chest.Init(0, GH::Inventory::MaterialCount());
     FAmounts Initial{};
-    Initial[Soil] = 100;
+    Initial[Soil] = Total;
     Initial[Metal] = 1;
     auto& Bag = Stock.Layout;
     Bag.Initialize(Initial);
@@ -29,8 +38,11 @@ bool FGHEquipmentSlotsTest::RunTest(const FString&)
     };
     const auto Fill = [&]()
     {
+        const int32 Source = Bag.Slots.IndexOfByPredicate([](const auto& Cell)
+            { return Cell.Item() == EEntry::Soil && Cell.Count > 1; });
+        if (Source == INDEX_NONE) return false;
         while (Bag.FreeSlot() != INDEX_NONE)
-            if (Bag.Move(Find(EEntry::Soil),Bag.FreeSlot(),1,Bag.Version) != EChange::Success) return false;
+            if (Bag.Slots[Source].Count <= 1 || Bag.Move(Source,Bag.FreeSlot(),1,Bag.Version) != EChange::Success) return false;
         return true;
     };
     const auto Same = [&](const FGHInventorySnapshot& Old)
@@ -42,8 +54,12 @@ bool FGHEquipmentSlotsTest::RunTest(const FString&)
         TestTrue(TEXT("材料双向映射"), MaterialIndex(MaterialEntries()[I]) == I);
     TestTrue(TEXT("建材快捷项和穿戴编号隔离"), MaterialIndex(EEntry::Stock) == ResourceCount &&
         !CanDrop(EEntry::Stock) && CanDrop(EEntry::Plank) && WearSlot(EEntry::Brick) == INDEX_NONE);
-    const int32 WornPack = WearSlot(EEntry::Pack);
+    const int32 WornPack = WearSlot(Expansion->Slot);
+    if (!TestTrue(TEXT("扩容装备可穿在背部"), WornPack == BackSlot)) return false;
     const uint64 OriginalId = Bag.Slots[WornPack].InstanceId;
+    const int32 BaseCapacity = Bag.Capacity();
+    const int32 ExpandedCapacity = Cells + Expansion->ExtraSlots;
+    const uint8 OriginalWorn = Bag.Worn();
     TestTrue(TEXT("初始不可操作扩展格"), Bag.Capacity() == Cells &&
         Bag.Move(Find(EEntry::Soil),BagSlot(Cells),1,Bag.Version) == EChange::Invalid);
     const auto InitialState = Stock;
@@ -92,7 +108,7 @@ bool FGHEquipmentSlotsTest::RunTest(const FString&)
     Prepare[Plank] = 2;
     Prepare[Metal] = 1;
     if (!TestTrue(TEXT("满格扣料腾位后可新增材料"), Stock.PlanMaterials(Prepare) == EChange::Success && Bag.FreeSlot() == INDEX_NONE &&
-        Stock.Quantity(Soil) == 99 && Stock.Quantity(Plank) == 2 && Stock.Quantity(Metal) == 2 &&
+        Stock.Quantity(Soil) == Initial[Soil] - 1 && Stock.Quantity(Plank) == 2 && Stock.Quantity(Metal) == 2 &&
         Stock.Revision == Before.Revision + 1 && Bag.Version == Before.Layout.Version + 1 &&
         Bag.NextInstance == Before.Layout.NextInstance + 1))
         return false;
@@ -130,8 +146,9 @@ bool FGHEquipmentSlotsTest::RunTest(const FString&)
     TestTrue(TEXT("拒绝重复制作"), Stock.PlanMaterials({}, EGrant::Materials, Product) == EChange::Already && Same(Before));
     auto Direct = Stock;
     TestTrue(TEXT("格位穿戴成功"), Direct.MoveSlot(Find(Product),WornPack,1,Bag.Version) == EChange::Success);
-    if (!TestTrue(TEXT("换上勘探背包"),Stock.PlanEquipment(Find(Product), true) == EChange::Success && Bag.Capacity()==Cells+2 &&
-        Bag.BonusSlots() == 2 && Bag.Worn()==255 && Find(EEntry::Pack)!=INDEX_NONE)) return false;
+    if (!TestTrue(TEXT("按物品配置扩容"), Stock.PlanEquipment(Find(Product), true) == EChange::Success &&
+        Bag.Capacity() == ExpandedCapacity && Bag.BonusSlots() == Expansion->ExtraSlots &&
+        Bag.Worn() == OriginalWorn && Find(EEntry::Pack) != INDEX_NONE)) return false;
     TestTrue(TEXT("营地与格位穿戴产生相同布局和双版本"), Same(Direct) &&
         Stock.Revision == Before.Revision+1 && Bag.Version == Before.Layout.Version+1);
     TestTrue(TEXT("普通挪格只推进布局版本"), Direct.MoveSlot(Find(EEntry::Pack),Bag.FreeSlot(),1,Bag.Version) == EChange::Success &&
@@ -143,20 +160,22 @@ bool FGHEquipmentSlotsTest::RunTest(const FString&)
     TestTrue(TEXT("拒绝重复穿戴或满包卸装"), Stock.PlanEquipment(Find(Product), true) == EChange::Already &&
         Stock.PlanEquipment(WornPack, false) == EChange::NoSlot &&
         Bag.Move(Find(EEntry::Pack),WornPack,1,Bag.Version) == EChange::NoSlot && Same(Before));
-    if (!TestTrue(TEXT("整理后将两份移到扩展格"), Bag.Sort(Bag.Version) &&
-        Bag.Move(Find(EEntry::Soil),BagSlot(Cells),1,Bag.Version) == EChange::Success &&
-        Bag.Move(Find(EEntry::Soil),BagSlot(Cells+1),1,Bag.Version) == EChange::Success)) return false;
+    const int32 Last = BagSlot(ExpandedCapacity - 1);
+    if (!TestTrue(TEXT("整理后将一份移到最后一个扩展格"), Bag.Sort(Bag.Version) &&
+        Bag.Move(Find(EEntry::Soil), Last, 1, Bag.Version) == EChange::Success)) return false;
     const auto Expanded = Bag.Materials();
-    TestTrue(TEXT("两格扩展材料都计入总量"), Expanded && (*Expanded)[Soil] == 100 && Stock.Quantity(Soil) == 100);
-    if (!TestTrue(TEXT("缩容后物品搬回可用格"), Stock.PlanEquipment(WornPack, false) == EChange::Success && Bag.Capacity()==Cells &&
-        !Bag.Slots[BagSlot(Cells)].Count && !Bag.Slots[BagSlot(Cells+1)].Count && Bag.Worn()==223)) return false;
+    TestTrue(TEXT("扩展格材料计入总量"), Expanded && (*Expanded)[Soil] == Initial[Soil] && Stock.Quantity(Soil) == Initial[Soil]);
+    if (!TestTrue(TEXT("缩容后物品搬回可用格"), Stock.PlanEquipment(WornPack, false) == EChange::Success &&
+        Bag.Capacity() == BaseCapacity && !Bag.Slots[Last].Count && !Bag.Slots[WornPack].Count &&
+        Bag.Materials() == Expanded)) return false;
     for (int32 I = 0; I < 100; ++I)
-        if (!TestTrue(TEXT("重复穿脱不叠加"), Stock.PlanEquipment(Find(Product), true) == EChange::Success && Bag.Capacity()==Cells+2 &&
-            Stock.PlanEquipment(WornPack, false) == EChange::Success && Bag.Capacity()==Cells)) return false;
+        if (!TestTrue(TEXT("重复穿脱不叠加"), Stock.PlanEquipment(Find(Product), true) == EChange::Success &&
+            Bag.Capacity() == ExpandedCapacity && Stock.PlanEquipment(WornPack, false) == EChange::Success &&
+            Bag.Capacity() == BaseCapacity)) return false;
     if (!TestTrue(TEXT("整理合并材料"), Bag.Sort(Bag.Version) && Find(EEntry::Soil) != INDEX_NONE &&
         Find(Product) != INDEX_NONE)) return false;
-    TestTrue(TEXT("多轮移动后数量守恒"), Bag.Slots[Find(EEntry::Soil)].Count == 100 &&
-        Stock.Quantity(Soil) == 100 && Bag.Slots[Find(Product)].InstanceId == ProductId);
+    TestTrue(TEXT("多轮移动后数量守恒"), Bag.Slots[Find(EEntry::Soil)].Count == Initial[Soil] &&
+        Stock.Quantity(Soil) == Initial[Soil] && Bag.Slots[Find(Product)].InstanceId == ProductId);
     Stock.Revision = Bag.Version = LastRegularVersion;
     Before = Stock;
     TestTrue(TEXT("最后一次入库留给在途工单"), !Stock.CanReceiveMaterial(Plank) &&

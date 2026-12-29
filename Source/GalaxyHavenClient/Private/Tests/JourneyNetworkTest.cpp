@@ -28,17 +28,11 @@
 #include "Misc/AutomationTest.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Tests/AutomationCommon.h"
+#include "Tests/GHCampTest.h"
 #include "Tests/GHMeleeApproach.h"
 #include "Tests/GHPoseReady.h"
 #include "Tests/GHSlateTest.h"
 #include "Widgets/SViewport.h"
-
-namespace GH::Camp
-{
-    bool ClickQuest(const TSharedRef<SWidget>& Root, int32 Id);
-    bool ClickDefinition(const TSharedRef<SWidget>& Root, int32 Id);
-    bool ClickEquipment(const TSharedRef<SWidget>& Root, int32 Id);
-}
 
 namespace GH::JourneyTests
 {
@@ -74,7 +68,8 @@ namespace GH::JourneyTests
         int32 SeenDamage = 0;
         bool bSawCharge = false;
         bool bSawRoll = false;
-        FGHBagSlot OriginalGear, CraftedGear;
+        FGHBagSlot OriginalGear, SmallGear, LargeGear;
+        FGHBagLayout BeforeShrink;
         TOptional<Inventory::FAmounts> AfterCraft;
         bool bWon = false;
         int32 BuildOperation = 0;
@@ -712,10 +707,10 @@ namespace GH::JourneyTests
                     const auto Op = bBuild ? Action::BuildMill : Action::StartRecipe;
                     const auto View = FSlateApplication::Get().GetGameViewport();
                     if (!View) return false;
-                    if (bBuild && Camp::ClickDefinition(View.ToSharedRef(), Work->Id))
+                    if (bBuild && Camp::ClickDefinition(View.ToSharedRef(), Action::StartRecipe, Work->Id))
                         return Fail(TEXT("未建造砖坊就能点击专用配方"));
                     const int32 Before = Session.LastRequest().Id;
-                    if (!Camp::ClickDefinition(View.ToSharedRef(), Id)) return false;
+                    if (!Camp::ClickDefinition(View.ToSharedRef(), Op, Id)) return false;
                     Request = Session.LastRequest();
                     if (Request.Id != Before + 1 || Request.Action != Op || Request.DefinitionId != Id ||
                         Request.CatalogVersion != Catalog.For(Op).Version || Request.PriceVersion != Offers::QuoteVersion(Op, World))
@@ -759,24 +754,66 @@ namespace GH::JourneyTests
             const auto* Game = World->GetGameState<AGHGalaxyGameState>();
             if (!Game || !Game->Catalogs().Offers().Recipes.Version || !Game->Catalogs().ItemVersion()) return false;
             if (Game->Catalogs().ItemVersion() != Pack::ItemCatalogVersion()) return Fail(TEXT("客户端物品目录版本不符"));
-            const auto* Recipe = Offers::ResolveDefinition(Action::CraftRecipe, 2002, World);
-            const auto* Gear = Recipe ? Recipe->EquipmentProduct() : nullptr;
-            if (!Gear || Gear->ExtraSlots <= 0 || !Layout.Slots.IsValidIndex(Gear->Slot))
-                return Fail(TEXT("制作配方缺少可扩容的装备"));
-            const auto& Worn = Layout.Slots[Gear->Slot];
-            const auto Click = [&](Action Op, int32 From, int32 Next, EExpect Expect = EExpect::Success)
+            const auto& Catalog = Game->Catalogs().Offers();
+            if (!Catalog.Shops.Version) return false;
+            // 附加商品与配方同号。交易必须选到商品，穿戴必须跟踪配方的实际产物。
+            const auto* Variant = Catalog.Recipes.Entries.FindByPredicate([&Catalog](const auto& Row)
+            {
+                const auto* Product = Row.EquipmentProduct();
+                const auto* Shop = Catalog.Shops.Find(Row.Id);
+                return Product && Product->ExtraSlots && Shop && Shop->Kind == EGHOfferKind::Buy &&
+                    Row.Inputs.ContainsByPredicate([Shop](const auto& Cost){ return Cost.Item == Shop->Material(); });
+            });
+            const auto* Base = Offers::ResolveDefinition(Action::CraftRecipe, 2002, Catalog);
+            if (!Base || !Variant || !Base->EquipmentProduct()) return Fail(TEXT("缺少双背包配方或配套商品"));
+            const auto* Small = Base;
+            const auto* Large = Variant;
+            if (Small->EquipmentProduct()->ExtraSlots > Large->EquipmentProduct()->ExtraSlots) Swap(Small, Large);
+            const int32 Low = Small->EquipmentProduct()->ExtraSlots;
+            const int32 High = Large->EquipmentProduct()->ExtraSlots;
+            const int32 WearIndex = Pack::WearSlot(Small->EquipmentProduct()->Slot);
+            if (Low <= 0 || Low >= High || !Layout.Slots.IsValidIndex(WearIndex) ||
+                WearIndex != Pack::WearSlot(Large->EquipmentProduct()->Slot)) return Fail(TEXT("两款装备须同部位且容量不同"));
+            const auto& Worn = Layout.Slots[WearIndex];
+            const auto Click = [&](Action Op, int32 Id, int32 From = INDEX_NONE, EExpect Expect = EExpect::Success)
             {
                 const auto View = FSlateApplication::Get().GetGameViewport();
                 if (!View) return false;
                 const int32 Previous = Journey.LastRequest().Id;
-                const bool Make = Op == Action::CraftRecipe;
-                if (Make ? !Camp::ClickDefinition(View.ToSharedRef(), Recipe->Id)
-                         : !Camp::ClickEquipment(View.ToSharedRef(), Recipe->Id)) return false;
+                const bool Equipment = Op == Action::Wear || Op == Action::Remove;
+                if (Equipment ? !Camp::ClickEquipment(View.ToSharedRef(), Id)
+                              : !Camp::ClickDefinition(View.ToSharedRef(), Op, Id)) return false;
                 const auto& Intent = Journey.LastRequest();
                 if (Intent.Id != Previous + 1 || Intent.Action != Op || Intent.EquipmentSlot != From ||
-                    Intent.DefinitionId != (Make ? Recipe->Id : 0) || Intent.Layout != Layout.Version ||
+                    Intent.DefinitionId != (Equipment ? 0 : Id) || Intent.Layout != Layout.Version ||
                     Intent.Inventory != Bag.Revision) return Fail(TEXT("营地提交的装备、来源格或版本错误"));
-                return Wait(Journey, Intent.Id, Next, Expect);
+                return Wait(Journey, Intent.Id, Step + 1, Expect);
+            };
+            const auto Make = [&](const FGHOffer& Recipe)
+            {
+                AfterCraft = Layout.Materials();
+                if (!AfterCraft) return Fail(TEXT("制作前背包布局无效"));
+                for (const auto& Cost : Recipe.Inputs)
+                {
+                    if (Cost.Item >= Inventory::MaterialCount()) return Fail(TEXT("配方材料索引越界"));
+                    (*AfterCraft)[Cost.Item] -= Cost.Quantity.Get(World);
+                }
+                return Click(Action::CraftRecipe, Recipe.Id);
+            };
+            const auto Equip = [&](const FGHOffer& Recipe, FGHBagSlot& Crafted)
+            {
+                const auto ItemId = Recipe.EquipmentProduct()->Entry;
+                const int32 From = Layout.Slots.IndexOfByPredicate([ItemId](const auto& Cell)
+                    { return Cell.Item() == ItemId && Cell.Count == 1 && Cell.InstanceId; });
+                if (!Layout.IsBagSlot(From) || Layout.Materials() != AfterCraft || (Crafted.Count && Layout.Slots[From] != Crafted))
+                    return Fail(TEXT("制作扣料、来源格或装备实例异常"));
+                Crafted = Layout.Slots[From];
+                return Click(Action::Wear, Recipe.Id, From);
+            };
+            const auto Unchanged = [&]
+            {
+                return Layout.Slots == BeforeShrink.Slots && Layout.NextInstance == BeforeShrink.NextInstance &&
+                    Layout.Version == BeforeShrink.Version && Layout.Materials() == AfterCraft;
             };
             switch (Step)
             {
@@ -808,41 +845,45 @@ namespace GH::JourneyTests
                 ToggleCamp();
                 ++Step;
                 return false;
-            case 7:
-                AfterCraft = Layout.Materials();
-                if (!AfterCraft) return Fail(TEXT("制作前背包布局无效"));
-                for (const auto& Cost : Recipe->Inputs)
-                {
-                    if (Cost.Item >= Inventory::MaterialCount()) return Fail(TEXT("制作材料索引超出目录"));
-                    (*AfterCraft)[Cost.Item] -= Cost.Quantity.Get(World);
-                }
+            case 7: return Click(Action::Trade, 1002);
+            case 8: return Click(Action::Trade, Variant->Id);
+            case 9:
                 OriginalGear = Worn;
                 if (OriginalGear.Count != 1 || !OriginalGear.InstanceId) return Fail(TEXT("初始装备实例缺失"));
-                return Click(Action::CraftRecipe, INDEX_NONE, 8);
-            case 8:
-            {
-                const int32 From = Layout.Slots.IndexOfByPredicate([Gear](const auto& Cell)
-                    { return Cell.Item() == Gear->Entry && Cell.InstanceId != 0; });
-                if (Layout.Materials() != AfterCraft || !Layout.IsBagSlot(From) || Worn != OriginalGear ||
-                    Layout.BonusSlots()) return Fail(TEXT("制作扣料、实例或容量异常"));
-                CraftedGear = Layout.Slots[From];
-                return Click(Action::Wear, From, 9);
-            }
-            case 9:
-                if (Worn != CraftedGear || !Layout.Slots.Contains(OriginalGear) ||
-                    Layout.Capacity() != Pack::Cells + Gear->ExtraSlots) return Fail(TEXT("换装后原装备或额外格位异常"));
-                if (Layout.FreeSlot() != INDEX_NONE) return Split(PackComponent);
-                return Click(Action::Remove, Gear->Slot, 10, EExpect::Full);
+                return Make(*Small);
             case 10:
-                if (Layout.BonusSlots() != Gear->ExtraSlots || Worn != CraftedGear)
-                    return Fail(TEXT("满包卸装没有保留原状"));
-                return Sort(PackComponent, 11);
+                if (Worn != OriginalGear || Layout.BonusSlots()) return Fail(TEXT("制作不应自动穿戴"));
+                return Equip(*Small, SmallGear);
             case 11:
-                return Click(Action::Remove, Gear->Slot, 12);
+                if (Worn != SmallGear || Layout.BonusSlots() != Low || !Layout.Slots.Contains(OriginalGear))
+                    return Fail(TEXT("穿戴第一件背包后容量或原装备异常"));
+                return Make(*Large);
             case 12:
+                if (Worn != SmallGear || Layout.BonusSlots() != Low) return Fail(TEXT("制作第二件背包改变当前装备"));
+                return Equip(*Large, LargeGear);
+            case 13:
+                if (Worn != LargeGear || !Layout.Slots.Contains(SmallGear) || Layout.BonusSlots() != High)
+                    return Fail(TEXT("大背包换装后实例或容量异常"));
+                if (Layout.FreeSlot() != INDEX_NONE) return Split(PackComponent);
+                BeforeShrink = Layout;
+                return Click(Action::Wear, Small->Id, Layout.Slots.IndexOfByKey(SmallGear), EExpect::Full);
+            case 14:
+                if (!Unchanged()) return Fail(TEXT("满包换装失败后格位、数量或实例变化"));
+                return Click(Action::Remove, Large->Id, WearIndex, EExpect::Full);
+            case 15:
+                if (!Unchanged()) return Fail(TEXT("满包卸装失败后格位、数量或实例变化"));
+                return Sort(PackComponent, 16);
+            case 16: return Equip(*Small, SmallGear);
+            case 17:
+                if (Worn != SmallGear || Layout.BonusSlots() != Low || !Layout.Slots.Contains(LargeGear))
+                    return Fail(TEXT("整理后换回小背包失败"));
+                return Click(Action::Remove, Small->Id, WearIndex);
+            case 18:
                 if (Layout.Capacity() != Pack::Cells || Worn.Count || !Layout.Slots.Contains(OriginalGear) ||
-                    !Layout.Slots.Contains(CraftedGear) || Layout.Materials() != AfterCraft)
+                    !Layout.Slots.Contains(SmallGear) || !Layout.Slots.Contains(LargeGear) || Layout.Materials() != AfterCraft)
                     return Fail(TEXT("卸装后格位或装备实例异常"));
+                UE_LOG(LogTemp, Display, TEXT("Pack cycle first=%d small=%d large=%d version=%d rollback=2"),
+                    bFirst, Low, High, Pack::ItemCatalogVersion());
                 ToggleCamp();
                 return Finish(State, Bag);
             }

@@ -149,7 +149,7 @@ Loot_7003,7003,"铁背兽,矿物掉落"
 | 背包 | `Slot=Pack`、`bStackable=False`、`ExtraSlots=0–16`，零表示不扩容 | `Craft` 配方填物品编号，换装按新背包的总增量重新计算 |
 | 其他可穿戴物品 | 复用对应槽位，默认不可堆叠，不扩容，按需配置 `Key` | 随身制作可直接引用编号 |
 
-测试配置中的[物品行](../Tests/GameData/ItemVariant/Items.csv)与[规则](../Tests/GameData/ItemVariant/Rules.csv)演示了纤维 `131` 和远行背包 `130`。[配方 2073](../Tests/GameData/ItemVariant/Recipes.csv)消耗[两份纤维和一份金属](../Tests/GameData/ItemVariant/RecipeInputs.csv)，制作的背包复用扩容外观，穿戴后增加四格。测试条目仅在 `-GHItemVariantTest` 下加载。正式配置使用已导入的数据表和上述 INI，修改后重启两端。
+测试配置中的[物品行](../Tests/GameData/ItemVariant/Items.csv)与[规则](../Tests/GameData/ItemVariant/Rules.csv)演示了纤维 `131` 和远行背包 `130`。[商品 2073](../Tests/GameData/ItemVariant/Shops.csv)卖出两份纤维。[配方 2073](../Tests/GameData/ItemVariant/Recipes.csv)消耗[两份纤维和一份金属](../Tests/GameData/ItemVariant/RecipeInputs.csv)，制作的背包复用扩容外观，穿戴后增加四格。测试条目仅在 `-GHItemVariantTest` 下加载。正式配置使用已导入的数据表和上述 INI，修改后重启两端。
 
 <a id="firearms"></a>
 ### [RangedWeapons.csv](Items/RangedWeapons.csv)　长弓和枪械的战斗参数
@@ -439,6 +439,10 @@ LootEntries  TableId=7003 的三行   铁矿、铜矿、金属
 ## 8. 固定值和 F10 调参
 
 同一列可以出现固定数值和已注册的调参键。例如疾步的速度填 `Dash.SpeedCmS`，运行时使用对应 F10 参数。奔袭的速度填 `1900`，调整该参数不会改变奔袭。新增独立条目时可直接填数字。每个注册的业务键都需要至少一处有效引用，若把最后一处引用改成数字，调参索引检查会报错。写在 `Label` 或 `Comment` 里的键不计入引用。
+
+普通材料用固定值时，只需改物品和业务配置。需要独立的 F10 参数时，在[调参注册表](../Source/GalaxyHavenGameplay/Public/Debug/GHJourneyParams.inl)按同类条目声明键、字段和材料，在 [Business.csv](Tuning/Business.csv) 设置基线并从业务表引用。注册表是编译期声明，新增键后须更新调参索引并重建双端。现有键的默认值仍走数据表。
+
+交易按买卖方向分别绑定数量和单价。加工产量与工时绑定产物，工单、随身制作、建厂的投入各自绑定所耗材料。物品编号和材料键可互换，误用另一种材料的键会使该目录校验失败。
 
 以下是现有表中的常用绑定。每个字段只接受该字段允许的键，大小写要与原表一致。
 

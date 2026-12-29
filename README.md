@@ -662,7 +662,7 @@ L0 至 L2 可加 `--changed-since building-p10`，覆盖暂存、未暂存和未
 | 选项 | 核对内容 |
 | --- | --- |
 | Server | 背包布局、装备、Philox 官方向量、GAS 战斗和锯木厂失去支撑 |
-| CraftAndWear、Mill | 满包待领、穿脱容量、建厂占地、加工中拆除拒绝 |
+| CraftAndWear、Mill | 满包待领、购买纤维、制作两款背包、满包换装与卸装回滚、整理重试、建厂占地、加工中拆除拒绝 |
 | HarvestRace、TransactionReplay | 两人争抢、资源代次、重复回执、改参和过期报价 |
 | FightAndLoot、QuestTradeSkill | 围观无奖励、共同击败、个人掉落、交单与疾步 |
 | FieldHuntServer、FieldHunt | 追加野外委托，核对野兽击败者掉落与符合条件的参战者任务进度 |
@@ -702,7 +702,7 @@ python Tests/verify_journey.py HitRace
 
 动作、骑乘、训练兽和移动用例还会比较三端的地表校验值，核对两个客户端分工。用 `python Tests/verify_journey.py Actions --lag-ms 50` 模拟每端发包延迟 50 毫秒。脚本会检查三个进程的日志以确认 UE 已启用延迟模拟。用 `python Tests/verify_journey.py Actions --max-fps 60 --lag-ms 30 --variance-ms 10` 将客户端帧率上限设为 60，同时给双端和专用服增加 30 毫秒发包延迟及上下 10 毫秒浮动。省略两个延迟参数可复测稳定网络。
 
-手动验证普通营地用例时，开发专用服传 `-GHJourneyTest` 给每人额外 40 泥土以便拆分满包。不要和 `-GHFullBag` 混用。两个客户端执行对应的联机测试，例如 `Automation RunTests GalaxyHaven.Network.CraftAndWear`。特殊场景的服务端参数和自动化名称以[验证脚本](Tests/verify_journey.py)为准，例如 `Mill` 还需 `-GHPlatformStock`。
+手动验证普通营地用例时，开发专用服传 `-GHJourneyTest` 给每人额外 40 泥土以便拆分满包。不要和 `-GHFullBag` 混用。`CraftAndWear` 还要给专服和两个客户端都传 `-GHItemVariantTest`，两个客户端各执行 `Automation RunTests GalaxyHaven.Network.CraftAndWear`。特殊场景的服务端参数和自动化名称以[验证脚本](Tests/verify_journey.py)为准，例如 `Mill` 还需 `-GHPlatformStock`。
 
 ### 增加同类武器和穿戴装备
 
@@ -727,7 +727,7 @@ Item_129,129,练习头盔,Helmet,-,-,-,true,练习同槽换装
 - 保留[物品目录](Source/GalaxyHavenGameplay/Private/Inventory/GHItemCatalog.cpp)要求的固定编号和槽位。新增变体从 128–191 中选未占用的编号，跳过枪械专用的 142–144。可选 `Hand` 配 `Sword`，或选 `Helmet`、`Armor`、`Gloves`、`Guards`、`Pendant`、`Pack`、`Shield`、`Boots`。普通材料使用 `Bag`。按[物品定义](GameData/README.md#items)配置堆叠与扩容。
 - 八种材料时初始背包最多发放 16 件变体，每新增一种材料预留一格。巡林短剑和三把枪共占 4 个名额。`bStarter=false` 只关闭初始发放。
 - 目录加载拒绝重复编号、未知攻击和外观、槽位与行为不匹配、超出容量的初始发放。模型和贴图需要在客户端已有对应资源。新增普通材料或改变背包扩容格数只改配置。专服恢复库存前核对两端物品目录版本。
-- 仓库默认不发放上述两件物品。`python Tests/verify_journey.py --quick ItemServer ItemVariant` 会通过 `-GHItemVariantTest` 追加 [独立测试条目](Tests/GameData/ItemVariant/Items.csv)。运行时请保留默认物品表，避免重复编号。`AllItems` 也追加这组变体，验证两端换装都能得到 37 格。`ItemServer` 验证目录、纤维的跨表引用、装备制作、两款背包互换与满包回滚、近战快照，`ItemVariant` 验证一服双端换装、迟到输入、实际出手窗口、吸血与招架反击。`ItemVariant` 和 `RiposteKill` 延长招架窗以适应联机波动，`ContactServer` 和 `ItemServer` 仍按默认 100 毫秒检查边界。
+- 仓库默认不发放上述两件物品。`python Tests/verify_journey.py --quick ItemServer ItemVariant` 会通过 `-GHItemVariantTest` 追加 [独立测试条目](Tests/GameData/ItemVariant/Items.csv)。运行时请保留默认物品表，避免重复编号。`AllItems` 按目录中最大的扩容值核对穿戴和卸下后的容量、实例和分类页位置。`CraftAndWear` 使用普通开局库存，从营地取得材料，验证同号商品与配方、两款背包互换以及满包拒绝后整理重试。`ItemServer` 验证目录、纤维的跨表引用、装备制作、两款背包互换与满包回滚、近战快照，`ItemVariant` 验证一服双端换装、迟到输入、实际出手窗口、吸血与招架反击。`ItemVariant` 和 `RiposteKill` 延长招架窗以适应联机波动，`ContactServer` 和 `ItemServer` 仍按默认 100 毫秒检查边界。
 
 ### 长剑和弓箭
 
@@ -779,7 +779,7 @@ Item_129,129,练习头盔,Helmet,-,-,-,true,练习同槽换装
 
 ### 背包与私人箱子
 
-地表按 **Tab** 或 **I** 打开[随身背包](Source/GalaxyHavenClient/Private/UI/Inventory/SGHFieldPack.cpp)。背包上方常驻角色预览和八个穿戴位，下方的 33 个基础物品格按每行 6 格排列。地表背包默认靠右，在快捷栏上方等比缩放。拖动标题栏可移动背包、箱子界面或星球详情。星图和地表共用同一份背包。穿戴件同步外观。穿上护甲可减免训练兽的 2 点反击伤害。扩容格数取自穿戴物品的 `ExtraSlots`，勘探背包默认增加 2 格。换小背包或卸下时会先安置原装备并搬回失效格内的物品，空间不足则整笔拒绝。
+地表按 **Tab** 或 **I** 打开[随身背包](Source/GalaxyHavenClient/Private/UI/Inventory/SGHFieldPack.cpp)。背包上方常驻角色预览和八个穿戴位，下方的 33 个基础物品格按每行 6 格排列。地表背包默认靠右，在快捷栏上方等比缩放。拖动标题栏可移动背包、箱子界面或星球详情。星图和地表共用同一份背包。穿戴件同步外观。穿上护甲可减免训练兽的 2 点反击伤害。扩容格数取自穿戴物品的 `ExtraSlots`，勘探背包默认增加 2 格。换小背包或卸下时会先安置原装备并搬回失效格内的物品，空间不足则整笔拒绝。营地和背包共用穿脱条件，拉弓时均无法穿脱，切换手持物仍可取消拉弓。营地显示随身材料，配方按实际库存标出所需、已有和缺少的数量。
 
 地表底部的[十格快捷栏](Source/GalaxyHavenClient/Private/UI/Inventory/GHHotbar.cpp)共用工具、武器、方材和组合绑定。把工具或武器从背包拖入，或右键选「绑定快捷栏」。方材和组合从 B 面板拖入。整理背包不会开始施工。
 

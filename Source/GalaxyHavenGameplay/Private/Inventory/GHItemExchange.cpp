@@ -62,10 +62,11 @@ bool UGHInventoryComponent::TryDrop(int32 Index, int32 Count, int32 LayoutVersio
     // 工具留在手里时不可移出背包。先收起可以保证装备与丢下跨通道到达时不会复制工具。
     if (Pawn->Hands().HeldEntry() == uint8(Entry))
         return false;
+    AGHGroundItem* Item = nullptr;
     if (!bDiscard)
     {
         const int32 Revision = Snapshot.Revision;
-        auto* Item = AGHGroundItem::Drop(*Pawn,FGHBagSlot(Entry,Count,Slot.InstanceId));
+        Item = AGHGroundItem::Drop(*Pawn,FGHBagSlot(Entry,Count,Slot.InstanceId));
         if (!Item) return false;
         if (Snapshot.Revision != Revision || Layout.Version != LayoutVersion)
         {
@@ -73,11 +74,19 @@ bool UGHInventoryComponent::TryDrop(int32 Index, int32 Count, int32 LayoutVersio
             return false;
         }
     }
-    auto& Selected = Layout.Slots[Index];
-    Selected.Count -= Count;
-    if (!Selected.Count) Selected = {};
-    if (bResource) ++Snapshot.Revision;
-    ++Layout.Version;
+    if (ChangeInventory([&]
+    {
+        auto& Selected = Layout.Slots[Index];
+        Selected.Count -= Count;
+        if (!Selected.Count) Selected = {};
+        if (bResource) ++Snapshot.Revision;
+        ++Layout.Version;
+        return GH::Inventory::EChange::Success;
+    }) != GH::Inventory::EChange::Success)
+    {
+        if (Item) Item->Destroy();
+        return false;
+    }
     GetOwner()->ForceNetUpdate();
     return true;
 }
@@ -132,8 +141,12 @@ bool UGHInventoryComponent::PickUp(AGHGroundItem* Item)
         const int32 Index = GH::Stock::Index(Item->StockMaterial,Item->StockShape);
         const int32 Count = Snapshot.StockPickupQuantity(Index,Stack.Count);
         if (!Count) return false;
-        Snapshot.Stock[Index] += Count;
-        ++Snapshot.Revision;
+        if (ChangeInventory([&]
+        {
+            Snapshot.Stock[Index] += Count;
+            ++Snapshot.Revision;
+            return GH::Inventory::EChange::Success;
+        }) != GH::Inventory::EChange::Success) return false;
         Stack.Count -= Count;
         GetOwner()->ForceNetUpdate();
     }
@@ -150,8 +163,12 @@ bool UGHInventoryComponent::PickUp(AGHGroundItem* Item)
     {
         const int32 Into = Layout.FreeSlot();
         if (Into == INDEX_NONE || Layout.Has(Stack.Item())) return false;
-        Layout.Slots[Into] = Stack;
-        ++Layout.Version;
+        if (ChangeInventory([&]
+        {
+            Layout.Slots[Into] = Stack;
+            ++Layout.Version;
+            return GH::Inventory::EChange::Success;
+        }) != GH::Inventory::EChange::Success) return false;
         Stack.Count = 0;
         GetOwner()->ForceNetUpdate();
     }

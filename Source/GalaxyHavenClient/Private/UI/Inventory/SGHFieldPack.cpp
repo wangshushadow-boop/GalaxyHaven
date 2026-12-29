@@ -156,8 +156,8 @@ namespace GH::Pack
     {
         // 穿戴变体共享部位图标，带扩容效果的装备沿用侧袋外观。
         const auto* Definition = FindItem(Item);
-        const int32 Index = Definition && IsWearSlot(Definition->Slot) && !Definition->ExtraSlots
-            ? int32(EEntry::Helmet) + Definition->Slot - Cells : int32(Item);
+        const int32 Index = Definition && Definition->IsWearable() && !Definition->ExtraSlots
+            ? int32(EEntry::Helmet) + int32(Definition->Slot) : int32(Item);
         // 图集末尾两项用于面板装饰，新增道具走独立图标。
         if (Index >= Icons.Num()-2)
             return SNew(SItemArt,TAttribute<EEntry>(Item),Size);

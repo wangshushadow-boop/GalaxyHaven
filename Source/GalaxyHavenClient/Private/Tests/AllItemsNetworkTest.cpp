@@ -16,7 +16,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHAllItemsNetworkTest, "GalaxyHaven.Network.Al
 bool FGHAllItemsNetworkTest::RunTest(const FString&)
 {
     const double Start = FPlatformTime::Seconds();
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Start, Expected = FGHBagSlot()]() mutable
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Start, Expected = FGHBagSlot(), Original = FGHBagSlot(),
+        Memory = GH::Pack::FPackMemory{}, Blank = INDEX_NONE, Revision = 0, Version = 0]() mutable
     {
         using namespace GH::Pack;
         if (FPlatformTime::Seconds() - Start > 30.)
@@ -30,29 +31,44 @@ bool FGHAllItemsNetworkTest::RunTest(const FString&)
         if (!Bag || !PC->GetPawn<AGHPlanetCharacter>() || !Bag->GetSnapshot().Revision) return false;
         const auto& Stock = Bag->GetSnapshot();
         const auto& Layout = Stock.Layout;
-        const int32 Back = WearSlot(EEntry::Pack);
+        const int32 Back = BackSlot;
         if (Layout.Slots.Num() != Total) return false;
-        FPackMemory Memory;
         if (Expected.Count)
         {
-            if (Layout.Slots[Back] != Expected) return false;
-            const auto* Definition = FindItem(Expected.Item());
-            TestTrue(TEXT("换装保留普通背包，实际扩容与定义一致"), Layout.Has(EEntry::Pack) &&
-                Definition && Layout.BonusSlots() == Definition->ExtraSlots && Layout.Capacity() == Cells + Definition->ExtraSlots);
             auto& Page = Memory.Pages[int32(EPage::Equipment)];
+            const bool Removing = Blank != INDEX_NONE;
+            const int32 Writes = Removing ? 2 : 1;
+            if (Layout.Version < Version + Writes || Stock.Revision < Revision + Writes) return false;
+            const auto* Definition = FindItem(Expected.Item());
+            if (!TestTrue(TEXT("穿脱各提交一次，保留原装备实例"), Layout.Version == Version + Writes &&
+                Stock.Revision == Revision + Writes && Layout.Slots.Contains(Original) && Definition)) return true;
+            if (Removing)
+            {
+                Page.Refresh(EPage::Equipment, Layout);
+                if (!TestTrue(TEXT("卸装后容量复原，分类页保留同一实例"), !Layout.Slots[Back].Count &&
+                    Layout.Capacity() == Cells && Page.Positions.Num() == Cells && Page.Positions.IsValidIndex(Blank) &&
+                    Page.Positions[Blank].Instance == Expected.InstanceId && Layout.IsBagSlot(Page.Positions[Blank].Index) &&
+                    Layout.Slots[Page.Positions[Blank].Index] == Expected)) return true;
+                UE_LOG(LogTemp, Display, TEXT("NetworkAllItems OK base=%d bonus=%d removed=1 version=%d"),
+                    Cells, Definition->ExtraSlots, ItemCatalogVersion());
+                return true;
+            }
+            if (!TestTrue(TEXT("换装实际扩容与定义一致"), Layout.Slots[Back] == Expected &&
+                Layout.BonusSlots() == Definition->ExtraSlots && Layout.Capacity() == Cells + Definition->ExtraSlots)) return true;
             Page.Refresh(EPage::Equipment, Layout);
             TestTrue(TEXT("分类页仅开放当前容量内的格位"), Page.Positions.Num() == Layout.Capacity() &&
                 Layout.IsBagSlot(BagSlot(Layout.Capacity() - 1)) && !Layout.IsBagSlot(BagSlot(Layout.Capacity())));
-            const int32 Blank = Page.Positions.IndexOfByPredicate([](const FPageSlot& Cell){ return Cell.Index == INDEX_NONE; });
+            Blank = Page.Positions.IndexOfByPredicate([](const FPageSlot& Cell){ return Cell.Index == INDEX_NONE; });
             FSlotMove Remove{Back, INDEX_NONE, 1, Layout.Version, Blank};
-            TestTrue(TEXT("装备页卸装预览保留实例与显示位置"), Blank != INDEX_NONE &&
+            if (!TestTrue(TEXT("装备页卸装预览保留实例与显示位置"), Blank != INDEX_NONE &&
                 Remove.Prepare(Layout, EPage::Equipment, Memory) == FSlotMove::EResult::Submit &&
-                Page.Positions[Blank].Instance == Expected.InstanceId);
-            UE_LOG(LogTemp, Display, TEXT("NetworkAllItems OK capacity=%d"), Layout.Capacity());
-            return true;
+                Page.Positions[Blank].Instance == Expected.InstanceId)) return true;
+            Bag->ServerMove(Remove.From, Remove.To, Remove.Count, Remove.Version);
+            return false;
         }
         TestFalse(TEXT("沿用正常采集上限"), Stock.bFreeTerrain);
-        TestTrue(TEXT("开局仍穿普通背包"), Layout.Slots[Back].Item() == EEntry::Pack && !Layout.BonusSlots());
+        Original = Layout.Slots[Back];
+        TestTrue(TEXT("开局穿戴未扩容的背包"), Original.Count == 1 && Original.InstanceId && !Layout.BonusSlots());
         int32 Items = 0, LargestBonus = 0;
         EEntry Largest = EEntry::Empty;
         for (int32 Id = 0; Id <= MAX_uint8; ++Id)
@@ -83,7 +99,9 @@ bool FGHAllItemsNetworkTest::RunTest(const FString&)
             Equip.Prepare(Layout, EPage::Equipment, Memory) == FSlotMove::EResult::Submit)) return true;
         UE_LOG(LogTemp, Display, TEXT("NetworkAllItems entries=%d"), Items);
         Expected = Layout.Slots[From];
-        Bag->ServerMove(From, Back, 1, Layout.Version);
+        Revision = Stock.Revision;
+        Version = Layout.Version;
+        Bag->ServerMove(Equip.From, Equip.To, Equip.Count, Equip.Version);
         return false;
     }));
     return true;

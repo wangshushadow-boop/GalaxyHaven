@@ -305,16 +305,17 @@ python3 Tests/verify_journey.py --quick Catalog CatalogReject CatalogLateJoin
 
 ### P2 物品、制作、装备与库存
 
-- **P2.1**　[物品目录](../Source/GalaxyHavenGameplay/Private/Inventory/GHItemCatalog.cpp)按稳定编号合并 UE 数据表和配置。商店、配方、设施和掉落引用同一目录。加载时解析物品编号，材料的连续下标仅用于结算。专服在恢复库存前核对目录版本。
-- **P2.2**　[制作](../Source/GalaxyHavenGameplay/Private/Production/GHProductionPlans.cpp)计算投入和产物。[装备](../Source/GalaxyHavenGameplay/Private/Planet/GHEquipment.cpp)校验穿戴槽和新容量。[库存](../Source/GalaxyHavenGameplay/Private/Inventory/GHBagSlots.cpp)负责入格和搬移。沿用 GameTools 的 `plan_recipe`、`plan_change`、`reconcile_slots` 与 `sort_slots`。新增的 `exchange_equipped` 在调用 `shrink_slots` 前先安置旧装备，失败时还原交换。
-- **P2.3**　删除专用发放和穿脱接口。营地与背包读取物品定义、配方报价和操作结果，复用现有扩容外观。[变体测试](../Source/GalaxyHavenGameplay/Private/Tests/GHEquipmentCraftTest.cpp)覆盖制作、换装、卸下和满包时整份快照不变。
-- Linux 下通过 GameTools 107 项和 GalaxyHaven 独立 C++ 5 项。离线模拟 UE 容器及表读取，验证正式物品和测试变体从制作、穿戴到缩容的流程。当前环境缺少 UE 5.9 编辑器与 Linux v26 SDK，未完成引擎编译、数据表复核及一服双端验收。下一步在引擎环境复测以下场景。
+- **P2.1**　[物品目录](../Source/GalaxyHavenGameplay/Private/Inventory/GHItemCatalog.cpp)合并 UE 数据表和配置，定义稳定编号、堆叠、穿戴部位与能力。库存负责初始摆放和部位到格号的转换。商店、配方、设施和掉落共用目录。报价键的用途和材料由[调参注册表](../Source/GalaxyHavenGameplay/Public/Debug/GHJourneyParams.inl)声明，删除逐个材料的分支。
+- **P2.2**　[制作](../Source/GalaxyHavenGameplay/Private/Production/GHProductionPlans.cpp)计算投入和产物。[装备规则](../Source/GalaxyHavenGameplay/Private/Inventory/GHEquipmentRules.cpp)计算新容量。[库存](../Source/GalaxyHavenGameplay/Private/Inventory/GHBagSlots.cpp)负责入格、换装与缩容。营地与背包共用角色穿戴条件，切换手持物仍可收弓。沿用 GameTools 的配方、装备、整理和缩容计算，新增 `minimum_clears` 估算最少整堆移出次数。版本将耗尽时校验成品或失厂退料能否入包，按整堆移出预留次数，可能比一次合堆整理更保守。
+- **P2.3**　删除按型号发放、穿脱和提示的专用入口。营地按操作与定义编号定位，显示实际用料、库存、缺口和容量。两款背包共用扩容外观。[联机用例](../Source/GalaxyHavenClient/Private/Tests/JourneyNetworkTest.cpp)从开工、交易做到两次制作，核对满包换装与卸装拒绝后的全部格位、实例、数量和版本，再整理、换回、卸下。
+
+Linux 离线验证通过 GameTools 108 项、GalaxyHaven 独立 C++ 5 项。用模拟 UE 容器和会话回调运行真实规则，验证同号商品与配方、两种容量、满包回滚及工单交付。另改动测试材料编号和背包容量复测。当前缺少 UE 5.9 编辑器与 Linux v26 SDK，引擎编译、数据表复核及一服双端实测尚未完成。引擎环境下依次运行以下命令。
 
 ```bash
 python3 Scripts/workspace.py build all --locked
 python3 Scripts/workspace.py data --check
 python3 Tests/verify_journey.py --quick ItemServer ItemVariant AllItems CraftAndWear PackActions FieldPack
-python3 Tests/verify_journey.py --quick Server JourneyIsolation TransactionReplay Catalog CatalogReject CatalogLateJoin
+python3 Tests/verify_journey.py --quick Server ArcheryInterrupt WorkOrder JourneyIsolation TransactionReplay Catalog CatalogReject CatalogLateJoin
 ```
 
 ### 一服双端必须覆盖的场景

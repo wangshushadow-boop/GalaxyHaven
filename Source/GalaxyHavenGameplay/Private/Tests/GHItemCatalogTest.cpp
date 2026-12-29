@@ -3,6 +3,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Data/GHDataTables.h"
 #include "Data/GHItemRows.h"
+#include "Inventory/GHBagSlots.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/CommandLine.h"
 
@@ -19,6 +20,7 @@ bool FGHItemCatalogTest::RunTest(const FString&)
     if (!TestTrue(TEXT("默认物品目录有效"), BuildItemCatalog(Rows, Catalog).IsEmpty() && Catalog.Version))
         return false;
     const int32 Original = Catalog.Version;
+    const auto OriginalMaterials = Catalog.Materials;
     const int32 WeaponVersion = Catalog.Weapons.Version;
     Rows.Items.Swap(0, Rows.Items.Num()-1);
     Rows.Rules.Swap(0, Rows.Rules.Num()-1);
@@ -26,14 +28,19 @@ bool FGHItemCatalogTest::RunTest(const FString&)
     Rows.Ranged.Swap(0, Rows.Ranged.Num()-1);
     Rows.Visuals.Swap(0, Rows.Visuals.Num()-1);
     TestTrue(TEXT("物品、规则与武器表重排不改变版本"), BuildItemCatalog(Rows, Catalog).IsEmpty() &&
-        Original == Catalog.Version && Catalog.Materials[GH::Inventory::Metal] == EEntry::Metal);
-    const auto* Survey = FindItem(TEXT("SurveyPack"));
-    TestTrue(TEXT("扩容背包由规则指定背槽和容量"), Survey && Survey == FindItem(TEXT("34")) &&
-        Survey->ExtraSlots == 2 && !Survey->bStackable && Survey->Material == GH::Inventory::ResourceCount &&
-        Survey->Slot == WearSlot(EEntry::Pack) && WearSlot(EEntry::Sword) == INDEX_NONE);
+        Original == Catalog.Version && Catalog.Materials == OriginalMaterials &&
+        Catalog.Materials[GH::Inventory::Metal] == EEntry::Metal);
+    for (const auto& Rule : Rows.Rules)
+    {
+        if (!Rule.ExtraSlots) continue;
+        const auto* Pack = FindItem(Rule.Key);
+        TestTrue(TEXT("扩容背包由规则指定背槽和容量"), Pack && Pack == FindItem(FString::FromInt(Rule.Id)) &&
+            Pack->ExtraSlots == Rule.ExtraSlots && !Pack->bStackable && Pack->Slot == EWearSlot::Pack &&
+            GH::Inventory::MaterialIndex(Rule.Key) == GH::Inventory::ResourceCount);
+    }
     TestTrue(TEXT("物品键精确匹配，十进制编号不得截断"), FindItem(TEXT("Wood")) == FindItem(EEntry::Wood) &&
         GH::Inventory::MaterialIndex(TEXT("0")) == GH::Inventory::Wood &&
-        GH::Inventory::MaterialIndex(TEXT("SurveyPack")) == GH::Inventory::ResourceCount &&
+        WearSlot(EEntry::Sword) == INDEX_NONE &&
         !FindItem(TEXT("wood")) && !FindItem(TEXT("17")) && !FindItem(TEXT("256")) && !FindItem(TEXT("0x20")));
 #if WITH_EDITOR
     const auto* Runtime = &ItemCatalog();
@@ -101,26 +108,34 @@ bool FGHItemCatalogTest::RunTest(const FString&)
     const auto CheckVariant = [&Catalog]()
     {
         const auto* Item = Catalog.Items.Find(EEntry(128));
-        return Item && Item->Hand == EGHHeldItem::Sword && Item->Slot == INDEX_NONE && Item->bStarter &&
+        return Item && Item->Hand == EGHHeldItem::Sword && !Item->IsWearable() && Item->bStarter &&
             Item->Attack == FName(TEXT("PracticeSword")) && Item->Visual == FName(TEXT("PracticeSword")) &&
             Catalog.Weapons.Rows.FindChecked(Item->Attack).DrainBp == 2000;
     };
     TestTrue(TEXT("同类挥砍行为可绑定独立攻击和外观"), CheckVariant());
-    const auto* Helmet = Catalog.Items.Find(EEntry(129));
-    const auto* Trail = Catalog.Items.Find(EEntry(130));
-    const auto* Fiber = Catalog.Items.Find(EEntry(131));
-    if (!TestTrue(TEXT("可穿戴变体可选填键名，背包独立配置容量"), Helmet && Helmet->Slot == Cells &&
-        Helmet->Key == TEXT("PracticeHelmet") && !Helmet->ExtraSlots && Trail && Trail->Slot == WearSlot(EEntry::Pack) &&
-        Trail->ExtraSlots == 4 && !Trail->bStarter && !Trail->bStackable)) return false;
-    if (!TestTrue(TEXT("普通材料按编号排在基础材料之后"), Fiber && Fiber->bStackable && !Fiber->bStarter &&
-        Fiber->Material == 8 && Catalog.Materials.Num() == 9 && Catalog.Materials[8] == Fiber->Entry)) return false;
+    const int32 PackRule = Rows.Rules.IndexOfByPredicate([](const auto& Row){return Row.Key == TEXT("TrailPack");});
+    const int32 FiberRule = Rows.Rules.IndexOfByPredicate([](const auto& Row){return Row.Key == TEXT("Fiber");});
+    if (!TestTrue(TEXT("变体包含背包、材料和头盔规则"), PackRule != INDEX_NONE && FiberRule != INDEX_NONE &&
+        Catalog.ByKey.Contains(TEXT("PracticeHelmet")))) return false;
+    const auto Helmet = Catalog.ByKey.FindChecked(TEXT("PracticeHelmet"));
+    const auto Trail = EEntry(Rows.Rules[PackRule].Id);
+    const auto Fiber = EEntry(Rows.Rules[FiberRule].Id);
+    const auto& Pack = Catalog.Items.FindChecked(Trail);
+    if (!TestTrue(TEXT("可穿戴变体可选填键名，背包独立配置容量"),
+        Catalog.Items.FindChecked(Helmet).Slot == EWearSlot::Helmet && Pack.Slot == EWearSlot::Pack &&
+        Pack.ExtraSlots == Rows.Rules[PackRule].ExtraSlots && !Pack.bStarter && !Pack.bStackable)) return false;
+    TArray<EEntry> Expected;
+    for (const auto& Row : Rows.Items)
+        if (Row.Slot == TEXT("Bag")) Expected.Add(EEntry(Row.Id));
+    Expected.Sort();
+    const int32 FiberIndex = Expected.IndexOfByKey(Fiber);
+    const auto& Material = Catalog.Items.FindChecked(Fiber);
+    if (!TestTrue(TEXT("普通材料按编号分配下标"), Material.bStackable && !Material.bStarter && FiberIndex != INDEX_NONE &&
+        Material.Material == FiberIndex && Catalog.Materials == Expected)) return false;
     const int32 Version = Catalog.Version;
-    const int32 PackRule = Rows.Rules.IndexOfByPredicate([](const auto& Row){return Row.Id == 130;});
-    const int32 FiberRule = Rows.Rules.IndexOfByPredicate([](const auto& Row){return Row.Id == 131;});
-    if (PackRule == INDEX_NONE || FiberRule == INDEX_NONE) return false;
     FItemCatalog Other;
     Changed = Rows;
-    Changed.Rules[PackRule].ExtraSlots = MaxBonusCells;
+    Changed.Rules[PackRule].ExtraSlots = Pack.ExtraSlots == MaxBonusCells ? MaxBonusCells - 1 : MaxBonusCells;
     TestTrue(TEXT("仅扩容数变化也更新物品版本"), BuildItemCatalog(Changed, Other).IsEmpty() && Other.Version != Version);
     Changed = Rows;
     Changed.Rules[FiberRule].Key = TEXT("Fiber_2");
@@ -142,7 +157,7 @@ bool FGHItemCatalogTest::RunTest(const FString&)
     RejectRule(TEXT("扩容背包不能堆叠"));
     Changed.Rules[PackRule].ExtraSlots = 0;
     TestTrue(TEXT("无扩容的背包也使用同一槽位"), BuildItemCatalog(Changed, Other).IsEmpty() &&
-        Other.Items.FindChecked(EEntry(130)).Slot == BackSlot && !Other.Items.FindChecked(EEntry(130)).ExtraSlots);
+        Other.Items.FindChecked(Trail).Slot == EWearSlot::Pack && !Other.Items.FindChecked(Trail).ExtraSlots);
     for (int32 Invalid : {-1, MaxBonusCells + 1})
     {
         Changed.Rules[PackRule].ExtraSlots = Invalid;
@@ -152,17 +167,22 @@ bool FGHItemCatalogTest::RunTest(const FString&)
     RejectRule(TEXT("新增材料缺少规则"));
     Changed.Rules.Add(Rows.Rules[PackRule]);
     RejectRule(TEXT("拒绝重复规则编号"));
-    const auto* FiberRow = Rows.Items.FindByPredicate([](const auto& Row){ return Row.Id == 131; });
+    const auto* FiberRow = Rows.Items.FindByPredicate([Fiber](const auto& Row){ return Row.Id == int32(Fiber); });
     if (!TestNotNull(TEXT("纤维有独立物品行"), FiberRow)) return false;
-    for (int32 Id = 132; Id <= 139; ++Id)
+    TArray<int32> Spare;
+    for (int32 Id = 191; Id >= 128; --Id)
+        if (!Catalog.Items.Contains(EEntry(Id))) Spare.Add(Id);
+    if (!TestTrue(TEXT("留有可测试的扩展编号"), !Spare.IsEmpty())) return false;
+    for (int32 Id : Spare)
     {
         Changed.Items.Add_GetRef(*FiberRow).Id = Id;
         auto& Rule = Changed.Rules.Add_GetRef(Rows.Rules[FiberRule]);
         Rule.Id = Id;
         Rule.Key += FString::FromInt(Id);
+        if (Expected.Num() + Changed.Items.Num() - Rows.Items.Num() > GH::Inventory::ResourceCount) break;
     }
     RejectRule(TEXT("拒绝超过材料数量上限"));
-    for (int32 Invalid : {17, 128, 132})
+    for (int32 Invalid : {17, 128, Spare[0]})
     {
         auto& Rule = Changed.Rules.AddDefaulted_GetRef();
         Rule.Id = Invalid;
@@ -187,7 +207,7 @@ bool FGHItemCatalogTest::RunTest(const FString&)
     Reject(TEXT("拒绝未分配的工具编号"), Sword);
     Sword.Id = 192;
     Reject(TEXT("拒绝编号越界"), Sword);
-    Sword.Id = 132;
+    Sword.Id = Spare[0];
     Sword.Slot = TEXT("Helmet");
     Reject(TEXT("拒绝武器装入头盔槽"), Sword);
     Sword.Slot = TEXT("Hand");
@@ -208,19 +228,19 @@ bool FGHItemCatalogTest::RunTest(const FString&)
     Armor.Slot = TEXT("Armor");
     Armor.Label = TEXT("练习护甲");
     Changed = Rows;
-    for (int32 Id = 150; Id <= 191; ++Id)
+    for (int32 Id : Spare)
     {
         Armor.Id = Id;
         Changed.Items.Add(Armor);
     }
     TestTrue(TEXT("初始发放不能挤占预留材料格"),
         BuildItemCatalog(Changed, Catalog).Contains(TEXT("bStarter")) && Version == Catalog.Version);
-    Armor.Id = 191;
+    Armor.Id = Spare[0];
     Armor.bStarter = false;
     Rows.Items.Add(Armor);
     FItemCatalog Extra;
-    TestTrue(TEXT("末尾编号可复用其他槽位且不初始发放"), BuildItemCatalog(Rows, Extra).IsEmpty() &&
-        Extra.Items.Contains(EEntry(191)) && Extra.Items[EEntry(191)].Slot == Cells+1 && !Extra.Items[EEntry(191)].bStarter);
+    TestTrue(TEXT("扩展编号可复用其他槽位且不初始发放"), BuildItemCatalog(Rows, Extra).IsEmpty() &&
+        Extra.Items.FindChecked(EEntry(Armor.Id)).Slot == EWearSlot::Armor && !Extra.Items.FindChecked(EEntry(Armor.Id)).bStarter);
     Rows.Items.Pop();
     // 交叉引用必须查本批候选行，即使已缓存的运行时表中存在同名攻击或外观。
     Changed = Rows;
@@ -242,29 +262,31 @@ bool FGHItemCatalogTest::RunTest(const FString&)
     Bag.Initialize({});
     const bool bVariants = FParse::Param(FCommandLine::Get(),TEXT("GHItemVariantTest"));
     TestTrue(TEXT("运行时目录按启动选项隔离测试材料和装备"), bVariants ?
-        (GH::Inventory::MaterialCount() == 9 && MaterialIndex(EEntry(131)) == 8 &&
-            GH::Inventory::MaterialIndex(TEXT("Fiber")) == 8 && MaterialEntries()[8] == EEntry(131) &&
-            FindItem(TEXT("TrailPack")) == FindItem(EEntry(130)) && !Bag.Has(EEntry(130)) && !Bag.Has(EEntry(131))) :
+        (GH::Inventory::MaterialCount() == Expected.Num() && MaterialIndex(Fiber) == FiberIndex &&
+            GH::Inventory::MaterialIndex(TEXT("Fiber")) == FiberIndex && MaterialEntries()[FiberIndex] == Fiber &&
+            FindItem(TEXT("TrailPack")) == FindItem(Trail) && !Bag.Has(Trail) && !Bag.Has(Fiber)) :
         (!FindItem(TEXT("Fiber")) && !FindItem(TEXT("TrailPack")) && !FindItem(TEXT("PracticeHelmet"))));
     const EEntry Blade = bVariants ? EEntry(128) : EEntry::Sword;
     const int32 Index = Bag.Slots.IndexOfByPredicate([Blade](const auto& Cell){return Cell.Item() == Blade;});
     if (!TestTrue(TEXT("按配置发放到普通背包"), Bag.IsBagSlot(Index) && HandItem(Blade) == EGHHeldItem::Sword))
         return false;
+    constexpr int32 HeadSlot = WearSlot(EWearSlot::Helmet);
+    constexpr int32 BodySlot = WearSlot(EWearSlot::Armor);
     const int32 Before = Bag.Version;
-    TestTrue(TEXT("非法槽位拒绝且装备、库存与版本不变"), Bag.Move(Index, Cells, 1, Before) == EChange::Invalid &&
+    TestTrue(TEXT("非法槽位拒绝且装备、库存与版本不变"), Bag.Move(Index, HeadSlot, 1, Before) == EChange::Invalid &&
         Bag.Version == Before && Bag.Slots[Index].Item() == Blade && Bag.Slots[Index].Count == 1 &&
-        Bag.Slots[Cells].Item() == EEntry::Helmet && Bag.Worn() == 255);
+        Bag.Slots[HeadSlot].Item() == EEntry::Helmet && Bag.Worn() == 255);
     if (bVariants)
     {
-        const int32 Origin = Bag.Slots.IndexOfByPredicate([](const auto& Cell){return Cell.Item() == EEntry(129);});
+        const int32 Origin = Bag.Slots.IndexOfByPredicate([Helmet](const auto& Cell){return Cell.Item() == Helmet;});
         if (!TestTrue(TEXT("新头盔在普通格独立发放"), Bag.IsBagSlot(Origin))) return false;
-        const uint64 Old = Bag.Slots[Cells].InstanceId, NewId = Bag.Slots[Origin].InstanceId;
+        const uint64 Old = Bag.Slots[HeadSlot].InstanceId, NewId = Bag.Slots[Origin].InstanceId;
         TestTrue(TEXT("装到护甲槽被拒且两个实例和版本保持原值"), NewId && Old && Old != NewId &&
-            Bag.Move(Origin, Cells+1, 1, Before) == EChange::Invalid && Bag.Version == Before &&
-            Bag.Slots[Origin].InstanceId == NewId && Bag.Slots[Cells+1].Item() == EEntry::Armor);
-        TestTrue(TEXT("同槽替换保留实例，换回后不新增装备"), Bag.Move(Origin, Cells, 1, Before) == EChange::Success &&
-            Bag.Slots[Cells].InstanceId == NewId && Bag.Slots[Origin].InstanceId == Old &&
-            Bag.Move(Origin, Cells, 1, Bag.Version) == EChange::Success && Bag.Slots[Cells].InstanceId == Old &&
+            Bag.Move(Origin, BodySlot, 1, Before) == EChange::Invalid && Bag.Version == Before &&
+            Bag.Slots[Origin].InstanceId == NewId && Bag.Slots[BodySlot].Item() == EEntry::Armor);
+        TestTrue(TEXT("同槽替换保留实例，换回后不新增装备"), Bag.Move(Origin, HeadSlot, 1, Before) == EChange::Success &&
+            Bag.Slots[HeadSlot].InstanceId == NewId && Bag.Slots[Origin].InstanceId == Old &&
+            Bag.Move(Origin, HeadSlot, 1, Bag.Version) == EChange::Success && Bag.Slots[HeadSlot].InstanceId == Old &&
             Bag.Slots[Origin].InstanceId == NewId && Bag.Worn() == 255);
     }
     return true;

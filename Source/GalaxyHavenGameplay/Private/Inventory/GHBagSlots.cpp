@@ -1,6 +1,8 @@
 #include "Inventory/GHBagSlots.h"
 #include "Inventory/GHItemCatalog.h"
-#include "Planet/GHEquipment.h"
+#include "Inventory/GHEquipmentRules.h"
+#include <array>
+#include <span>
 #include <gametools/inventory/slots.hpp>
 #include <gametools/inventory/transfer.hpp>
 
@@ -12,6 +14,12 @@ int32 FGHBagSlot::SelectQuantity(int64 Requested, int32 Reserve) const
 namespace GH::Pack
 {
     namespace Inv = gametools::inventory;
+
+    int32 WearSlot(EEntry Entry)
+    {
+        const auto* Item = FindItem(Entry);
+        return Item ? WearSlot(Item->Slot) : INDEX_NONE;
+    }
 
     static Inv::Slot ReadSlot(const FGHBagSlot& Cell)
     {
@@ -65,6 +73,16 @@ int32 FGHBagLayout::FreeSlot() const
     return GH::Pack::FindFree(Slots, Capacity());
 }
 
+int32 FGHBagLayout::EquipmentSource(GH::Pack::EEntry Item) const
+{
+    const int32 WornSlot = GH::Pack::WearSlot(Item);
+    if (!Slots.IsValidIndex(WornSlot)) return INDEX_NONE;
+    const auto Matches = [Item](const FGHBagSlot& Slot) { return Slot.Count == 1 && Slot.Item() == Item; };
+    if (Matches(Slots[WornSlot])) return WornSlot;
+    const int32 Index = Slots.IndexOfByPredicate(Matches);
+    return IsBagSlot(Index) ? Index : INDEX_NONE;
+}
+
 TOptional<GH::Inventory::FAmounts> FGHBagLayout::Materials() const
 {
     using namespace GH::Pack;
@@ -94,9 +112,21 @@ void FGHBagLayout::Initialize(const GH::Inventory::FAmounts& Totals)
     // 每个初始库存分配独立编号段，丢下和拾回时随装备保存实例编号。
     const FGuid Seed = FGuid::NewGuid();
     NextInstance = (uint64(Seed.A & 0x7fffffff) << 32) + Seed.B + 1;
-    InitializeEquipment(*this);
+    constexpr EEntry Tools[] = {EEntry::Blast, EEntry::Winch, EEntry::Chest};
+    constexpr int32 FirstVariantSlot = FirstBuildSlot + UE_ARRAY_COUNT(Tools);
+    static_assert(MaxStarterStacks <= Cells - FirstVariantSlot + HandSlotBase);
+    int32 NextVariant = FirstVariantSlot;
+    ForEachStarter([this, &NextVariant](const FItemDefinition& Item)
+    {
+        if (Item.IsVariant())
+            Slots[NextVariant++] = FGHBagSlot(Item.Entry, 1, NextInstance++);
+        else if (Item.IsWearable())
+            Slots[WearSlot(Item.Slot)] = FGHBagSlot(Item.Entry, 1, NextInstance++);
+        else
+            Slots[HandSlotBase + int32(Item.Hand)] = FGHBagSlot(Item.Entry);
+    });
     int32 At = FirstBuildSlot;
-    for (const auto Tool : {EEntry::Blast, EEntry::Winch, EEntry::Chest})
+    for (const auto Tool : Tools)
         Slots[At++] = FGHBagSlot(Tool);
     Reconcile(Totals);
 }
@@ -110,7 +140,7 @@ GH::Inventory::EChange FGHBagLayout::Reconcile(const GH::Inventory::FAmounts& To
     if (Product != EEntry::Empty)
     {
         const auto* Item = FindItem(Product);
-        if (!Item || Item->bStackable || !IsWearSlot(Item->Slot)) return EChange::Invalid;
+        if (!Item || Item->bStackable || !Item->IsWearable()) return EChange::Invalid;
         if (Has(Product)) return EChange::Already;
     }
     for (int32 I = GH::Inventory::MaterialCount(); I < GH::Inventory::ResourceCount; ++I)

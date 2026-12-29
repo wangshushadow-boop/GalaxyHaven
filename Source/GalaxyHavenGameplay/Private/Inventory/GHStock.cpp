@@ -122,7 +122,11 @@ GH::Inventory::EChange UGHInventoryComponent::PrepareConstruction(const GH::Stoc
 
 bool UGHInventoryComponent::CommitConstruction(FGHStockPayment&& Payment, int32 ExpectedRevision)
 {
-    if (!GetOwner()->HasAuthority() || ExpectedRevision != Snapshot.Revision || !Payment.Apply(Snapshot)) return false;
+    using GH::Inventory::EChange;
+    if (!GetOwner()->HasAuthority() || ExpectedRevision != Snapshot.Revision || ChangeInventory([&]
+    {
+        return Payment.Apply(Snapshot) ? EChange::Success : EChange::Stale;
+    }) != EChange::Success) return false;
     GetOwner()->ForceNetUpdate();
     return true;
 }

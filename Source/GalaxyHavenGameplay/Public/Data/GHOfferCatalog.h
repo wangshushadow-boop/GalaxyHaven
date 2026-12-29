@@ -59,7 +59,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHOfferCatalog
     UPROPERTY() int32 Revision = 0;
     UPROPERTY() TArray<FGHOffer> Entries;
     const FGHOffer* Find(int32 Id) const;
-    void CaptureValues(const UWorld* World, EGHParam Domain);
+    void CaptureValues(const UWorld* World, int32 NewRevision);
 };
 
 // 共用材料、数值和展示格式。编号、配置版本、调价版本和装载结果均按领域隔离。
@@ -71,7 +71,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHOffers
     UPROPERTY() FGHOfferCatalog Recipes;
     UPROPERTY() FGHOfferCatalog Facilities;
     const FGHOfferCatalog& For(EGHAction Action) const;
-    void CaptureValues(const UWorld* World);
+    bool CaptureValues(const UWorld* World, bool bOnlyChanged = false);
 };
 
 namespace GH::Offers

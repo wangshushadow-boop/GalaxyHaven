@@ -15,14 +15,9 @@
 #include "Misc/AutomationTest.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Tests/AutomationCommon.h"
+#include "Tests/GHCampTest.h"
 #include "Tests/GHPoseReady.h"
 #include "Widgets/SViewport.h"
-
-namespace GH::Camp
-{
-    bool ClickSkill(const TSharedRef<SWidget>& Root, EGHAction Op, int32 Id);
-    bool HasSkillButton(const TSharedRef<SWidget>& Root, EGHAction Op, int32 Id);
-}
 
 namespace GH::SkillVariantTests
 {

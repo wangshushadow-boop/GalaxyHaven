@@ -114,7 +114,7 @@ namespace GH::Pack
                     TEXT("Stack matching materials, store them in your chest or check camp recipes."));
             if (WearSlot(Item) == BackSlot)
                 return INVTEXT("在装备页双击换装。容量变小时，扩展格里的物品会移回空位。空间不足时保留原装备。");
-            if (WearSlot(Item) == WearSlot(EEntry::Armor))
+            if (WearSlot(Item) == WearSlot(EWearSlot::Armor))
                 return INVTEXT("穿戴后可减轻训练兽反击和野兽撕咬造成的伤害。");
             switch (Item)
             {
@@ -223,10 +223,10 @@ namespace GH::Pack
             Stat(Building::BuildText::English() ? TEXT("Stock") : TEXT("背包库存"), Stock.Limit(Material) == MAX_int32 ? FText::AsNumber(Stock.Quantity(Material)) :
                 FText::Format(INVTEXT("{0} / {1}"),Stock.Quantity(Material),Stock.Limit(Material)));
         }
-        else if (const auto* Definition = FindItem(Item); Definition && IsWearSlot(Definition->Slot))
+        else if (const auto* Definition = FindItem(Item); Definition && Definition->IsWearable())
         {
             Stat(TEXT("穿戴状态"), bWorn ? INVTEXT("已穿戴") : INVTEXT("未穿戴"));
-            if (Definition->Slot == BackSlot)
+            if (Definition->Slot == EWearSlot::Pack)
                 Stat(TEXT("穿戴后容量"), FText::Format(INVTEXT("{0} 格（+{1}）"),
                     Cells + Definition->ExtraSlots, Definition->ExtraSlots));
         }

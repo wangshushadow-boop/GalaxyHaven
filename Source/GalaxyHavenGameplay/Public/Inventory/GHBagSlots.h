@@ -1,39 +1,25 @@
 #pragma once
 
+#include "Inventory/GHItemCatalog.h"
+#include "Inventory/GHItemTypes.h"
 #include "Inventory/GHMaterials.h"
 #include "GHBagSlots.generated.h"
 
 namespace GH::Pack
 {
-    enum class EEntry : uint8
-    {
-        Wood, Soil, Stone, Iron, Copper,
-        Stock, Assembly, Trim, Blast = 14,
-        Winch, Fill = 18, Tunnel, Gun, Empty,
-        Chest, Helmet, Armor, Gloves, Guards, Pendant, Pack, Shield, Boots,
-        Plank, Metal, Brick,
-        Sword = 40, Bow,
-        Rifle = 142, Pistol, LongPistol
-    };
-    // 存量编号也是配置表主键。34 至 39、128 至 191 由物品目录解析。
-    static_assert(uint8(EEntry::Tunnel) == 19 && uint8(EEntry::Helmet) == 23 &&
-        uint8(EEntry::Brick) == 33 && uint8(EEntry::Sword) == 40 && uint8(EEntry::Bow) == 41);
-    // 材料结算使用连续索引，背包按物品表编号存放。
-    GALAXYHAVENGAMEPLAY_API TConstArrayView<EEntry> MaterialEntries();
-    GALAXYHAVENGAMEPLAY_API Inventory::EResource MaterialIndex(EEntry Item);
-
-    inline constexpr int32 MaxBonusCells = 16;
+    // 前六格预留给材料，手持行为从 1 起算，按行为编号放入默认格。
+    inline constexpr int32 HandSlotBase = 6;
+    inline constexpr int32 FirstBuildSlot = HandSlotBase + int32(EGHHeldItem::Bow) + 1;
     inline constexpr int32 Cells = 33;
-    inline constexpr int32 Wearables = int32(EEntry::Boots) - int32(EEntry::Helmet) + 1;
-    inline constexpr int32 BackSlot = Cells + int32(EEntry::Pack) - int32(EEntry::Helmet);
+    inline constexpr int32 BackSlot = Cells + int32(EWearSlot::Pack);
     inline constexpr int32 Total = Cells + Wearables + MaxBonusCells;
 
     // 背包序号与传输用的数组下标在这里转换，穿戴位紧随基础格。
     inline int32 BagSlot(int32 Ordinal) { return Ordinal < Cells ? Ordinal : Ordinal + Wearables; }
     inline bool IsWearSlot(int32 Index) { return Index >= Cells && Index < Cells + Wearables; }
 
+    inline constexpr int32 WearSlot(EWearSlot Slot) { return Slot < EWearSlot::Count ? Cells + int32(Slot) : INDEX_NONE; }
     GALAXYHAVENGAMEPLAY_API int32 WearSlot(EEntry Entry);
-    GALAXYHAVENGAMEPLAY_API bool IsHandItem(EEntry Item);
 
     inline bool CanDrop(EEntry Item)
     {
@@ -88,6 +74,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHBagLayout
     int32 Capacity() const { return GH::Pack::Cells + BonusSlots(); }
     bool IsBagSlot(int32 Index) const;
     int32 FreeSlot() const;
+    int32 EquipmentSource(GH::Pack::EEntry Item) const;
     bool Has(GH::Pack::EEntry Entry) const
     {
         return Slots.ContainsByPredicate([Entry](const FGHBagSlot& Slot){return Slot.Count && Slot.Item() == Entry;});

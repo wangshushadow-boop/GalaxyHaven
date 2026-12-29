@@ -3,6 +3,7 @@
 #include "Components/ActorComponent.h"
 #include "Engine/NetSerialization.h"
 #include "Building/GHHomeBuilding.h"
+#include "Inventory/GHItemTypes.h"
 #include "Planet/GHHomeTerrain.h"
 #include "GHTerrainToolComponent.generated.h"
 
@@ -11,6 +12,16 @@ class AGHGalaxyGameState;
 
 namespace GH::Planet
 {
+    inline TOptional<ETool> TerrainTool(EGHHeldItem Item)
+    {
+        switch (Item)
+        {
+        case EGHHeldItem::Shovel: return ETool::Fill;
+        case EGHHeldItem::Drill: return ETool::Dig;
+        default: return {};
+        }
+    }
+
     enum class EBrushResult { Ready, Miss, TooFar, Overlap, Blocked, Pending };
 
     // 固定构件在世界空间连续取点，运动组在刚体空间取点。两端独立从射线命中推进。

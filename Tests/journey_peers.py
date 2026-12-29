@@ -9,7 +9,8 @@ from journey_logs import read_log, report_hit_samples, report_hit_traffic, repor
 from journey_plan import EFFECT_CASES
 
 ROLES = {
-    "AllItems": (r"NetworkAllItems OK capacity=(\d+)", ["37", "37"]),
+    "AllItems": (r"NetworkAllItems OK base=[1-9]\d* bonus=[1-9]\d* removed=(1) version=", ["1", "1"]),
+    "CraftAndWear": (r"NetworkCraftAndWear OK first=(\d)\b", ["0", "1"]),
     "FacilityVariant": (r"NetworkFacilityVariant OK first=(\d) facility=8091 recipe=2097 brick=(\d+)\b", [("0", "0"), ("1", "2")]),
     "QuestVariant": (r"NetworkQuestVariant OK first=(\d) hits=2 quest=5091 monster=6091 table=7091 brick=2 balance=137\b", ["0", "1"]),
     "SkillVariant": (r"NetworkSkillVariant OK driver=(\d) balance=(\d+) skill=3091", [("0", "0"), ("1", "8")]),
@@ -390,6 +391,23 @@ def verify_peers(session, case):
             print(actor, "缺少地表校验值")
             return False
         scenes.append(scene[1])
+        if case in ("AllItems", "CraftAndWear"):
+            if actor == "Server":
+                version = re.search(r"Item catalog version=([1-9]\d*)", data)
+                if not version or (case == "CraftAndWear" and not verify_pack_orders(data)):
+                    return False
+                serial = version[1]
+                capacities = None
+            else:
+                pattern_pack = (rf"Pack cycle first=\d small=(\d+) large=(\d+) version={serial} rollback=2\b"
+                                if case == "CraftAndWear" else
+                                rf"NetworkAllItems OK base=(\d+) bonus=(\d+) removed=1 version={serial}\b")
+                pair = re.search(pattern_pack, data)
+                if not pair or (capacities and capacities != pair.groups()):
+                    return False
+                capacities = pair.groups()
+                if case == "CraftAndWear" and not 0 < int(pair[1]) < int(pair[2]):
+                    return False
         if case in VERSION_ERRORS:
             if actor == "Server":
                 serial = published_version(case, data)
@@ -484,6 +502,24 @@ def verify_peers(session, case):
             actual.append(matches[-1])
     print(case, actual, scenes[0] if len(set(scenes)) == 1 else scenes, flush=True)
     return sorted(actual) == expected and len(set(scenes)) == 1
+
+
+def verify_pack_orders(log):
+    # 每名玩家独立制作两件装备。首次缩容和卸装均拒绝，整理后才能按顺序成功。
+    actions = {}
+    for action, owner, result, definition in re.findall(
+            r"Journey id=\d+ action=(6|7|27|29) owner=(\S+) result=(\d+) replay=0 .*? definition=(\d+) ", log):
+        actions.setdefault(owner, []).append((int(action), int(result), int(definition)))
+    if len(actions) != 2:
+        return False
+    for steps in actions.values():
+        if [(op, result) for op, result, _ in steps] != [
+                (27, 0), (27, 0), (29, 0), (6, 0), (29, 0), (6, 0), (6, 4), (7, 4), (6, 0), (7, 0)]:
+            return False
+        crafted = {key for op, _, key in steps if op == 29}
+        if len(crafted) != 2 or 0 in crafted or steps[1][2] not in crafted:
+            return False
+    return True
 
 
 def verify_replay(log):

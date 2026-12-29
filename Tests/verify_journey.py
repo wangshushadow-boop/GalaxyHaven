@@ -242,7 +242,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
             args.append("-Multiprocess")
         if following:
             args.append("-GHJourneyBatch=" + "+".join(batch))
-        if case in ("ItemServer", "ItemVariant", "AllItems", "RiposteKill"):
+        if case in ("ItemServer", "ItemVariant", "AllItems", "CraftAndWear", "RiposteKill"):
             args.append("-GHItemVariantTest")
         if settings and name.startswith("Client"):
             args.append("-GHSettingsTest=" + settings)

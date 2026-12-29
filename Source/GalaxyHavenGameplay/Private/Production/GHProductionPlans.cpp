@@ -65,6 +65,16 @@ namespace GH::Production
         return Rule && crafting::fits_order_capacity(*Rule, Order.Consumed(Item), Order.Produced(Item), Limit);
     }
 
+    bool CanDeliver(const FGHProductionOrder& Order, const FGHInventorySnapshot& Bag)
+    {
+        // 个人设施加工途中可能失厂。成品和退料互斥，两种结果分别可达即可。
+        if (Order.Stage == EGHOrder::Running)
+            return Bag.CanDeliver(Order.Outputs) && (!Order.FacilityId || Bag.CanDeliver(Order.Inputs));
+        if (Order.Stage == EGHOrder::Ready) return Bag.CanDeliver(Order.Outputs);
+        if (Order.Stage == EGHOrder::Refund) return Bag.CanDeliver(Order.Inputs);
+        return true;
+    }
+
     EGHOrder FinishOrder(EGHOrder Stage, bool bFacilityAvailable)
     {
         const auto Rule = ToRuleStage(Stage);
@@ -147,14 +157,25 @@ namespace GH::Production
         if (Start.status == OrderStatus::NoCapacity) return EGHResult::NoRoom;
         const auto Next = ToOrderStage(Start.next);
         if (Start.status != OrderStatus::Success || !Next) return EGHResult::Invalid;
-        const auto Paid = InventoryResult(Bag.PlanMaterials(Plan.Deltas));
+        // 平时直接在调用方候选上扣料。只有临近耗尽时，扣料后才可能因无法交付而撤回。
+        TOptional<FGHInventorySnapshot> Pending;
+        if (Bag.NeedsDeliveryCheck()) Pending = Bag;
+        const auto Paid = InventoryResult((Pending ? *Pending : Bag).PlanMaterials(Plan.Deltas));
         if (Paid != EGHResult::Success) return Paid;
-        Order.Stage = *Next;
-        Order.FacilityId = FacilityId;
-        Order.DurationMs = Line->DurationMs.Get(World);
-        Order.DefinitionId = Line->Id;
-        Order.Inputs = TArray<int32>(Consumed.data(), MaterialCount());
-        Order.Outputs = TArray<int32>(Produced.data(), MaterialCount());
+        FGHProductionOrder Job;
+        Job.Id = Order.Id;
+        Job.Stage = *Next;
+        Job.FacilityId = FacilityId;
+        Job.DurationMs = Line->DurationMs.Get(World);
+        Job.DefinitionId = Line->Id;
+        Job.Inputs = TArray<int32>(Consumed.data(), MaterialCount());
+        Job.Outputs = TArray<int32>(Produced.data(), MaterialCount());
+        if (Pending)
+        {
+            if (!CanDeliver(Job, *Pending)) return EGHResult::NoRoom;
+            Bag = MoveTemp(*Pending);
+        }
+        Order = MoveTemp(Job);
         return EGHResult::Success;
     }
 

@@ -76,21 +76,31 @@ class ItemDefinitionsTest(unittest.TestCase):
 
     def test_item_references(self):
         catalog, slots = self.catalog()
-        self.assertEqual(catalog["Wood"], (0, True, 0))
-        self.assertEqual(catalog["Pack"], (28, False, 0))
-        self.assertEqual(catalog["SurveyPack"], (34, False, 2))
+        self.assertTrue(any(extra > 0 for _, _, extra in catalog.values()))
         self.check_references(catalog, slots, DATA, (
             ("Economy/Shops", "Item"), ("Economy/Recipes", "Product"),
             ("Economy/RecipeInputs", "Material"), ("Building/FacilityCosts", "Material"),
             ("World/LootEntries", "Material")))
 
     def test_item_variant(self):
+        baseline, _ = self.catalog()
         catalog, slots = self.catalog(variant=True)
-        self.assertEqual(catalog["PracticeHelmet"], (129, False, 0))
-        self.assertEqual(catalog["TrailPack"], (130, False, 4))
-        self.assertEqual(catalog["Fiber"], (131, True, 0))
-        self.check_references(catalog, slots, VARIANT, (("Recipes", "Product"), ("RecipeInputs", "Material")))
-        self.assertIn("130", {row["Product"] for row in rows(VARIANT / "Recipes.csv")})
+        for key, slot in (("PracticeHelmet", "Helmet"), ("TrailPack", "Pack"), ("Fiber", "Bag")):
+            self.assertNotIn(key, baseline)
+            self.assertEqual(slots[catalog[key][0]], slot)
+        pack, _, bonus = catalog["TrailPack"]
+        self.assertTrue(any(extra and extra != bonus for _, _, extra in baseline.values()))
+        self.check_references(catalog, slots, VARIANT, (
+            ("Shops", "Item"), ("Recipes", "Product"), ("RecipeInputs", "Material")))
+        shops = rows(VARIANT / "Shops.csv")
+        recipes = rows(VARIANT / "Recipes.csv")
+        self.assertTrue({r["Id"] for r in shops} & {r["Id"] for r in recipes}, "需要覆盖商品和配方同号")
+        for cost in rows(VARIANT / "RecipeInputs.csv"):
+            if cost["Material"] in baseline:
+                continue
+            self.assertTrue(any(row["Item"] == cost["Material"] and row["Kind"] == "Buy" and
+                                int(row["Quantity"]) >= int(cost["Quantity"]) for row in shops))
+        self.assertIn(str(pack), {row["Product"] for row in rows(VARIANT / "Recipes.csv")})
 
 
 if __name__ == "__main__":

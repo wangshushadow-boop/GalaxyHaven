@@ -1,0 +1,2 @@
+Name,Id,SortOrder,Enabled,Kind,Station,Label,Item,Quantity,UnitPrice,Comment
+BuyFiber,2073,15,On,Buy,Camp,买入纤维,Fiber,2,1,与制作配方故意同号以验证操作域隔离

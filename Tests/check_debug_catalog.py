@@ -97,8 +97,14 @@ def definitions(path, business):
             yield from definitions(TABLES / include[1], business)
         if line.startswith("GH_PARAM("):
             fields = [f.strip() for f in re.sub(r'TEXT\("([^"]*)"\)', r"\1", line[9:-1]).split(",")]
-            assert len(fields) == 11, line
-            ident, key, label, domain, unit, default, low, high, step, integer, policy = fields
+            assert len(fields) in (11, 13), line
+            ident, key, label, domain, unit, default, low, high, step, integer, policy, *binding = fields
+            if binding:
+                role, material = binding
+                field = role.removeprefix("EOfferField::")
+                expected = ("Economy" if field.startswith(("Buy", "Sell"))
+                            else "Facility" if field == "FacilityInput" else "Crafting")
+                assert domain == expected and material and default == "GH_CSV" and integer == "true", line
             if default == "GH_CSV":
                 assert key in business, f"缺少业务默认值 {key}"
                 default = business.pop(key)
@@ -109,6 +115,7 @@ def definitions(path, business):
                 f"{key} 默认值 {default} 应在 [{low}, {high}] 内且步长 {step} 须为正")
             assert integer in ("true", "false")
             yield dict(id=ident, key=key, label=label, domain=domain, unit=unit, policy=policy,
+                       **({"offerField": field, "material": material} if binding else {}),
                        definition=path.name, scenario="Archery" if path.name == "GHArcheryParams.inl"
                        else "ArcheryParty" if path.name == "GHTrainingArcheryParams.inl"
                        else "WildArchery" if path.name == "GHWildArcheryParams.inl"
@@ -152,7 +159,13 @@ def generate(business=None):
         for ident in used.intersection(consumers):
             consumers[ident].append(name)
     for row in rows:
-        row["consumers"] = consumers[row["id"]]
+        target = consumers[row["id"]]
+        if "offerField" in row:
+            for name, text in sources.items():
+                if name.endswith("/GHOfferCatalog.cpp") and "F::" + row["offerField"] in text:
+                    if name not in target:
+                        target.append(name)
+        row["consumers"] = sorted(target)
     return {"version": 1, "parameters": rows, "limits": LIMITS}
 
 

@@ -9,6 +9,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Inventory/GHInventoryComponent.h"
+#include "Journey/GHJourneyService.h"
 #include "Misc/AutomationTest.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHWildBeast.h"
@@ -66,6 +67,9 @@ bool FGHArcheryTest::RunTest(const FString&)
         auto* Bag = NewObject<UGHInventoryComponent>(PC);
         Bag->RegisterComponent();
         Bag->RestorePlayer({});
+        auto* Session = NewObject<UGHPlayerSession>(PC);
+        Session->RegisterComponent();
+        Session->RestorePlayer({});
         PC->Possess(Pawn);
         Pawn->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
         auto& Ranged = Pawn->Ranged();
@@ -99,11 +103,41 @@ bool FGHArcheryTest::RunTest(const FString&)
         TestFalse(TEXT("未指定骑射武器不准带弓上车"),Seat.TryMount());
         Seat.SeatWeapon = EGHHeldItem::Bow;
         const int32 Ground = Seat.SeatRevision();
-        if (!TestTrue(TEXT("步射拉弓中落座"),Begin(1) && Seat.TryMount())) return false;
+        // 同一件装备分别走营地指令和背包拖拽。未连接营地也允许穿脱。
+        const auto& BagState = Bag->GetSnapshot();
+        constexpr int32 Head = GH::Pack::WearSlot(GH::Pack::EWearSlot::Helmet);
+        const int32 Free = BagState.Layout.FreeSlot();
+        if (!TestTrue(TEXT("头盔有可用收纳格"),Free != INDEX_NONE && BagState.Layout.Slots[Head].Count == 1)) return false;
+        const auto Helmet = BagState.Layout.Slots[Head];
+        const auto Remove = [&]
+        {
+            FGHJourneyRequest Request;
+            Request.Action = EGHAction::Remove;
+            Request.EquipmentSlot = Head;
+            Request.Journal = Session->State().Revision;
+            Request.Inventory = BagState.Revision;
+            Request.Layout = BagState.Layout.Version;
+            return FGHJourneyService::Decide(*Session, Request);
+        };
+        if (!TestTrue(TEXT("空闲时用营地指令卸下头盔"),Remove() == EGHResult::Success &&
+            BagState.Layout.Slots[Free] == Helmet)) return false;
+        Bag->ServerMove(Free, Head, 1, BagState.Layout.Version);
+        if (!TestTrue(TEXT("背包拖回头盔后步射拉弓"),BagState.Layout.Slots[Head] == Helmet && Begin(1))) return false;
+        const auto BothRefuseRemoval = [&]
+        {
+            const int32 Revision = BagState.Revision, Layout = BagState.Layout.Version, Journal = Session->State().Revision;
+            Bag->ServerMove(Head, Free, 1, Layout);
+            return Remove() == EGHResult::Blocked && BagState.Layout.Slots[Head] == Helmet &&
+                BagState.Revision == Revision && BagState.Layout.Version == Layout && Session->State().Revision == Journal;
+        };
+        TestTrue(TEXT("蓄弓时两种卸装均被拒，保留拉弓和手持切换权限"),
+            BothRefuseRemoval() && Ranged.DrawingBow() && Pawn->Hands().CanEquip(EGHHeldItem::Sword));
+        if (!TestTrue(TEXT("步射拉弓中落座"),Seat.TryMount())) return false;
         Ranged.ServerEndBow_Implementation(1,true,Aim);
         Ranged.ServerBeginBow_Implementation(2,Pawn->Actions().Life(),Ground,Aim);
         TestTrue(TEXT("落座取消步射，旧座位按下和迟到松弦无效"),
             !Ranged.DrawingBow() && Bag->ArrowCount()==Stock && !Ranged.BowShots());
+        TestTrue(TEXT("落座后即使未拉弓也不能卸装"),BothRefuseRemoval());
         TestTrue(TEXT("座位只准持弓，拒绝后向与垂直射击"),Pawn->Hands().CanEquip(EGHHeldItem::Bow) &&
             !Pawn->Hands().CanEquip(EGHHeldItem::Sword) && !Seat.AllowsBow(-Aim) && !Seat.AllowsBow(FVector::UpVector));
         if (!TestTrue(TEXT("正向骑射"),Begin(3))) return false;

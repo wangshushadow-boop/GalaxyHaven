@@ -1,13 +1,9 @@
 #pragma once
 
 #include "Components/ActorComponent.h"
-#include "Inventory/GHBagSlots.h"
-#include "Planet/GHHomeTerrain.h"
+#include "Engine/NetSerialization.h"
+#include "Inventory/GHItemTypes.h"
 #include "GHEquipment.generated.h"
-
-// 角色随身携带的常用装备。建造是单独的临时模式，进入时收起手持物。
-UENUM()
-enum class EGHHeldItem : uint8 { Empty, Shovel, Drill, BlockGun, Sword, Bow, Firearm };
 
 namespace GH::Planet
 {
@@ -20,13 +16,6 @@ namespace GH::Planet
     {
         return Item == EGHHeldItem::Empty || Item == EGHHeldItem::Sword;
     }
-}
-
-namespace GH::Equipment
-{
-    int32 BonusSlots(TConstArrayView<FGHBagSlot> Slots);
-    // 穿戴规则决定新容量，格位移交与缩容由库存一次完成。
-    TOptional<int32> CapacityAfterChange(TConstArrayView<FGHBagSlot> Slots, int32 From, int32 To);
 }
 
 class AGHPlanetCharacter;
@@ -81,12 +70,12 @@ public:
     uint8 HeldEntry() const { return State.Entry; }
     void EquipEntry(GH::Pack::EEntry Entry);
     bool CanEquip(EGHHeldItem Item) const;
+    bool CanChangeWearables() const;
 
     uint8 Worn() const { return uint8(WearMask); }
     bool HasArmor() const
     {
-        using GH::Pack::EEntry;
-        return (Worn() & (1u << (int32(EEntry::Armor) - int32(EEntry::Helmet)))) != 0;
+        return (Worn() & (1u << int32(GH::Pack::EWearSlot::Armor))) != 0;
     }
     uint16 Appearance() const { return WearMask; }
     void SetWorn(uint8 Mask, bool bExpanded);
@@ -147,16 +136,3 @@ private:
     void OnRep_State(const FGHHandState& Previous);
     double LocalStart = -1.;
 };
-
-namespace GH::Planet
-{
-    inline TOptional<ETool> TerrainTool(EGHHeldItem Item)
-    {
-        switch (Item)
-        {
-        case EGHHeldItem::Shovel: return ETool::Fill;
-        case EGHHeldItem::Drill: return ETool::Dig;
-        default: return {};
-        }
-    }
-}
