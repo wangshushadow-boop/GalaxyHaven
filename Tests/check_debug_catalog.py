@@ -1,5 +1,6 @@
 """从实际注册表生成调参索引。运行不带参数的脚本检查遗漏或失效的条目。"""
 import argparse
+from collections import namedtuple
 import csv
 import json
 from pathlib import Path
@@ -9,12 +10,15 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "Source"
 TABLES = SOURCE / "GalaxyHavenGameplay/Public/Debug"
 CATALOG = ROOT / "Tests/debug_parameter_catalog.json"
+Parameter = namedtuple("Parameter", "id key label domain unit default low high step integer policy")
 
 # 仅检查允许引用调参键的数值列，避免把标签、资源名、备注等文本计为引用。
-# 每列允许使用哪些业务键，以及行间约束，仍由 UE 的目录校验负责。
+# 远程表按手持类型和物品规则解析动态绑定，其余行间约束由 UE 的目录校验负责。
 BOW_FIELDS = ("Bonus", "DrawMs", "HoldMs", "SpeedCmS", "Bundle", "Wood", "ArrowEffect",
               "PoisonPower", "PoisonDurationMs", "PoisonIntervalMs", "PoisonMaxStacks",
               "FirePower", "FireDurationMs", "FireIntervalMs")
+BOW_ALIASES = {"Damage": "Power", "Capacity": "Quiver", "RangeCm": "Range", "RadiusCm": "Radius",
+               "HeightCm": "Height", "BackToleranceDeg": "BackTolerance", "SpeedCmS": "Speed"}
 BUSINESS_FIELDS = {
     "Building/FacilityCosts": ("Quantity",),
     "Combat/Effects": ("Value",),
@@ -54,82 +58,150 @@ LIMITS = [
 ]
 
 
+def read_rows(path, fields=()):
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        reader = csv.DictReader(stream)
+        for field in fields:
+            assert field in (reader.fieldnames or ()), f"{path.name} 缺少列 {field}"
+        return list(reader)
+
+
 def business_defaults():
     values = {}
-    with (ROOT / "GameData/Tuning/Business.csv").open(encoding="utf-8-sig", newline="") as stream:
-        for row in csv.DictReader(stream):
-            key = row["Key"]
-            assert key and key not in values, f"业务键为空或重复 {key!r}"
-            values[key] = row["Value"]
+    for row in read_rows(ROOT / "GameData/Tuning/Business.csv"):
+        key = row["Key"]
+        assert key and key not in values, f"业务键为空或重复 {key!r}"
+        values[key] = row["Value"]
     return values
 
 
+def firearm_fields():
+    # 各枪型的同名字段共用取值范围，未注册的枪也使用该列的约束。
+    registered, limits = {}, {}
+    for _, param in parameter_rows(TABLES / "GHParams.inl"):
+        registered[param.key] = param.domain == "Firearms" and param.default == "GH_CSV"
+        if not registered[param.key]:
+            continue
+        field = param.key.rsplit(".", 1)[-1]
+        limit = (float(param.low), float(param.high), param.integer == "true")
+        previous = limits.setdefault(field, limit)
+        assert previous == limit, f"枪械字段 {field} 的取值范围不一致"
+    return registered, limits
+
+
+def ranged_bindings(folder, rules, business):
+    # 同一外观可以服务多把武器，只有规则的 Key 决定该枪可以引用的参数。
+    pending = {r["Id"]: r["Hand"] for r in read_rows(folder / "Items.csv") if r["Hand"] in ("Bow", "Firearm")}
+    keys = {r["Id"]: r["Key"] for r in rules}
+    registered, limits = firearm_fields()
+    fields = BUSINESS_FIELDS["Items/RangedWeapons"]
+    bound = set()
+    for row in read_rows(folder / "RangedWeapons.csv", ("ItemId", *fields)):
+        item = row["ItemId"]
+        source = f"RangedWeapons.csv ItemId={item}"
+        hand = pending.pop(item, None)
+        assert hand, f"{source} 重复或未定义远程物品"
+        gun = hand == "Firearm"
+        assert not gun or keys.get(item), f"{source} 缺少枪械规则"
+        for field in fields:
+            value = row[field] or ""
+            if (gun and field in BOW_FIELDS) or (not gun and field == "ReloadMs"):
+                assert value == "-", f"{source} {field} 需要 -"
+                continue
+            key = f"{keys[item]}.{field}" if gun else "Bow." + BOW_ALIASES.get(field, field)
+            if gun and key not in registered and key not in business:
+                assert field in limits, f"{source} 缺少枪械字段 {field} 的取值范围"
+                low, high, integer = limits[field]
+                assert DECIMAL.fullmatch(value) and low <= float(value) <= high and (
+                    not integer or float(value).is_integer()), f"{source} {field} 需要有效数值常量"
+                continue
+            assert not gun or registered.get(key), f"{source} {key} 不是枪械参数"
+            assert value == key and key in business, f"{source} {field} 需要已注册的 {key}"
+            bound.add(key)
+    assert not pending, f"RangedWeapons.csv 缺少物品 {sorted(pending)}"
+    return bound
+
+
 def check_references(business):
-    referenced = set()
+    referenced, ranged = set(), set()
     for table, fields in BUSINESS_FIELDS.items():
-        with (ROOT / "GameData" / (table + ".csv")).open(encoding="utf-8-sig", newline="") as stream:
-            reader = csv.DictReader(stream)
+        if table == "Items/RangedWeapons":
+            ranged = ranged_bindings(ROOT / "GameData/Items", default_rules(), business)
+            referenced.update(ranged)
+            continue
+        for line, row in enumerate(read_rows(ROOT / "GameData" / (table + ".csv"), fields), 2):
             for field in fields:
-                assert field in (reader.fieldnames or ()), f"{table}.csv 缺少列 {field}"
-            for row in reader:
-                for field in fields:
-                    value = row[field] or ""
-                    if table == "Economy/Recipes" and field == "DurationMs" and value == "-" and row["Kind"] == "Craft":
-                        continue
-                    if table == "Items/RangedWeapons" and value == "-":
-                        if (row["ItemId"] == "41" and field == "ReloadMs") or (
-                                row["ItemId"] in ("142", "143", "144") and
-                                field in BOW_FIELDS):
-                            continue
-                    if DECIMAL.fullmatch(value):
-                        continue
-                    assert value in business, (
-                        f"{table}.csv 第 {reader.line_num} 行 {field}={value!r} 需要数值或已注册的 CSV 业务键")
-                    referenced.add(value)
+                value = row[field] or ""
+                if table == "Economy/Recipes" and field == "DurationMs" and value == "-" and row["Kind"] == "Craft":
+                    continue
+                if DECIMAL.fullmatch(value):
+                    continue
+                assert value in business, (
+                    f"{table}.csv 第 {line} 行 {field}={value!r} 需要数值或已注册的 CSV 业务键")
+                referenced.add(value)
     missing = business.keys() - referenced
     assert not missing, f"没有业务表引用的 CSV 参数 {sorted(missing)}"
+    return ranged
 
 
-def definitions(path, business):
+def parameter_rows(path):
     for line in path.read_text(encoding="utf-8").splitlines():
         include = re.fullmatch(r'#include "Debug/(\w+\.inl)"', line)
         if include:
-            yield from definitions(TABLES / include[1], business)
+            yield from parameter_rows(TABLES / include[1])
         if line.startswith("GH_PARAM("):
             fields = [f.strip() for f in re.sub(r'TEXT\("([^"]*)"\)', r"\1", line[9:-1]).split(",")]
             assert len(fields) == 11, line
-            ident, key, label, domain, unit, default, low, high, step, integer, policy = fields
-            if default == "GH_CSV":
-                assert key in business, f"缺少业务默认值 {key}"
-                default = business.pop(key)
-                # 与导入器的 std::from_chars 固定小数格式保持一致。
-                number = INTEGER if integer == "true" else DECIMAL
-                assert number.fullmatch(default or ""), f"Business.csv {key} 数值格式错误 {default!r}"
-            assert float(low) <= float(default) <= float(high) and float(step) > 0, (
-                f"{key} 默认值 {default} 应在 [{low}, {high}] 内且步长 {step} 须为正")
-            assert integer in ("true", "false")
-            yield dict(id=ident, key=key, label=label, domain=domain, unit=unit, policy=policy,
-                       definition=path.name, scenario="Archery" if path.name == "GHArcheryParams.inl"
-                       else "ArcheryParty" if path.name == "GHTrainingArcheryParams.inl"
-                       else "WildArchery" if path.name == "GHWildArcheryParams.inl"
-                       else "HitDebug" if path.name == "GHHitFeedbackParams.inl"
-                       else "Climb" if ident in ("MoveJump", "MoveClimb")
-                       else "MeleeCancel" if ident in ("MeleeNoticeMs", "TimeoutMs")
-                       else "MeleeInput" if key.startswith("Melee.")
-                       else "DebugAnimation" if path.name == "GHAnimationParams.inl"
-                       else "DebugServer" if policy == "重算" else SCENARIOS[domain])
+            yield path, Parameter(*fields)
 
 
-def offer_bindings():
+def definitions(path, business):
+    for path, fields in parameter_rows(path):
+        ident, key, label, domain, unit, default, low, high, step, integer, policy = fields
+        if default == "GH_CSV":
+            assert key in business, f"缺少业务默认值 {key}"
+            default = business.pop(key)
+            # 与导入器的 std::from_chars 固定小数格式保持一致。
+            number = INTEGER if integer == "true" else DECIMAL
+            assert number.fullmatch(default or ""), f"Business.csv {key} 数值格式错误 {default!r}"
+        assert float(low) <= float(default) <= float(high) and float(step) > 0, (
+            f"{key} 默认值 {default} 应在 [{low}, {high}] 内且步长 {step} 须为正")
+        assert integer in ("true", "false")
+        yield dict(id=ident, key=key, label=label, domain=domain, unit=unit, policy=policy,
+                   definition=path.name, scenario="Archery" if path.name == "GHArcheryParams.inl"
+                   else "ArcheryParty" if path.name == "GHTrainingArcheryParams.inl"
+                   else "WildArchery" if path.name == "GHWildArcheryParams.inl"
+                   else "HitDebug" if path.name == "GHHitFeedbackParams.inl"
+                   else "Climb" if ident in ("MoveJump", "MoveClimb")
+                   else "MeleeCancel" if ident in ("MeleeNoticeMs", "TimeoutMs")
+                   else "MeleeInput" if key.startswith("Melee.")
+                   else "DebugAnimation" if path.name == "GHAnimationParams.inl"
+                   else "DebugServer" if policy == "重算" else SCENARIOS[domain])
+
+
+def config_rows(section_name, array):
+    # UE 数组项可重复，逐行保留才能发现重复编号和键。
     section = ""
+    prefix = f"+{array}="
     for line in (ROOT / "Config/DefaultGame.ini").read_text(encoding="utf-8-sig").splitlines():
         line = line.strip()
         if line.startswith("["):
             section = line
-        if section == "[/Script/GalaxyHavenGameplay.GHOfferTuning]" and line.startswith("+Bindings="):
-            fields = re.findall(r'(\w+)\s*=\s*(?:"([^"]+)"|(\w+))', line.removeprefix("+Bindings="))
-            assert len(fields) == 4, f"报价参数声明无效 {line}"
-            yield {name: text or token for name, text, token in fields}
+        if section == f"[/Script/GalaxyHavenGameplay.{section_name}]" and line.startswith(prefix):
+            fields = re.findall(r'(\w+)\s*=\s*(?:"([^"]+)"|(-?\w+))', line.removeprefix(prefix))
+            row = {name: text or token for name, text, token in fields}
+            assert len(row) == len(fields), f"重复配置字段 {line}"
+            yield row
+
+
+def default_rules():
+    return config_rows("GHItemRules", "Rules")
+
+
+def offer_bindings():
+    for row in config_rows("GHOfferTuning", "Bindings"):
+        assert row.keys() == {"Key", "Field", "Material", "Label"}, f"报价参数声明无效 {row}"
+        yield row
 
 
 def offer_definitions(bindings, business):
@@ -158,7 +230,7 @@ def generate(business=None):
     rows = list(definitions(TABLES / "GHParams.inl", unused))
     rows.extend(offer_definitions(offer_bindings(), unused))
     assert not unused, f"未绑定或重复定义的业务默认值 {list(unused)}"
-    check_references(business)
+    ranged = check_references(business)
     for field in ("id", "key"):
         assert len({r[field].casefold() for r in rows}) == len(rows), f"{field} 重复"
     sources = {}
@@ -181,6 +253,11 @@ def generate(business=None):
     for name, text in sources.items():
         used = set(re.findall(r"\b(?:EGHParam|P)::(\w+)", text))
         used.update(moves.intersection(re.findall(r"\b\w+\b", text)))
+        if name.endswith("/GHRangedWeapons.cpp") and "Debug::Find(" in text:
+            # 只有实际绑定到表格的枪械键，且源码仍读取同名列，才计入动态消费点。
+            fields = set(re.findall(r'TEXT\("(\w+)"\),\s*&\w+::\1\b', text))
+            used.update(r["id"] for r in rows if r["domain"] == "Firearms" and r["key"] in ranged
+                        and r["key"].split(".")[-1] in fields)
         for ident in used.intersection(consumers):
             consumers[ident].append(name)
     for row in rows:

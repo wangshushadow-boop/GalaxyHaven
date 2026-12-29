@@ -177,7 +177,7 @@ void UGHInventoryComponent::RestorePlayer(FGHPlayerInventory&& Saved)
     using namespace GH::Inventory;
     if (!GetOwner()->HasAuthority() || Snapshot.Revision) return;
     Snapshot = MoveTemp(Saved.Snapshot);
-    Ammo = Saved.Ammo;
+    Ammo = MoveTemp(Saved.Ammo);
     Storage = Saved.Storage.Get();
     Saved = {};
     if (Storage) Storage->SetOwner(GetOwner());
@@ -185,8 +185,9 @@ void UGHInventoryComponent::RestorePlayer(FGHPlayerInventory&& Saved)
     if (!Snapshot.Revision)
     {
         if (const auto* Bow = GH::Pack::FindRanged(GH::Pack::EEntry::Bow))
-            Ammo.Arrows = int32(GH::Debug::Read(GetWorld(),Bow->Capacity));
+            Ammo.Arrows = int32(Bow->Capacity.Get(GetWorld()));
         Ammo.Reserve = 999;
+        Ammo.Spent.Init(0, GH::Pack::MagazineCount());
         FAmounts Initial{};
         Snapshot.Chest.Init(0, MaterialCount());
         Snapshot.Stock.Init(0, GH::Stock::SlotCount);
@@ -254,7 +255,7 @@ void UGHInventoryComponent::ReleasePlayer(FGHPlayerInventory& Out)
     WearChanged.Unbind();
     ArrowAvailabilityChanged.Unbind();
     if (HasChest() && Storage->GetOwner() == GetOwner()) Storage->SetOwner(nullptr);
-    Out = {MoveTemp(Snapshot), Ammo, Storage.Get()};
+    Out = {MoveTemp(Snapshot), MoveTemp(Ammo), Storage.Get()};
     Snapshot = {};
     Ammo = {};
     Storage = nullptr;
@@ -270,7 +271,7 @@ void UGHInventoryComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>
 
 bool UGHInventoryComponent::CommitMagazine(int32 Index, int32 Spent, int32 Loaded)
 {
-    if (!GetOwner()->HasAuthority() || !Snapshot.Revision || Index < 0 || Index >= int32(UE_ARRAY_COUNT(Ammo.Spent)) ||
+    if (!GetOwner()->HasAuthority() || !Snapshot.Revision || !Ammo.Spent.IsValidIndex(Index) ||
         Spent < 0 || Spent > MAX_uint8 || Loaded < 0 || Loaded > Ammo.Reserve) return false;
     Ammo.Spent[Index] = uint8(Spent);
     Ammo.Reserve -= Loaded;

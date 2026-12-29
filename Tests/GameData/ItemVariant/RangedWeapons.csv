@@ -3,3 +3,4 @@ LongBow,41,Bow.Power,Bow.IntervalMs,Bow.Quiver,-,Bow.Range,Bow.Radius,Bow.Height
 Rifle,142,Rifle.Damage,Rifle.IntervalMs,Rifle.Capacity,Rifle.ReloadMs,Rifle.RangeCm,Rifle.RadiusCm,Rifle.HeightCm,Rifle.BackToleranceDeg,-,-,-,-,-,-,-,-,-,-,-,-,-,-,脉冲步枪的独立命中和弹匣规则，换枪保留已用弹数
 Pistol,143,Pistol.Damage,Pistol.IntervalMs,Pistol.Capacity,Pistol.ReloadMs,Pistol.RangeCm,Pistol.RadiusCm,Pistol.HeightCm,Pistol.BackToleranceDeg,-,-,-,-,-,-,-,-,-,-,-,-,-,-,科幻手枪的独立命中和弹匣规则，换枪保留已用弹数
 LongPistol,144,LongPistol.Damage,LongPistol.IntervalMs,LongPistol.Capacity,LongPistol.ReloadMs,LongPistol.RangeCm,LongPistol.RadiusCm,LongPistol.HeightCm,LongPistol.BackToleranceDeg,-,-,-,-,-,-,-,-,-,-,-,-,-,-,长管手枪的独立命中和弹匣规则，换枪保留已用弹数
+Scout,177,13,160,17,1850,3200,32,25,6,-,-,-,-,-,-,-,-,-,-,-,-,-,-,仅配数值的第四把枪

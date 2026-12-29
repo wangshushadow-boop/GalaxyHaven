@@ -190,7 +190,10 @@ bool FGHArcheryTest::RunTest(const FString&)
                         const FVector Point = Target->GetActorLocation();
                         Gear.ServerEndBow_Implementation(Id,true,Point);
                         Gear.ServerEndBow_Implementation(Id,true,Point);
-                        TestTrue(TEXT("同帧松手仍需起拉，不能提前扣箭"),Gear.DrawingBow() &&
+                        Gear.ServerEndBow_Implementation(Id,false,FVector::ZeroVector);
+                        Gear.ServerEndBow_Implementation(Id,true,Gear.ShotOrigin()-Aim*800.);
+                        TestTrue(TEXT("等待起拉时同号取消和改向无效，不提前扣箭"),Gear.DrawingBow() &&
+                            Gear.PendingBowTarget && Gear.PendingBowTarget->Equals(Point) &&
                             Gear.BowShots()==Run->Step && Bag->ArrowCount()==Stock-Run->Step);
                         Run->bReleased = true;
                         return false;
@@ -226,10 +229,16 @@ bool FGHArcheryTest::RunTest(const FString&)
                     Bag->GetSnapshot().Revision==Revision+1);
                 if (!TestTrue(TEXT("重新上车拉弓"),Bag->ArrowCount()>0 && Vehicle.TryMount() && Begin(10))) return true;
                 const int32 Epoch = Vehicle.SeatRevision(), Before = Bag->ArrowCount();
+                Gear.ServerEndBow_Implementation(10,false,FVector::ZeroVector);
+                Gear.ServerEndBow_Implementation(10,true,Gear.ShotOrigin()+Aim*800.);
+                if (!TestTrue(TEXT("先取消后松弦不会发射，下一次拉弓可用"),
+                    !Gear.DrawingBow() && !Gear.PendingBowTarget && Bag->ArrowCount()==Before && Begin(11))) return true;
+                Gear.ServerEndBow_Implementation(11,true,Gear.ShotOrigin()+Aim*800.);
+                TestTrue(TEXT("松弦后等待发射"),Gear.PendingBowTarget.IsSet());
                 // 同一帧结束座位生命期并销毁临时角色，后续移动帧不再访问座位。
                 Vehicle.EndPlay(EEndPlayReason::Destroyed);
-                Gear.ServerEndBow_Implementation(10,true,Gear.ShotOrigin() + Aim*800.);
-                TestTrue(TEXT("座位销毁取消蓄力，迟到释放不扣箭"),!Vehicle.IsMounted() &&
+                Gear.ServerEndBow_Implementation(11,true,Gear.ShotOrigin() + Aim*800.);
+                TestTrue(TEXT("座位销毁中断待发射击，迟到释放不扣箭"),!Vehicle.IsMounted() && !Gear.PendingBowTarget &&
                     Vehicle.SeatRevision()>Epoch && !Gear.DrawingBow() && Gear.BowShots()==2 && Bag->ArrowCount()==Before);
                 Pawn->Destroy();
                 PC->Destroy();

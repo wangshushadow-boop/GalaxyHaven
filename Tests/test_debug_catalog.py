@@ -1,5 +1,4 @@
 """离线验证业务键覆盖检查，不改动项目表格与索引。"""
-import csv
 from pathlib import Path
 import sys
 import tempfile
@@ -58,8 +57,7 @@ class DebugCatalogTest(unittest.TestCase):
         folder = catalog.ROOT / "Tests/GameData/ItemVariant"
 
         def read(name):
-            with (folder / (name + ".csv")).open(encoding="utf-8-sig", newline="") as stream:
-                return list(csv.DictReader(stream))
+            return catalog.read_rows(folder / (name + ".csv"))
 
         defaults = {r["Key"]: r["Value"] for r in read("Business")}
         rows = list(catalog.offer_definitions(read("OfferBindings"), defaults))
@@ -92,19 +90,48 @@ class DebugCatalogTest(unittest.TestCase):
         with patch.object(catalog, "ROOT", self.root), self.assertRaisesRegex(AssertionError, "重复"):
             catalog.business_defaults()
 
-    def test_ranged_placeholders_are_limited_to_the_weapon_type(self):
+    def test_ranged_bindings_follow_hand_and_rule_key(self):
         folder = self.root / "GameData/Items"
         folder.mkdir()
+        (folder / "Items.csv").write_text("Id,Hand\n175,Bow\n176,Firearm\n177,Firearm\n178,Sword\n", encoding="utf-8")
+        config = self.root / "Config"
+        config.mkdir()
+        (config / "DefaultGame.ini").write_text(
+            '[/Script/GalaxyHavenGameplay.GHItemRules]\n'
+            '+Rules=(Id=176,Key="Pistol",GunStyle=Rifle)\n'
+            '+Rules=(Id=177,Key="Scout",GunStyle=Rifle)\n', encoding="utf-8")
         rows = folder / "RangedWeapons.csv"
+        data = ("ItemId,Damage,ReloadMs,Wood\n175,Bow.Power,-,Bow.Wood\n"
+                "176,Pistol.Damage,Pistol.ReloadMs,-\n177,13,1850,-\n")
+        defaults = {"Bow.Power": "20", "Bow.Wood": "1", "Pistol.Damage": "18", "Pistol.ReloadMs": "2200"}
         with patch.object(catalog, "ROOT", self.root), patch.object(
                 catalog, "BUSINESS_FIELDS", {"Items/RangedWeapons": ("Damage", "ReloadMs", "Wood")}):
-            header = "ItemId,Damage,ReloadMs,Wood\n"
-            rows.write_text(header + "41,Bow.Power,-,1\n142,18,2200,-\n", encoding="utf-8")
-            catalog.check_references({"Bow.Power": "20"})
-            for bad in ("41,20,-,-", "142,18,-,-", "142,-,2200,-"):
-                rows.write_text(header + bad + "\n", encoding="utf-8")
-                with self.assertRaisesRegex(AssertionError, "RangedWeapons.csv"):
-                    catalog.check_references({})
+            rows.write_text(data, encoding="utf-8")
+            self.assertEqual(catalog.check_references(defaults), defaults.keys())
+            for old, bad in (("Bow.Wood", "-"), ("-,Bow.Wood", "0,Bow.Wood"),
+                             ("Pistol.Damage", "18"), ("Pistol.Damage", "Pistol.ReloadMs"),
+                             ("Pistol.ReloadMs", "-"), ("13", "-"), ("13", "13.5"), ("13", "1001"),
+                             ("13", "Pistol.Damage"), ("1850,-", "1850,1"), ("177", "178"),
+                             ("177", "176"), ("177,13,1850,-", "")):
+                rows.write_text(data.replace(old, bad), encoding="utf-8")
+                with self.subTest(old=old, bad=bad), self.assertRaisesRegex(AssertionError, "RangedWeapons.csv"):
+                    catalog.check_references(defaults)
+
+    def test_firearm_consumers_follow_ranged_bindings(self):
+        business = catalog.business_defaults()
+        guns = [row for row in catalog.generate(business)["parameters"]
+                if row["domain"] == "Firearms" and row["key"] in business]
+        self.assertTrue(guns)
+        for row in guns:
+            self.assertIn("GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp", row["consumers"], row["key"])
+
+    def test_gun_constants_cannot_shadow_other_domains(self):
+        (self.root / "Items.csv").write_text("Id,Hand\n179,Firearm\n", encoding="utf-8")
+        (self.root / "RangedWeapons.csv").write_text("ItemId,IntervalMs\n179,140.5\n", encoding="utf-8")
+        with patch.object(catalog, "BUSINESS_FIELDS", {"Items/RangedWeapons": ("IntervalMs",)}):
+            self.assertFalse(catalog.ranged_bindings(self.root, [dict(Id="179", Key="Scout")], {}))
+            with self.assertRaisesRegex(AssertionError, r"Bow\.IntervalMs"):
+                catalog.ranged_bindings(self.root, [dict(Id="179", Key="Bow")], {})
 
     def test_business_formats_and_range(self):
         for key, value in (("Training.MaxHealth", "1.5"), ("Training.MaxHealth", "-1"),

@@ -34,6 +34,9 @@ bool FGHItemCatalogTest::RunTest(const FString&)
     Rows.Items.RemoveAll([](const auto& Row){ return Row.Id == 128; });
     if (!TestTrue(TEXT("未追加练习剑的样例有效"), BuildItemCatalog(Rows, Catalog).IsEmpty())) return false;
     const int32 Original = Catalog.Version;
+    const auto RifleEntry = Catalog.ByKey.FindChecked(TEXT("Rifle"));
+    const auto ScoutEntry = Catalog.ByKey.FindChecked(TEXT("Scout"));
+    const int32 ScoutIndex = Catalog.Ranged.FindChecked(ScoutEntry).MagazineIndex;
     const auto OriginalMaterials = Catalog.Materials;
     const int32 WeaponVersion = Catalog.Weapons.Version;
     Rows.Items.Swap(0, Rows.Items.Num()-1);
@@ -59,14 +62,21 @@ bool FGHItemCatalogTest::RunTest(const FString&)
     for (const auto& Pair : Catalog.Items)
         if (Pair.Value.Hand == EGHHeldItem::Sword)
             TestTrue(TEXT("样例基础剑不吸血"), Catalog.Weapons.Rows.FindChecked(Pair.Value.Attack).DrainBp == 0);
-    const int32 Rifle = Rows.Ranged.IndexOfByPredicate([](const auto& Row){return Row.ItemId == int32(EEntry::Rifle);});
+    const auto& Scout = Catalog.Ranged.FindChecked(ScoutEntry);
+    TestTrue(TEXT("扩展枪共用表现，独立分配弹匣与参数，重排不改变下标"),
+        Catalog.Items.FindChecked(ScoutEntry).GunStyle == Catalog.Items.FindChecked(RifleEntry).GunStyle &&
+        ScoutIndex >= 0 && ScoutIndex < Catalog.MagazineCount && Scout.MagazineIndex == ScoutIndex &&
+        ScoutIndex != Catalog.Ranged.FindChecked(RifleEntry).MagazineIndex &&
+        Scout.Damage.Get(nullptr) == 13 && Scout.Capacity.Get(nullptr) == 17 &&
+        Catalog.Ranged.FindChecked(EEntry::Bow).MagazineIndex == INDEX_NONE);
+    const int32 Rifle = Rows.Ranged.IndexOfByPredicate([RifleEntry](const auto& Row){return Row.ItemId == int32(RifleEntry);});
     if (!TestTrue(TEXT("步枪有独立的远程定义"), Rifle != INDEX_NONE)) return false;
     auto Changed = Rows;
     Changed.Ranged[Rifle].Comment = TEXT("不参与战斗");
     TestTrue(TEXT("远程注释不改版本"), BuildItemCatalog(Changed, Catalog).IsEmpty() && Original == Catalog.Version);
     Changed.Ranged[Rifle].RangeCm = TEXT("Bow.Range");
     TestTrue(TEXT("拒绝步枪借用长弓射程并保留旧目录"), BuildItemCatalog(Changed, Catalog).Contains(TEXT("RangeCm")) &&
-        Original == Catalog.Version && Catalog.Ranged.FindChecked(EEntry::Rifle).RangeCm == EGHParam::RifleRangeCm);
+        Original == Catalog.Version && Catalog.Ranged.FindChecked(RifleEntry).RangeCm.Key == EGHParam::RifleRangeCm);
     Changed = Rows;
     Changed.Ranged[Rifle].Bonus = TEXT("Bow.Bonus");
     TestTrue(TEXT("枪械不能使用蓄力加成"), BuildItemCatalog(Changed, Catalog).Contains(TEXT("Bonus")));
@@ -75,7 +85,27 @@ bool FGHItemCatalogTest::RunTest(const FString&)
     TestTrue(TEXT("同一物品不能绑定多组远程参数"), !BuildItemCatalog(Changed, Catalog).IsEmpty());
     Changed.Ranged.RemoveAt(Rifle);
     TestTrue(TEXT("缺失步枪时不能发布半张表"), !BuildItemCatalog(Changed, Catalog).IsEmpty() &&
-        Catalog.Ranged.Num() == 4 && Original == Catalog.Version);
+        Catalog.Ranged.Num() == Rows.Ranged.Num() && Original == Catalog.Version);
+    const int32 ScoutRow = Rows.Ranged.IndexOfByPredicate([ScoutEntry](const auto& Row){return Row.ItemId == int32(ScoutEntry);});
+    const int32 ScoutRule = Rows.Rules.IndexOfByPredicate([ScoutEntry](const auto& Row){return Row.Id == int32(ScoutEntry);});
+    Changed = Rows;
+    for (const auto* Invalid : {TEXT("256"), TEXT("0"), TEXT("1.5"), TEXT("Rifle.Capacity")})
+    {
+        Changed.Ranged[ScoutRow].Capacity = Invalid;
+        TestTrue(TEXT("拒绝越界、非整数及串用其他枪的容量"), BuildItemCatalog(Changed, Catalog).Contains(TEXT("Capacity")) &&
+            Catalog.Version == Original);
+    }
+    Changed = Rows;
+    Changed.Rules[ScoutRule].GunStyle = EGHFirearmStyle::None;
+    TestTrue(TEXT("枪械不可缺少表现"), BuildItemCatalog(Changed, Catalog).Contains(TEXT("GunStyle")));
+    Changed.Rules[ScoutRule].GunStyle = EGHFirearmStyle::Pistol;
+    TestTrue(TEXT("替换表现不改攻击和弹匣"), BuildItemCatalog(Changed, Catalog).IsEmpty() &&
+        Catalog.Version != Original && Catalog.Ranged.FindChecked(ScoutEntry).MagazineIndex == ScoutIndex &&
+        Catalog.Ranged.FindChecked(ScoutEntry).Damage.Get(nullptr) == 13);
+    Changed = Rows;
+    Changed.Rules[ScoutRule].bHeavyHit = true;
+    TestTrue(TEXT("重击规则独立于枪型"), BuildItemCatalog(Changed, Catalog).IsEmpty() &&
+        Catalog.Version != Original && Catalog.Ranged.FindChecked(ScoutEntry).bHeavyHit);
     Changed = Rows;
     Changed.Visuals[0].Scale = .66f;
     TestTrue(TEXT("仅外观变化也会更新版本"), BuildItemCatalog(Changed, Catalog).IsEmpty() && Original != Catalog.Version);
@@ -196,7 +226,7 @@ bool FGHItemCatalogTest::RunTest(const FString&)
         auto& Rule = Changed.Rules.AddDefaulted_GetRef();
         Rule.Id = Invalid;
         Rule.Key = TEXT("Invalid");
-        RejectRule(TEXT("拒绝给保留编号、武器和不存在的物品配置规则"));
+        RejectRule(TEXT("拒绝给保留编号、近战武器和不存在的物品配置规则"));
     }
     const auto Reject = [&](const TCHAR* Reason, const FGHItemRow& Bad)
     {
@@ -278,6 +308,7 @@ bool FGHItemCatalogTest::RunTest(const FString&)
     TestTrue(TEXT("测试场景使用完整独立样例"), ItemCatalogVersion() == Version &&
         GH::Inventory::MaterialCount() == Expected.Num() && MaterialIndex(Fiber) == FiberIndex &&
         GH::Inventory::MaterialIndex(TEXT("Fiber")) == FiberIndex && MaterialEntries()[FiberIndex] == Fiber &&
+        Bag.Has(ScoutEntry) && Bag.Has(RifleEntry) &&
         FindItem(TEXT("TrailPack")) == FindItem(Trail) && !Bag.Has(Trail) && !Bag.Has(Fiber));
     const EEntry Blade = EEntry(128);
     const int32 Index = Bag.Slots.IndexOfByPredicate([Blade](const auto& Cell){return Cell.Item() == Blade;});

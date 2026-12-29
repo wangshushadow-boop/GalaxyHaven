@@ -10,8 +10,8 @@
 |---|---|---|
 | 调整 F10 业务键的长期默认值 | [Business.csv](Tuning/Business.csv) | 用业务字段中的完整键名查找 `Key`，只改 `Value`。参看[调参规则](#tuning) |
 | 初始装备、物品名称、穿戴位置 | [Items.csv](Items/Items.csv) | 剑的攻击和外观分别通过 `Attack`、`Visual` 关联 |
-| 三把枪的名称和初始发放 | [Items.csv](Items/Items.csv) 中的 `142–144` | [枪械参数](#firearms)说明弹匣、伤害和射程的来源 |
-| 长弓和三把枪的伤害、射击间隔与射程 | [RangedWeapons.csv](Items/RangedWeapons.csv) | 对照武器行中的键，在 [Business.csv](Tuning/Business.csv) 改值 |
+| 新增同类枪械 | [Items.csv](Items/Items.csv) 中的 `Firearm` 行 | 按[枪械配置](#firearms)关联物品规则和远程参数 |
+| 长弓和枪械的伤害、射击间隔与射程 | [RangedWeapons.csv](Items/RangedWeapons.csv) | 数值在本表修改，调参键在 [Business.csv](Tuning/Business.csv) 改值 |
 | 剑的攻击距离、角度、命中时机和吸血比例 | [Weapons.csv](Items/Weapons.csv) | [WeaponVisuals.csv](Items/WeaponVisuals.csv) 控制手持模型、贴图和缩放 |
 | 营地商品、每次交易的数量和单价 | [Shops.csv](Economy/Shops.csv) | 交易用物品编号或[材料键](#materials) |
 | 每次生产什么、要等多久 | [Recipes.csv](Economy/Recipes.csv) | [RecipeInputs.csv](Economy/RecipeInputs.csv) 决定每单扣哪些材料 |
@@ -103,7 +103,7 @@ Loot_7003,7003,"铁背兽,矿物掉落"
 | 商品、配方、设施 | 每表独立使用正整数编号，各自最多启用 128 行。编号可以跨表重复。保留默认商品 `1001–1004`、配方 `2001–2002` 和锯木厂 `8001` 的原用途 |
 | 技能、效果 | 两表共用正整数编号。技能最多启用 128 行，效果最多 256 行。保留默认疾步 `3001` |
 | 委托、怪物、掉落表 | 三表共用正整数编号。委托最多启用 128 行，怪物最多 128 行，掉落组最多 256 行。保留默认委托 `5001` 和训练兽 `6001` |
-| 物品 | 沿用已有固定编号和槽位。新增普通材料、装备使用 `128–191` 中未占用的编号，`142–144` 专供三种枪械 |
+| 物品 | 沿用已有固定编号和槽位。新增普通材料、装备使用 `128–191` 中未占用的编号 |
 
 物品回归使用[独立目录](../Tests/GameData/ItemVariant/)，与正式物品不共享编号空间或材料名额。其他采用追加方式的联测场景仍需避开对应[样例](../Tests/GameData/)的编号。
 
@@ -137,9 +137,9 @@ Loot_7003,7003,"铁背兽,矿物掉落"
 | `Visual` | 剑和弓的外观键，指向 WeaponVisuals 的 `Key`，且两边的 `Hand` 必须相符。其他类型填 `-` |
 | `bStarter` | 小写 `true` 表示初始化装备时发放，`false` 表示不自动发放。材料和扩容背包填 `false` |
 
-自行增加手持变体时，使用 `Hand` 槽和 `Sword` 行为。新增穿戴件复用已有穿戴槽。初始发放的变体数加上材料种类数不能超过 24。当前八种材料可配 16 件初始变体，巡林短剑 `140` 和下列三把枪已占用 4 个名额。矿卫重剑 `141` 默认关闭初始发放，若要让玩家在开局时拿到它，可把该行的 `bStarter` 改为 `true`。
+自行增加手持变体时，使用 `Hand` 槽，行为选 `Sword` 或 [`Firearm`](#firearms)。新增穿戴件复用已有穿戴槽。初始发放的变体数加上材料种类数不能超过 24。当前八种材料可配 16 件初始变体，巡林短剑 `140` 和下列三把枪已占用 4 个名额。矿卫重剑 `141` 默认关闭初始发放，若要让玩家在开局时拿到它，可把该行的 `bStarter` 改为 `true`。
 
-### 堆叠与扩容
+### 物品规则、堆叠与扩容
 
 [DefaultGame.ini](../Config/DefaultGame.ini) 的 `[/Script/GalaxyHavenGameplay.GHItemRules]` 按 `Id` 补充物品表。每项只填一次，`Key` 用字母开头，后续允许字母、数字、下划线，最多 64 个 ASCII 字符。大小写不同的同名键也视作重复。
 
@@ -147,6 +147,7 @@ Loot_7003,7003,"铁背兽,矿物掉落"
 |---|---|---|
 | 普通材料 | `Slot=Bag`、`bStackable=True`、`ExtraSlots=0`，总计最多 16 种 | 商店、掉落、用料或加工产物可填同一个 `Id` 或 `Key` |
 | 背包 | `Slot=Pack`、`bStackable=False`、`ExtraSlots=0–16`，零表示不扩容 | `Craft` 配方填物品编号，换装按新背包的总增量重新计算 |
+| 枪械 | `Slot=Hand`、`Hand=Firearm`，不可堆叠，不扩容 | 按编号关联[远程参数](#firearms)，用 `GunStyle` 选择表现 |
 | 其他可穿戴物品 | 复用对应槽位，默认不可堆叠，不扩容，按需配置 `Key` | 随身制作可直接引用编号 |
 
 测试配置中的[物品行](../Tests/GameData/ItemVariant/Items.csv)与[规则](../Tests/GameData/ItemVariant/Rules.csv)演示了纤维 `131` 和远行背包 `130`。[商品 2073](../Tests/GameData/ItemVariant/Shops.csv)卖出两份纤维。[配方 2073](../Tests/GameData/ItemVariant/Recipes.csv)消耗[两份纤维和一份金属](../Tests/GameData/ItemVariant/RecipeInputs.csv)，制作的背包复用扩容外观，穿戴后增加四格。测试条目仅在 `-GHItemVariantTest` 下加载。正式配置使用已导入的数据表和上述 INI，修改后重启两端。
@@ -154,7 +155,13 @@ Loot_7003,7003,"铁背兽,矿物掉落"
 <a id="firearms"></a>
 ### [RangedWeapons.csv](Items/RangedWeapons.csv)　长弓和枪械的战斗参数
 
-枪械行保留 `Slot=Hand` 和 `Hand=Firearm`，`Attack` 与 `Visual` 均填 `-`。只改名称或初始发放时，编辑 `Label` 或 `bStarter` 后重新导入即可。枪型与编号固定，复制一行换新编号还需要在代码中接入新枪型。
+新增复用已有动作和外观的枪械时，三处配置使用同一物品编号。以[测试目录](../Tests/GameData/ItemVariant/)的侦察步枪为例。
+
+1. 在 [Items.csv](Items/Items.csv) 选未占用的编号，如 `177`。设 `Slot=Hand`、`Hand=Firearm`，`Attack` 与 `Visual` 均填 `-`。用 `Label` 命名，用 `bStarter` 控制初始发放。
+2. 在 [DefaultGame.ini](../Config/DefaultGame.ini) 的 `[/Script/GalaxyHavenGameplay.GHItemRules]` 下添加 `+Rules=(Id=177,Key="Scout",GunStyle=Rifle,bHeavyHit=False)`。`Key` 是唯一且稳定的物品键，`GunStyle` 可选 `Rifle`、`Pistol`、`LongPistol`，`bHeavyHit` 单独控制重击。测试目录用 [Rules.csv](../Tests/GameData/ItemVariant/Rules.csv) 提供同一规则。
+3. 在 [RangedWeapons.csv](Items/RangedWeapons.csv) 添加 `ItemId=177` 的一行。[Scout 样例](../Tests/GameData/ItemVariant/RangedWeapons.csv)每匣 17 发、单发伤害 13、射击间隔 160 毫秒、换弹 1850 毫秒。导入数据表后重启三端。
+
+正式目录默认发放以下枪械。
 
 | 编号 | 枪型 | 每匣发数 | 单发伤害 | 换弹耗时 |
 |---|---|---:|---:|---:|
@@ -162,7 +169,7 @@ Loot_7003,7003,"铁背兽,矿物掉落"
 | `143` | 科幻手枪 | 12 | 22 | 2 秒 |
 | `144` | 长管手枪 | 8 | 32 | 2 秒 |
 
-`ItemId` 对应 Items 中的长弓 `41` 和三把枪 `142–144`，每件恰好一行。这张表的参数列只接受本武器对应的稳定键，不适用的列保留 `-`。改数值时到 Business 表查同名 `Key`，改 `Value` 后重新导入。比如只想提高步枪伤害，把 `Rifle.Damage` 从 18 改成 22，手枪和弓的数值保持不变。
+长弓 `41` 和每件 `Hand=Firearm` 的物品各有且仅有一行，不适用的列填 `-`。长弓沿用表中各列的专用键，如 `Damage` 对应 `Bow.Power`。枪械逐列检查 F10 是否已注册 `物品键.列名`。已注册时必须精确绑定该键，例如脉冲步枪的 `Damage` 必须填 `Rifle.Damage`，在 [Business.csv](Tuning/Business.csv) 修改对应的 `Value`。未注册 `Scout.Damage` 时，侦察步枪的 `Damage` 直接填 `13`，不能借用 `Rifle.Damage`。
 
 | 字段 | 含义 |
 |---|---|
@@ -171,7 +178,7 @@ Loot_7003,7003,"铁背兽,矿物掉落"
 | `ReloadMs` | 枪械换弹时间（毫秒） |
 | `Bonus`、`DrawMs`、`HoldMs`、`SpeedCmS` | 长弓蓄力加成、蓄满时间、持弓时限（毫秒）和箭速（厘米每秒） |
 | `Bundle`、`Wood` | 一次制箭的支数和耗木量 |
-| `ArrowEffect` | 长弓专用，0 为普通箭，1 为毒箭，2 为火箭。三把枪的该列及下列效果参数均填 `-` |
+| `ArrowEffect` | 长弓专用，0 为普通箭，1 为毒箭，2 为火箭。枪械的该列及下列效果参数均填 `-` |
 | `PoisonPower`、`PoisonDurationMs`、`PoisonIntervalMs`、`PoisonMaxStacks` | 每层伤害、持续毫秒数、间隔毫秒数、每名射手独立的层数上限。默认值依次为 3、3000、1000、2 |
 | `FirePower`、`FireDurationMs`、`FireIntervalMs` | 材质减伤前的威力、持续毫秒数、间隔毫秒数。默认值依次为 9、4000、1000 |
 
@@ -179,7 +186,7 @@ Loot_7003,7003,"铁背兽,矿物掉落"
 
 在 F10 搜索 `Bow`、`Rifle`、`Pistol` 或 `LongPistol` 试调。已开始的射击和换弹保持原定时长。枪械命中准星时长用本机的 `Firearms.HitMs`，弓箭用 `Bow.HitMs`。
 
-弹匣余量按角色和枪型分别记录。切换武器后再切回会保留余量，枪支转手时弹匣状态不随物品转移。三把枪共用[新背包的 999 发备弹](../Source/GalaxyHavenGameplay/Private/Inventory/GHInventoryComponent.cpp)，切枪和重生不补发。按 **R** 换弹，空匣且有备弹时自动换弹，[装填完成](../Source/GalaxyHavenGameplay/Private/Combat/GHFirearm.cpp)时按实际装入量扣除。`BlockGun` 是独立的试射与炮击工具。
+弹匣余量按角色和物品编号分别记录，共用 `GunStyle` 的枪械也各有独立弹匣。切换武器后再切回会保留余量，枪支转手时弹匣状态不随物品转移。所有枪械共用[新背包的 999 发备弹](../Source/GalaxyHavenGameplay/Private/Inventory/GHInventoryComponent.cpp)，切枪和重生不补发。按 **R** 换弹，空匣且有备弹时自动换弹，[装填完成](../Source/GalaxyHavenGameplay/Private/Combat/GHFirearm.cpp)时按实际装入量扣除。`BlockGun` 是独立的试射与炮击工具。
 
 ### [Weapons.csv](Items/Weapons.csv)　剑的近战判定与吸血
 
@@ -440,7 +447,7 @@ LootEntries  TableId=7003 的三行   铁矿、铜矿、金属
 <a id="tuning"></a>
 ## 8. 固定值和 F10 调参
 
-同一列可以出现固定数值和已注册的调参键。例如疾步的速度填 `Dash.SpeedCmS`，运行时使用对应 F10 参数。奔袭的速度填 `1900`，调整该参数不会改变奔袭。新增独立条目时可直接填数字。每个注册的业务键都需要至少一处有效引用，若把最后一处引用改成数字，调参索引检查会报错。写在 `Label` 或 `Comment` 里的键不计入引用。
+同一列可以出现固定数值和已注册的调参键。例如疾步的速度填 `Dash.SpeedCmS`，运行时使用对应 F10 参数。奔袭的速度填 `1900`，调整该参数不会改变奔袭。新增独立条目时可直接填数字，远程武器按[对应列的规则](#firearms)绑定。每个注册的业务键都需要至少一处有效引用，若把最后一处引用改成数字，调参索引检查会报错。写在 `Label` 或 `Comment` 里的键不计入引用。
 
 <a id="offer-tuning"></a>
 ### 给新材料配置独立报价

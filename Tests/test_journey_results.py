@@ -5,9 +5,10 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from journey_building import verify_race
+from journey_building import BUILDING, verify_race
 from journey_catalog import catalog_size, published_version, verify_version
-from verify_journey import JOURNEY, SERVER_CASES, server_flags
+from journey_plan import select_cases, sessions
+from verify_journey import JOURNEY, PREVIOUS, ROOT, SERVER_CASES, server_flags
 from journey_peers import verify_results
 
 
@@ -69,8 +70,18 @@ class JourneyResultsTest(unittest.TestCase):
         self.write("Server", edits + edits)
         self.assertFalse(self.check("Terrain"))
 
+    def test_reopen_schedule(self):
+        full = select_cases("building", 3, None, ROOT, ROOT.parent / "GameTools")
+        self.assertEqual(full.count("HomeReopen"), 1)
+        self.assertIn(["HomeReopen"], sessions(full, reuse=True))
+        self.assertIn("HomeReopen", PREVIOUS)
+        self.assertNotIn("HomeReopen", BUILDING)  # 重开单独验收，不参与建造性能基线。
+        flags = server_flags("HomeReopen", "Automation RunTests", None, False)
+        self.assertIn("-GHKeepReopenedHome", flags)
+        self.assertIn("-GHBuildPageSize=1", flags)
+        self.assertIn("-ExecCmds=Automation RunTests ^GalaxyHaven.Server.HomeScene$", flags)
+
     def test_reopen_requires_inflight_edit_and_identical_terrain_rocks_damage(self):
-        self.assertIn("-GHBuildPageSize=1", server_flags("HomeReopen", "Automation RunTests", None, False))
         state = "rev=4 terrain=12 samples=802 surface=ab12cdef rocks=1 damage=7 edits=1234abcd"
         self.write("Server", "ServerReopen final " + state)
         page = "LogTemp: Display: GalaxyHaven region applied seq=1 total=741 rev=11 rocks=1\n"

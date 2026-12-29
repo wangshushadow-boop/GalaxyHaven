@@ -1,7 +1,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
 #include "Inventory/GHBagSlots.h"
-#include "Planet/GHGunRecoil.h"
+#include "Planet/GHGunPresentation.h"
 #include "Planet/GHPlanetInput.h"
 #include "UI/GHUILayout.h"
 
@@ -10,18 +10,22 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHClientRulesTest, "GalaxyHaven.Client.Rules",
 
 bool FGHClientRulesTest::RunTest(const FString&)
 {
-    using GH::Planet::GunRecoil;
-    using GH::Pack::EEntry;
-    const auto Rest = GunRecoil(EEntry::Rifle, 0.f);
-    const auto Peak = GunRecoil(EEntry::Rifle, 0.08f);
-    const auto Recovered = GunRecoil(EEntry::Rifle, 0.56f);
+    using GH::Planet::FindGun;
+    using GH::Pack::FindItem;
+    const auto* Rifle = FindGun(FindItem(TEXT("Rifle")));
+    const auto* Pistol = FindGun(FindItem(TEXT("Pistol")));
+    const auto* LongPistol = FindGun(FindItem(TEXT("LongPistol")));
+    if (!TestTrue(TEXT("初始枪械均有表现预设"), Rifle && Pistol && LongPistol)) return false;
+    const auto Rest = Rifle->Recoil(0.f);
+    const auto Peak = Rifle->Recoil(0.08f);
+    const auto Recovered = Rifle->Recoil(0.56f);
     TestTrue(TEXT("步枪起始无后坐"), Rest.PitchDeg == 0.f && Rest.CameraDeg == 0.f && Rest.Spread == 0.f);
     TestTrue(TEXT("步枪峰值后坐"), Peak.PitchDeg > 3.f && Peak.CameraDeg > 1.f && Peak.Spread > 4.f);
     TestTrue(TEXT("步枪回正后俯仰归零"), Recovered.PitchDeg == 0.f && Recovered.CameraDeg == 0.f);
     TestTrue(TEXT("手枪后坐大于步枪"),
-        GunRecoil(EEntry::Pistol, 0.08f).PitchDeg > Peak.PitchDeg &&
-        GunRecoil(EEntry::LongPistol, 0.08f).PitchDeg > GunRecoil(EEntry::Pistol, 0.08f).PitchDeg);
-    TestTrue(TEXT("非枪械没有后坐"), GunRecoil(EEntry::Empty, 0.08f).PitchDeg == 0.f);
+        Pistol->Recoil(0.08f).PitchDeg > Peak.PitchDeg &&
+        LongPistol->Recoil(0.08f).PitchDeg > Pistol->Recoil(0.08f).PitchDeg);
+    TestNull(TEXT("非枪械没有枪械表现"), FindGun(FindItem(GH::Pack::EEntry::Bow)));
 
     GH::Planet::FPointerInput Pointer;
     Pointer.CancelClick();

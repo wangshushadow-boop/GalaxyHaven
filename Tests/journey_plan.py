@@ -27,7 +27,7 @@ SUITES = {
         ("Building", "Destruction", "Math", "Voxel"),
         ("BuildingServer",),
         ("PlacementInput", "BatchPlacement", "StockGroup128", "StockGroup129", "StockEdit"),
-        (*BUILDING, "BridgeWorkshop")),
+        (*BUILDING, "HomeReopen", "BridgeWorkshop")),
     "combat": _Suite(
         ("Combat", "Action", "Attributes", "Skill"),
         ("TrainingServer", "ContactServer"),

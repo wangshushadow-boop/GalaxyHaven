@@ -32,6 +32,8 @@ struct FGHItemRule : public FTableRowBase
     UPROPERTY() FString Key;
     UPROPERTY() bool bStackable = false;
     UPROPERTY() int32 ExtraSlots = 0;
+    UPROPERTY() EGHFirearmStyle GunStyle = EGHFirearmStyle::None;
+    UPROPERTY() bool bHeavyHit = false;
 };
 
 UCLASS(Config=Game)
@@ -55,7 +57,7 @@ struct FGHWeaponRow : public FTableRowBase
     UPROPERTY(VisibleAnywhere) FString Comment;
 };
 
-// 每项引用本武器专有的业务键，不适用于该行为的列填 -。
+// 已注册调参键按物品规则键绑定。新枪可直接配常量，无关列填 -。
 USTRUCT()
 struct FGHRangedWeaponRow : public FTableRowBase
 {
@@ -144,6 +146,7 @@ namespace GH::Pack
         TArray<EEntry> Materials;
         Melee::FWeaponProfiles Weapons;
         TMap<EEntry, FRangedProfile> Ranged;
+        int32 MagazineCount = 0;
         TMap<FName, FWeaponVisual> Visuals;
         int32 Version = 0;
     };

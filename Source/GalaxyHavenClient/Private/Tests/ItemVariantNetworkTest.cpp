@@ -14,6 +14,7 @@
 #include "Journey/GHJourney.h"
 #include "Combat/GHSwordGuard.h"
 #include "Misc/AutomationTest.h"
+#include "Planet/GHGunPresentation.h"
 #include "Tests/AutomationCommon.h"
 #include "Tests/GHMeleeApproach.h"
 #include "Tests/GHPoseReady.h"
@@ -361,6 +362,12 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHItemVariantNetworkTest, "GalaxyHaven.Network
 
 bool FGHItemVariantNetworkTest::RunTest(const FString&)
 {
+    const auto* Rifle = GH::Pack::FindItem(TEXT("Rifle"));
+    const auto* Scout = GH::Pack::FindItem(TEXT("Scout"));
+    const auto* Preset = GH::Planet::FindGun(Scout);
+    if (!TestTrue(TEXT("独立编号的侦察枪复用步枪模型、握点、动作和后坐"),
+        Rifle && Scout && Rifle->Entry != Scout->Entry && Preset && Preset->Style == EGHFirearmStyle::Rifle &&
+        Preset == GH::Planet::FindGun(Rifle))) return false;
     const auto Run = MakeShared<GH::ItemVariantTest::FRun>(*this);
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Run] { return Run->Tick(); }));
     return true;

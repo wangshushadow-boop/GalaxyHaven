@@ -16,6 +16,8 @@ namespace GH::Pack
         int32 ExtraSlots = 0;
         uint8 Material = Inventory::ResourceCount;
         EGHHeldItem Hand = EGHHeldItem::Empty;
+        EGHFirearmStyle GunStyle = EGHFirearmStyle::None;
+        bool bHeavyHit = false;
         FName Attack;
         FName Visual;
         bool bStarter = false;

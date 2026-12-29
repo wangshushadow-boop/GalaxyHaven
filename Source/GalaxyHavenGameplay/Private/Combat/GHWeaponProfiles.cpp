@@ -13,9 +13,7 @@ namespace GH::Melee
         const auto& Def = Debug::Def(Key);
         if (Text.Equals(Def.Key, ESearchCase::CaseSensitive)) return true;
         double Value = 0.;
-        if (!Text.IsNumeric() || !LexTryParseString(Value, *Text) ||
-            !FMath::IsFinite(Value) || Value < Def.Min || Value > Def.Max ||
-            (Def.Integer && Value != int32(Value))) return false;
+        if (!Def.ParseConstant(Text, Value)) return false;
         Constant = Value;
         return true;
     }

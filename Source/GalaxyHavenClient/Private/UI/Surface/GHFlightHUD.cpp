@@ -1,6 +1,6 @@
 #include "UI/Surface/SGHPlanetView.h"
 #include "UI/Building/GHBuildText.h"
-#include "Planet/GHGunRecoil.h"
+#include "Planet/GHGunPresentation.h"
 #include "UI/Building/SGHBlueprintPanel.h"
 #include "UI/GHUIStyle.h"
 #include "UI/Inventory/GHFieldPack.h"

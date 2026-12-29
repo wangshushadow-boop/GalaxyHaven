@@ -111,7 +111,7 @@ python -B Tests/verify_journey.py --build-baseline Saved/BuildingBaselines/P1 --
 python -B Tests/building_baseline.py Saved/BuildingBaselines/P0 Saved/BuildingBaselines/P1
 ~~~
 
-默认包含 `BuildingServer` 和上表所有联机场景。可在脚本名后指定同一组场景以限定范围。延迟条件如 `--lag-ms 60` 单独建目录，两轮保持相同。非基线联动场景 `Mill`、`HomeReopen`、`BlueprintLibrary`、`FacilityServer` 保留在常规联机验证中。
+默认包含 `BuildingServer` 和上表所有联机场景。可在脚本名后指定同一组场景以限定范围。延迟条件如 `--lag-ms 60` 单独建目录，两轮保持相同。`HomeReopen` 和 `BridgeWorkshop` 纳入建造 L3 常规验证，与 `Mill`、`BlueprintLibrary`、`FacilityServer` 一样不参与性能基线。
 
 每次运行使用新目录。每份 JSON 保存两仓版本、引擎和构建配置、平台、种子 2026、网络参数、帧率设置及适用的地形和选位参数。P6 在 `config.switches` 记录四个环境变量是否等于 `1`，包括 `GH_NO_BLUEPRINT_CACHE`、`GH_NO_SUPPORT_CACHE`、`GH_VOXEL_COMPARE`、`GH_SUPPORT_COMPARE`。同轮各场景开关应一致。跨轮允许更换源码版本和实验开关，开关不同或历史记录缺失时单列提示，其他条件必须一致。保持同机、相同负载与启动参数，每版本多轮采样，先估算自然波动。
 
@@ -288,10 +288,11 @@ python3.14 -B Tests/building_baseline.py Saved/BuildingBaselines/P10-A Saved/Bui
 | L0 | GameTools 的 Building、Destruction、Math、Voxel | 一次增量构建和所选组件的 CTest |
 | L1 | `BuildingServer` 的 26 项规则 | 一次专服启动 |
 | L2 | L1、单次和批量放置、128 和 129 件组合、编辑 | 六个场景，默认四次会话 |
-| L3 | 专服及全部 13 个建造基线联机场景 | 十四次独立会话 |
+| L3 | `BuildingServer`、13 个基线联机场景、`HomeReopen` 和 `BridgeWorkshop` | 16 次独立会话，`--build-baseline` 只采集 14 个基线场景 |
 
 ~~~powershell
 python Tests/verify_journey.py --suite building --level 2 --plan
+python Tests/verify_journey.py --suite building --level 3 --plan
 python Tests/verify_journey.py --suite building --level 2 --changed-since building-p10 --plan
 python Tests/verify_journey.py --suite building --level 2 --no-reuse
 python Tests/verify_journey.py --suite building --level 2

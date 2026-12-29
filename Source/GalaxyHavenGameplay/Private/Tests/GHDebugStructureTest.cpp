@@ -4,6 +4,7 @@
 #include "Debug/GHDebug.h"
 #include "Data/GHDataTables.h"
 #include "Building/GHBlueprintTypes.h"
+#include "Building/GHBuildPreview.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Misc/AutomationTest.h"
@@ -97,6 +98,39 @@ bool FGHDebugStructureTest::RunTest(const FString&)
     TestTrue(TEXT("复位不重建星图或建筑"), State->Planet().Structures().Revision() == Revision && Part.Fixed() &&
         Part.Spec == Original && Store->Get(P::CapacityScale) == 20. && Store->Get(P::WoodMaxHP) == 20. &&
         Store->Get(P::StoneMaxHP) == 30.);
+
+    // 射线平行擦过地基方块，只有补射能命中。覆盖调参、候选搜索、投影和首击复核。
+    auto* Actor = World->SpawnActor<AActor>();
+    if (!TestNotNull(TEXT("吸附测试实体"), Actor)) return false;
+    auto* Box = NewObject<UGHBuildingBox>(Actor);
+    Actor->SetRootComponent(Box);
+    Box->InitBoxExtent(Base.Extent());
+    Box->SetWorldTransform(Base.Pose());
+    Box->SetCollisionObjectType(ECC_WorldDynamic);
+    Box->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+    Box->SetCollisionResponseToAllChannels(ECR_Block);
+    Box->RegisterComponent();
+    Box->Bind(0);
+    Base.Body = Box;
+    int32 Target = 0;
+    const auto Snap = [&](double Gap)
+    {
+        FHitResult Hit;
+        const FVector Center = Box->GetComponentLocation();
+        const FVector Eye = Center + FVector(210., Box->GetUnscaledBoxExtent().Y + Gap, 0.);
+        return TrySnapStockSurface(*State, Eye, -FVector::ForwardVector, 300.,
+            FCollisionQueryParams::DefaultQueryParam, {Center, 100.}, Target, Hit)
+            && Target == Base.Id && Hit.GetComponent() == Box;
+    };
+    TestTrue(TEXT("默认 10/15 厘米进退，脱离后不能借用退出半径"),
+        !Snap(11.) && Snap(9.) && Snap(14.) && !Snap(16.) && !Target && !Snap(14.));
+    TestTrue(TEXT("调至 14/20 厘米后下一次选位即生效"),
+        Apply({{P::SnapEnter,14},{P::SnapExit,20}}).Ok() &&
+        !Snap(15.) && Snap(13.) && Snap(19.) && !Snap(21.) && !Target);
+    TestTrue(TEXT("退出半径可以独立调大"),
+        Apply({{P::SnapEnter,8},{P::SnapExit,22}}).Ok() && Snap(7.) && Snap(21.) && !Snap(23.));
+    TestTrue(TEXT("进入距离归零后清除吸附目标并停止补射"),
+        Snap(7.) && Apply({{P::SnapEnter,0}}).Ok() && !Snap(1.) && !Target);
     return true;
 }
 #endif

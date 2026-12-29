@@ -51,14 +51,20 @@ namespace GH::Pack
         {
             const bool bMaterial = Slot == TEXT("Bag");
             const bool bPack = Slot == TEXT("Pack");
-            if (!Rule) return bMaterial || bPack ? TEXT("Rules") : nullptr;
-            if (Item.Hand != EGHHeldItem::Empty) return TEXT("Rules.Id");
+            const bool bGun = Item.Hand == EGHHeldItem::Firearm;
+            if (!Rule) return bMaterial || bPack || bGun ? TEXT("Rules") : nullptr;
+            if (Item.Hand != EGHHeldItem::Empty && !bGun) return TEXT("Rules.Id");
+            if (bGun != (Rule->GunStyle != EGHFirearmStyle::None) ||
+                Rule->GunStyle >= EGHFirearmStyle::Count) return TEXT("Rules.GunStyle");
+            if (!bGun && Rule->bHeavyHit) return TEXT("Rules.bHeavyHit");
             if (!ValidKey(Rule->Key) || Catalog.ByKey.Contains(Rule->Key)) return TEXT("Rules.Key");
             if (Rule->bStackable != bMaterial) return TEXT("Rules.bStackable");
             if (Rule->ExtraSlots < 0 || Rule->ExtraSlots > (bPack ? MaxBonusCells : 0))
                 return TEXT("Rules.ExtraSlots");
             if ((bMaterial || Rule->ExtraSlots) && Item.bStarter) return TEXT("bStarter");
             Item.Key = Rule->Key;
+            Item.GunStyle = Rule->GunStyle;
+            Item.bHeavyHit = Rule->bHeavyHit;
             Item.bStackable = Rule->bStackable;
             Item.ExtraSlots = Rule->ExtraSlots;
             return nullptr;
@@ -84,21 +90,15 @@ namespace GH::Pack
             static_assert(UE_ARRAY_COUNT(Hands) == int32(EGHHeldItem::Firearm) + 1 && UE_ARRAY_COUNT(Slots) == Wearables);
             const TCHAR* RequiredSlot = TEXT("Bag");
             const bool bVariant = Item.IsVariant();
-            const bool bFirearm = Item.Entry >= EEntry::Rifle && Item.Entry <= EEntry::LongPistol;
             const bool bMaterial = Item.Entry <= EEntry::Copper ||
                 (Item.Entry >= EEntry::Plank && Item.Entry <= EEntry::Brick) ||
-                (bVariant && !bFirearm && Row.Slot == TEXT("Bag"));
+                (bVariant && Row.Slot == TEXT("Bag"));
 
             if (Item.Entry >= EEntry::Helmet && Item.Entry <= EEntry::Boots)
             {
                 const int32 Index = Id - int32(EEntry::Helmet);
                 RequiredSlot = Slots[Index];
                 Item.Slot = EWearSlot(Index);
-            }
-            else if (bFirearm)
-            {
-                RequiredSlot = TEXT("Hand");
-                Item.Hand = EGHHeldItem::Firearm;
             }
             else if (bVariant && !bMaterial && Row.Slot != TEXT("Hand"))
             {
@@ -114,6 +114,7 @@ namespace GH::Pack
                 else if (Item.Entry == EEntry::Tunnel) Item.Hand = EGHHeldItem::Drill;
                 else if (Item.Entry == EEntry::Gun) Item.Hand = EGHHeldItem::BlockGun;
                 else if (Item.Entry == EEntry::Bow) Item.Hand = EGHHeldItem::Bow;
+                else if (bVariant && Row.Hand == TEXT("Firearm")) Item.Hand = EGHHeldItem::Firearm;
                 else if (Item.Entry == EEntry::Sword || bVariant) Item.Hand = EGHHeldItem::Sword;
                 else return TEXT("Id");
             }
@@ -182,9 +183,9 @@ namespace GH::Pack
         }
         if (Fixed != Items::FixedCount) return TEXT("Items/Items 缺少固定编号");
         if (Candidate.ByKey.Num() != Rules.Num()) return TEXT("GHItemRules 引用了不存在的物品 Id");
-        if (FString Error = BuildRangedProfiles(Rows.Ranged, Candidate); !Error.IsEmpty()) return Error;
         // 基础材料编号均小于扩展编号，按物品编号排序后原有下标保持不变。
         Candidate.Items.KeySort([](EEntry A, EEntry B){ return A < B; });
+        if (FString Error = BuildRangedProfiles(Rows.Ranged, Candidate); !Error.IsEmpty()) return Error;
         for (auto& Pair : Candidate.Items)
         {
             auto& Item = Pair.Value;

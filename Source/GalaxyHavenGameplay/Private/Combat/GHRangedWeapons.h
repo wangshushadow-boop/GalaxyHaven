@@ -4,13 +4,24 @@
 #include "Debug/GHParamId.h"
 #include "Inventory/GHItemTypes.h"
 
+class UWorld;
+
 namespace GH::Pack
 {
-    // 目录只缓存已检查的参数编号。开火与拉弓时从所在世界读取本次动作的值。
+    // 加载时解析绑定，开火或拉弓时读取当前世界的参数。
+    struct FWeaponValue
+    {
+        EGHParam Key = EGHParam::Invalid;
+        double Constant = 0.;
+        double Get(const UWorld* World) const;
+    };
+
     struct FRangedProfile
     {
-        EGHParam Damage, IntervalMs, Capacity, ReloadMs;
-        EGHParam RangeCm, RadiusCm, HeightCm, BackToleranceDeg;
+        int32 MagazineIndex = INDEX_NONE;
+        bool bHeavyHit = false;
+        FWeaponValue Damage, IntervalMs, Capacity, ReloadMs;
+        FWeaponValue RangeCm, RadiusCm, HeightCm, BackToleranceDeg;
         EGHParam Bonus, DrawMs, HoldMs, SpeedCmS, Bundle, Wood;
         EGHParam ArrowEffect, PoisonPower, PoisonDurationMs, PoisonIntervalMs, PoisonMaxStacks;
         EGHParam FirePower, FireDurationMs, FireIntervalMs;
@@ -20,4 +31,5 @@ namespace GH::Pack
     };
 
     const FRangedProfile* FindRanged(EEntry Entry);
+    int32 MagazineCount();
 }

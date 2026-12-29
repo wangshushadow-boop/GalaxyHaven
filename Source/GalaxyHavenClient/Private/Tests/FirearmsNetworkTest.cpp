@@ -12,6 +12,7 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "Inventory/GHInventoryComponent.h"
+#include "Inventory/GHItemCatalog.h"
 #include "Journey/GHJourney.h"
 #include "Misc/AutomationTest.h"
 #include "Tests/AutomationCommon.h"
@@ -35,6 +36,8 @@ namespace GH::FirearmTest
         int32 Index = 0, Seen = 0, Shots = 0, Reloads = 0, InitialAmmo = 0;
         int32 UsedAmmo = 0;
 
+        static constexpr const TCHAR* Names[] = {TEXT("Rifle"),TEXT("Pistol"),TEXT("LongPistol")};
+        TArray<EEntry> Guns;
         TSet<FName> Played;
 
         void OnPose(const AActor& Actor, const Animation::FPoseInput& Input, const Animation::FPoseTrace& Trace)
@@ -75,8 +78,15 @@ namespace GH::FirearmTest
                     Partner = Other;
                     InitialAmmo = Bag->AmmoCount();
                     if (InitialAmmo < 3) return Fail(TEXT("初始背包缺少通用备弹"));
-                    for (auto Item : {EEntry::Gun,EEntry::Rifle,EEntry::Pistol,EEntry::LongPistol})
-                        if (!Bag->GetSnapshot().Layout.Has(Item)) return Fail(TEXT("缺少初始枪械"));
+                    const auto& Layout = Bag->GetSnapshot().Layout;
+                    if (!Layout.Has(EEntry::Gun)) return Fail(TEXT("缺少试射枪"));
+                    for (const auto* Name : Names)
+                    {
+                        const auto* Item = Pack::FindItem(Name);
+                        if (!Item || Item->Hand!=EGHHeldItem::Firearm || !Layout.Has(Item->Entry))
+                            return Fail(TEXT("缺少初始枪械"));
+                        Guns.Add(Item->Entry);
+                    }
                     if (!Tap(EKeys::J)) return Fail(TEXT("营地未打开"));
                     Step = EStep::Camp;
                     break;
@@ -101,11 +111,10 @@ namespace GH::FirearmTest
             const auto& Hands = Shooter->Hands();
             auto& Ranged = Shooter->Ranged();
             auto* Model = Shooter->FindComponentByTag<UStaticMeshComponent>(TEXT("Firearm"));
-            const TCHAR* Names[] = {TEXT("Rifle"),TEXT("Pistol"),TEXT("LongPistol")};
             if (Hands.HeldItem()==EGHHeldItem::Firearm && Model && Model->IsVisible() && Model->GetStaticMesh())
             {
-                const int32 Gun = Hands.HeldEntry()-int32(EEntry::Rifle);
-                if (Gun<0 || Gun>2 || Model->GetStaticMesh()->GetName()!=Names[Gun] ||
+                const int32 Gun = Guns.IndexOfByKey(EEntry(Hands.HeldEntry()));
+                if (Gun == INDEX_NONE || Model->GetStaticMesh()->GetName()!=Names[Gun] ||
                     Model->GetAttachSocketName()!=TEXT("hand_r")) return Fail(TEXT("握点或枪型错误"));
                 Seen |= 1<<Gun;
                 float Phase;
@@ -144,9 +153,9 @@ namespace GH::FirearmTest
                 Step = EStep::Select;
                 break;
             case EStep::Select:
-                if (!SlateTests::EquipAndClosePack(FName(*FString::Printf(TEXT("PackEntry%d"),int32(EEntry::Rifle)+Index))))
+                if (!SlateTests::EquipAndClosePack(FName(*FString::Printf(TEXT("PackEntry%d"),int32(Guns[Index])))))
                     return false;
-                if (Hands.HeldEntry()!=uint8(EEntry::Rifle)+Index) return Fail(TEXT("背包换枪失败"));
+                if (Hands.HeldEntry()!=uint8(Guns[Index])) return Fail(TEXT("背包换枪失败"));
                 Step = EStep::Raise;
                 Wait = Now+.25;
                 break;
@@ -234,11 +243,11 @@ namespace GH::FirearmTest
                 if (Index == 0)
                 {
                     Wait = Now+Ranged.GunDuration()+.4;
-                    Local->Hands().EquipEntry(EEntry::Pistol);
+                    Local->Hands().EquipEntry(Guns[1]);
                     const auto Pistol = Ranged.MagazineView();
-                    if (Hands.HeldEntry()!=uint8(EEntry::Pistol) || Ranged.Reloading() ||
+                    if (Hands.HeldEntry()!=uint8(Guns[1]) || Ranged.Reloading() ||
                         Pistol.Rounds!=Pistol.Capacity || Pistol.bCanReload) return Fail(TEXT("换枪未打断装填或弹匣串用"));
-                    Local->Hands().EquipEntry(EEntry::Rifle);
+                    Local->Hands().EquipEntry(Guns[0]);
                     Step = EStep::Interrupted;
                     break;
                 }
@@ -246,7 +255,7 @@ namespace GH::FirearmTest
                 break;
             case EStep::Interrupted:
                 if (Bag->AmmoCount()!=InitialAmmo) return Fail(TEXT("换枪打断装填仍扣了备弹"));
-                if (Hands.HeldEntry()!=uint8(EEntry::Rifle) || Ranged.Reloading() ||
+                if (Hands.HeldEntry()!=uint8(Guns[0]) || Ranged.Reloading() ||
                     Ammo.Rounds!=Ammo.Capacity-1) return Fail(TEXT("已取消的装填补满了弹匣"));
                 if (!Tap(EKeys::R) || !Ranged.Reloading()) return Fail(TEXT("取消后无法重新装填"));
                 Step = EStep::Reload;
@@ -274,7 +283,7 @@ namespace GH::FirearmTest
                 break;
             }
             case EStep::Next:
-                if (++Index<3) Step = EStep::Summon;
+                if (++Index<Guns.Num()) Step = EStep::Summon;
                 else
                 {
                     Local->Hands().EquipEntry(EEntry::Gun);

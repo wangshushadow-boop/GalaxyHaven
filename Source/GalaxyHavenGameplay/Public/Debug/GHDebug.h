@@ -35,6 +35,10 @@ namespace GH::Debug
         bool Local() const { return FCString::Strcmp(Policy, TEXT("本机")) == 0; }
         bool SameDomain(const FDef& Other) const { return !FCString::Strcmp(Domain, Other.Domain); }
         bool SameGroup(const FDef& Other) const { return SameDomain(Other) && !FCString::Strcmp(Policy, Other.Policy); }
+        bool ParseConstant(const FString& Text, double& Value) const
+        {
+            return Text.IsNumeric() && LexTryParseString(Value, *Text) && Accepts(Value);
+        }
         bool Accepts(double Value) const
         {
             return FMath::IsFinite(Value) && Value >= Min && Value <= Max &&

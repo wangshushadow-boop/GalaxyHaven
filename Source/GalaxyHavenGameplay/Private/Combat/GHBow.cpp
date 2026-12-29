@@ -141,14 +141,14 @@ void UGHRangedComponent::StartDraw(int32 Request, FVector Direction)
     // 本次松弦沿用按下时的快照。座位许可、生命和障碍始终使用最新状态。
     const auto& Profile = *GH::Pack::FindRanged(GH::Pack::EEntry::Bow);
     Bow.Duration = float(Read(Profile.DrawMs)*.001);
-    BowRules.Power = int32(Read(Profile.Damage));
+    BowRules.Power = int32(Profile.Damage.Get(GetWorld()));
     BowRules.Bonus = int32(Read(Profile.Bonus));
     BowRules.Effect = Profile.ReadEffect(FGHArrowEffect::EKind(int32(Read(Profile.ArrowEffect))), Read);
     BowRules.Speed = float(Read(Profile.SpeedCmS));
-    BowRules.Range = float(Read(Profile.RangeCm));
-    BowRules.Radius = float(Read(Profile.RadiusCm));
-    BowRules.Height = float(Read(Profile.HeightCm));
-    BowRules.Interval = Read(Profile.IntervalMs)*.001;
+    BowRules.Range = float(Profile.RangeCm.Get(GetWorld()));
+    BowRules.Radius = float(Profile.RadiusCm.Get(GetWorld()));
+    BowRules.Height = float(Profile.HeightCm.Get(GetWorld()));
+    BowRules.Interval = Profile.IntervalMs.Get(GetWorld())*.001;
     BowRules.AimPeriod = 1./Read(P::BowAimHz);
     BowRules.StaySeconds = float(Read(P::BowStayMs)*.001);
     BowRules.Timeout = Bow.Duration+Read(Profile.HoldMs)*.001;
@@ -306,10 +306,9 @@ bool UGHRangedComponent::Shoot(FVector Direction)
 
 void UGHRangedComponent::ServerEndBow_Implementation(int32 Request, bool bShoot, FVector_NetQuantize10 TargetPoint)
 {
-    if (!DrawingBow() || Request!=Bow.Request) return;
+    // 首次松弦已锁定落点。等待起拉期间不再接受同号释放或取消，专服仍能主动中断。
+    if (!DrawingBow() || Request!=Bow.Request || PendingBowTarget) return;
     if (!bShoot) return CancelBow();
-    // 首次松弦锁定世界点，等待起拉期间的重复请求和迟到的姿态包不能改变落点。
-    if (PendingBowTarget) return;
     GetWorld()->GetTimerManager().ClearTimer(DrawWatch);
     PendingBowTarget = FVector(TargetPoint);
     FinishBowShot(Request);
@@ -372,7 +371,7 @@ void UGHRangedComponent::ServerMakeArrows_Implementation(int32 ExpectedRevision)
     if (!Pawn.Actions().Allows(EGHMotion::Interact))
         return ClientRefill(INVTEXT("请在步行且未拉弓时制箭"));
     if (ExpectedRevision != Bag->GetSnapshot().Revision) return ClientRefill(INVTEXT("背包已变化，请重新制箭"));
-    const int32 Limit = int32(GH::Debug::Read(GetWorld(), Profile->Capacity));
+    const int32 Limit = int32(Profile->Capacity.Get(GetWorld()));
     if (Bag->ArrowCount() >= Limit) return ClientRefill(INVTEXT("箭袋已满"));
     const int32 WoodCost = int32(GH::Debug::Read(GetWorld(), Profile->Wood));
     const int32 Bundle = int32(GH::Debug::Read(GetWorld(), Profile->Bundle));

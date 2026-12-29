@@ -87,9 +87,9 @@ bool GH::Building::TrySnapStockSurface(const AGHGalaxyGameState& State, FVector 
     if (SnapTarget || Parts.IsEmpty()) return false;
     const auto* World = State.GetWorld();
     const auto Settings = Tuning(*World);
-    const double Enter = FMath::Min(Settings.SnapEnterCm,Module::EdgeSnapCm);
+    // 选位射线按调参区间吸附，邻件对齐的几何距离不限制准星。
+    const double Enter = Settings.SnapEnterCm, Exit = Settings.SnapExitCm;
     if (Enter <= 0.) return false;
-    const double Exit = FMath::Clamp(Settings.SnapExitCm,Enter,Enter*1.5);
     const double Radius = Previous > 0 ? Exit : Enter;
     const double Along = (Area.Center-Eye).Dot(Aim);
     const double Start = FMath::Max(0.,Along-Area.RadiusCm-Radius);

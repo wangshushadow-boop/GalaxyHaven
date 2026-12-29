@@ -58,7 +58,7 @@ FVector UGHRangedComponent::ShotOrigin() const
 
 FVector UGHRangedComponent::ShotOrigin(const GH::Pack::FRangedProfile* Profile) const
 {
-    const double Height = DrawingBow() ? BowRules.Height : Profile ? GH::Debug::Read(GetWorld(),Profile->HeightCm) : 0.;
+    const double Height = DrawingBow() ? BowRules.Height : Profile ? Profile->HeightCm.Get(GetWorld()) : 0.;
     return GetOwner()->GetActorLocation()+GetOwner()->GetActorUpVector()*Height;
 }
 
@@ -75,8 +75,8 @@ TOptional<FVector> UGHRangedComponent::ResolveSightPoint(FVector Eye, FVector Ai
     const auto* Profile = RangedProfile();
     if (!Profile || Eye.ContainsNaN() || Aim.ContainsNaN() || !Aim.IsNormalized()) return {};
     const FVector Origin = ShotOrigin(Profile);
-    const double Range = DrawingBow() ? BowRules.Range : GH::Debug::Read(GetWorld(),Profile->RangeCm);
-    const double Radius = DrawingBow() ? BowRules.Radius : GH::Debug::Read(GetWorld(),Profile->RadiusCm);
+    const double Range = DrawingBow() ? BowRules.Range : Profile->RangeCm.Get(GetWorld());
+    const double Radius = DrawingBow() ? BowRules.Radius : Profile->RadiusCm.Get(GetWorld());
     // 镜头可能在玩家背后数米，从与发射点齐平的准星射线开始，排除身后目标。
     const FVector Start = Eye + Aim*FMath::Max(0.,(Origin-Eye).Dot(Aim));
     double Distance;
@@ -98,7 +98,7 @@ bool UGHRangedComponent::AllowsShot(FVector Direction, const GH::Pack::FRangedPr
     FVector Front = FVector::VectorPlaneProject(Pawn.GetControlRotation().Vector(),Up).GetSafeNormal();
     if (Front.IsNearlyZero()) Front = FVector::VectorPlaneProject(Pawn.GetActorForwardVector(),Up).GetSafeNormal();
     return Profile && !Front.IsNearlyZero() && Direction.Dot(Front) >=
-        -FMath::Sin(FMath::DegreesToRadians(GH::Debug::Read(GetWorld(),Profile->BackToleranceDeg)));
+        -FMath::Sin(FMath::DegreesToRadians(Profile->BackToleranceDeg.Get(GetWorld())));
 }
 
 void UGHRangedComponent::Reload()

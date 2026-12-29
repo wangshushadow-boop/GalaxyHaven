@@ -4,6 +4,7 @@
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
 #include "Inventory/GHInventoryComponent.h"
+#include "Inventory/GHItemCatalog.h"
 #include "Misc/AutomationTest.h"
 #include "Planet/GHPlanetCharacter.h"
 #include <gametools/combat/magazine.hpp>
@@ -39,41 +40,52 @@ bool FGHDebugCombatTest::RunTest(const FString&)
         TestEqual(TEXT("恢复骑射基线"),Store->Get(P::BowYaw),Store->Baseline(P::BowYaw));
 
         using GH::Pack::EEntry;
-        const auto* Rifle = GH::Pack::FindRanged(EEntry::Rifle);
-        const auto* Pistol = GH::Pack::FindRanged(EEntry::Pistol);
-        const auto* LongPistol = GH::Pack::FindRanged(EEntry::LongPistol);
+        const auto Entry = [](const TCHAR* Key)
+        {
+            const auto* Item = GH::Pack::FindItem(Key);
+            return Item ? Item->Entry : EEntry::Empty;
+        };
+        const auto RifleEntry = Entry(TEXT("Rifle"));
+        const auto* Rifle = GH::Pack::FindRanged(RifleEntry);
+        const auto* Pistol = GH::Pack::FindRanged(Entry(TEXT("Pistol")));
+        const auto* LongPistol = GH::Pack::FindRanged(Entry(TEXT("LongPistol")));
         const auto* Bow = GH::Pack::FindRanged(EEntry::Bow);
         auto* Owner = World->SpawnActor<AGHPlanetCharacter>();
-        if (TestTrue(TEXT("武器目录与测试角色齐备"), Rifle && Pistol && LongPistol && Bow && Owner))
+        if (TestTrue(TEXT("武器目录与测试角色齐备"), Rifle && Pistol && LongPistol && Bow && Owner &&
+            Rifle->MagazineIndex >= 0 && Rifle->MagazineIndex < GH::Pack::MagazineCount()))
         {
             auto& Equipment = Owner->Hands();
             auto& Ranged = Owner->Ranged();
-            Equipment.State.Entry = uint8(EEntry::Rifle);
+            Equipment.State.Entry = uint8(RifleEntry);
             Equipment.OnRep_State({});
             TestTrue(TEXT("仅同步步枪编号即可确定手持动作"), Equipment.HeldItem() == EGHHeldItem::Firearm);
-            const int32 GunVersion = Store->Revision(Rifle->Capacity);
-            TestFalse(TEXT("容量超过耗弹计数上限时拒绝"),Apply({{Rifle->Capacity,256}}).Ok());
-            TestEqual(TEXT("拒绝不升枪械版本"),Store->Revision(Rifle->Capacity),GunVersion);
+            const int32 GunVersion = Store->Revision(Rifle->Capacity.Key);
+            TestFalse(TEXT("容量超过耗弹计数上限时拒绝"),Apply({{Rifle->Capacity.Key,256}}).Ok());
+            TestEqual(TEXT("拒绝不升枪械版本"),Store->Revision(Rifle->Capacity.Key),GunVersion);
             FGHAmmunition Ammo;
-            Ammo.Spent[0] = 3;
-            TestTrue(TEXT("缩容至已用量以下仍保留耗弹数"),Apply({{Rifle->Capacity,2}}).Ok() &&
-                Ranged.ReadMagazine(Rifle,Ammo).rounds() == 0 && Apply({{Rifle->Capacity,255}}).Ok() &&
+            TestEqual(TEXT("弹匣未同步前禁止射击"), Ranged.ReadMagazine(Rifle,Ammo).rounds(), 0);
+            Ammo.Spent.Init(0, GH::Pack::MagazineCount());
+            Ammo.Spent[Rifle->MagazineIndex] = 3;
+            TestTrue(TEXT("不同物品的耗弹独立"), Ranged.ReadMagazine(Pistol,Ammo).spent == 0 &&
+                Ranged.ReadMagazine(LongPistol,Ammo).spent == 0);
+            TestTrue(TEXT("缩容至已用量以下仍保留耗弹数"),Apply({{Rifle->Capacity.Key,2}}).Ok() &&
+                Ranged.ReadMagazine(Rifle,Ammo).rounds() == 0 && Apply({{Rifle->Capacity.Key,255}}).Ok() &&
                 Ranged.ReadMagazine(Rifle,Ammo).rounds() == 252);
-            TestTrue(TEXT("只调步枪的命中参数"),Apply({{Rifle->RangeCm,2700},{Rifle->RadiusCm,38},{Rifle->HeightCm,24}}).Ok() &&
+            TestTrue(TEXT("只调步枪的命中参数"),Apply({{Rifle->RangeCm.Key,2700},{Rifle->RadiusCm.Key,38},{Rifle->HeightCm.Key,24}}).Ok() &&
                 Ranged.ShotOrigin().Equals(Owner->GetActorLocation()+Owner->GetActorUpVector()*24.) &&
-                Store->Get(Bow->RangeCm) == GH::Debug::Read(nullptr,Bow->RangeCm) &&
-                Store->Get(Pistol->RadiusCm) == GH::Debug::Read(nullptr,Pistol->RadiusCm) &&
-                Store->Get(LongPistol->HeightCm) == GH::Debug::Read(nullptr,LongPistol->HeightCm));
+                Store->Get(Bow->RangeCm.Key) == Bow->RangeCm.Get(nullptr) &&
+                Store->Get(Pistol->RadiusCm.Key) == Pistol->RadiusCm.Get(nullptr) &&
+                Store->Get(LongPistol->HeightCm.Key) == LongPistol->HeightCm.Get(nullptr));
             Ranged.StartFirearm(*Rifle,FVector::ForwardVector,false);
             const float Interval = Ranged.GunDuration();
-            TestEqual(TEXT("无世界读取同一射速基线"),Interval,float(GH::Debug::Read(nullptr,Rifle->IntervalMs)*.001));
-            TestTrue(TEXT("修改步枪射速和伤害"),Apply({{Rifle->IntervalMs,250},{Rifle->Damage,37}}).Ok());
+            TestEqual(TEXT("无世界读取同一射速基线"),Interval,float(Rifle->IntervalMs.Get(nullptr)*.001));
+            TestTrue(TEXT("修改步枪射速和伤害"),Apply({{Rifle->IntervalMs.Key,250},{Rifle->Damage.Key,37}}).Ok());
             TestEqual(TEXT("当前射击保持原时间间隔"),Ranged.GunDuration(),Interval);
             Ranged.StartFirearm(*Rifle,FVector::ForwardVector,false);
             TestEqual(TEXT("下次开火采用新间隔"),Ranged.GunDuration(),.25f);
             Ranged.StartFirearm(*Rifle,FVector::ForwardVector,true);
             const float Reload = Ranged.GunDuration();
-            TestTrue(TEXT("修改步枪装填时间"),Apply({{Rifle->ReloadMs,4100}}).Ok());
+            TestTrue(TEXT("修改步枪装填时间"),Apply({{Rifle->ReloadMs.Key,4100}}).Ok());
             TestEqual(TEXT("在途装填保持原时长"),Ranged.GunDuration(),Reload);
             Ranged.StartFirearm(*Rifle,FVector::ForwardVector,true);
             TestEqual(TEXT("下次装填采用新时长"),Ranged.GunDuration(),4.1f);

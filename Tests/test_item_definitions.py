@@ -1,34 +1,19 @@
 """离线核对物品定义与各业务表的引用。UE 导入器负责校验行结构和烘焙资产。"""
-import csv
 from pathlib import Path
+import sys
 import unittest
 
-ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from check_debug_catalog import ROOT, business_defaults, default_rules, ranged_bindings, read_rows as rows
+
 DATA = ROOT / "GameData"
 VARIANT = ROOT / "Tests/GameData/ItemVariant"
-
-
-def rows(path):
-    with path.open(encoding="utf-8-sig", newline="") as stream:
-        return list(csv.DictReader(stream))
-
-
-def default_rules():
-    # UE 的 +Rules 项可重复，逐行保留才能发现重复编号和键。
-    section = ""
-    for line in (ROOT / "Config/DefaultGame.ini").read_text(encoding="utf-8-sig").splitlines():
-        line = line.strip()
-        if line.startswith("["):
-            section = line
-        if section == "[/Script/GalaxyHavenGameplay.GHItemRules]" and line.startswith("+Rules="):
-            fields = line.removeprefix("+Rules=(").removesuffix(")").split(",")
-            yield {name.strip(): value.strip().strip('"')
-                   for name, value in (field.split("=", 1) for field in fields)}
 
 
 class ItemDefinitionsTest(unittest.TestCase):
     def catalog(self, items, rules):
         slots = {int(row["Id"]): row["Slot"] for row in items}
+        guns = {int(row["Id"]) for row in items if row["Hand"] == "Firearm"}
         self.assertEqual(len(slots), len(items), "Items 存在重复编号")
         self.assertTrue(all(0 <= item <= 255 for item in slots), "物品编号超出传输范围")
         by_key = {}
@@ -45,13 +30,19 @@ class ItemDefinitionsTest(unittest.TestCase):
             self.assertIn(flag, ("true", "false"), key)
             stackable = flag == "true"
             extra = int(rule.get("ExtraSlots", 0))
-            self.assertNotEqual(slots[item], "Hand", key)
+            gun = item in guns
+            self.assertEqual(slots[item] == "Hand", gun, key)
+            style = rule.get("GunStyle", "None")
+            self.assertTrue(style, key)
+            self.assertEqual(style != "None", gun, key)
+            heavy = rule.get("bHeavyHit", "false").lower()
+            self.assertIn(heavy, ("true", "false") if gun else ("false",), key)
             self.assertEqual(stackable, slots[item] == "Bag", key)
             self.assertGreaterEqual(extra, 0, key)
             self.assertLessEqual(extra, 16 if slots[item] == "Pack" else 0, key)
             by_key[key] = (item, stackable, extra)
-        required = {item for item, slot in slots.items() if slot in ("Bag", "Pack")}
-        self.assertFalse(required - seen, f"材料或背包缺少规则 {required - seen}")
+        required = guns | {item for item, slot in slots.items() if slot in ("Bag", "Pack")}
+        self.assertFalse(required - seen, f"材料、背包或枪械缺少规则 {required - seen}")
         self.assertLessEqual(sum(slot == "Bag" for slot in slots.values()), 16, "材料超过库存上限")
         return by_key, slots
 
@@ -71,11 +62,25 @@ class ItemDefinitionsTest(unittest.TestCase):
                     self.assertEqual(slots[item] == "Bag", not craft, "便携制作产出装备，其余引用材料")
 
     def test_item_references(self):
-        catalog, slots = self.catalog(rows(DATA / "Items/Items.csv"), default_rules())
+        rules = list(default_rules())
+        catalog, slots = self.catalog(rows(DATA / "Items/Items.csv"), rules)
+        ranged_bindings(DATA / "Items", rules, business_defaults())
         self.check_references(catalog, slots, DATA, (
             ("Economy/Shops", "Item"), ("Economy/Recipes", "Product"),
             ("Economy/RecipeInputs", "Material"), ("Building/FacilityCosts", "Material"),
             ("World/LootEntries", "Material")))
+
+    def test_scout_shares_style_only(self):
+        rules = rows(VARIANT / "Rules.csv")
+        by_key = {r["Key"]: r for r in rules}
+        scout = by_key["Scout"]
+        self.assertEqual((scout["Id"], scout["GunStyle"]), ("177", "Rifle"))
+        self.assertEqual(scout["GunStyle"], by_key["Rifle"]["GunStyle"])
+        bound = ranged_bindings(VARIANT, rules, business_defaults())
+        self.assertIn("Rifle.Damage", bound)
+        self.assertFalse(any(key.startswith("Scout.") for key in bound))
+        profile = next(r for r in rows(VARIANT / "RangedWeapons.csv") if r["ItemId"] == scout["Id"])
+        self.assertEqual((profile["Damage"], profile["Capacity"]), ("13", "17"))
 
     def test_item_variant(self):
         # 测试目录完全独立，正式目录可使用相同编号、键和容量，也可用满材料名额。

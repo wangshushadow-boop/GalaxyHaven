@@ -59,7 +59,7 @@ namespace GH::BridgeWorkshop
             return SameBag(Bag, Player.Bag()) &&
                 FGHJournal::StaticStruct()->CompareScriptStruct(&Journal, &Player.Journal(), 0) &&
                 Ammo.Arrows == Current.Arrows && Ammo.Reserve == Current.Reserve &&
-                !FMemory::Memcmp(Ammo.Spent, Current.Spent, sizeof(Ammo.Spent)) && bChest == Player.Inventory->HasChest();
+                Ammo.Spent == Current.Spent && bChest == Player.Inventory->HasChest();
         }
 
         bool ChangeWood(int32 Count)

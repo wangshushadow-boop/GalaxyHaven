@@ -22,7 +22,7 @@ from journey_session import run_batch, wait_for_marker, wait_for_tests
 QUICK_CASES = ("Server", "JourneyIsolation", "Catalog", "TransactionReplay")
 JOURNEY = ("AirCombo", "HitFeedback", "HitControl", "HitRace", "MeleeInput", "MeleeCancel", "ArcheryInput", "Firearms", "ArcheryParty", "WildArchery", "ArcheryQuiver", "Archery", "ArcheryInterrupt", "WeaponArt", "PoseMix", "ProductionPose", "CraftAndWear", "HarvestRace", "FightAndLoot", "QuestTradeSkill", "TransactionReplay", "Mill", "BridgeWorkshop",
            "Actions", "Mount", "BeastAI", "PackHunt", "FieldHunt", "GatherQuest", "GatherOff", "WorkOrder", "Guard", "MultiHit", "JourneyIsolation", "Catalog", "CatalogReject")
-PREVIOUS = ("PlayerSettings", "PoseFallback", "WorkPose", "ToolPose", "Traversal", "Gait", "Climb", "PackActions", "Terrain", "FieldPack", "Hotbar", "Wildlife")
+PREVIOUS = ("PlayerSettings", "PoseFallback", "WorkPose", "ToolPose", "Traversal", "Gait", "Climb", "PackActions", "Terrain", "HomeReopen", "FieldPack", "Hotbar", "Wildlife")
 ITEM_RULES = ("Inventory.ItemCatalog", "Inventory.ItemReferences", "Inventory.EquipmentCraft")
 SERVER = (*ITEM_RULES, "Inventory.Layout", "Inventory.EquipmentSlots", "Server.Philox", "Server.TrainingFight", "Server.OrderLoss",
           "Server.ProductionPose", "Server.JourneyRoutes", "Journey.CatalogRules")
@@ -531,7 +531,7 @@ if __name__ == "__main__":
         parser.error("A2Restore 沿用星球固定验收参数，不接受延迟、限帧或建造流量参数")
     for case in cases:
         if case not in (*scenarios, "A2Restore", *DEBUG_CASES, *BUILDING, *SERVER_CASES, "ItemVariant", "AllItems", "SkillVariant",
-                        "QuestVariant", "FacilityVariant", "HomeReopen", "BlueprintLibrary", "SharedRules"):
+                        "QuestVariant", "FacilityVariant", "BlueprintLibrary", "SharedRules"):
             parser.error(f"未知测试 {case}")
     if args.build_baseline:
         from building_baseline import SWITCHES, load, report

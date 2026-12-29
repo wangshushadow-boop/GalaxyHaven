@@ -149,7 +149,7 @@ struct FGHAmmunition
     GENERATED_BODY()
     UPROPERTY() int32 Arrows = 0;
     UPROPERTY() int32 Reserve = 0;
-    UPROPERTY() uint8 Spent[3] = {};
+    UPROPERTY() TArray<uint8> Spent;
 };
 
 struct FGHPlayerInventory

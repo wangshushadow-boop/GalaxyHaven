@@ -15,6 +15,7 @@
 #include "UI/GHUIStyle.h"
 #include "Tests/GHPlanetChecks.h"
 #include "Inventory/GHInventoryComponent.h"
+#include "Inventory/GHItemCatalog.h"
 #include "Tests/GHSlateTest.h"
 #include "Tests/GHStockUITest.h"
 #include "Camera/PlayerCameraManager.h"
@@ -1841,6 +1842,9 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHPackActionsTest, "GalaxyHaven.Network.PackAc
 bool FGHPackActionsTest::RunTest(const FString&)
 {
     using namespace GH::Pack;
+    const auto* Definition = FindItem(TEXT("Rifle"));
+    if (!TestNotNull(TEXT("背包测试需要步枪"), Definition)) return false;
+    const auto RifleEntry = Definition->Entry;
     struct FRun
     {
         double Start = FPlatformTime::Seconds();
@@ -1853,7 +1857,7 @@ bool FGHPackActionsTest::RunTest(const FString&)
         int32 OriginalRevision = 0;
     };
     const auto Run = MakeShared<FRun>();
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this,Run]
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this,Run,RifleEntry]
     {
         const double Now = FPlatformTime::Seconds();
         if (Now - Run->Start > 28)
@@ -1910,7 +1914,7 @@ bool FGHPackActionsTest::RunTest(const FString&)
             return Reply.IsEventHandled();
         };
         const auto Key = [](FKey K){SendWalkKey(K,true); SendWalkKey(K,false);};
-        const FName Rifle(*FString::Printf(TEXT("PackEntry%d"),int32(EEntry::Rifle)));
+        const FName Rifle(*FString::Printf(TEXT("PackEntry%d"),int32(RifleEntry)));
         switch (Run->Step)
         {
         case 0:
@@ -2096,7 +2100,7 @@ bool FGHPackActionsTest::RunTest(const FString&)
         case 36:
             if (!TestTrue(TEXT("步枪拖到手持格，漏派松键前仍捕获鼠标"),
                 SimulateMissedRelease(Rifle,Center("BagHand")) && View->HasMouseCapture() &&
-                View->EntryDrag().Moved() && View->EntryDrag().Item == EEntry::Rifle)) return true;
+                View->EntryDrag().Moved() && View->EntryDrag().Item == RifleEntry)) return true;
             break;
         case 37:
         {
@@ -2104,7 +2108,7 @@ bool FGHPackActionsTest::RunTest(const FString&)
                 !View->EntryDrag().Active() && !View->HasMouseCapture() && Pawn->HeldItem()==EGHHeldItem::Sword &&
                 Layout.Version == Run->OriginalVersion && Stock.Revision == Run->OriginalRevision)) return true;
             if (!TestTrue(TEXT("恢复后可双击装备步枪再收起"),DoubleClickItem(Rifle) &&
-                Pawn->Hands().HeldEntry()==uint8(EEntry::Rifle) && DoubleClickItem(Rifle) &&
+                Pawn->Hands().HeldEntry()==uint8(RifleEntry) && DoubleClickItem(Rifle) &&
                 Pawn->HeldItem()==EGHHeldItem::Empty)) return true;
             // 经过完整输入分派更新按键表，验证跨帧按住不会误取消。
             const auto P = Center(Rifle);
@@ -2115,12 +2119,12 @@ bool FGHPackActionsTest::RunTest(const FString&)
         }
         case 38:
         {
-            const bool Held = View->HasMouseCapture() && View->EntryDrag().Pressed() && View->EntryDrag().Item == EEntry::Rifle;
+            const bool Held = View->HasMouseCapture() && View->EntryDrag().Pressed() && View->EntryDrag().Item == RifleEntry;
             const auto P = Center("BagHand");
             Slate.ProcessMouseButtonUpEvent(FPointerEvent(FSlateApplication::CursorPointerIndex,
                 P,P,{},EKeys::LeftMouseButton,0,FModifierKeysState()));
             if (!TestTrue(TEXT("跨帧正常松键装备步枪并释放捕获"),Held && !View->HasMouseCapture() &&
-                !View->EntryDrag().Active() && Pawn->Hands().HeldEntry()==uint8(EEntry::Rifle))) return true;
+                !View->EntryDrag().Active() && Pawn->Hands().HeldEntry()==uint8(RifleEntry))) return true;
             if (!TestTrue(TEXT("能继续切到材料页"),ClickButton("BagTab1"))) return true;
             break;
         }

@@ -7,6 +7,10 @@
 UENUM()
 enum class EGHHeldItem : uint8 { Empty, Shovel, Drill, BlockGun, Sword, Bow, Firearm };
 
+// 多个物品可复用同一套持握、模型和动画。弹匣与攻击参数仍按物品独立。
+UENUM()
+enum class EGHFirearmStyle : uint8 { None, Rifle, Pistol, LongPistol, Count UMETA(Hidden) };
+
 namespace GH::Pack
 {
     enum class EEntry : uint8
@@ -16,8 +20,7 @@ namespace GH::Pack
         Winch, Fill = 18, Tunnel, Gun, Empty,
         Chest, Helmet, Armor, Gloves, Guards, Pendant, Pack, Shield, Boots,
         Plank, Metal, Brick,
-        Sword = 40, Bow,
-        Rifle = 142, Pistol, LongPistol
+        Sword = 40, Bow
     };
     // 存量编号也是配置表主键。34 至 39、128 至 191 由物品目录解析。
     static_assert(uint8(EEntry::Tunnel) == 19 && uint8(EEntry::Helmet) == 23 &&

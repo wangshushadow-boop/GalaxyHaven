@@ -1,5 +1,5 @@
 #include "Planet/GHExplorerSuit.h"
-#include "Planet/GHGunRecoil.h"
+#include "Planet/GHGunPresentation.h"
 #include "Planet/GHWorkPose.h"
 #include "Animation/GHPoseProfile.h"
 #include "Animation/GHAirJumpPose.h"
@@ -183,12 +183,12 @@ namespace GH::Planet
                 const Animation::FPoseInput& Input, Animation::FPoseTrace& Trace)
             {
                 using namespace GH::Animation;
-                struct FClips { FName Ready, Aim, Fire, Reload; };
-                static const FClips Rifle{TEXT("RifleReady"),TEXT("RifleAim"),TEXT("RifleFire"),TEXT("RifleReload")};
-                static const FClips Pistol{TEXT("PistolReady"),TEXT("PistolAim"),TEXT("PistolFire"),TEXT("PistolReload")};
-                static const FClips Long{TEXT("LongPistolReady"),TEXT("LongPistolAim"),TEXT("LongPistolFire"),TEXT("LongPistolReload")};
-                const auto Entry = Pack::EEntry(Pawn.Hands().HeldEntry());
-                const auto& Clips = Entry == Pack::EEntry::Rifle ? Rifle : Entry == Pack::EEntry::Pistol ? Pistol : Long;
+                const auto* Gun = HeldGun(Pawn);
+                if (!Gun)
+                {
+                    Trace.Reason = TEXT("GunStyle");
+                    return;
+                }
                 const bool Reload = Pawn.Ranged().Reloading();
                 const bool Fire = Input.bUsing && !Reload;
                 const FVector Sight = Pawn.Ranged().GunSight();
@@ -210,15 +210,15 @@ namespace GH::Planet
                 const FVector Local = Body.GetComponentTransform().InverseTransformVectorNoScale(Direction);
                 const double Yaw = FMath::Clamp(FMath::Atan2(-Local.X,Local.Y),-1.2,1.2);
                 const double Pitch = FMath::Clamp(FMath::Asin(Local.Z),-1.05,1.05);
-                const double Kick = Fire ? FMath::DegreesToRadians(GunRecoil(Entry,Input.ToolPhase).PitchDeg) : 0.;
+                const double Kick = Fire ? FMath::DegreesToRadians(Gun->Recoil(Input.ToolPhase).PitchDeg) : 0.;
                 const FQuat Aim = FQuat(FVector::UpVector,Yaw) * FQuat(FVector::ForwardVector,Pitch+Kick);
-                Play(Clips.Ready,1.f,FQuat::Identity,true);
-                if (Raise>.001f) Play(Clips.Aim,Raise,FQuat::Slerp(FQuat::Identity,Aim,Raise),true);
+                Play(Gun->Ready,1.f,FQuat::Identity,true);
+                if (Raise>.001f) Play(Gun->Aim,Raise,FQuat::Slerp(FQuat::Identity,Aim,Raise),true);
                 if (Input.bUsing)
                 {
                     const float Out = 1.f - FMath::SmoothStep(.78f,1.f,Input.ToolPhase);
                     const float Weight = Reload ? FMath::SmoothStep(0.f,.06f,Input.ToolPhase)*Out : Out;
-                    Play(Reload ? Clips.Reload : Clips.Fire,Weight,Reload ? FQuat::Identity :
+                    Play(Reload ? Gun->Reload : Gun->Fire,Weight,Reload ? FQuat::Identity :
                         FQuat::Slerp(FQuat::Identity,Aim,Weight*(1.f - Raise*(1.f-Weight))),false);
                 }
             }
