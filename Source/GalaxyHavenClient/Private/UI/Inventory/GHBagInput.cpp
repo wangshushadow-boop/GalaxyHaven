@@ -36,6 +36,7 @@ namespace GH::Pack
 
     void SFieldPack::Notify(FText Text)
     {
+        if (!Text.IsEmpty()) LastNotice = FText::GetEmpty();
         Message = MoveTemp(Text);
     }
 
@@ -97,8 +98,18 @@ namespace GH::Pack
         }
         if (Drag.Carrying() && Layout().Slots.IsValidIndex(Drag.Source))
             ShowDrag(FSlateApplication::Get().GetCursorPos(),Layout().Slots[Drag.Source].Item());
-        if (!bChest && !bMenu && !Drag.Active() && Bag.IsValid() && Bag->ConsumeDropFailure(EGHDropSource::Bag))
-            Notify(INVTEXT("物品或位置已变化，操作未完成"));
+        if (!bChest && !bMenu && !Drag.Active() && Bag.IsValid())
+        {
+            if (Bag->ConsumeDropFailure(EGHDropSource::Bag)) Notify(INVTEXT("物品或位置已变化，操作未完成"));
+            switch (Bag->ConsumeMoveFailure())
+            {
+            case EGHResult::Blocked: Notify(INVTEXT("当前动作无法换装，请稍后再试")); break;
+            case EGHResult::Stale: Notify(INVTEXT("格位已变化，请重新选择物品")); break;
+            case EGHResult::NoRoom: Notify(INVTEXT("背包空间不足，请先整理或存放物品")); break;
+            case EGHResult::Invalid: Notify(INVTEXT("目标格位不可用，请重新选择")); break;
+            default: break;
+            }
+        }
         const FText Current = Notice();
         if (!Current.EqualTo(LastNotice))
         {
@@ -111,7 +122,7 @@ namespace GH::Pack
     bool SFieldPack::IsTileVisible(int32 Index) const
     {
         // 打开箱子后下方网格被隐藏，已穿戴背包也在该网格内。
-        return Tiles[Index] && (!bChest || (IsWearSlot(Index) && Index != WearSlot(EEntry::Pack)));
+        return Tiles[Index] && (!bChest || (IsWearSlot(Index) && Index != BackSlot));
     }
 
     int32 SFieldPack::Hit(FVector2D Point) const
@@ -227,7 +238,7 @@ namespace GH::Pack
         switch (Request.Prepare(Layout(), bChest ? EPage::Chest : Tab, *Memory))
         {
         case FSlotMove::EResult::Rejected:
-            if (!Request.Message.IsEmpty()) Message = MoveTemp(Request.Message);
+            if (!Request.Message.IsEmpty()) Notify(MoveTemp(Request.Message));
             break;
         case FSlotMove::EResult::Reordered: FillGrid(); break;
         case FSlotMove::EResult::Submit: Bag->ServerMove(From,Request.To,Count,Expected); break;
@@ -273,7 +284,7 @@ namespace GH::Pack
         if (!OnUse.IsBound()) return Release;
         if (MaterialIndex(Item) != Inventory::ResourceCount && Item != EEntry::Soil)
         {
-            Message = INVTEXT("到营地工作台加工方材，或存放和交易原料");
+            Notify(INVTEXT("材料可存入私人箱子，或在营地查看可用配方"));
             return Release;
         }
         if (Item == EEntry::Soil && !Layout().Has(EEntry::Fill))

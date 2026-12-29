@@ -54,13 +54,13 @@ struct GALAXYHAVENGAMEPLAY_API FGHInventorySnapshot
     {
         if (!bBag) return Chest.IsValidIndex(Item) ? Chest[Item] : 0;
         const auto Totals = Layout.Materials();
-        return Totals && Item >= 0 && Item < GH::Inventory::ResourceCount ? (*Totals)[Item] : 0;
+        return Totals && Item >= 0 && Item < GH::Inventory::MaterialCount() ? (*Totals)[Item] : 0;
     }
 
     bool CanReceiveMaterial(uint8 Item, int32 Count = 1) const
     {
         using namespace GH::Inventory;
-        if (Item >= ResourceCount || Count <= 0 || Revision <= 0 ||
+        if (Item >= MaterialCount() || Count <= 0 || Revision <= 0 ||
             Revision >= LastRegularVersion || Layout.Version >= LastRegularVersion) return false;
         const auto Totals = Layout.Materials();
         if (!Totals) return false;
@@ -71,20 +71,22 @@ struct GALAXYHAVENGAMEPLAY_API FGHInventorySnapshot
     bool CanTransfer() const
     {
         using namespace GH::Inventory;
-        return Chest.Num() == ResourceCount &&
+        return Chest.Num() == MaterialCount() &&
             Revision > 0 && Revision < LastRegularVersion && Layout.Version > 0 && Layout.Version < LastRegularVersion;
     }
 
     // 只更改调用方持有的候选副本。多项变化共用一次版本递增。
     GH::Inventory::EChange PlanMaterials(const GH::Inventory::FAmounts& Deltas,
-        GH::Inventory::EGrant Grant = GH::Inventory::EGrant::Materials);
-    GH::Inventory::EChange PlanSurveyPack(bool bEquip);
+        GH::Inventory::EGrant Grant = GH::Inventory::EGrant::Materials,
+        GH::Pack::EEntry Product = GH::Pack::EEntry::Empty);
+    GH::Inventory::EChange PlanEquipment(int32 From, bool bEquip);
     GH::Inventory::EChange MoveSlot(int32 From, int32 To, int32 Amount, int32 ExpectedVersion);
 
 private:
     friend struct FGHStockPayment;
     GH::Inventory::EChange PrepareMaterials(TOptional<GH::Inventory::FAmounts> Totals,
-        const GH::Inventory::FAmounts& Deltas, GH::Inventory::EGrant Grant, FGHBagLayout& Candidate) const;
+        const GH::Inventory::FAmounts& Deltas, GH::Inventory::EGrant Grant, FGHBagLayout& Candidate,
+        GH::Pack::EEntry Product = GH::Pack::EEntry::Empty) const;
 };
 
 // 仅在同一次专服调用中有效。返料凑足整份时才生成背包布局。
@@ -145,6 +147,12 @@ public:
     void ServerDrop(int32 Index, int32 Count, int32 LayoutVersion, bool bDiscard);
     UFUNCTION(Server, Reliable)
     void ServerDropStock(uint8 Material, EGHShape Shape, int32 Count, int32 ExpectedRevision);
+    EGHResult ConsumeMoveFailure()
+    {
+        const auto Failure = MoveFailure;
+        MoveFailure = EGHResult::Success;
+        return Failure;
+    }
     bool ConsumeDropFailure(EGHDropSource Source) { return DropFailures.Remove(Source) != 0; }
     bool PickUp(AGHGroundItem* Item);
     AGHGroundItem* NearestItem() const;
@@ -190,6 +198,9 @@ private:
 
     UFUNCTION(Client, Reliable)
     void ClientChestResult(bool bBuilt);
+    UFUNCTION(Client, Reliable)
+    void ClientMoveRejected(EGHResult Reason);
+    EGHResult MoveFailure = EGHResult::Success;
 
     bool TryDrop(int32 Index, int32 Count, int32 LayoutVersion, bool bDiscard);
     bool TryDropStock(uint8 Material, EGHShape Shape, int32 Count, int32 ExpectedRevision);

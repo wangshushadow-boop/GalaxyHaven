@@ -1,3 +1,5 @@
 Name,Id,Label,Slot,Hand,Attack,Visual,bStarter,Comment
 Item_128,128,练习长剑,Hand,Sword,PracticeSword,PracticeSword,true,用练习长剑验证独立攻击参数、吸血和缩小的武器外观
 Item_129,129,练习头盔,Helmet,-,-,-,true,用第二件头盔验证同槽装备切换
+Item_130,130,远行背包,Pack,-,-,-,false,验证不同背包的扩容与回收
+Item_131,131,纤维,Bag,-,-,-,false,验证未分配固定枚举的普通材料

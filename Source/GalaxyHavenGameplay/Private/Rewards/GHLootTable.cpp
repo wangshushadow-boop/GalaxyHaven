@@ -3,6 +3,7 @@
 #include "Data/GHCatalogLimits.h"
 #include "Data/GHProgressionRows.h"
 #include "Debug/GHDebug.h"
+#include "Inventory/GHBagSlots.h"
 #include "Inventory/GHMaterials.h"
 #include "Misc/Crc.h"
 #include <gametools/loot/draw.hpp>
@@ -23,12 +24,14 @@ const FGHLootEntry* FGHLootTable::Draw(uint32 Ticket) const
 
 void FGHLootTable::CaptureValues(const UWorld* World)
 {
+    const auto Materials = GH::Pack::MaterialEntries();
     uint32 TableHash = FCrc::MemCrc32(&Id, sizeof(Id));
     for (int32 I = 0; I < Entries.Num(); ++I)
     {
         const auto& Entry = Entries[I];
         if (Entry.WeightKey != EGHParam::Count) Weights[I] = uint32(GH::Debug::Read(World, Entry.WeightKey));
-        const int32 Fields[] = {Entry.Material, Entry.Amount, int32(Weights[I])};
+        const int32 ItemId = Materials.IsValidIndex(Entry.Material) ? int32(Materials[Entry.Material]) : INDEX_NONE;
+        const int32 Fields[] = {ItemId, Entry.Amount, int32(Weights[I])};
         TableHash = FCrc::MemCrc32(Fields, sizeof(Fields), TableHash);
     }
     Version = FMath::Max(1, int32(TableHash & MAX_int32));
@@ -42,9 +45,9 @@ namespace GH::Rewards
     {
         auto& Entry = Table.Entries.AddDefaulted_GetRef();
         Entry.Material = Inventory::MaterialIndex(Row.Material);
-        if (Entry.Material < 0 || Entry.Material >= Inventory::ResourceCount) return TEXT("Material");
+        if (Entry.Material < 0 || Entry.Material >= Inventory::MaterialCount()) return TEXT("Material");
         const P Limit = Entry.Material == Inventory::Wood ? P::WoodLimit : P::MaterialLimit;
-        if (Row.Amount <= 0 || Row.Amount > Inventory::Resources[Entry.Material].Capacity ||
+        if (Row.Amount <= 0 || Row.Amount > Inventory::DefaultLimit(Entry.Material) ||
             Row.Amount > Debug::Read(World, Limit)) return TEXT("Amount");
         Entry.Amount = Row.Amount;
         int32 Value;

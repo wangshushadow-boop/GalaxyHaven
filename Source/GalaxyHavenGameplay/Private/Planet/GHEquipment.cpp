@@ -7,6 +7,51 @@
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Misc/CommandLine.h"
 #include "Net/UnrealNetwork.h"
+#include <gametools/equipment/loadout.hpp>
+
+namespace GH::Equipment
+{
+    using namespace GH::Pack;
+
+    static int32 PackBonus(const FGHBagSlot& Cell)
+    {
+        const auto* Item = Cell.Count == 1 ? FindItem(Cell.Item()) : nullptr;
+        return Item ? Item->ExtraSlots : 0;
+    }
+
+    int32 BonusSlots(TConstArrayView<FGHBagSlot> Slots)
+    {
+        return Slots.IsValidIndex(BackSlot) ? PackBonus(Slots[BackSlot]) : 0;
+    }
+
+    TOptional<int32> CapacityAfterChange(TConstArrayView<FGHBagSlot> Slots, int32 From, int32 To)
+    {
+        using namespace gametools::equipment;
+        const bool bEquip = IsWearSlot(To);
+        if (!ItemCatalogVersion() || Slots.Num() != Total || !Slots.IsValidIndex(From) || !Slots.IsValidIndex(To) ||
+            Slots[From].Count != 1 || bEquip == IsWearSlot(From)) return {};
+        if (bEquip ? WearSlot(Slots[From].Item()) != To : Slots[To].Count != 0) return {};
+        Item Equipped[Wearables];
+        size_t Count = 0;
+        for (int32 I = 0; I < Wearables; ++I)
+        {
+            const auto& Cell = Slots[Cells + I];
+            if (!Cell.Count) continue;
+            if (Cell.Count != 1 || WearSlot(Cell.Item()) != Cells + I) return {};
+            Equipped[Count++] = {Cell.InstanceId, uint64(1) << I};
+        }
+        const Request Change{bEquip ? gametools::equipment::Action::Equip : gametools::equipment::Action::Unequip,
+            {Slots[From].InstanceId, bEquip ? uint64(1) << (To - Cells) : 0}};
+        std::uint64_t Removed[1]{};
+        const auto Plan = plan_change({Equipped, Count}, (1u << Wearables) - 1, Change, Removed);
+        const int32 WornSlot = bEquip ? To : From;
+        const auto& Previous = Slots[WornSlot];
+        if (Plan.status != Status::Success || Plan.count != size_t(Previous.Count) ||
+            Removed[0] != Previous.InstanceId) return {};
+        if (WornSlot != BackSlot) return Cells + BonusSlots(Slots);
+        return Cells + (bEquip ? PackBonus(Slots[From]) : 0);
+    }
+}
 
 namespace
 {
@@ -35,10 +80,10 @@ void UGHEquipmentComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>
     DOREPLIFETIME_CONDITION(UGHEquipmentComponent, bCarrying, COND_SimulatedOnly);
 }
 
-void UGHEquipmentComponent::SetWorn(uint8 Mask, bool bSurvey)
+void UGHEquipmentComponent::SetWorn(uint8 Mask, bool bExpanded)
 {
-    // 低 8 位沿用穿戴部位，第 9 位同时控制勘探背包的两只侧袋。
-    const uint16 Next = Mask | (bSurvey ? 0x100 : 0);
+    // 低 8 位沿用穿戴部位，第 9 位控制扩容背包共用的侧袋外观。
+    const uint16 Next = Mask | (bExpanded ? 0x100 : 0);
     if (GetOwner()->HasAuthority() && WearMask != Next)
     {
         WearMask = Next;

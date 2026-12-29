@@ -10,12 +10,14 @@ namespace GH::Economy
 
     TOptional<FPrice> Price(const FGHOffer* Line, const UWorld* World)
     {
-        if (!Line || Line->Item >= ResourceCount || !Line->IsTrade()) return {};
+        if (!Line || !Line->IsTrade()) return {};
+        const uint8 Material = Line->Material();
+        if (Material >= MaterialCount()) return {};
         const bool Sell = Line->Kind == EGHOfferKind::Sell;
         const int32 Quantity = Line->Quantity.Get(World);
         const auto Q = economy::quote(Line->UnitPrice.Get(World), Quantity, 0);
         if (Q.status != economy::TradeStatus::Success) return {};
-        return FPrice{EResource(Line->Item), Sell ? -Quantity : Quantity, Sell ? Q.seller_gets : -Q.buyer_pays};
+        return FPrice{EResource(Material), Sell ? -Quantity : Quantity, Sell ? Q.seller_gets : -Q.buyer_pays};
     }
 
     EGHResult ApplyBalance(int64& Balance, int64 Delta)

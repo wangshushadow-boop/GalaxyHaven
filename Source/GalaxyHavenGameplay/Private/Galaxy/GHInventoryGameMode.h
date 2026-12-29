@@ -24,7 +24,7 @@ public:
 private:
     friend class AGHInventoryGameMode;
     UFUNCTION(Server, Reliable)
-    void ServerIdentify(const FString& Ticket);
+    void ServerIdentify(const FString& Ticket, int32 ItemsVersion);
     void Disconnect();
     int32 PlayerSlot = INDEX_NONE;
     FTimerHandle LoginTimer;

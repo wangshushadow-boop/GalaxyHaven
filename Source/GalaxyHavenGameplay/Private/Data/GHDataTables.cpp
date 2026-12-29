@@ -54,10 +54,12 @@ namespace GH::Data
         TGuardValue<const TArray<double>*> DefaultGuard(PendingDefaults, &Defaults);
         FGHPlanetTemplateRow HomeTemplate;
         if (FString Error = ReadPlanetTemplate(TEXT("Home"), HomeTemplate); !Error.IsEmpty()) return Error;
-        if (FString Error = ValidateItems(); !Error.IsEmpty()) return Error;
-        if (FString Error = ValidateProgression(); !Error.IsEmpty()) return Error;
-        if (FString Error = ValidateOffers(); !Error.IsEmpty()) return Error;
-        return ValidateStoredCapacity();
+        return ValidateItems([]() -> FString
+        {
+            if (FString Error = ValidateProgression(); !Error.IsEmpty()) return Error;
+            if (FString Error = ValidateOffers(); !Error.IsEmpty()) return Error;
+            return ValidateStoredCapacity();
+        });
     }
 #endif
 

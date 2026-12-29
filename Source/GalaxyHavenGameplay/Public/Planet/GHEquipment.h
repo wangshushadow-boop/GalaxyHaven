@@ -22,6 +22,13 @@ namespace GH::Planet
     }
 }
 
+namespace GH::Equipment
+{
+    int32 BonusSlots(TConstArrayView<FGHBagSlot> Slots);
+    // 穿戴规则决定新容量，格位移交与缩容由库存一次完成。
+    TOptional<int32> CapacityAfterChange(TConstArrayView<FGHBagSlot> Slots, int32 From, int32 To);
+}
+
 class AGHPlanetCharacter;
 class UGHInventoryComponent;
 
@@ -82,7 +89,7 @@ public:
         return (Worn() & (1u << (int32(EEntry::Armor) - int32(EEntry::Helmet)))) != 0;
     }
     uint16 Appearance() const { return WearMask; }
-    void SetWorn(uint8 Mask, bool bSurvey);
+    void SetWorn(uint8 Mask, bool bExpanded);
 
     // 只驱动表现。耐久、材料和地形仍由原来的服务端请求结算。
     void StartUse(FVector Target);

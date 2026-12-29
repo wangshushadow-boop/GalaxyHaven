@@ -23,8 +23,8 @@ namespace GH::Pack
 
     void FCategoryLayout::Refresh(EPage Page, const FGHBagLayout& Bag)
     {
-        if (Version == Bag.Version) return;
         const int32 Capacity = Bag.Capacity();
+        if (Version == Bag.Version && Positions.Num() == Capacity) return;
         TArray<FPageSlot> Next, Added;
         Next.SetNum(Capacity);
         // 先恢复仍然存在的物品，再给新增物品或扩容失效的物品找空格。不压缩中间的空位。
@@ -95,8 +95,12 @@ namespace GH::Pack
 
     FSlotMove::EResult FSlotMove::Prepare(const FGHBagLayout& Layout, EPage Tab, FPackMemory& Memory)
     {
-        if (!Layout.Slots.IsValidIndex(From) || Layout.Version != Version ||
-            Count <= 0 || Count > Layout.Slots[From].Count) return EResult::Rejected;
+        if (Version == INDEX_NONE || LayoutVersion(Layout) != Version || !Layout.Slots.IsValidIndex(From) ||
+            (!Layout.IsBagSlot(From) && !IsWearSlot(From)) || Count <= 0 || Count > Layout.Slots[From].Count)
+        {
+            Message = INVTEXT("格位已变化，请重新选择物品");
+            return EResult::Rejected;
+        }
         const auto& A = Layout.Slots[From];
         const bool bCategory = Tab != EPage::All && Tab < EPage::Chest;
         if (Blank != INDEX_NONE && !bCategory) return EResult::Rejected;
@@ -123,9 +127,9 @@ namespace GH::Pack
                 To = Layout.FreeSlot();
             }
         }
-        if (!Layout.Slots.IsValidIndex(To))
+        if (!Layout.IsBagSlot(To) && !IsWearSlot(To))
         {
-            Message = INVTEXT("背包已满，请先腾出一个实际空位");
+            Message = To == INDEX_NONE ? INVTEXT("背包已满，请先整理或存放物品，留出空位") : INVTEXT("目标格位未开放");
             return EResult::Rejected;
         }
         const auto& B = Layout.Slots[To];
@@ -145,14 +149,15 @@ namespace GH::Pack
             const auto Result = Preview.Move(From,To,Count,Version);
             if (Result != Inventory::EChange::Success)
             {
-                Message = Result == Inventory::EChange::NoSlot ? INVTEXT("请先腾出基础格，再卸下勘探背包") :
+                Message = Result == Inventory::EChange::NoSlot ? INVTEXT("换装后容量不足，请先整理背包或将材料存入箱子") :
                     INVTEXT("目标位置不可用或背包无法变更");
                 return EResult::Rejected;
             }
             if (Blank != INDEX_NONE)
             {
                 // 只预留显示位置，收到带相同实例号的库存快照后才绘制新物品。
-                Memory.Pages[int32(Tab)].Positions[Blank] = {A.Item(),Preview.Slots[To].InstanceId,INDEX_NONE};
+                const uint64 Instance = IsWearSlot(From) ? A.InstanceId : Preview.Slots[To].InstanceId;
+                Memory.Pages[int32(Tab)].Positions[Blank] = {A.Item(),Instance,INDEX_NONE};
             }
         }
         return EResult::Submit;

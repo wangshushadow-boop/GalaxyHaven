@@ -25,6 +25,8 @@ EGHResult FGHJourneyService::Decide(UGHPlayerSession& Session, const FGHJourneyR
     // 近战在处理器内拒绝非法目录字段，确保匹配的松键仍会消费当次按压。
     if (Kind != ERoute::Melee)
     {
+        if (Kind == ERoute::Equipment ? Request.EquipmentSlot < 0 : Request.EquipmentSlot != INDEX_NONE)
+            return EGHResult::Invalid;
         if (Kind != ERoute::StockCraft && Request.Stock != FGHStockCraftIntent{}) return EGHResult::Invalid;
         Context.Selection = GH::Journey::SelectDefinition(*State, Request.Action, Request.DefinitionId, Request.CatalogVersion);
         if (Context.Selection.Result != EGHResult::Success) return Context.Selection.Result;
@@ -51,6 +53,7 @@ EGHResult FGHJourneyService::Decide(UGHPlayerSession& Session, const FGHJourneyR
     case ERoute::Trade: Result = GH::Economy::Trade(Session, Context); break;
     case ERoute::Reward: Result = GH::Rewards::Collect(Session, Context); break;
     case ERoute::Resource: Result = GH::Resource::Gather(Session, Context); break;
+    case ERoute::Craft: Result = GH::Production::CraftRecipe(Session, Context); break;
     case ERoute::Equipment: Result = GH::Inventory::Equip(Session, Context); break;
     case ERoute::StockCraft: Result = GH::Production::CraftStock(Session, Context); break;
     case ERoute::Production: Result = FGHProductionService::Execute(Session, Context); break;

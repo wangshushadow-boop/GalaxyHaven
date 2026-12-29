@@ -25,7 +25,6 @@ namespace GH::Data
     void RegisterOffers(FRegistry& Registry);
     void RegisterProgression(FRegistry& Registry);
     void RegisterPlanets(FRegistry& Registry);
-    FString ValidateItems();
     FString ValidateOffers();
     FString ValidateProgression();
     FString ValidateProjectCapacity(const FString& Settings);
@@ -42,6 +41,7 @@ namespace GH::Data
 #endif
 #if WITH_EDITOR
     using FCandidates = TMap<FString, TStrongObjectPtr<UDataTable>>;
+    FString ValidateItems(TFunctionRef<FString()> CheckReferences);
     FString ValidateCandidates(const FCandidates& Tables);
 #endif
 

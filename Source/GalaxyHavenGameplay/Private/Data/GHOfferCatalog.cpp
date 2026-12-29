@@ -5,6 +5,7 @@
 #include "Data/GHCatalogLimits.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
+#include "Inventory/GHItemCatalog.h"
 #include "Inventory/GHMaterials.h"
 #include "Data/GHOfferRules.h"
 #include "Misc/CommandLine.h"
@@ -13,6 +14,19 @@
 int32 FGHOfferNumber::Get(const UWorld* World) const
 {
     return Parameter < uint16(EGHParam::Count) ? int32(GH::Debug::Read(World, EGHParam(Parameter))) : Constant;
+}
+
+uint8 FGHOffer::Material() const
+{
+    if (ProductId < 0 || ProductId > MAX_uint8) return GH::Inventory::ResourceCount;
+    return GH::Pack::MaterialIndex(GH::Pack::EEntry(ProductId));
+}
+
+const GH::Pack::FItemDefinition* FGHOffer::EquipmentProduct() const
+{
+    if (Kind != EGHOfferKind::Craft || ProductId < 0 || ProductId > MAX_uint8) return nullptr;
+    const auto* Item = GH::Pack::FindItem(GH::Pack::EEntry(ProductId));
+    return Item && !Item->bStackable && GH::Pack::IsWearSlot(Item->Slot) ? Item : nullptr;
 }
 
 void FGHOffers::CaptureValues(const UWorld* World)
@@ -67,14 +81,22 @@ namespace GH::Offers
             return false;
         }
 
+        static bool ResolveProduct(const FString& Key, FGHOffer& Entry)
+        {
+            const auto* Product = Pack::FindItem(Key);
+            if (!Product) return false;
+            Entry.ProductId = int32(Product->Entry);
+            if (Entry.Kind == K::Craft) return !Product->bStackable && Pack::IsWearSlot(Product->Slot);
+            return Product->bStackable && Entry.Material() < MaterialCount();
+        }
+
         static const TCHAR* Parse(const FGHShopRow& Row, FGHOffer& Entry)
         {
             if (Row.Kind == TEXT("Sell")) Entry.Kind = K::Sell;
             else if (Row.Kind == TEXT("Buy")) Entry.Kind = K::Buy;
             else return TEXT("Kind");
             if (Row.Station != TEXT("Camp")) return TEXT("Station");
-            Entry.Item = MaterialIndex(Row.Item);
-            if (Entry.Item >= ResourceCount) return TEXT("Item");
+            if (!ResolveProduct(Row.Item, Entry)) return TEXT("Item");
             const bool Sell = Entry.Kind == K::Sell;
             if (Sell ? !Number(Row.Quantity, Entry.Quantity, 2048, {P::SellMetalCount, P::SellWoodCount})
                      : !Number(Row.Quantity, Entry.Quantity, 2048, {})) return TEXT("Quantity");
@@ -96,10 +118,9 @@ namespace GH::Offers
                     return TEXT("Station");
             }
             else if (Row.Station != TEXT("Portable")) return TEXT("Station");
-            Entry.Item = MaterialIndex(Row.Product);
-            if (Work ? Entry.Item >= ResourceCount : Row.Product != TEXT("SurveyPack")) return TEXT("Product");
-            if (Work && Entry.Item == Plank ? !Number(Row.Quantity, Entry.Quantity, 2048, {P::OrderPlanks})
-                                            : !Data::ParseInteger(Row.Quantity, 1, Work ? 2048 : 1, Entry.Quantity.Constant))
+            if (!ResolveProduct(Row.Product, Entry)) return TEXT("Product");
+            if (Work && Entry.Material() == Plank ? !Number(Row.Quantity, Entry.Quantity, 2048, {P::OrderPlanks})
+                                                  : !Data::ParseInteger(Row.Quantity, 1, Work ? 2048 : 1, Entry.Quantity.Constant))
                 return TEXT("Quantity");
             if (Work ? !Number(Row.DurationMs, Entry.DurationMs, 600000, {P::OrderDurationMs}, 10)
                      : Row.DurationMs != TEXT("-")) return TEXT("DurationMs");
@@ -111,7 +132,6 @@ namespace GH::Offers
             if (Row.Station != TEXT("Foundation")) return TEXT("Station");
             if (Row.Behavior != TEXT("Mill")) return TEXT("Behavior");
             Entry.Kind = K::Facility;
-            Entry.Item = ResourceCount;
             Entry.Quantity.Constant = 1;
             return nullptr;
         }
@@ -119,7 +139,7 @@ namespace GH::Offers
         static const TCHAR* AddInput(const FGHMaterialCostRow& Row, FGHOffer& Entry)
         {
             const uint8 Index = MaterialIndex(Row.Material);
-            if (Index >= ResourceCount) return TEXT("Material 未知");
+            if (Index >= MaterialCount()) return TEXT("Material 未知");
             if (Entry.Inputs.ContainsByPredicate([Index](const auto& Input){ return Input.Item == Index; }))
                 return TEXT("Material 重复");
             auto& Input = Entry.Inputs.AddDefaulted_GetRef();
@@ -141,11 +161,11 @@ namespace GH::Offers
             if ((Entry.Id == 2001 || Entry.Id == 2002) && Entry.Kind != K::Work && Entry.Kind != K::Craft) return true;
             switch (Entry.Id)
             {
-            case 1001: return Entry.Kind == K::Sell && Entry.Item == Metal;
-            case 1002: return Entry.Kind == K::Sell && Entry.Item == Wood;
-            case 1003: return Entry.Kind == K::Buy && Entry.Item == Brick;
-            case 1004: return Entry.Kind == K::Buy && Entry.Item == Metal;
-            case 2001: return Entry.Kind == K::Work && !Entry.FacilityId && Entry.Item == Plank &&
+            case 1001: return Entry.Kind == K::Sell && Entry.Material() == Metal;
+            case 1002: return Entry.Kind == K::Sell && Entry.Material() == Wood;
+            case 1003: return Entry.Kind == K::Buy && Entry.Material() == Brick;
+            case 1004: return Entry.Kind == K::Buy && Entry.Material() == Metal;
+            case 2001: return Entry.Kind == K::Work && !Entry.FacilityId && Entry.Material() == Plank &&
                 Entry.Inputs.Num() == 1 && Entry.Inputs[0].Item == Wood;
             case 2002: return Entry.Kind == K::Craft;
             default: return true;
@@ -155,6 +175,7 @@ namespace GH::Offers
         // 对已排序的生效条目和调参绑定求版本。行名、源文件顺序、F10 本局报价均不参与。
         static int32 Version(const TArray<FGHOffer>& Entries)
         {
+            const auto Materials = Pack::MaterialEntries();
             uint32 Hash = 0;
             const auto Add = [&Hash](int32 Value) { Hash = FCrc::MemCrc32(&Value, sizeof(Value), Hash); };
             const auto AddNumber = [&Add](const FGHOfferNumber& Value)
@@ -168,7 +189,7 @@ namespace GH::Offers
                 Add(Entry.SortOrder);
                 Add(int32(Entry.Kind));
                 Add(Entry.FacilityId);
-                Add(Entry.Item);
+                Add(Entry.ProductId);
                 Add(Entry.Label.Len());
                 Hash = FCrc::StrCrc32(*Entry.Label, Hash);
                 AddNumber(Entry.Quantity);
@@ -177,7 +198,7 @@ namespace GH::Offers
                 Add(Entry.Inputs.Num());
                 for (const auto& Input : Entry.Inputs)
                 {
-                    Add(Input.Item);
+                    Add(int32(Materials[Input.Item]));
                     AddNumber(Input.Quantity);
                 }
             }
@@ -299,6 +320,11 @@ namespace GH::Offers
                     }
                 }
             }
+        }
+        if (IsRunningDedicatedServer() && FParse::Param(FCommandLine::Get(), TEXT("GHItemVariantTest")))
+        {
+            RecipeError += Data::AppendFixture(TEXT("ItemVariant/Recipes"), Recipes);
+            RecipeError += Data::AppendFixture(TEXT("ItemVariant/RecipeInputs"), RecipeInputs);
         }
         if (IsRunningDedicatedServer() && FParse::Param(FCommandLine::Get(), TEXT("GHFacilityVariantTest")))
         {

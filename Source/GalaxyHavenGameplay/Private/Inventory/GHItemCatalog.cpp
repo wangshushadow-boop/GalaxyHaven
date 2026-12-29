@@ -1,13 +1,28 @@
 #include "Inventory/GHItemCatalog.h"
+#include "Data/GHCatalogInteger.h"
 #include "Data/GHDataTables.h"
 #include "Data/GHItemRows.h"
 #include "Misc/CommandLine.h"
 
-const TCHAR* GH::Inventory::MaterialName(int32 Index)
+namespace GH::Inventory
 {
-    if (Index < 0 || Index >= ResourceCount) return TEXT("");
-    const auto* Item = GH::Pack::FindItem(GH::Pack::MaterialEntries[Index]);
-    return Item ? *Item->Label : Resources[Index].Name;
+    int32 MaterialCount()
+    {
+        return Pack::MaterialEntries().Num();
+    }
+
+    uint8 MaterialIndex(const FString& Key)
+    {
+        const auto* Item = Pack::FindItem(Key);
+        return Item ? Item->Material : uint8(ResourceCount);
+    }
+
+    const TCHAR* MaterialName(int32 Index)
+    {
+        const auto Entries = Pack::MaterialEntries();
+        const auto* Item = Entries.IsValidIndex(Index) ? Pack::FindItem(Entries[Index]) : nullptr;
+        return Item ? *Item->Label : TEXT("");
+    }
 }
 
 namespace GH::Pack
@@ -16,11 +31,21 @@ namespace GH::Pack
     {
         // 三个工具之后才分配装备变体，并为每种原料留一个空位。
         constexpr int32 FirstVariantSlot = FirstBuildSlot + 3;
-        constexpr int32 MaxStarterVariants = Cells - FirstVariantSlot - (Inventory::ResourceCount - HandSlotBase);
-        constexpr int32 FixedCount = Inventory::ResourceCount + Wearables + 1 + int32(EGHHeldItem::Bow);
-        constexpr int32 FirstVariantId = 128;
+        constexpr int32 FixedCount = Inventory::BaseResourceCount + Wearables + int32(EGHHeldItem::Bow);
         constexpr int32 LastVariantId = 191;
-        static_assert(MaxStarterVariants >= 0);
+
+        static bool Variant(int32 Id)
+        {
+            return (Id > int32(EEntry::Brick) && Id < int32(EEntry::Sword)) || (Id >= 128 && Id <= LastVariantId);
+        }
+
+        static bool ValidKey(const FString& Value)
+        {
+            if (Value.IsEmpty() || Value.Len() > 64 || !FChar::IsAlpha(Value[0])) return false;
+            for (TCHAR Ch : Value)
+                if (Ch > 127 || (!FChar::IsAlnum(Ch) && Ch != TEXT('_'))) return false;
+            return true;
+        }
 
         static bool Key(const FString& Value, FName& Out)
         {
@@ -28,6 +53,24 @@ namespace GH::Pack
             if (Value.IsEmpty() || Value.Len() > 64) return false;
             Out = FName(*Value);
             return !Out.IsNone();
+        }
+
+        static const TCHAR* ApplyRule(const FString& Slot, const FGHItemRule* Rule,
+            const FItemCatalog& Catalog, FItemDefinition& Item)
+        {
+            const bool bMaterial = Slot == TEXT("Bag");
+            const bool bPack = Slot == TEXT("Pack");
+            if (!Rule) return bMaterial || bPack ? TEXT("Rules") : nullptr;
+            if (Item.Hand != EGHHeldItem::Empty) return TEXT("Rules.Id");
+            if (!ValidKey(Rule->Key) || Catalog.ByKey.Contains(Rule->Key)) return TEXT("Rules.Key");
+            if (Rule->bStackable != bMaterial) return TEXT("Rules.bStackable");
+            if (Rule->ExtraSlots < 0 || Rule->ExtraSlots > (bPack ? MaxBonusCells : 0))
+                return TEXT("Rules.ExtraSlots");
+            if ((bMaterial || Rule->ExtraSlots) && Item.bStarter) return TEXT("bStarter");
+            Item.Key = Rule->Key;
+            Item.bStackable = Rule->bStackable;
+            Item.ExtraSlots = Rule->ExtraSlots;
+            return nullptr;
         }
 
         static const TCHAR* Parse(const FGHItemRow& Row, const FItemCatalog& Profiles, FItemDefinition& Item)
@@ -49,40 +92,38 @@ namespace GH::Pack
             };
             static_assert(UE_ARRAY_COUNT(Hands) == int32(EGHHeldItem::Firearm) + 1 && UE_ARRAY_COUNT(Slots) == Wearables);
             const TCHAR* RequiredSlot = TEXT("Bag");
-            if (MaterialIndex(Item.Entry) != Inventory::ResourceCount)
+            const bool bVariant = Variant(Id);
+            const bool bFirearm = Item.Entry >= EEntry::Rifle && Item.Entry <= EEntry::LongPistol;
+            const bool bMaterial = Item.Entry <= EEntry::Copper ||
+                (Item.Entry >= EEntry::Plank && Item.Entry <= EEntry::Brick) ||
+                (bVariant && !bFirearm && Row.Slot == TEXT("Bag"));
+
+            if (Item.Entry >= EEntry::Helmet && Item.Entry <= EEntry::Boots)
             {
-                if (Item.bStarter) return TEXT("bStarter");
-            }
-            else if ((Item.Entry >= EEntry::Helmet && Item.Entry <= EEntry::Boots) || Item.Entry == EEntry::SurveyPack)
-            {
-                const bool bSurvey = Item.Entry == EEntry::SurveyPack;
-                if (bSurvey && Item.bStarter) return TEXT("bStarter");
-                const int32 Index = int32(bSurvey ? EEntry::Pack : Item.Entry) - int32(EEntry::Helmet);
+                const int32 Index = Id - int32(EEntry::Helmet);
                 RequiredSlot = Slots[Index];
                 Item.Slot = Cells + Index;
             }
-            else if (Item.Entry >= EEntry::Rifle && Item.Entry <= EEntry::LongPistol)
+            else if (bFirearm)
             {
                 RequiredSlot = TEXT("Hand");
                 Item.Hand = EGHHeldItem::Firearm;
             }
-            else if (Id >= FirstVariantId && Row.Slot != TEXT("Hand"))
+            else if (bVariant && !bMaterial && Row.Slot != TEXT("Hand"))
             {
-                // 同类穿戴件复用基础外观。背包槽涉及扩容与回收，只能由原配方生成。
                 for (int32 I = 0; I < Wearables; ++I)
-                    if (I != int32(EEntry::Pack) - int32(EEntry::Helmet) && Row.Slot == Slots[I])
-                        Item.Slot = Cells + I;
+                    if (Row.Slot == Slots[I]) Item.Slot = Cells + I;
                 if (Item.Slot == INDEX_NONE) return TEXT("Slot");
                 RequiredSlot = Slots[Item.Slot-Cells];
             }
-            else
+            else if (!bMaterial)
             {
                 RequiredSlot = TEXT("Hand");
                 if (Item.Entry == EEntry::Fill) Item.Hand = EGHHeldItem::Shovel;
                 else if (Item.Entry == EEntry::Tunnel) Item.Hand = EGHHeldItem::Drill;
                 else if (Item.Entry == EEntry::Gun) Item.Hand = EGHHeldItem::BlockGun;
                 else if (Item.Entry == EEntry::Bow) Item.Hand = EGHHeldItem::Bow;
-                else if (Item.Entry == EEntry::Sword || Id >= FirstVariantId) Item.Hand = EGHHeldItem::Sword;
+                else if (Item.Entry == EEntry::Sword || bVariant) Item.Hand = EGHHeldItem::Sword;
                 else return TEXT("Id");
             }
             if (Row.Slot != RequiredSlot) return TEXT("Slot");
@@ -104,6 +145,11 @@ namespace GH::Pack
     FString LoadItemRows(FItemRows& Rows, const TCHAR* Fixture)
     {
         if (FString Error = Data::Read(TEXT("Items/Items"), Rows.Items, Fixture); !Error.IsEmpty()) return Error;
+        Rows.Rules = GetDefault<UGHItemRules>()->Rules;
+#if WITH_DEV_AUTOMATION_TESTS
+        if (Fixture)
+            if (FString Error = Data::AppendFixture(TEXT("ItemVariant/Rules"), Rows.Rules); !Error.IsEmpty()) return Error;
+#endif
         if (FString Error = Data::Read(TEXT("Items/Weapons"), Rows.Weapons); !Error.IsEmpty()) return Error;
         if (FString Error = Data::Read(TEXT("Items/RangedWeapons"), Rows.Ranged); !Error.IsEmpty()) return Error;
         return Data::Read(TEXT("Items/WeaponVisuals"), Rows.Visuals);
@@ -111,8 +157,12 @@ namespace GH::Pack
 
     FString BuildItemCatalog(const FItemRows& Rows, FItemCatalog& Out)
     {
-        if (Rows.Items.Num() > Items::FixedCount + Items::LastVariantId - Items::FirstVariantId + 1)
-            return TEXT("Items/Items 条目过多");
+        TMap<int32, const FGHItemRule*> Rules;
+        for (const auto& Rule : Rows.Rules)
+        {
+            if (Rules.Contains(Rule.Id)) return FString::Printf(TEXT("GHItemRules Id=%d 重复"), Rule.Id);
+            Rules.Add(Rule.Id, &Rule);
+        }
         FItemCatalog Candidate;
         if (FString Error = Melee::BuildWeaponProfiles(Rows.Weapons, Candidate.Weapons); !Error.IsEmpty()) return Error;
         if (FString Error = BuildWeaponVisuals(Rows.Visuals, Candidate); !Error.IsEmpty()) return Error;
@@ -123,24 +173,43 @@ namespace GH::Pack
             FItemDefinition Item;
             const TCHAR* Error = Items::Parse(Row, Candidate, Item);
             if (!Error && Candidate.Items.Contains(Item.Entry)) Error = TEXT("Id 重复");
-            if (int32(Item.Entry) < Items::FirstVariantId) ++Fixed;
-            else if (!Error && Item.bStarter && ++Starters > Items::MaxStarterVariants)
-                Error = TEXT("bStarter 初始背包容量不足");
+            if (!Error) Error = Items::ApplyRule(Row.Slot, Rules.FindRef(Row.Id), Candidate, Item);
             if (Error) return FString::Printf(TEXT("Items/Items Id=%d 字段 %s 无效"), Row.Id, Error);
+            if (!Items::Variant(Row.Id)) ++Fixed;
+            else if (Item.bStarter) ++Starters;
+            if (!Item.Key.IsEmpty()) Candidate.ByKey.Add(Item.Key, Item.Entry);
+            Hashes.Add(Data::ItemFieldsHash({*Row.Label, *Row.Slot, *Row.Hand, *Row.Attack, *Row.Visual, *Item.Key},
+                HashCombine(HashCombine(Row.Id, Row.bStarter), HashCombine(Item.bStackable, Item.ExtraSlots))));
             Candidate.Items.Add(Item.Entry, MoveTemp(Item));
-            Hashes.Add(Data::ItemFieldsHash({*Row.Label, *Row.Slot, *Row.Hand, *Row.Attack, *Row.Visual},
-                HashCombine(Row.Id, Row.bStarter)));
         }
         if (Fixed != Items::FixedCount) return TEXT("Items/Items 缺少固定编号");
+        if (Candidate.ByKey.Num() != Rules.Num()) return TEXT("GHItemRules 引用了不存在的物品 Id");
         if (FString Error = BuildRangedProfiles(Rows.Ranged, Candidate); !Error.IsEmpty()) return Error;
+        // 基础材料编号均小于扩展编号，按物品编号排序后原有下标保持不变。
         Candidate.Items.KeySort([](EEntry A, EEntry B){ return A < B; });
+        for (auto& Pair : Candidate.Items)
+        {
+            auto& Item = Pair.Value;
+            if (!Item.bStackable) continue;
+            if (Candidate.Materials.Num() >= Inventory::ResourceCount) return TEXT("GHItemRules 材料种类超过上限");
+            Item.Material = uint8(Candidate.Materials.Add(Item.Entry));
+        }
+        if (Starters + Candidate.Materials.Num() - HandSlotBase > Cells - Items::FirstVariantSlot)
+            return TEXT("Items/Items bStarter 初始背包容量不足");
         Candidate.Version = Data::ItemTableVersion(Hashes, Candidate.Version);
         Out = MoveTemp(Candidate);
         return {};
     }
 
+#if WITH_EDITOR
+    static const FItemCatalog* PendingItems = nullptr;
+#endif
+
     const FItemCatalog& ItemCatalog()
     {
+#if WITH_EDITOR
+        if (PendingItems) return *PendingItems;
+#endif
         static const FItemCatalog Catalog = []
         {
             const TCHAR* Fixture = nullptr;
@@ -162,6 +231,27 @@ namespace GH::Pack
         return ItemCatalog().Items.Find(Entry);
     }
 
+    const FItemDefinition* FindItem(const FString& Key)
+    {
+        int32 Id = INDEX_NONE;
+        if (Data::ParseInteger(Key, 0, Items::LastVariantId, Id)) return FindItem(EEntry(Id));
+        const auto& Catalog = ItemCatalog();
+        const auto* Entry = Catalog.ByKey.Find(Key);
+        const auto* Item = Entry ? Catalog.Items.Find(*Entry) : nullptr;
+        return Item && Item->Key.Equals(Key, ESearchCase::CaseSensitive) ? Item : nullptr;
+    }
+
+    TConstArrayView<EEntry> MaterialEntries()
+    {
+        return ItemCatalog().Materials;
+    }
+
+    Inventory::EResource MaterialIndex(EEntry Entry)
+    {
+        const auto* Item = FindItem(Entry);
+        return Item ? Inventory::EResource(Item->Material) : Inventory::ResourceCount;
+    }
+
     int32 ItemCatalogVersion()
     {
         return ItemCatalog().Version;
@@ -169,8 +259,6 @@ namespace GH::Pack
 
     int32 WearSlot(EEntry Entry)
     {
-        // 背槽也是固定布局的访问下标，目录加载失败仍然可读。穿戴提交另查版本。
-        if (Entry == EEntry::Pack) return Cells + int32(EEntry::Pack) - int32(EEntry::Helmet);
         const auto* Item = FindItem(Entry);
         return Item ? Item->Slot : INDEX_NONE;
     }
@@ -187,7 +275,7 @@ namespace GH::Pack
         {
             const auto& Item = Pair.Value;
             if (!Item.bStarter) continue;
-            if (int32(Item.Entry) >= Items::FirstVariantId)
+            if (Items::Variant(int32(Item.Entry)))
                 Bag.Slots[NextVariant++] = FGHBagSlot(Item.Entry, 1, Bag.NextInstance++);
             else if (Item.Slot != INDEX_NONE)
                 Bag.Slots[Item.Slot] = FGHBagSlot(Item.Entry, 1, Bag.NextInstance++);
@@ -207,11 +295,16 @@ namespace GH::Data
         Registry.Add<FGHWeaponVisualRow>(TEXT("Items/WeaponVisuals"));
     }
 
-    FString ValidateItems()
+#if WITH_EDITOR
+    FString ValidateItems(TFunctionRef<FString()> CheckReferences)
     {
         Pack::FItemRows Rows;
         if (FString Error = Pack::LoadItemRows(Rows); !Error.IsEmpty()) return Error;
         Pack::FItemCatalog Candidate;
-        return Pack::BuildItemCatalog(Rows, Candidate);
+        if (FString Error = Pack::BuildItemCatalog(Rows, Candidate); !Error.IsEmpty()) return Error;
+        // 后续掉落、商品和配方须引用本批物品，校验退出后立即恢复正式目录。
+        TGuardValue<const Pack::FItemCatalog*> Guard(Pack::PendingItems, &Candidate);
+        return CheckReferences();
     }
+#endif
 }

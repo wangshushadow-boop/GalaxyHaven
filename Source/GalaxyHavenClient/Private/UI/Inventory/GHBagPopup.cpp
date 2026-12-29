@@ -86,7 +86,7 @@ namespace GH::Pack
         static const TCHAR* Kind(EEntry Item)
         {
             if (MaterialIndex(Item) != Inventory::ResourceCount)
-                return Item <= EEntry::Copper ? TEXT("基础材料") : TEXT("加工材料");
+                return Building::BuildText::English() ? TEXT("Material") : TEXT("材料");
             if (WearSlot(Item) != INDEX_NONE) return TEXT("穿戴装备");
             switch (HandItem(Item))
             {
@@ -108,26 +108,22 @@ namespace GH::Pack
             case EGHHeldItem::Bow: return INVTEXT("右键瞄准，按住左键蓄力，松开发射。步行时按 R 制箭。");
             default: break;
             }
+            if (Item == EEntry::Soil) return INVTEXT("使用填土铲回填地形，也可作为生产原料。");
+            if (MaterialIndex(Item) != Inventory::ResourceCount)
+                return Building::BuildText::Label(TEXT("同种材料可堆叠。靠近私人箱子可存取，在营地工作台可查看配方。"),
+                    TEXT("Stack matching materials, store them in your chest or check camp recipes."));
+            if (WearSlot(Item) == BackSlot)
+                return INVTEXT("在装备页双击换装。容量变小时，扩展格里的物品会移回空位。空间不足时保留原装备。");
+            if (WearSlot(Item) == WearSlot(EEntry::Armor))
+                return INVTEXT("穿戴后可减轻训练兽反击和野兽撕咬造成的伤害。");
             switch (Item)
             {
-            case EEntry::Soil: return INVTEXT("使用填土铲回填地形，也可作为生产原料。");
-            case EEntry::Wood:
-            case EEntry::Stone:
-            case EEntry::Iron:
-            case EEntry::Copper:
-            case EEntry::Plank:
-            case EEntry::Metal:
-            case EEntry::Brick: return Building::BuildText::Label(TEXT("原料可在营地工作台加工成标准方材，存入随身建材仓。"),
-                TEXT("Process at the camp workbench to fill your stock inventory."));
             case EEntry::Fill: return INVTEXT("瞄准地形后按左键填土，修补地坑或整平地面。");
             case EEntry::Tunnel: return INVTEXT("自动挖掘地形、破碎落石或局部拆除建筑。长按左键连续作业，松开即停，Shift + 滚轮调整范围。");
             case EEntry::Gun: return INVTEXT("瞄准已放置的零件试射，查看耐久与破坏效果。");
             case EEntry::Chest: return INVTEXT("在身旁建造私人箱子，靠近后按 E 存取材料。");
             case EEntry::Blast: return INVTEXT("选择爆破位置，对范围内的建筑造成伤害。");
             case EEntry::Winch: return INVTEXT("连接绞盘，牵引建筑残件。");
-            case EEntry::SurveyPack: return FText::Format(INVTEXT("穿戴后额外获得 {0} 个背包格。卸下前请留足空间。"),BonusCells);
-            case EEntry::Pack: return INVTEXT("基础随身背包。换上勘探背包可以扩充容量。");
-            case EEntry::Armor: return INVTEXT("穿戴后可减轻训练兽反击和野兽撕咬造成的伤害。");
             default: return INVTEXT("可在角色预览两侧的对应部位穿戴或卸下。");
             }
         }
@@ -227,7 +223,13 @@ namespace GH::Pack
             Stat(Building::BuildText::English() ? TEXT("Stock") : TEXT("背包库存"), Stock.Limit(Material) == MAX_int32 ? FText::AsNumber(Stock.Quantity(Material)) :
                 FText::Format(INVTEXT("{0} / {1}"),Stock.Quantity(Material),Stock.Limit(Material)));
         }
-        else if (WearSlot(Item) != INDEX_NONE) Stat(TEXT("穿戴状态"), bWorn ? INVTEXT("已穿戴") : INVTEXT("未穿戴"));
+        else if (const auto* Definition = FindItem(Item); Definition && IsWearSlot(Definition->Slot))
+        {
+            Stat(TEXT("穿戴状态"), bWorn ? INVTEXT("已穿戴") : INVTEXT("未穿戴"));
+            if (Definition->Slot == BackSlot)
+                Stat(TEXT("穿戴后容量"), FText::Format(INVTEXT("{0} 格（+{1}）"),
+                    Cells + Definition->ExtraSlots, Definition->ExtraSlots));
+        }
         else if (IsHandItem(Item))
         {
             Stat(TEXT("手持状态"), bHeld ? INVTEXT("使用中") : INVTEXT("未装备"));

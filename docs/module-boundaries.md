@@ -91,7 +91,7 @@ flowchart TD
 | [地面物与私人箱](../Source/GalaxyHavenGameplay/Private/Inventory/GHItemExchange.cpp) | 地面物持有剩余内容。指定格丢弃保留实例语义，手持物不可直接丢下。拾取只扣实际转入量，取空才销毁。箱体提供场景身份和可达性。 |
 | [玩家会话](../Source/GalaxyHavenGameplay/Public/Players/GHPlayerSession.h) | 控制器的 `UGHPlayerSession` 只向本人同步 `FGHJournal`，其中保存钱包、委托、技能、工单与掉落摘要。[实际掉落队列](../Source/GalaxyHavenGameplay/Private/Rewards/GHRewardQueue.cpp)留在专服。角色更换时，技能模块按技能簿恢复 GAS 能力。 |
 | [角色](../Source/GalaxyHavenGameplay/Private/Planet/GHPlanetCharacter.cpp) | 角色挂载移动、动作、装备、[远程武器组件](../Source/GalaxyHavenGameplay/Public/Combat/GHRangedComponent.h)、骑乘、施工、绞盘和地形工具。GAS 管生命、体力、消耗和冷却。[受击与复活](../Source/GalaxyHavenGameplay/Private/Combat/GHCharacterCombat.cpp) 更新生命代次，旧命中不得作用于新生命。 |
-| [装备](../Source/GalaxyHavenGameplay/Private/Planet/GHEquipment.cpp) | 穿戴归格位。换装传 `EEntry`，手持状态同步实际物品编号，本地换装与远端收到新编号时从[目录](../Source/GalaxyHavenGameplay/Public/Inventory/GHItemCatalog.h)确定动作。同类武器保留各自型号，弹匣、换弹、开弓与备用弹药分别管理。 |
+| [装备](../Source/GalaxyHavenGameplay/Private/Planet/GHEquipment.cpp) | 换装提交来源格和布局版本，装备模块校验目标位置并计算新容量。手持状态同步实际物品编号，本地换装与远端收到新编号时从[目录](../Source/GalaxyHavenGameplay/Public/Inventory/GHItemCatalog.h)确定动作。同类武器保留各自型号，弹匣、换弹、开弓与备用弹药分别管理。 |
 | [设施与公共营地](../Source/GalaxyHavenGameplay/Private/Facility/GHFieldStation.cpp) | 营地按各自恢复时间刷新资源。设施登记位置、支撑成员、使用者、运行和占用。玩家工单持有领取权及开工时锁定的配方。停机、解除占用和领取是三个不同事件。 |
 | [生物](../Source/GalaxyHavenGameplay/Private/Combat/GHBeast.cpp)与[骑乘](../Source/GalaxyHavenGameplay/Private/Mount/GHMountComponent.cpp) | 训练兽使用 StateTree，[野兽](../Source/GalaxyHavenServer/Private/Planet/GHWildlife.cpp)由专服生态逻辑推进。生物按遭遇代次处理命中。独轮车跟随角色，座位代次隔离旧请求，保留下车落脚、持有物和射界检查。 |
 
@@ -179,7 +179,7 @@ flowchart LR
 
 | 内容 | 当前定义与边界 |
 |---|---|
-| 物品与装备 | [Items](../GameData/Items/) 四表分别管理物品、近战、远程和外观，共用物品目录版本。三端加载相同配置，专服同步版本并校验持有与使用资格。 |
+| 物品与装备 | [Items](../GameData/Items/) 四表管理物品、近战、远程和外观，按编号合并[堆叠与容量规则](../Config/DefaultGame.ini)，共同计算物品目录版本。三端加载相同配置，专服同步版本并校验持有与使用资格。 |
 | 交易、配方与设施 | [Economy](../GameData/Economy/) 三表和 [Building](../GameData/Building/) 两表定义 11 个商品、12 张配方、6 种设施及所需材料。新增同类配方改配方行和投入行，复用现有命令、计时与领取。 |
 | 技能、委托和生物 | [Combat](../GameData/Combat/) 两表定义技能与效果。[World](../GameData/World/) 中四表关联委托、怪物与掉落，另有一张[星球模板表](../GameData/World/PlanetTemplates.csv)决定生成参数。专服下发公开目录，[抽样权重](../Source/GalaxyHavenGameplay/Public/Rewards/GHLootTable.h)留在专服。接单锁定目标和报酬。 |
 | 业务数值 | [Business.csv](../GameData/Tuning/Business.csv) 有 76 个业务键。[调参索引](../Tests/debug_parameter_catalog.json)还包含非业务参数，运行 `python Tests/check_debug_catalog.py` 核对数量和引用。默认值装载与当前世界的运行时覆盖分开。 |
@@ -223,7 +223,7 @@ flowchart LR
 | 施工重复选料、扣费和展开 | 选料已移入 Building。普通[蓝图展开](../Source/GalaxyHavenGameplay/Private/Building/GHBlueprintPlan.cpp)成功后把草稿移交 `Added`，按组择料和付款复用候选。 | 改建比对、失败轮廓仍需草稿。保留旧件身份、复用摘要、局部跳过与整批超载拒绝。 |
 | 修复、炮击和校验重复 | [修复提交](../Source/GalaxyHavenGameplay/Private/Building/GHBlockRequest.cpp)使用规划结果。专服复核后才按实际命中点枚举炮击范围。批量校验直接按 ID 查重，已去掉旧索引类。 | 请求点与专服命中点用途不同。保留 [RebuildContacts](../Source/GalaxyHavenGameplay/Private/Building/GHSupportIndex.cpp) 和真实接面检查。 |
 | 构件、快照、残件互相搬字段 | `FPieceState` 统一现场和快照的共同数据，[残件成员](../Source/GalaxyHavenGameplay/Public/Building/GHBuildingDebris.h)复用 `FPartGeometry`。 | 不再维护双向复制清单。保留独立修订号、局部姿态、断口和删除记录，旧引用仍会用到。 |
-| 材料、装备、营地的重复入口 | [PrepareMaterials / PlanMaterials](../Source/GalaxyHavenGameplay/Private/Inventory/GHInventoryComponent.cpp)统一材料演算。[方材加工](../Source/GalaxyHavenGameplay/Private/Inventory/GHStock.cpp)由 `QuoteStockCraft` 统一计算费用、可做数量和状态，专服按权威快照重新报价。[接单资格](../Source/GalaxyHavenGameplay/Private/Quest/GHQuestPlans.cpp)由 `CheckAcceptQuest` 检查当前进度和领取历史。换装和目录命令分别按明确编号提交。 | 直接入账和普通计划对零变化的处理不同。禁止从手持动作反推同类武器型号，禁止为缺失编号补旧默认值。 |
+| 材料、装备、营地的重复入口 | [PrepareMaterials / PlanMaterials](../Source/GalaxyHavenGameplay/Private/Inventory/GHInventoryComponent.cpp)统一材料演算。[方材加工](../Source/GalaxyHavenGameplay/Private/Inventory/GHStock.cpp)由 `QuoteStockCraft` 统一计算费用、可做数量和状态，专服按权威快照重新报价。[接单资格](../Source/GalaxyHavenGameplay/Private/Quest/GHQuestPlans.cpp)由 `CheckAcceptQuest` 检查当前进度和领取历史。换装按来源格提交，目录命令按定义编号提交。 | 直接入账和普通计划对零变化的处理不同。禁止从手持动作反推同类武器型号，禁止为缺失编号补旧默认值。 |
 | 受击与进度混杂 | 角色受击和复活已从训练兽实现中分离。生物共用命中入口，工单、设施、掉落队列各自推进。 | 保留野兽和训练兽的预警、仇恨、贡献、奖励与复活差异。 |
 | 面板重复操作或判断同步 | 普通和组合施工已共享[放置确认](../Source/GalaxyHavenClient/Private/Building/GHBuildTool.cpp)、[预览绘制](../Source/GalaxyHavenClient/Private/Building/GHBlueprintPreview.cpp)与[费用文本](../Source/GalaxyHavenClient/Private/UI/Building/GHBuildText.cpp)。 | [蓝图面板](../Source/GalaxyHavenClient/Private/UI/Building/GHBlueprintInput.cpp)仍参与失效清理。上传取消、炮击反馈和普通放置有独立语义。 |
 | 旧协议与未使用的包装 | 项目版本以 [DefaultGame.ini](../Config/DefaultGame.ini) 的 `ProjectVersion` 为准。[蓝图格式](../Source/GalaxyHavenGameplay/Private/Building/GHBlueprintTransfer.h)为 `Format=10`、`Catalog=2`，解码只接收当前格式。原 `HandEntry`、`SendQuest`、`SendSkill`、`MakeInventory` 和 `MakePack` 已无调用。 | 按[开发约定](../AGENTS.md)只维护当前版本。会话内的旧断口、已开工快照和回执历史仍是当前玩法数据。 |
@@ -301,6 +301,20 @@ python3 Scripts/workspace.py build all --locked
 python3 Tests/verify_journey.py --quick SkillServer SkillVariant QuestServer QuestVariant QuestTradeSkill FightAndLoot JourneyIsolation TransactionReplay FieldHunt
 python3 Tests/verify_journey.py --quick WorkOrder FacilityServer FacilityVariant ProductionPose Mill ContactServer MeleeCancel Guard Mount
 python3 Tests/verify_journey.py --quick Catalog CatalogReject CatalogLateJoin
+```
+
+### P2 物品、制作、装备与库存
+
+- **P2.1**　[物品目录](../Source/GalaxyHavenGameplay/Private/Inventory/GHItemCatalog.cpp)按稳定编号合并 UE 数据表和配置。商店、配方、设施和掉落引用同一目录。加载时解析物品编号，材料的连续下标仅用于结算。专服在恢复库存前核对目录版本。
+- **P2.2**　[制作](../Source/GalaxyHavenGameplay/Private/Production/GHProductionPlans.cpp)计算投入和产物。[装备](../Source/GalaxyHavenGameplay/Private/Planet/GHEquipment.cpp)校验穿戴槽和新容量。[库存](../Source/GalaxyHavenGameplay/Private/Inventory/GHBagSlots.cpp)负责入格和搬移。沿用 GameTools 的 `plan_recipe`、`plan_change`、`reconcile_slots` 与 `sort_slots`。新增的 `exchange_equipped` 在调用 `shrink_slots` 前先安置旧装备，失败时还原交换。
+- **P2.3**　删除专用发放和穿脱接口。营地与背包读取物品定义、配方报价和操作结果，复用现有扩容外观。[变体测试](../Source/GalaxyHavenGameplay/Private/Tests/GHEquipmentCraftTest.cpp)覆盖制作、换装、卸下和满包时整份快照不变。
+- Linux 下通过 GameTools 107 项和 GalaxyHaven 独立 C++ 5 项。离线模拟 UE 容器及表读取，验证正式物品和测试变体从制作、穿戴到缩容的流程。当前环境缺少 UE 5.9 编辑器与 Linux v26 SDK，未完成引擎编译、数据表复核及一服双端验收。下一步在引擎环境复测以下场景。
+
+```bash
+python3 Scripts/workspace.py build all --locked
+python3 Scripts/workspace.py data --check
+python3 Tests/verify_journey.py --quick ItemServer ItemVariant AllItems CraftAndWear PackActions FieldPack
+python3 Tests/verify_journey.py --quick Server JourneyIsolation TransactionReplay Catalog CatalogReject CatalogLateJoin
 ```
 
 ### 一服双端必须覆盖的场景

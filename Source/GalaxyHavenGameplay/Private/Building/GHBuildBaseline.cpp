@@ -28,7 +28,7 @@ namespace GH::Building::Baseline
         };
         const auto Totals = Snapshot.Layout.Materials();
         Add(Snapshot.Stock);
-        Add(Totals ? TConstArrayView<int32>(Totals->data(),GH::Inventory::ResourceCount) : TConstArrayView<int32>{});
+        Add(Totals ? TConstArrayView<int32>(Totals->data(),GH::Inventory::MaterialCount()) : TConstArrayView<int32>{});
         Add(Snapshot.Fractions);
         return Digest;
     }
@@ -62,7 +62,8 @@ namespace GH::Building::Baseline
             uint32(Plan.Kept.Num()), uint32(Plan.SkipReasons.Num())};
         PlanDigest = FCrc::MemCrc32(Fields,sizeof(Fields));
         PlanDigest = FCrc::MemCrc32(Plan.Cost.Changes.data(),sizeof(Plan.Cost.Changes),PlanDigest);
-        PlanDigest = FCrc::MemCrc32(Plan.Cost.Returns.data(),sizeof(Plan.Cost.Returns),PlanDigest);
+        PlanDigest = FCrc::MemCrc32(Plan.Cost.Returns.data(),
+            GH::Inventory::MaterialCount() * sizeof(Plan.Cost.Returns[0]), PlanDigest);
         for (const auto Reason : Plan.SkipReasons)
             PlanDigest = HashCombineFast(PlanDigest,uint32(Reason));
     }

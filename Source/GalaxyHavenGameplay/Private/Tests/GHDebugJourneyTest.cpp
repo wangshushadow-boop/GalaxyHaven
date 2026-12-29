@@ -53,7 +53,7 @@ bool FGHDebugJourneyTest::RunTest(const FString&)
         TestTrue(TEXT("下次掉落"), Item && Item->Material == Metal && Item->Amount == 3);
         FGHInventorySnapshot Bag;
         Bag.Layout.Initialize({});
-        Bag.Chest.Init(0,ResourceCount);
+        Bag.Chest.Init(0, GH::Inventory::MaterialCount());
         Bag.Revision = 1;
         FGHOffers Catalog;
         TestTrue(TEXT("加载测试世界目录"), GH::Offers::LoadCatalog(Catalog).IsEmpty());

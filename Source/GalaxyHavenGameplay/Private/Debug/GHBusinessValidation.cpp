@@ -69,7 +69,7 @@ namespace GH::Debug
             if (Stock.Revision >= LastRegularVersion) return TEXT("库存版本已用尽");
             const auto Materials = Stock.Layout.Materials();
             if (!Materials) return TEXT("背包布局无效，无法复核容量");
-            for (int32 Item = 0; Item < ResourceCount; ++Item)
+            for (int32 Item = 0; Item < MaterialCount(); ++Item)
             {
                 if (Stock.bFreeTerrain && Item >= Soil && Item <= CopperOre) continue;
                 const int32 Limit = int32(Values[uint16(Item == Wood ? P::WoodLimit : P::MaterialLimit)]);

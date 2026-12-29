@@ -713,7 +713,7 @@ bool FGHHomeSceneTest::RunTest(const FString&)
                 TestTrue(TEXT("普通服初始没有填土材料"), Stock.Quantity(Soil) == 0 && Stock.Quantity(Stone) == 0);
                 const int32 PaidRevision = Stock.Revision;
                 FAmounts Full{};
-                Full[Soil] = Resources[Soil].Capacity;
+                Full[Soil] = DefaultLimit(Soil);
                 FText Error;
                 TestTrue(TEXT("准备满背包"), Bag->ApplyMaterials(Full, PaidRevision, Error));
                 TestTrue(TEXT("满背包拒绝整次挖掘"), Walker->TerrainTool().EditTerrain(ETool::Dig, Eye, Aim).IsEmpty() &&

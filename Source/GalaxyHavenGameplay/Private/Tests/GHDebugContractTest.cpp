@@ -20,8 +20,8 @@ bool FGHDebugContractTest::RunTest(const FString&)
         TestEqual(TEXT("默认体力来自参数声明"), Vitals->Stamina.GetCurrentValue(), float(GH::Debug::Read(nullptr,P::StaminaLimit)));
         TestEqual(TEXT("默认木材容量"), Bag.WoodLimit, int32(GH::Debug::Read(nullptr,P::WoodLimit)));
         TestEqual(TEXT("默认材料容量"), Bag.MaterialLimit, int32(GH::Debug::Read(nullptr,P::MaterialLimit)));
-        for (uint8 I=0; I<GH::Inventory::ResourceCount; ++I)
-            TestEqual(TEXT("材料目录与裸快照容量一致"), GH::Inventory::Resources[I].Capacity, Bag.Limit(I));
+        for (uint8 I=0; I < GH::Inventory::MaterialCount(); ++I)
+            TestEqual(TEXT("材料目录与裸快照容量一致"), GH::Inventory::DefaultLimit(I), Bag.Limit(I));
         FGHDebugBatch Batch;
         for (const auto& D : GH::Debug::Definitions())
         {

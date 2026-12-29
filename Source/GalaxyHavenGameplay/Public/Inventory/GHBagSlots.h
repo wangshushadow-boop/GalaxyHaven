@@ -11,31 +11,22 @@ namespace GH::Pack
         Stock, Assembly, Trim, Blast = 14,
         Winch, Fill = 18, Tunnel, Gun, Empty,
         Chest, Helmet, Armor, Gloves, Guards, Pendant, Pack, Shield, Boots,
-        Plank, Metal, Brick, SurveyPack,
+        Plank, Metal, Brick,
         Sword = 40, Bow,
         Rifle = 142, Pistol, LongPistol
     };
-    // 存量编号也是配置表主键。128 至 191 留作同类装备变体，不占用建造编号。
+    // 存量编号也是配置表主键。34 至 39、128 至 191 由物品目录解析。
     static_assert(uint8(EEntry::Tunnel) == 19 && uint8(EEntry::Helmet) == 23 &&
-        uint8(EEntry::SurveyPack) == 34 && uint8(EEntry::Sword) == 40 && uint8(EEntry::Bow) == 41);
+        uint8(EEntry::Brick) == 33 && uint8(EEntry::Sword) == 40 && uint8(EEntry::Bow) == 41);
     // 材料结算使用连续索引，背包按物品表编号存放。
-    inline constexpr EEntry MaterialEntries[] = {
-        EEntry::Wood, EEntry::Soil, EEntry::Stone, EEntry::Iron, EEntry::Copper,
-        EEntry::Plank, EEntry::Metal, EEntry::Brick
-    };
-    static_assert(UE_ARRAY_COUNT(MaterialEntries) == Inventory::ResourceCount);
+    GALAXYHAVENGAMEPLAY_API TConstArrayView<EEntry> MaterialEntries();
+    GALAXYHAVENGAMEPLAY_API Inventory::EResource MaterialIndex(EEntry Item);
 
-    inline Inventory::EResource MaterialIndex(EEntry Item)
-    {
-        for (uint8 I = 0; I < Inventory::ResourceCount; ++I)
-            if (MaterialEntries[I] == Item) return Inventory::EResource(I);
-        return Inventory::ResourceCount;
-    }
-
+    inline constexpr int32 MaxBonusCells = 16;
     inline constexpr int32 Cells = 33;
     inline constexpr int32 Wearables = int32(EEntry::Boots) - int32(EEntry::Helmet) + 1;
-    inline constexpr int32 BonusCells = 2;
-    inline constexpr int32 Total = Cells + Wearables + BonusCells;
+    inline constexpr int32 BackSlot = Cells + int32(EEntry::Pack) - int32(EEntry::Helmet);
+    inline constexpr int32 Total = Cells + Wearables + MaxBonusCells;
 
     // 背包序号与传输用的数组下标在这里转换，穿戴位紧随基础格。
     inline int32 BagSlot(int32 Ordinal) { return Ordinal < Cells ? Ordinal : Ordinal + Wearables; }
@@ -71,7 +62,7 @@ struct FGHBagSlot
     GALAXYHAVENGAMEPLAY_API int32 SelectQuantity(int64 Requested, int32 Reserve = 0) const;
 };
 
-// 穿戴位与扩展格各自保留固定下标。扩展格只有穿上勘探背包后才可用。
+// 穿戴位与扩展格各自保留固定下标。可用容量由当前穿戴定义决定。
 USTRUCT()
 struct GALAXYHAVENGAMEPLAY_API FGHBagLayout
 {
@@ -88,12 +79,13 @@ struct GALAXYHAVENGAMEPLAY_API FGHBagLayout
     // 只统计当前可用背包格。未同步或数量损坏的布局不能参与结算。
     TOptional<GH::Inventory::FAmounts> Materials() const;
     // 同一笔材料结算和装备产出共用候选格位，失败时保留原布局和实例序号。
-    GH::Inventory::EChange Reconcile(const GH::Inventory::FAmounts& Totals, bool bCraftSurveyPack = false);
+    GH::Inventory::EChange Reconcile(const GH::Inventory::FAmounts& Totals,
+        GH::Pack::EEntry Product = GH::Pack::EEntry::Empty);
     GH::Inventory::EChange Move(int32 From, int32 To, int32 Amount, int32 ExpectedVersion);
     bool Sort(int32 ExpectedVersion);
     uint8 Worn() const;
-    bool SurveyEquipped() const;
-    int32 Capacity() const;
+    int32 BonusSlots() const;
+    int32 Capacity() const { return GH::Pack::Cells + BonusSlots(); }
     bool IsBagSlot(int32 Index) const;
     int32 FreeSlot() const;
     bool Has(GH::Pack::EEntry Entry) const

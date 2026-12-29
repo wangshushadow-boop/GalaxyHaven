@@ -53,8 +53,8 @@ bool FGHOrderLossTest::RunTest(const FString&)
     J.Order.DurationMs = 2000;
     J.Order.DefinitionId = 2097;
     J.Order.FacilityId = Mill->FacilityId;
-    J.Order.Inputs.Init(0, ResourceCount);
-    J.Order.Outputs.Init(0, ResourceCount);
+    J.Order.Inputs.Init(0, GH::Inventory::MaterialCount());
+    J.Order.Outputs.Init(0, GH::Inventory::MaterialCount());
     J.Order.Inputs[Wood] = 1;
     J.Order.Inputs[Metal] = 1;
     J.Order.Outputs[Brick] = 2;

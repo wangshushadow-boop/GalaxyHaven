@@ -766,7 +766,7 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
                 Run->Next = Now + .25;
                 return false;
             }
-            for (uint8 Item = Soil; Item < ResourceCount; ++Item)
+            for (uint8 Item = Soil; Item < GH::Inventory::MaterialCount(); ++Item)
                 if (Stock.Quantity(Item) > Stock.Quantity(Run->Stored)) Run->Stored = Item;
             if (!Run->bSelected)
             {
@@ -822,7 +822,7 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
         {
             if (Stock.Revision != 6) return false;
             TestTrue(TEXT("材料取回后数量恢复"), Stock.Quantity(Run->Stored) == Run->BeforeStore &&
-                Stock.Quantity(Run->Stored, false) == 0 && Stock.Quantity(Wood) == (Stock.bFreeTerrain ? Resources[Wood].Capacity : 5) - 2 && Stock.Quantity(Wood, false) == 0);
+                Stock.Quantity(Run->Stored, false) == 0 && Stock.Quantity(Wood) == (Stock.bFreeTerrain ? DefaultLimit(Wood) : 5) - 2 && Stock.Quantity(Wood, false) == 0);
             TestTrue(TEXT("关闭背包回到地表"), ClickButton(TEXT("CloseMaterials")));
             UE_LOG(LogTemp, Display, TEXT("NetworkInventory soil=%d stone=%d iron=%d copper=%d transferred=%d"),
                 Stock.Quantity(Soil), Stock.Quantity(Stone), Stock.Quantity(IronOre), Stock.Quantity(CopperOre), Run->Moved);
@@ -880,7 +880,7 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
                 Keys.Num(), CRC, Rocks);
             TestEqual(TEXT("普通服和满材料服均只结算两次采集"), Stock.Revision, 3);
             if (Stock.bFreeTerrain)
-                TestTrue(TEXT("背包超过原容量仍可采集"), Run->LastTotal > 4 * Resources[Soil].Capacity);
+                TestTrue(TEXT("背包超过原容量仍可采集"), Run->LastTotal > 4 * DefaultLimit(Soil));
             SendWalkKey(EKeys::I, true);
             SendWalkKey(EKeys::I, false);
             Run->Next = Now + .35;
@@ -897,7 +897,7 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
             const bool bFreeFill = Run->Step == 2;
             if (!Changed(Local, Run->Step) || Stock.Revision < Run->Step + (bFreeFill ? 1 : 2)) return false;
             int32 Total = 0;
-            for (int32 I = Soil; I < ResourceCount; ++I) Total += Stock.Quantity(I);
+            for (int32 I = Soil; I < GH::Inventory::MaterialCount(); ++I) Total += Stock.Quantity(I);
             TestTrue(TEXT("开凿与挖掘入库，填充不消耗材料"),
                 bFreeFill ? Total == Run->LastTotal : Total > Run->LastTotal);
             Run->LastTotal = Total;

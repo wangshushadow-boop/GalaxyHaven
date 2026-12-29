@@ -1,0 +1,4 @@
+Name,Id,Key,bStackable,ExtraSlots
+Rule_129,129,PracticeHelmet,false,0
+Rule_130,130,TrailPack,false,4
+Rule_131,131,Fiber,true,0

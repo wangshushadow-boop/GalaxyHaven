@@ -63,7 +63,7 @@ GH::Inventory::EChange FGHStockPayment::Prepare(const FGHInventorySnapshot& Sour
     if (Source.Revision <= 0 || Source.Layout.Version <= 0) return EChange::Stale;
     if (Source.Revision >= LastRegularVersion) return EChange::Exhausted;
     if (!Cost.HasCharge() || Source.Stock.Num() != GH::Stock::SlotCount ||
-        Source.Fractions.Num() != ResourceCount) return EChange::Invalid;
+        Source.Fractions.Num() != MaterialCount()) return EChange::Invalid;
     for (const int32 Change : Cost.Changes)
         if (Change > 0) return EChange::Invalid;
     static constexpr auto Limits = []
@@ -82,6 +82,11 @@ GH::Inventory::EChange FGHStockPayment::Prepare(const FGHInventorySnapshot& Sour
     for (int32 I = 0; I < ResourceCount; ++I)
     {
         const int64 Amount = Cost.Returns[I];
+        if (I >= Source.Fractions.Num())
+        {
+            if (Amount) return EChange::Invalid;
+            continue;
+        }
         const int32 Previous = Source.Fractions[I];
         if (Amount < 0 || Amount > int64(MAX_int32)*Scale || Previous < 0 || Previous >= Scale) return EChange::Invalid;
         Gains[I] = int32((Amount + Previous) / Scale);
@@ -103,7 +108,7 @@ bool FGHStockPayment::Apply(FGHInventorySnapshot& Target)
 {
     if (PreparedFor != &Target || Revision != Target.Revision || LayoutVersion != Target.Layout.Version) return false;
     std::copy(Stock.begin(), Stock.end(), Target.Stock.GetData());
-    std::copy(Fractions.begin(), Fractions.end(), Target.Fractions.GetData());
+    std::copy_n(Fractions.begin(), Target.Fractions.Num(), Target.Fractions.GetData());
     if (Layout.Version) Target.Layout = MoveTemp(Layout);
     ++Target.Revision;
     PreparedFor = nullptr;

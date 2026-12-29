@@ -23,6 +23,25 @@ struct FGHItemRow : public FTableRowBase
     UPROPERTY(VisibleAnywhere) FString Comment;
 };
 
+// 通过稳定的物品编号与 Items 行合并，正式配置和自动化变体共用同一结构。
+USTRUCT()
+struct FGHItemRule : public FTableRowBase
+{
+    GENERATED_BODY()
+    UPROPERTY() int32 Id = INDEX_NONE;
+    UPROPERTY() FString Key;
+    UPROPERTY() bool bStackable = false;
+    UPROPERTY() int32 ExtraSlots = 0;
+};
+
+UCLASS(Config=Game)
+class UGHItemRules final : public UObject
+{
+    GENERATED_BODY()
+public:
+    UPROPERTY(Config) TArray<FGHItemRule> Rules;
+};
+
 // 距离、半角和偏移接受常量或对应的 F10 参数键。吸血比例只接受整数基点。
 USTRUCT()
 struct FGHWeaponRow : public FTableRowBase
@@ -111,6 +130,7 @@ namespace GH::Pack
     struct FItemRows
     {
         TArray<FGHItemRow> Items;
+        TArray<FGHItemRule> Rules;
         TArray<FGHWeaponRow> Weapons;
         TArray<FGHRangedWeaponRow> Ranged;
         TArray<FGHWeaponVisualRow> Visuals;
@@ -120,6 +140,8 @@ namespace GH::Pack
     struct FItemCatalog
     {
         TMap<EEntry, FItemDefinition> Items;
+        TMap<FString, EEntry> ByKey;
+        TArray<EEntry> Materials;
         Melee::FWeaponProfiles Weapons;
         TMap<EEntry, FRangedProfile> Ranged;
         TMap<FName, FWeaponVisual> Visuals;

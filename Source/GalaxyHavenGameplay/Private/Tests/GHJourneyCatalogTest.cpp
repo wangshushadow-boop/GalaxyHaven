@@ -2,6 +2,7 @@
 #include "Economy/GHTradePlans.h"
 #include "Production/GHProductionPlans.h"
 #include "Inventory/GHInventoryComponent.h"
+#include "Inventory/GHItemCatalog.h"
 #include "Data/GHDataTables.h"
 #include "Data/GHJourneyRows.h"
 #include "Data/GHCatalogInteger.h"
@@ -160,7 +161,21 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
         return *R.Recipes.FindByPredicate([](const auto& Row){ return Row.Id == 2002; });
     };
     if (!TestTrue(TEXT("默认生产和制作指令存在"), Catalog.Recipes.Find(2001) && Catalog.Recipes.Find(2002))) return false;
-    Invalid(TEXT("Product"), [&](auto& R){ WorkRow(R).Product = TEXT("SurveyPack"); });
+    const auto* Product = GH::Pack::FindItem(Craft(Rows).Product);
+    TestTrue(TEXT("商品、工单和装备发布稳定物品编号，设施没有产物"),
+        Catalog.Shops.Find(1001) && Catalog.Shops.Find(1001)->ProductId == int32(GH::Pack::EEntry::Metal) &&
+        Catalog.Recipes.Find(2001)->ProductId == int32(GH::Pack::EEntry::Plank) &&
+        Catalog.Recipes.Find(2001)->Material() == Plank &&
+        Product && Catalog.Recipes.Find(2002)->ProductId == int32(Product->Entry) &&
+        Catalog.Recipes.Find(2002)->Material() == ResourceCount &&
+        Catalog.Facilities.Find(8001) && Catalog.Facilities.Find(8001)->ProductId == INDEX_NONE);
+    Invalid(TEXT("Product"), [&](auto& R){ WorkRow(R).Product = Craft(R).Product; });
+    Invalid(TEXT("Product"), [&](auto& R){ Craft(R).Product = TEXT("Metal"); });
+    Invalid(TEXT("Product"), [&](auto& R){ Craft(R).Product = TEXT("41"); });
+    Invalid(TEXT("Item"), [](auto& R){ R.Shops[0].Item = TEXT("256"); });
+    Invalid(TEXT("Product"), [&](auto& R){ Craft(R).Product = TEXT("Unknown"); });
+    Invalid(TEXT("Item"), [&](auto& R){ R.Shops[0].Item = Craft(R).Product; });
+    Invalid(TEXT("Material 未知"), [&](auto& R){ R.FacilityCosts[0].Material = Craft(R).Product; });
     Invalid(TEXT("Quantity"), [&](auto& R){ WorkRow(R).Product = TEXT("Brick"); });
     Invalid(TEXT("Station"), [&](auto& R){ WorkRow(R).Station = TEXT("1001"); });
     Invalid(TEXT("Station"), [&](auto& R){ WorkRow(R).Station = TEXT("9999"); });
@@ -232,8 +247,15 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
     Initial[Plank] = 1;
     FGHInventorySnapshot Stock;
     Stock.Layout.Initialize(Initial);
-    Stock.Chest.Init(0, ResourceCount);
+    Stock.Chest.Init(0, MaterialCount());
     Stock.Revision = 1;
+    FGHOffer InvalidProduct;
+    InvalidProduct.Quantity.Constant = InvalidProduct.UnitPrice.Constant = 1;
+    for (int32 Id : {INDEX_NONE, 256, int32(GH::Pack::EEntry::Helmet)})
+    {
+        InvalidProduct.ProductId = Id;
+        TestFalse(TEXT("无效编号和不能堆叠的装备不生成材料报价"), !!GH::Economy::Price(&InvalidProduct, World));
+    }
     for (const auto Action : {A::Trade, A::StartRecipe, A::CraftRecipe, A::BuildMill})
         TestFalse(TEXT("目录操作必须明确指定编号"), !!ResolveDefinition(Action, 0, Catalog));
     struct FCase { int32 Id; EResource Item; int32 Amount; int64 Coins; };
@@ -266,7 +288,7 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
     TestTrue(TEXT("木板开工后扣料，记录产量和时长"), GH::Production::StartOrder(Boards, 0, Bag, Basic, World) == EGHResult::Success &&
         Basic.Produced(Plank) == 1 && Basic.DurationMs == 3000 && Bag.Quantity(Wood) == 2 && Bag.Quantity(Plank) == 1);
     TestTrue(TEXT("背包按原配方生成实例"), Gear && !Gear->DurationMs.Get(World) &&
-        GH::Production::Recipe(Gear, Bag, World) == EGHResult::Success && Bag.Layout.Has(GH::Pack::EEntry::SurveyPack) &&
+        GH::Production::Recipe(Gear, Bag, World) == EGHResult::Success && Bag.Layout.Has(GH::Pack::EEntry(Gear->ProductId)) &&
         Bag.Quantity(Plank) == 0 && Bag.Quantity(Metal) == 1);
     const auto Before = Bag;
     int64 Balance = 0;

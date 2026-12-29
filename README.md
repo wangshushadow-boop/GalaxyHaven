@@ -521,7 +521,7 @@ python Scripts/workspace.py data --check
 - 接取委托、学习或使用技能、交易、建厂及制作都显式提交所选目录编号。疾步快捷键指定技能 3001。专服复核编号、动作类型、目录版本和适用的报价。
 - 商品、配方和设施各自使用表内唯一的正整数 ID，每表最多启用 128 项。`SortOrder` 决定显示顺序，同序按 ID 排列。`Enabled` 使用 `On` 或 `Off`。保留原六个 ID 和锯木厂 8001 的用途。
 - `Buy` 与 `Sell` 在 `Camp` 交易。例中出售 2 金属得到 20 星币，再买 1 木板剩 13 星币。
-- `Work` 配置产物、产量和毫秒时长。`Mill` 允许在公共营地或个人设施加工，填写设施编号可限定工位。例中扣 3 木材，2 秒后领 2 木板。`Craft` 在 `Portable` 即时制作勘探背包，时长填 `-`。
+- `Work` 配置产物、产量和毫秒时长。`Mill` 允许在公共营地或个人设施加工，填写设施编号可限定工位。例中扣 3 木材，2 秒后领 2 木板。`Craft` 在 `Portable` 即时制作一件可穿戴物品，`Product` 填物品编号或目录键，时长填 `-`。
 - 数值可按现有配置使用对应的 F10 参数键。商品、配方和设施分别维护目录版本与调价版本。`Crafting.MillWood` 属于 `Facility` 调参域。专服把当前数值和报价版本一起下发，未开启调试的客户端也使用专服报价。开工时保存实际投入、产出与时长，后续调参只影响新单。
 
 使用仓库默认配置运行 `python Tests/verify_journey.py --quick Server Catalog CatalogReject CatalogLateJoin JourneyIsolation`。专服用 `-GHJourneyCatalogTest` 追加示例。当前正式营地目录包含 11 项商品、12 项配方和 6 种生产设施。可在[配置手册](GameData/README.md#building)中按设施编号查找建造费用和专用工单。
@@ -724,10 +724,10 @@ Item_129,129,练习头盔,Helmet,-,-,-,true,练习同槽换装
 
 落地后打开背包双击练习长剑，按 **K** 切回骑士长剑。两把剑共用挥砍动作。练习剑的触及距离为 150 厘米，半角为 40°，接触窗口向后偏移 20 毫秒。练习剑的 `DrainBp` 为 2000，每个目标按实际扣血的 20% 分别向下取整恢复生命，吸盾和过量伤害不计。正式三把剑默认不吸血。按下时记录实际装备与攻击参数，换装会取消旧按压和未结算的攻击。已经开始的攻击不会改用新武器的距离。穿戴变体沿用对应部位的角色外观，背包中用名称和图标颜色区分。
 
-- 保留[物品目录](Source/GalaxyHavenGameplay/Private/Inventory/GHItemCatalog.cpp)要求的固定编号和槽位。新增变体从 128–191 中选未占用的编号，跳过枪械专用的 142–144。可选 `Hand` 配 `Sword`，或选 `Helmet`、`Armor`、`Gloves`、`Guards`、`Pendant`、`Shield`、`Boots`。背包扩容仍由勘探背包处理。
-- 初始背包最多发放 16 件变体。巡林短剑和三把枪共占 4 个名额。`bStarter=false` 只关闭初始发放。
-- 目录加载拒绝重复编号、未知攻击和外观、槽位与行为不匹配、超出容量的初始发放。模型和贴图需要在客户端已有对应资源。新增动作类型、新材料索引和新扩容规则仍需要代码。
-- 仓库默认不发放上述两件物品。`python Tests/verify_journey.py --quick ItemServer ItemVariant` 会通过 `-GHItemVariantTest` 追加 [独立测试条目](Tests/GameData/ItemVariant/Items.csv)。运行时请保留默认物品表，避免重复编号。`ItemServer` 验证目录、装备槽与近战快照，`ItemVariant` 验证一服双端换装、迟到输入、实际出手窗口、吸血与招架反击。`ItemVariant` 和 `RiposteKill` 延长招架窗以适应联机波动，`ContactServer` 和 `ItemServer` 仍按默认 100 毫秒检查边界。
+- 保留[物品目录](Source/GalaxyHavenGameplay/Private/Inventory/GHItemCatalog.cpp)要求的固定编号和槽位。新增变体从 128–191 中选未占用的编号，跳过枪械专用的 142–144。可选 `Hand` 配 `Sword`，或选 `Helmet`、`Armor`、`Gloves`、`Guards`、`Pendant`、`Pack`、`Shield`、`Boots`。普通材料使用 `Bag`。按[物品定义](GameData/README.md#items)配置堆叠与扩容。
+- 八种材料时初始背包最多发放 16 件变体，每新增一种材料预留一格。巡林短剑和三把枪共占 4 个名额。`bStarter=false` 只关闭初始发放。
+- 目录加载拒绝重复编号、未知攻击和外观、槽位与行为不匹配、超出容量的初始发放。模型和贴图需要在客户端已有对应资源。新增普通材料或改变背包扩容格数只改配置。专服恢复库存前核对两端物品目录版本。
+- 仓库默认不发放上述两件物品。`python Tests/verify_journey.py --quick ItemServer ItemVariant` 会通过 `-GHItemVariantTest` 追加 [独立测试条目](Tests/GameData/ItemVariant/Items.csv)。运行时请保留默认物品表，避免重复编号。`AllItems` 也追加这组变体，验证两端换装都能得到 37 格。`ItemServer` 验证目录、纤维的跨表引用、装备制作、两款背包互换与满包回滚、近战快照，`ItemVariant` 验证一服双端换装、迟到输入、实际出手窗口、吸血与招架反击。`ItemVariant` 和 `RiposteKill` 延长招架窗以适应联机波动，`ContactServer` 和 `ItemServer` 仍按默认 100 毫秒检查边界。
 
 ### 长剑和弓箭
 
@@ -779,7 +779,7 @@ Item_129,129,练习头盔,Helmet,-,-,-,true,练习同槽换装
 
 ### 背包与私人箱子
 
-地表按 **Tab** 或 **I** 打开[随身背包](Source/GalaxyHavenClient/Private/UI/Inventory/SGHFieldPack.cpp)。背包上方常驻角色预览和八个穿戴位，下方的 33 个基础物品格按每行 6 格排列。地表背包默认靠右，在快捷栏上方等比缩放。拖动标题栏可移动背包、箱子界面或星球详情。星图和地表共用同一份背包。穿戴件同步外观。穿上护甲可减免训练兽的 2 点反击伤害。勘探背包替换普通背包后增加 2 格，穿戴位地址保持不变。
+地表按 **Tab** 或 **I** 打开[随身背包](Source/GalaxyHavenClient/Private/UI/Inventory/SGHFieldPack.cpp)。背包上方常驻角色预览和八个穿戴位，下方的 33 个基础物品格按每行 6 格排列。地表背包默认靠右，在快捷栏上方等比缩放。拖动标题栏可移动背包、箱子界面或星球详情。星图和地表共用同一份背包。穿戴件同步外观。穿上护甲可减免训练兽的 2 点反击伤害。扩容格数取自穿戴物品的 `ExtraSlots`，勘探背包默认增加 2 格。换小背包或卸下时会先安置原装备并搬回失效格内的物品，空间不足则整笔拒绝。
 
 地表底部的[十格快捷栏](Source/GalaxyHavenClient/Private/UI/Inventory/GHHotbar.cpp)共用工具、武器、方材和组合绑定。把工具或武器从背包拖入，或右键选「绑定快捷栏」。方材和组合从 B 面板拖入。整理背包不会开始施工。
 
@@ -812,7 +812,7 @@ Item_129,129,练习头盔,Helmet,-,-,-,true,练习同槽换装
 | 金属 | 营地金属点、商店或个人战利品 | 2048 | 64 |
 | 砖块 | 砖窑、营地商店或个人战利品 | 2048 | 64 |
 
-[材料定义](Source/GalaxyHavenGameplay/Public/Inventory/GHMaterials.h)由游戏维护。天然实体按开洞前地表计算埋深，依次检查表土、主洞一侧的任务铜矿、[天然矿脉](Source/GalaxyHavenGameplay/Private/Planet/GHOreVeins.h)和基岩。任务铜矿沿变径洞壁延伸。天然矿带沿三维噪声等值面分布，随埋深适度加宽，第二个噪声场将矿带分成富铁段、富铜段和石材间隔。
+[材料目录](GameData/README.md#materials)统一库存、交易、配方和掉落。天然实体按开洞前地表计算埋深，依次检查表土、主洞一侧的任务铜矿、[天然矿脉](Source/GalaxyHavenGameplay/Private/Planet/GHOreVeins.h)和基岩。任务铜矿沿变径洞壁延伸。天然矿带沿三维噪声等值面分布，随埋深适度加宽，第二个噪声场将矿带分成富铁段、富铜段和石材间隔。
 
 瞄准时显示命中表面附近的材料，实际收益按整次挖掘或隧道内被移除的实体采样点统计，每点一份。插值带和坍塌掉落的岩块不额外产出。
 

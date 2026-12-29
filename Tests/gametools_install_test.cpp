@@ -96,6 +96,15 @@ int main()
         return 1;
     }
 
+    inventory::Slot Gear[]{{3, 1, 11, false}, {0, 2, 9}};
+    inventory::Slot Worn{4, 1, 12, false};
+    if (inventory::exchange_equipped(Gear, Worn, 0, 2, 1) != inventory::SlotStatus::NoCapacity ||
+        Worn.instance != 12 || Gear[0].instance != 11 || Gear[1].count != 2)
+    {
+        std::fputs("equipment rollback failed\n", stderr);
+        return 1;
+    }
+
     const std::int32_t Lengths[]{1, 5, 10, 20}, Stock[]{0, 0, 1, 1};
     std::int32_t Used[4]{};
     if (!building::plan_stock_span({Lengths, Stock}, {0, 30}, 2, Used) || Used[2] != 1 || Used[3] != 1)

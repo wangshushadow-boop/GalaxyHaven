@@ -41,8 +41,8 @@ namespace GH::Building::BuildText
     {
         static const TCHAR* Names[] = {TEXT("Wood"),TEXT("Soil"),TEXT("Stone"),TEXT("Iron ore"),
             TEXT("Copper ore"),TEXT("Planks"),TEXT("Metal"),TEXT("Brick")};
-        static_assert(UE_ARRAY_COUNT(Names) == Inventory::ResourceCount);
-        return English() ? Names[Index] : Inventory::MaterialName(Index);
+        static_assert(UE_ARRAY_COUNT(Names) == Inventory::BaseResourceCount);
+        return English() && Index >= 0 && Index < Inventory::BaseResourceCount ? Names[Index] : Inventory::MaterialName(Index);
     }
 
     FString Quote(const FConstructionCost& Cost, double UsedCm, const FGHInventorySnapshot* Bag)

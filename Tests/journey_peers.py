@@ -9,7 +9,7 @@ from journey_logs import read_log, report_hit_samples, report_hit_traffic, repor
 from journey_plan import EFFECT_CASES
 
 ROLES = {
-    "AllItems": (r"NetworkAllItems OK capacity=(\d+)", ["35", "35"]),
+    "AllItems": (r"NetworkAllItems OK capacity=(\d+)", ["37", "37"]),
     "FacilityVariant": (r"NetworkFacilityVariant OK first=(\d) facility=8091 recipe=2097 brick=(\d+)\b", [("0", "0"), ("1", "2")]),
     "QuestVariant": (r"NetworkQuestVariant OK first=(\d) hits=2 quest=5091 monster=6091 table=7091 brick=2 balance=137\b", ["0", "1"]),
     "SkillVariant": (r"NetworkSkillVariant OK driver=(\d) balance=(\d+) skill=3091", [("0", "0"), ("1", "8")]),

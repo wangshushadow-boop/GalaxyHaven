@@ -5,6 +5,7 @@
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Data/GHOfferCatalog.h"
+#include "Inventory/GHItemCatalog.h"
 
 namespace GH::Camp
 {
@@ -25,6 +26,8 @@ namespace GH::Camp
         if (!Game) return 0;
         if (Command == A::Learn || Command == A::Dash) return Game->Catalogs().Skills().Version;
         if (Command == A::Accept) return Game->Catalogs().Quests().Version;
+        if (Command == A::CraftRecipe && (!Game->Catalogs().ItemVersion() ||
+            Game->Catalogs().ItemVersion() != Pack::ItemCatalogVersion())) return 0;
         return Game->Catalogs().Offers().For(Command).Version;
     }
 

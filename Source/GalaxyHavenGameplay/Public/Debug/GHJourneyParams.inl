@@ -8,8 +8,8 @@ GH_PARAM(SellWoodCount, TEXT("Economy.SellWoodCount"), TEXT("每次卖木材"), 
 GH_PARAM(OrderDurationMs, TEXT("Crafting.OrderDurationMs"), TEXT("木板加工时长"), TEXT("Crafting"), TEXT("ms"), GH_CSV, 10, 600000, 1, true, TEXT("下次开工"))
 GH_PARAM(OrderWood, TEXT("Crafting.OrderWood"), TEXT("每单投入木材"), TEXT("Crafting"), TEXT("份"), GH_CSV, 1, 2048, 1, true, TEXT("下次开工"))
 GH_PARAM(OrderPlanks, TEXT("Crafting.OrderPlanks"), TEXT("每单木板产出"), TEXT("Crafting"), TEXT("份"), GH_CSV, 1, 2048, 1, true, TEXT("下次开工"))
-GH_PARAM(GearPlank, TEXT("Crafting.GearPlank"), TEXT("勘探背包木板"), TEXT("Crafting"), TEXT("份"), GH_CSV, 1, 2048, 1, true, TEXT("下次开工"))
-GH_PARAM(GearMetal, TEXT("Crafting.GearMetal"), TEXT("勘探背包金属"), TEXT("Crafting"), TEXT("份"), GH_CSV, 1, 2048, 1, true, TEXT("下次开工"))
+GH_PARAM(GearPlank, TEXT("Crafting.GearPlank"), TEXT("随身制作木板用量"), TEXT("Crafting"), TEXT("份"), GH_CSV, 1, 2048, 1, true, TEXT("下次开工"))
+GH_PARAM(GearMetal, TEXT("Crafting.GearMetal"), TEXT("随身制作金属用量"), TEXT("Crafting"), TEXT("份"), GH_CSV, 1, 2048, 1, true, TEXT("下次开工"))
 GH_PARAM(MillWood, TEXT("Crafting.MillWood"), TEXT("锯木厂木材"), TEXT("Facility"), TEXT("份"), GH_CSV, 1, 2048, 1, true, TEXT("下次开工"))
 
 GH_PARAM(CampReach, TEXT("Journey.CampReach"), TEXT("营地与工坊交互距离"), TEXT("Journey"), TEXT("cm"), 750, 10, 5000, 1, true, TEXT("下次交互"))

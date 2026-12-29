@@ -2316,7 +2316,7 @@
     {
       "id": "GearPlank",
       "key": "Crafting.GearPlank",
-      "label": "勘探背包木板",
+      "label": "随身制作木板用量",
       "domain": "Crafting",
       "unit": "份",
       "policy": "下次开工",
@@ -2330,7 +2330,7 @@
     {
       "id": "GearMetal",
       "key": "Crafting.GearMetal",
-      "label": "勘探背包金属",
+      "label": "随身制作金属用量",
       "domain": "Crafting",
       "unit": "份",
       "policy": "下次开工",

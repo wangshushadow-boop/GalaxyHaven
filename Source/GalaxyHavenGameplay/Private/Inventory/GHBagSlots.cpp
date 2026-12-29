@@ -1,6 +1,6 @@
 #include "Inventory/GHBagSlots.h"
 #include "Inventory/GHItemCatalog.h"
-#include <gametools/equipment/loadout.hpp>
+#include "Planet/GHEquipment.h"
 #include <gametools/inventory/slots.hpp>
 #include <gametools/inventory/transfer.hpp>
 
@@ -15,7 +15,8 @@ namespace GH::Pack
 
     static Inv::Slot ReadSlot(const FGHBagSlot& Cell)
     {
-        return {Cell.Type, Cell.Count, Cell.InstanceId, MaterialIndex(Cell.Item()) != Inventory::ResourceCount};
+        const auto* Item = Cell.Count ? FindItem(Cell.Item()) : nullptr;
+        return {Cell.Type, Cell.Count, Cell.InstanceId, Item && Item->bStackable};
     }
 
     static FGHBagSlot WriteSlot(const Inv::Slot& Cell)
@@ -26,8 +27,8 @@ namespace GH::Pack
     // 只投影普通格和扩展格，穿戴位的网络下标保持不变。
     static auto ReadBag(const TArray<FGHBagSlot>& Slots)
     {
-        std::array<Inv::Slot,Cells + BonusCells> Bag;
-        for (int32 I = 0; I < Cells + BonusCells; ++I) Bag[I] = ReadSlot(Slots[BagSlot(I)]);
+        std::array<Inv::Slot, Cells + MaxBonusCells> Bag;
+        for (int32 I = 0; I < Cells + MaxBonusCells; ++I) Bag[I] = ReadSlot(Slots[BagSlot(I)]);
         return Bag;
     }
 
@@ -45,43 +46,11 @@ namespace GH::Pack
         }
         return INDEX_NONE;
     }
-
-    static bool CanChangeEquipment(const TArray<FGHBagSlot>& Slots, int32 From, int32 To)
-    {
-        using namespace gametools::equipment;
-        if (!ItemCatalogVersion()) return false;
-        Item Equipped[Wearables];
-        size_t Count = 0;
-        for (int32 I = 0; I < Wearables; ++I)
-        {
-            const auto& Cell = Slots[Cells + I];
-            if (!Cell.Count) continue;
-            if (Cell.Count != 1 || WearSlot(Cell.Item()) != Cells + I) return false;
-            Equipped[Count++] = {Cell.InstanceId, uint64(1) << I};
-        }
-        const bool bEquip = IsWearSlot(To);
-        if (bEquip ? WearSlot(Slots[From].Item()) != To : Slots[To].Count != 0) return false;
-        const Request Change{bEquip ? Action::Equip : Action::Unequip,
-            {Slots[From].InstanceId, bEquip ? uint64(1) << (To - Cells) : 0}};
-        std::uint64_t Removed[1]{};
-        const auto Plan = plan_change({Equipped,Count}, (1u << Wearables) - 1, Change, Removed);
-        const auto& Previous = Slots[bEquip ? To : From];
-        return Plan.status == Status::Success && Plan.count == size_t(Previous.Count) &&
-            Removed[0] == Previous.InstanceId;
-    }
 }
 
-bool FGHBagLayout::SurveyEquipped() const
+int32 FGHBagLayout::BonusSlots() const
 {
-    using namespace GH::Pack;
-    const int32 Index = WearSlot(EEntry::Pack);
-    return Slots.IsValidIndex(Index) && Slots[Index].Item() == EEntry::SurveyPack && Slots[Index].Count == 1;
-}
-
-int32 FGHBagLayout::Capacity() const
-{
-    using namespace GH::Pack;
-    return SurveyEquipped() ? Cells + BonusCells : Cells;
+    return GH::Equipment::BonusSlots(Slots);
 }
 
 bool FGHBagLayout::IsBagSlot(int32 Index) const
@@ -132,21 +101,28 @@ void FGHBagLayout::Initialize(const GH::Inventory::FAmounts& Totals)
     Reconcile(Totals);
 }
 
-GH::Inventory::EChange FGHBagLayout::Reconcile(const GH::Inventory::FAmounts& Totals, bool bCraftSurveyPack)
+GH::Inventory::EChange FGHBagLayout::Reconcile(const GH::Inventory::FAmounts& Totals, GH::Pack::EEntry Product)
 {
     using namespace GH::Pack;
     using GH::Inventory::EChange;
     if (Version == MAX_int32) return EChange::Exhausted;
     if (Slots.Num() != Total) return EChange::Invalid;
-    if (bCraftSurveyPack && Has(EEntry::SurveyPack)) return EChange::Already;
+    if (Product != EEntry::Empty)
+    {
+        const auto* Item = FindItem(Product);
+        if (!Item || Item->bStackable || !IsWearSlot(Item->Slot)) return EChange::Invalid;
+        if (Has(Product)) return EChange::Already;
+    }
+    for (int32 I = GH::Inventory::MaterialCount(); I < GH::Inventory::ResourceCount; ++I)
+        if (Totals[I]) return EChange::Invalid;
     Inv::Slot Targets[GH::Inventory::ResourceCount + 1];
     int32 Count = 0;
-    for (const auto Item : MaterialEntries)
+    for (const auto Item : MaterialEntries())
     {
         Targets[Count] = {uint8(Item), Totals[Count]};
         ++Count;
     }
-    if (bCraftSurveyPack) Targets[Count++] = {uint8(EEntry::SurveyPack), 1, 0, false};
+    if (Product != EEntry::Empty) Targets[Count++] = {uint8(Product), 1, 0, false};
     auto Next = ReadBag(Slots);
     auto Bag = std::span(Next).first(Capacity());
     const auto Result = Inv::reconcile_slots(Bag, {Targets, size_t(Count)});
@@ -180,22 +156,19 @@ GH::Inventory::EChange FGHBagLayout::Move(int32 From, int32 To, int32 Amount, in
     auto& B = Slots[To];
     if (IsWearSlot(From) || IsWearSlot(To))
     {
-        if (Amount != 1 || A.Count != 1 || (IsWearSlot(From) && IsWearSlot(To)) ||
-            !CanChangeEquipment(Slots,From,To)) return EChange::Invalid;
+        if (Amount != 1) return EChange::Invalid;
+        const auto NextCapacity = GH::Equipment::CapacityAfterChange(Slots, From, To);
+        if (!NextCapacity) return EChange::Invalid;
         const int32 WornSlot = IsWearSlot(From) ? From : To;
         const int32 Ordinary = IsWearSlot(From) ? To : From;
-        if (Slots[WornSlot].Item() == EEntry::SurveyPack)
-        {
-            // 卸下的背包也占一个格，先放入候选再试算缩容。
-            auto Next = ReadBag(Slots);
-            Next[Ordinary < Cells ? Ordinary : Ordinary - Wearables] = ReadSlot(Slots[WornSlot]);
-            const auto Result = Inv::shrink_slots(Next, Cells);
-            if (Result == Inv::SlotStatus::NoCapacity) return EChange::NoSlot;
-            if (Result != Inv::SlotStatus::Success) return EChange::Invalid;
-            Slots[WornSlot] = Slots[Ordinary];
-            WriteBag(Slots, Next);
-        }
-        else Swap(A,B);
+        auto Next = ReadBag(Slots);
+        auto Equipped = ReadSlot(Slots[WornSlot]);
+        const auto Result = Inv::exchange_equipped(Next, Equipped, Ordinary < Cells ? Ordinary : Ordinary - Wearables,
+            Capacity(), *NextCapacity);
+        if (Result == Inv::SlotStatus::NoCapacity) return EChange::NoSlot;
+        if (Result != Inv::SlotStatus::Success) return EChange::Invalid;
+        Slots[WornSlot] = WriteSlot(Equipped);
+        WriteBag(Slots, Next);
     }
     else
     {

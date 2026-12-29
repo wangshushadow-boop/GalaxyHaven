@@ -28,7 +28,7 @@ bool FGHStockTest::RunTest(const FString&)
         FAmounts Initial{};
         Initial[Wood] = WoodCount;
         State.Stock.Init(0,S::SlotCount);
-        State.Fractions.Init(0,ResourceCount);
+        State.Fractions.Init(0, GH::Inventory::MaterialCount());
         State.Layout.Initialize(Initial);
         return State;
     };
