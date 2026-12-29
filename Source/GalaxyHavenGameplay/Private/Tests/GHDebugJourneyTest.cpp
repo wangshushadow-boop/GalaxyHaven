@@ -1,9 +1,11 @@
-#include "Journey/GHJourneyRules.h"
+#include "Data/GHOfferCatalog.h"
 #include "Players/GHProgressPlans.h"
 #include "Quest/GHQuestPlans.h"
 #include "Economy/GHTradePlans.h"
 #include "Inventory/GHInventoryComponent.h"
+#include "Combat/GHMonsterCatalog.h"
 #include "Quest/GHQuestCatalog.h"
+#include "Rewards/GHLootTable.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "Misc/AutomationTest.h"
@@ -14,7 +16,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHDebugJourneyTest, "GalaxyHaven.Debug.Journey
 
 bool FGHDebugJourneyTest::RunTest(const FString&)
 {
-    using namespace GH::Journey;
+    using namespace GH::Offers;
     using namespace GH::Inventory;
     using GH::Players::TurnIn;
     using P = EGHParam;
@@ -39,42 +41,58 @@ bool FGHDebugJourneyTest::RunTest(const FString&)
         TestTrue(TEXT("指定第三档掉落"),Apply({{P::LootOne,0},{P::LootTwo,0}}));
         TestTrue(TEXT("按单锁定奖励"),Apply({{P::QuestTarget,2},{P::QuestReward,125}}));
         TestEqual(TEXT("调价不影响松键"),QuoteVersion(A::ReleaseCharge,World),Release);
-        const bool bLive = GH::Debug::Enabled();
-        TestTrue(TEXT("旧报价随生效版本失效"),(Quote != QuoteVersion(A::Trade,World)) == bLive);
-        FGHQuestCatalog Offers;
-        TestTrue(TEXT("加载调参后的委托和掉落表"), GH::Quests::LoadCatalog(Offers, World).IsEmpty());
-        const auto* Table = Offers.FindTable(7001);
+        TestTrue(TEXT("旧报价随生效版本失效"),QuoteVersion(A::Trade,World) == Quote + 1);
+        FGHLootCatalog Loot;
+        FGHMonsterCatalog Monsters;
+        FGHQuestCatalog Quests;
+        TestTrue(TEXT("分别加载调参后的掉落、怪物与委托目录"), GH::Rewards::LoadCatalog(Loot, World).IsEmpty() &&
+            GH::Monsters::LoadCatalog(Monsters, Loot, World).IsEmpty() &&
+            GH::Quests::LoadCatalog(Quests, Monsters, Loot, World).IsEmpty());
+        const auto* Table = Loot.Find(7001);
         const auto* Item = Table ? Table->Draw(0) : nullptr;
         TestTrue(TEXT("下次掉落"), Item && Item->Material == Metal && Item->Amount == 3);
         FGHInventorySnapshot Bag;
         Bag.Layout.Initialize({});
         Bag.Chest.Init(0,ResourceCount);
         Bag.Revision = 1;
-        FGHJourneyCatalog Catalog;
-        TestTrue(TEXT("加载测试世界目录"), GH::Journey::LoadCatalog(Catalog).IsEmpty());
+        FGHOffers Catalog;
+        TestTrue(TEXT("加载测试世界目录"), GH::Offers::LoadCatalog(Catalog).IsEmpty());
+        Catalog.CaptureValues(World);
+        const auto MillQuote = QuoteVersion(A::BuildMill, World);
+        const auto RecipeQuote = QuoteVersion(A::StartRecipe, World);
+        const auto TradeQuote = QuoteVersion(A::Trade, World);
+        const int32 MillRevision = Catalog.Facilities.Revision;
+        const int32 RecipeRevision = Catalog.Recipes.Revision;
+        const int32 TradeRevision = Catalog.Shops.Revision;
+        TestTrue(TEXT("设置下一座锯木厂的费用"), Apply({{P::MillWood,3}}));
         Catalog.CaptureValues(World);
         const auto* Mill = ResolveDefinition(A::BuildMill, 8001, Catalog);
-        const auto OldQuote = QuoteVersion(A::BuildMill, World);
-        const int32 Revision = Catalog.RecipeRevision;
-        TestTrue(TEXT("设置下一座锯木厂的费用"), Apply({{P::MillWood,3}}));
-        TestEqual(TEXT("开工和即时制作使用同一报价版本"), QuoteVersion(A::StartRecipe, World), QuoteVersion(A::CraftRecipe, World));
-        Catalog.CaptureValues(World);
-        TestTrue(TEXT("建厂费用与开工报价使用同一版本"),
+        const auto NewMillQuote = QuoteVersion(A::BuildMill, World);
+        TestTrue(TEXT("建厂费用只更新设施版本，旧工单与商店报价仍然有效"),
             Mill && Mill->Inputs.Num() == 1 && Mill->Inputs[0].Item == Wood &&
-            Mill->Inputs[0].Quantity.Constant == (bLive ? 3 : 4) &&
-            Catalog.RecipeRevision == Revision + 1 &&
-            QuoteVersion(A::BuildMill, World) == QuoteVersion(A::StartRecipe, World) &&
-            (OldQuote != QuoteVersion(A::BuildMill, World)) == bLive);
+            Mill->Inputs[0].Quantity.Constant == 3 &&
+            Catalog.Facilities.Revision == MillRevision + 1 && NewMillQuote == MillQuote + 1 &&
+            Catalog.Recipes.Revision == RecipeRevision && QuoteVersion(A::StartRecipe, World) == RecipeQuote &&
+            Catalog.Shops.Revision == TradeRevision && QuoteVersion(A::Trade, World) == TradeQuote);
+        TestTrue(TEXT("调整加工时长"), Apply({{P::OrderDurationMs,3200}}));
+        Catalog.CaptureValues(World);
+        const auto* Recipe = ResolveDefinition(A::StartRecipe, 2001, Catalog);
+        TestTrue(TEXT("配方调参不影响建厂和交易，开工与即时制作共用新配方报价"),
+            Recipe && Recipe->DurationMs.Constant == 3200 &&
+            Catalog.Recipes.Revision == RecipeRevision + 1 && QuoteVersion(A::StartRecipe, World) == RecipeQuote + 1 &&
+            QuoteVersion(A::StartRecipe, World) == QuoteVersion(A::CraftRecipe, World) &&
+            Catalog.Facilities.Revision == MillRevision + 1 && QuoteVersion(A::BuildMill, World) == NewMillQuote &&
+            Catalog.Shops.Revision == TradeRevision && QuoteVersion(A::Trade, World) == TradeQuote);
         int64 Balance = 100;
         TestTrue(TEXT("只扣当前报价"),GH::Economy::Exchange(ResolveDefinition(A::Trade, 1004, Catalog), Bag, Balance, World) == EGHResult::Success &&
-            Balance == (bLive ? 82 : 85) && Bag.Quantity(Metal) == 1);
+            Balance == 82 && Bag.Quantity(Metal) == 1);
         FGHQuestProgress State;
         FGHWallet Wallet;
-        TestTrue(TEXT("接单"), GH::Quests::AcceptQuest(State, Offers.Find(5001)) == EGHResult::Success &&
+        TestTrue(TEXT("接单"), GH::Quests::AcceptQuest(State, Quests.Find(5001)) == EGHResult::Success &&
             State.Kind == Kind::Defeat && State.CanSummon());
-        TestTrue(TEXT("修改下一单"), Apply({{P::QuestReward,1},{P::QuestTarget,3}}) && Offers.CaptureValues(World));
+        TestTrue(TEXT("修改下一单"), Apply({{P::QuestReward,1},{P::QuestTarget,3}}) && Quests.CaptureValues(World));
         FGHQuestProgress Next;
-        TestTrue(TEXT("新接单使用新值"), GH::Quests::AcceptQuest(Next, Offers.Find(5001)) == EGHResult::Success &&
+        TestTrue(TEXT("新接单使用新值"), GH::Quests::AcceptQuest(Next, Quests.Find(5001)) == EGHResult::Success &&
             Next.Reward == 1 && Next.Target == 3);
         TestTrue(TEXT("非目标类型和怪物不计进度"), !GH::Quests::CreditDefeat(State, Kind::FieldHunt, 6001) &&
             !GH::Quests::CreditDefeat(State, Kind::Defeat, 6091) && State.Progress == 0);
@@ -84,7 +102,7 @@ bool FGHDebugJourneyTest::RunTest(const FString&)
             !GH::Quests::CreditDefeat(State, Kind::Defeat, 6001) && State.Progress == 2);
         TestTrue(TEXT("交单只发原奖励一次"), TurnIn(State, Wallet) == EGHResult::Success &&
             TurnIn(State, Wallet) == EGHResult::Already && Wallet.Balance == 125 &&
-            GH::Quests::AcceptQuest(State, Offers.Find(5001)) == EGHResult::Already);
+            GH::Quests::AcceptQuest(State, Quests.Find(5001)) == EGHResult::Already);
 
         const int32 Before = Store->Revision(P::OrderWood);
         TestFalse(TEXT("木材超限拒绝整个配方批次"), Apply({{P::OrderWood,1001},{P::OrderPlanks,2}}));

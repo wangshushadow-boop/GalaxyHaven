@@ -58,20 +58,20 @@ bool FGHOrderLossTest::RunTest(const FString&)
     J.Order.Inputs[Wood] = 1;
     J.Order.Inputs[Metal] = 1;
     J.Order.Outputs[Brick] = 2;
-    Job->Production.Commit(*Job);
+    Job->StartProduction();
     TestTrue(TEXT("加工保护整个安装面"), Mill->IsOperating() &&
         AGHFieldStation::InUse(*World,MAX_int32) && AGHFieldStation::InUse(*World,MAX_int32-1));
-    Job->Production.SetOperating(*Job, false);
+    Job->SetOperating(false);
     J.Order.Stage = EGHOrder::Ready;
     TestTrue(TEXT("停机待领仍占用安装面"), !Mill->IsOperating() && AGHFieldStation::InUse(*World,MAX_int32));
     J.Order.Stage = EGHOrder::Collected;
-    Job->Production.Commit(*Job);
+    Job->StartProduction();
     TestFalse(TEXT("领取后解除保护"), AGHFieldStation::InUse(*World,MAX_int32-1));
     J.Order.Stage = EGHOrder::Running;
-    Job->Production.Commit(*Job);
+    Job->StartProduction();
     // 安装平台已不存在，设施轮询前到达完工时间。旧计时器重入也只能退料一次。
-    Job->Production.Finish(*Job);
-    Job->Production.Finish(*Job);
+    Job->FinishProduction();
+    Job->FinishProduction();
     TestTrue(TEXT("加工中失去平台仅退原料"), J.Order.Stage == EGHOrder::Refund &&
         !J.Mill && !AGHFieldStation::InUse(*World,MAX_int32-1) && J.Order.Id == 7 && J.Revision == 2 &&
         J.Order.FacilityId == 8091 && J.Order.Consumed(Wood) == 1 && J.Order.Consumed(Metal) == 1);
@@ -110,12 +110,12 @@ bool FGHOrderLossTest::RunTest(const FString&)
     J.Order.Id = 8;
     J.Mill = Mill;
     J.Order.Stage = EGHOrder::Running;
-    Job->Production.Commit(*Job);
-    Job->Production.SetOperating(*Job, false);
+    Job->StartProduction();
+    Job->SetOperating(false);
     J.Order.Stage = EGHOrder::Ready;
     // 已完工时由设施真实轮询发现支撑丢失。随后到达的旧完成回调不能覆盖工单。
     Mill->Tick(.1f);
-    Job->Production.Finish(*Job);
+    Job->FinishProduction();
     TestTrue(TEXT("完工后保留原工单和成品"), J.Order.Stage == EGHOrder::Ready && J.Order.Id == 8 &&
         !J.Mill && !AGHFieldStation::InUse(*World,MAX_int32-1) && !IsValid(Mill) && J.Order.Produced(Brick) == 2 && J.Revision == 3);
     Bag = Before;
@@ -147,7 +147,7 @@ bool FGHOrderLossTest::RunTest(const FString&)
         J.Mill = Mill;
         J.Order.Stage = EGHOrder::Running;
         const int32 Id = ++J.Order.Id;
-        Job->Production.Commit(*Job);
+        Job->StartProduction();
         const int32 Started = J.Revision;
         const int32 Facility = J.FacilityChanged;
         Other->Destroy();
@@ -157,8 +157,8 @@ bool FGHOrderLossTest::RunTest(const FString&)
         if (bReadyFirst)
         {
             // 本夹具没有真实平台，用原完工规则准备拆除前的待领状态。
-            World->GetTimerManager().ClearTimer(Job->Production.Timer);
-            Job->Production.SetOperating(*Job, false);
+            World->GetTimerManager().ClearTimer(Job->ProductionTimer);
+            Job->SetOperating(false);
             J.Order.Stage = GH::Production::FinishOrder(J.Order.Stage, true);
             ++J.Revision;
             if (!TestTrue(TEXT("完工停机后仍保护台面"), J.Order.Stage == EGHOrder::Ready &&
@@ -169,10 +169,10 @@ bool FGHOrderLossTest::RunTest(const FString&)
         const auto Expected = bReadyFirst ? EGHOrder::Ready : EGHOrder::Refund;
         if (!TestTrue(TEXT("主动拆除同步解绑并仅发布一次失厂"), !IsValid(Mill) && !J.Mill &&
             J.Order.Stage == Expected && J.Revision == BeforeDestroy + 1 && J.FacilityChanged == J.Revision &&
-            !World->GetTimerManager().IsTimerActive(Job->Production.Timer) &&
+            !World->GetTimerManager().IsTimerActive(Job->ProductionTimer) &&
             !AGHFieldStation::InUse(*World, MAX_int32) && !AGHFieldStation::InUse(*World, MAX_int32 - 1))) return false;
-        Job->Production.Finish(*Job);
-        Job->Production.Finish(*Job);
+        Job->FinishProduction();
+        Job->FinishProduction();
         TestTrue(TEXT("迟到完工不重复升版、不覆盖快照"), J.Revision == BeforeDestroy + 1 &&
             J.Order.Id == Id && J.Order.FacilityId == 8091 && J.Order.Stage == Expected &&
             J.Order.Consumed(Wood) == 1 && J.Order.Consumed(Metal) == 1 && J.Order.Produced(Brick) == 2);
@@ -194,7 +194,7 @@ bool FGHOrderLossTest::RunTest(const FString&)
         J.Order.Stage = bReady ? EGHOrder::Ready : EGHOrder::Running;
         const int32 Id = ++J.Order.Id;
         const int32 Previous = J.Revision;
-        Job->Production.Commit(*Job);
+        Job->StartProduction();
         FGHSessionSnapshot Saved;
         Job->ReleasePlayer(Saved);
         if (!TestTrue(TEXT("离线先解除保护并停机"), !Mill->IsOperating() &&
@@ -207,7 +207,7 @@ bool FGHOrderLossTest::RunTest(const FString&)
         const auto Expected = bReady ? EGHOrder::Ready : EGHOrder::Refund;
         if (!TestTrue(TEXT("离线失厂重连两次只登记一次，保持工单阶段和编号"), !J.Mill &&
             J.Revision == Previous + 1 && J.FacilityChanged == J.Revision && J.Order.Id == Id &&
-            J.Order.Stage == Expected && !World->GetTimerManager().IsTimerActive(Job->Production.Timer))) return false;
+            J.Order.Stage == Expected && !World->GetTimerManager().IsTimerActive(Job->ProductionTimer))) return false;
         Bag = Before;
         Delta = {};
         Delta[Brick] = 1;

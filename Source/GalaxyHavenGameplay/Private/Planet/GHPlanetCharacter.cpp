@@ -262,8 +262,12 @@ void AGHPlanetCharacter::PossessedBy(AController* NewController)
         Ranged().SetArrowAvailability(Bag->ArrowCount() > 0);
         Bag->ArrowAvailabilityChanged.BindUObject(&Ranged(), &UGHRangedComponent::SetArrowAvailability);
     }
-    if (const auto* Session = NewController->FindComponentByClass<UGHPlayerSession>())
-        RestoreSkills(Session->State().Skills.Learned);
+    const auto* Session = NewController->FindComponentByClass<UGHPlayerSession>();
+    TConstArrayView<int32> Learned;
+    if (Session && Session->IsBound()) Learned = Session->State().Skills.Learned;
+    if (!RestoreSkills(Learned))
+        UE_LOG(LogTemp, Error, TEXT("技能簿恢复失败，已撤销本角色的学习能力 owner=%s pawn=%s"),
+            *NewController->GetName(), *GetName());
 }
 
 void AGHPlanetCharacter::OnRep_Controller()

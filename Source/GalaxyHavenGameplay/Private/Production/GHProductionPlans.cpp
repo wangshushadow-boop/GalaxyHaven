@@ -1,6 +1,6 @@
 #include "Production/GHProductionPlans.h"
 #include "Inventory/GHInventoryComponent.h"
-#include "Journey/GHJourneyCatalog.h"
+#include "Data/GHOfferCatalog.h"
 #include <gametools/crafting/order.hpp>
 #include <gametools/crafting/recipe.hpp>
 
@@ -79,13 +79,13 @@ namespace GH::Production
         FAmounts Deltas{};
     };
 
-    static EGHResult PlanRecipe(const FGHJourneyDefinition& Line, const FGHInventorySnapshot& Bag,
+    static EGHResult PlanRecipe(const FGHOffer& Line, const FGHInventorySnapshot& Bag,
         const UWorld* World, FRecipePlan& Plan)
     {
         using namespace crafting;
         const auto Materials = Bag.Layout.Materials();
         if (!Materials || Line.Inputs.Num() > ResourceCount) return EGHResult::Invalid;
-        if (Line.Kind == EGHJourneyKind::Craft && Bag.Layout.Has(Pack::EEntry::SurveyPack)) return EGHResult::Already;
+        if (Line.Kind == EGHOfferKind::Craft && Bag.Layout.Has(Pack::EEntry::SurveyPack)) return EGHResult::Already;
         Ingredient Inputs[ResourceCount]{};
         int32 Size = 0;
         for (const auto& Input : Line.Inputs)
@@ -94,7 +94,7 @@ namespace GH::Production
             if (Input.Item >= ResourceCount) return EGHResult::Invalid;
             Inputs[Size++] = {Input.Item, Input.Quantity.Get(World)};
         }
-        const uint32 Product = Line.Kind == EGHJourneyKind::Work ? uint32(Line.Item) : uint32(ResourceCount);
+        const uint32 Product = Line.Kind == EGHOfferKind::Work ? uint32(Line.Item) : uint32(ResourceCount);
         const Ingredient Result[]{{Product, Line.Quantity.Get(World)}};
         for (int32 I = 0; I < ResourceCount; ++I) Plan.Counts[I] = (*Materials)[I];
         const auto Status = plan_recipe({Inputs, size_t(Size)}, Result, 1, Plan.Counts, Plan.Lines).status;
@@ -104,24 +104,24 @@ namespace GH::Production
         return EGHResult::Success;
     }
 
-    EGHResult Recipe(const FGHJourneyDefinition* Line, FGHInventorySnapshot& Bag, const UWorld* World)
+    EGHResult Recipe(const FGHOffer* Line, FGHInventorySnapshot& Bag, const UWorld* World)
     {
-        if (!Line || (Line->Kind != EGHJourneyKind::Craft && Line->Kind != EGHJourneyKind::Facility))
+        if (!Line || (Line->Kind != EGHOfferKind::Craft && Line->Kind != EGHOfferKind::Facility))
             return EGHResult::Invalid;
         FRecipePlan Plan;
         if (const auto Result = PlanRecipe(*Line, Bag, World, Plan); Result != EGHResult::Success) return Result;
-        const auto Grant = Line->Kind == EGHJourneyKind::Craft ? EGrant::SurveyPack : EGrant::Materials;
+        const auto Grant = Line->Kind == EGHOfferKind::Craft ? EGrant::SurveyPack : EGrant::Materials;
         return InventoryResult(Bag.PlanMaterials(Plan.Deltas, Grant));
     }
 
-    EGHResult StartOrder(const FGHJourneyDefinition* Line, int32 FacilityId, FGHInventorySnapshot& Bag,
+    EGHResult StartOrder(const FGHOffer* Line, int32 FacilityId, FGHInventorySnapshot& Bag,
         FGHProductionOrder& Order, const UWorld* World)
     {
         using namespace crafting;
         const auto Rule = ToRuleStage(Order.Stage);
         if (!Rule) return EGHResult::Invalid;
         if (!can_start_order(*Rule)) return EGHResult::Busy;
-        if (!Line || Line->Kind != EGHJourneyKind::Work || Line->Item >= ResourceCount ||
+        if (!Line || Line->Kind != EGHOfferKind::Work || Line->Item >= ResourceCount ||
             (Line->FacilityId && Line->FacilityId != FacilityId)) return EGHResult::Invalid;
         FRecipePlan Plan;
         if (const auto Result = PlanRecipe(*Line, Bag, World, Plan); Result != EGHResult::Success) return Result;

@@ -5,7 +5,7 @@
 #include "Economy/GHTradePlans.h"
 #include "Combat/GHMonsterDefinition.h"
 #include "Inventory/GHInventoryComponent.h"
-#include "Journey/GHJourneyCatalog.h"
+#include "Data/GHOfferCatalog.h"
 #include "Misc/AutomationTest.h"
 #include "Quest/GHQuestPlans.h"
 #include "Rewards/GHRewardQueue.h"
@@ -73,8 +73,8 @@ bool FGHRewardDeliveryTest::RunTest(const FString&)
         !Queue.CanGrant(Site::Camp, 1, true, Summary) && !Queue.CanGrant(Site::Field, 1, true, Summary) &&
         Rewards::PlanLoot(Summary, Bag) == R::NoRoom && Bag.Revision == 1 && Bag.Layout.Version == Before &&
         !Bag.Quantity(Inventory::Wood) && Summary.Pending == 2 && Queue.CanCollect(Summary));
-    FGHJourneyDefinition Line;
-    Line.Kind = EGHJourneyKind::Buy;
+    FGHOffer Line;
+    Line.Kind = EGHOfferKind::Buy;
     Line.Item = Inventory::Wood;
     Line.Quantity.Constant = 2;
     Line.UnitPrice.Constant = 3;

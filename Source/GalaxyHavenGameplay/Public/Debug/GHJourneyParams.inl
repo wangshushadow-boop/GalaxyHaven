@@ -10,7 +10,7 @@ GH_PARAM(OrderWood, TEXT("Crafting.OrderWood"), TEXT("每单投入木材"), TEXT
 GH_PARAM(OrderPlanks, TEXT("Crafting.OrderPlanks"), TEXT("每单木板产出"), TEXT("Crafting"), TEXT("份"), GH_CSV, 1, 2048, 1, true, TEXT("下次开工"))
 GH_PARAM(GearPlank, TEXT("Crafting.GearPlank"), TEXT("勘探背包木板"), TEXT("Crafting"), TEXT("份"), GH_CSV, 1, 2048, 1, true, TEXT("下次开工"))
 GH_PARAM(GearMetal, TEXT("Crafting.GearMetal"), TEXT("勘探背包金属"), TEXT("Crafting"), TEXT("份"), GH_CSV, 1, 2048, 1, true, TEXT("下次开工"))
-GH_PARAM(MillWood, TEXT("Crafting.MillWood"), TEXT("锯木厂木材"), TEXT("Crafting"), TEXT("份"), GH_CSV, 1, 2048, 1, true, TEXT("下次开工"))
+GH_PARAM(MillWood, TEXT("Crafting.MillWood"), TEXT("锯木厂木材"), TEXT("Facility"), TEXT("份"), GH_CSV, 1, 2048, 1, true, TEXT("下次开工"))
 
 GH_PARAM(CampReach, TEXT("Journey.CampReach"), TEXT("营地与工坊交互距离"), TEXT("Journey"), TEXT("cm"), 750, 10, 5000, 1, true, TEXT("下次交互"))
 GH_PARAM(MillReach, TEXT("Journey.MillReach"), TEXT("锯木厂选址距离"), TEXT("Journey"), TEXT("cm"), 600, 10, 5000, 1, true, TEXT("下次交互"))

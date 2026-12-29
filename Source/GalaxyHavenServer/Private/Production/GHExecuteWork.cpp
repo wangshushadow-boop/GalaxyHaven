@@ -1,4 +1,5 @@
 #include "Production/GHProductionService.h"
+#include "Data/GHOfferCatalog.h"
 #include "Facility/GHFieldStation.h"
 #include "Players/GHPlayerSession.h"
 #include "AI/GHWorkBoard.h"
@@ -67,7 +68,7 @@ EGHResult FGHProductionService::ProcessWork(UGHPlayerSession& Session, const FWo
     {
         Selection = SelectDefinition(*State, Ticket.Action, Ticket.DefinitionId, Snapshot.CatalogVersion);
         if (Selection.Result != R::Success) return Selection.Result;
-        if (QuoteVersion(Ticket.Action, World, Selection.Version) != Snapshot.PriceVersion) return R::Stale;
+        if (GH::Offers::QuoteVersion(Ticket.Action, World, Selection.Version) != Snapshot.PriceVersion) return R::Stale;
     }
     const auto Result = CommitOrder(Session, *Inventory, Station, Ticket.Action, Selection.Line,
         Snapshot.Inventory, Snapshot.Layout);

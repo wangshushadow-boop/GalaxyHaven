@@ -2,6 +2,7 @@
 #include "Combat/GHArrow.h"
 #include "Combat/GHArrowTicks.h"
 #include "Combat/GHBeastAI.h"
+#include "Combat/GHMonsterCatalog.h"
 #include "Components/PrimitiveComponent.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
@@ -12,6 +13,7 @@
 #include "Players/GHPlayerSession.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
+#include "Rewards/GHContribution.h"
 #include "StateTree.h"
 #include "StateTreeExecutionContext.h"
 
@@ -32,7 +34,7 @@ namespace
     const FGHMonsterDefinition* CampMonster(const UWorld* World, int32 Id)
     {
         const auto* Game = World->GetGameState<AGHGalaxyGameState>();
-        const auto* Monster = Game ? Game->Catalogs().Quests().FindMonster(Id) : nullptr;
+        const auto* Monster = Game ? Game->Catalogs().Monsters().Find(Id) : nullptr;
         return Monster && Monster->Site == EGHMonsterSite::Camp ? Monster : nullptr;
     }
 }
@@ -220,12 +222,18 @@ AGHTrainingBeast::FParticipant::FParticipant(AGHPlanetCharacter& Character, bool
 {
 }
 
-AGHPlanetCharacter* AGHTrainingBeast::FParticipant::Get(TOptional<double> At) const
+AGHPlanetCharacter* AGHTrainingBeast::FParticipant::ControlledPawn() const
 {
     auto* Character = Pawn.Get();
-    if (!Character || !Character->IsPlayerControlled() || Character->GetController() != Controller.Get() ||
-        Character->Health() <= 0 || Character->Actions().Life() != Life) return nullptr;
-    return bMelee || At.Get(Character->GetWorld()->GetTimeSeconds()) < RangedUntil ? Character : nullptr;
+    return Character && Character->IsPlayerControlled() && Character->GetController() == Controller.Get() &&
+        Character->Health() > 0 ? Character : nullptr;
+}
+
+AGHPlanetCharacter* AGHTrainingBeast::FParticipant::Get() const
+{
+    auto* Character = ControlledPawn();
+    if (!Character || Character->Actions().Life() != Life) return nullptr;
+    return bMelee || Character->GetWorld()->GetTimeSeconds() < RangedUntil ? Character : nullptr;
 }
 
 void AGHTrainingBeast::ApplyRangedReaction(FVector Direction, uint8 Tier)
@@ -259,11 +267,13 @@ void AGHTrainingBeast::NotifyDefeat(AGHPlanetCharacter&, double DefeatTime)
     const double RewardSq = FMath::Square(GH::Debug::Read(GetWorld(), EGHParam::TrainReward));
     for (const auto& Player : Participants)
     {
-        auto* Pawn = Player.Get(DefeatTime);
+        auto* Pawn = Player.ControlledPawn();
         if (!Pawn) continue;
-        const bool bRangedCredit = Player.RangedUntil > DefeatTime &&
-            FVector::DistSquared(Pawn->GetActorLocation(), GetActorLocation()) <= RewardSq;
-        if (bRangedCredit || (Player.bMelee && CanReach(*Pawn))) Eligible.Add(Pawn);
+        const int32 Life = Pawn->Actions().Life();
+        const bool bRangedCredit = GH::Rewards::HasCredit(Player.Life, Life,
+            DefeatTime, Player.RangedUntil, GH::Rewards::EDeadline::Exclusive,
+            FVector::DistSquared(Pawn->GetActorLocation(), GetActorLocation()), RewardSq);
+        if (bRangedCredit || (Player.bMelee && Player.Life == Life && CanReach(*Pawn))) Eligible.Add(Pawn);
     }
     Participants.Reset();
     Targets.Reset();

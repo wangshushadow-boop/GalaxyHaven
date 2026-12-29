@@ -14,7 +14,7 @@ bool FGHJourneyRoutesTest::RunTest(const FString&)
     using D = ERoute;
     // 每项操作单独给出预期去向。
     const struct { A Action; D Domain; } Cases[] = {
-        {A::Open,D::Camp}, {A::Hunt,D::Camp},
+        {A::Open,D::Camp}, {A::Hunt,D::Encounter},
         {A::Charge,D::Melee}, {A::ReleaseCharge,D::Melee}, {A::CancelCharge,D::Melee},
         {A::Guard,D::Training}, {A::MultiHit,D::Training},
         {A::Dash,D::Skill}, {A::Mount,D::Mount}, {A::Dismount,D::Mount},

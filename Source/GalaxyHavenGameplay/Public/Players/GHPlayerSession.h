@@ -5,7 +5,7 @@
 #include "Economy/GHWallet.h"
 #include "Facility/GHFieldStation.h"
 #include "Production/GHProductionOrder.h"
-#include "Production/GHProductionRuntime.h"
+#include "Engine/TimerHandle.h"
 #include "Quest/GHQuestProgress.h"
 #include "Rewards/GHRewardQueue.h"
 #include "Shared/GHAction.h"
@@ -56,12 +56,22 @@ public:
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
     const FGHJournal& State() const { return Journal; }
+    const FGHRewardQueue& RewardQueue() const { return Rewards; }
+    bool DeferReward(const FGHRewardQueue::FDefeat& Event);
+    void ScheduleRewardRetry();
+    bool CommitReward(const FGHRewardQueue::FDefeat& Event, const TOptional<FGHRewardQueue::FDrop>& Drop);
+
+    // 仅在专服完成校验和规划后提交。一次操作只发布一次版本。
+    void CommitWallet(FGHWallet Wallet);
+    void CommitLearning(FGHSkillBook&& Skills, FGHWallet Wallet);
+    void CommitQuest(FGHQuestProgress&& Quest, FGHWallet Wallet);
+    void CollectReward();
+    void InventoryChanged() { ++Journal.Revision; }
+    void CommitOrder(FGHProductionOrder&& Order);
+    void InstallMill(AGHFieldStation& Mill);
+    void OnFacilityRemoved(const AGHFieldStation& Station);
 
 private:
-    friend class FGHPlayerTransactions;
-    friend class FGHProductionService;
-    friend struct FGHProductionRuntime;
-    friend class FGHQuestRewards;
     friend class FGHOrderLossTest;
     friend class FGHMeleeContactTest;
     friend class FGHQuestRewardsTest;
@@ -69,6 +79,13 @@ private:
 
     UPROPERTY(Replicated) FGHJournal Journal;
     FGHRewardQueue Rewards;
-    FGHProductionRuntime Production;
+    FTimerHandle RewardTimer;
+    FTimerHandle ProductionTimer;
+    void RestoreProduction(TWeakObjectPtr<AGHFieldStation> SavedMill, float RemainingSeconds);
+    void StartProduction(TOptional<float> RemainingSeconds = {});
+    float StopProduction();
+    void FinishProduction();
+    void SetOperating(bool bRunning);
+    void MillLost();
     bool bBound = false;
 };

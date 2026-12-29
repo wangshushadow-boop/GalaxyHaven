@@ -18,6 +18,7 @@ public:
         UGHConstructionComponent::BuildAuthority.BindStatic(&FGHBuildAuthority::Decide);
         UGHJourney::Authority.BindStatic(&FGHJourneyService::Decide);
         DefeatHandle = AGHTrainingBeast::Defeated.AddStatic(&FGHQuestRewards::Defeated);
+        FGHRewardQueue::Resume.BindStatic(&FGHQuestRewards::Retry);
     }
 
     virtual void ShutdownModule() override
@@ -27,6 +28,7 @@ public:
         UGHConstructionComponent::BuildAuthority.Unbind();
         UGHJourney::Authority.Unbind();
         AGHTrainingBeast::Defeated.Remove(DefeatHandle);
+        FGHRewardQueue::Resume.Unbind();
     }
 private:
     FDelegateHandle DefeatHandle;

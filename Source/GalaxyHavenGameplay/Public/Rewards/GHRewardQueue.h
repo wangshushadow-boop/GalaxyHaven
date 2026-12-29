@@ -6,6 +6,7 @@
 
 enum class EGHMonsterSite : uint8;
 struct FGHInventorySnapshot;
+class UGHPlayerSession;
 
 namespace GH::Rewards
 {
@@ -18,6 +19,25 @@ struct GALAXYHAVENGAMEPLAY_API FGHRewardQueue
 {
     struct FDrop { uint64 DrawId; int32 TableId; int32 TableVersion; int32 Material; int32 Amount; };
 
+    // 只保存击败时已获得的资格。表号为零表示仅助攻，任务号为零表示只获掉落。
+    struct FDefeat
+    {
+        EGHMonsterSite Site;
+        int32 MonsterId;
+        int32 Encounter;
+        int32 Serial;
+        int32 PlayerId;
+        int32 QuestId;
+        int32 TableId;
+        uint64 Seed;
+        TOptional<FDrop> Drawn;
+    };
+
+    DECLARE_DELEGATE_OneParam(FResume, UGHPlayerSession&);
+    static FResume Resume;
+    const FDefeat* Next(EGHMonsterSite Site) const;
+    bool CanQueue(const FDefeat& Event) const;
+    bool HasDeferred() const { return !Camp.IsEmpty() || !Field.IsEmpty(); }
     bool CanGrant(EGHMonsterSite Site, int32 Serial, bool bDrop, const FGHLootSummary& Summary) const;
     void Grant(EGHMonsterSite Site, int32 Serial, const TOptional<FDrop>& Drop, FGHLootSummary& Summary);
     bool CanCollect(const FGHLootSummary& Summary) const;
@@ -25,8 +45,12 @@ struct GALAXYHAVENGAMEPLAY_API FGHRewardQueue
     void Refresh(FGHLootSummary& Summary) const;
 
 private:
+    friend class UGHPlayerSession;
     friend class FGHQuestRewardsTest;
+    TArray<FDefeat> Camp;
+    TArray<FDefeat> Field;
     int32 LastCampDefeat = 0;
     int32 LastFieldDefeat = 0;
+    int32 HeadIndex = 0;
     TArray<FDrop> Drops;
 };

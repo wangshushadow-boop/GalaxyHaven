@@ -1,4 +1,5 @@
 #include "Journey/GHJourney.h"
+#include "Data/GHOfferCatalog.h"
 #include "Journey/GHJourneyPlans.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
@@ -59,7 +60,7 @@ int32 UGHJourney::Submit(FGHJourneyRequest Request, int32 PressId, AGHBeast* Tar
     if (Selection.Result != EGHResult::Success) return 0;
     const auto* Inventory = GetOwner()->FindComponentByClass<UGHInventoryComponent>();
     Request.Id = Sent.Id + 1;
-    Request.PriceVersion = GH::Journey::QuoteVersion(Action, GetWorld(), Selection.Version);
+    Request.PriceVersion = GH::Offers::QuoteVersion(Action, GetWorld(), Selection.Version);
     Request.CatalogVersion = Selection.Version;
     const auto& Journal = State();
     Request.Journal = Journal.Revision;

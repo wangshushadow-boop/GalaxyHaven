@@ -9,7 +9,6 @@
 #include "Net/UnrealNetwork.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
-#include "Production/GHProductionRuntime.h"
 #include <gametools/resource/harvest.hpp>
 
 AGHFieldStation::FOnDisplay AGHFieldStation::Display;
@@ -56,7 +55,7 @@ void AGHFieldStation::EndPlay(const EEndPlayReason::Type Reason)
 {
     // 直接拆除可能早于支撑轮询和完工计时器。只处理仍由该实例持有的工单。
     if (Reason == EEndPlayReason::Destroyed && HasAuthority() && Operator.IsValid())
-        FGHProductionRuntime::OnFacilityRemoved(*Operator.Get(), *this);
+        Operator->OnFacilityRemoved(*this);
     Super::EndPlay(Reason);
 }
 
@@ -97,6 +96,20 @@ AGHFieldStation::AGHFieldStation()
     bAlwaysRelevant = true;
     PrimaryActorTick.bCanEverTick = true;
     PrimaryActorTick.TickInterval = .25f;
+}
+
+void AGHFieldStation::BindOperator(UGHPlayerSession& Session, bool bProtected)
+{
+    if (Session.State().Mill != this) return;
+    Operator = &Session;
+    SetInUse(bProtected);
+}
+
+void AGHFieldStation::ReleaseOperator(UGHPlayerSession& Session)
+{
+    if (!Operator.HasSameIndexAndSerialNumber(TWeakObjectPtr<UGHPlayerSession>(&Session))) return;
+    SetInUse(false);
+    Operator.Reset();
 }
 
 void AGHFieldStation::SetMillFloor(UGHPlayerSession& Session, int32 Id, int32 DefinitionId, TArray<int32> Supports)

@@ -44,7 +44,7 @@ void UGHWildlife::Start()
     auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     auto* Home = State ? State->Home().Scene() : nullptr;
     if (!Home || !Home->IsReady() || Scene.IsValid()) return;
-    const int32 SpeciesCount = State->Catalogs().Quests().WildMonsterIds.Num();
+    const int32 SpeciesCount = State->Catalogs().Monsters().WildMonsterIds.Num();
     if (!SpeciesCount) return;
     FieldHunt.Start(State->Catalogs().Quests().FieldRules);
     Scene = Home;

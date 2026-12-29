@@ -1,5 +1,6 @@
 #include "Action/GHMotionCommands.h"
-#include "Journey/GHJourney.h"
+#include "Journey/GHJourneyHandlers.h"
+#include "Combat/GHMonsterCatalog.h"
 #include "Combat/GHTrainingBeast.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHWildBeast.h"
@@ -8,6 +9,28 @@ namespace GH::Combat
 {
     using A = EGHAction;
     using R = EGHResult;
+
+    EGHResult HandleHunt(const GH::Journey::Server::FContext& C)
+    {
+        auto* Camp = C.Journal.Camp.Get();
+        if (C.Player.Ranged().DrawingBow()) return R::Blocked;
+        if (!IsValid(Camp)) return R::NotReady;
+        if (!C.Player.Actions().Allows(EGHMotion::Interact)) return R::Blocked;
+        if (!Camp->InReach(C.Player)) return R::TooFar;
+        if (C.Intent.Journal < C.Journal.QuestChanged || C.Intent.Journal > C.Journal.Revision) return R::Stale;
+        if (!C.Journal.Quest.CanSummon()) return R::Blocked;
+        // 空营地只接受遭遇号为 0 的召唤，旧的换种请求不能触发重召。
+        const bool bHasBeast = IsValid(Camp->Beast);
+        if (C.Intent.Motion.Encounter != (bHasBeast ? Camp->Beast->Encounter() : 0)) return R::Stale;
+        const bool bHunting = C.Journal.Quest.Stage == EGHQuest::Active;
+        const int32 MonsterId = bHunting ? C.Journal.Quest.MonsterId : GH::Monsters::DefaultMonster;
+        if (bHasBeast)
+        {
+            if (!bHunting || Camp->Beast->MonsterId() == MonsterId) return R::Already;
+            return Camp->Beast->ChangeMonster(MonsterId) ? R::Success : R::Busy;
+        }
+        return Camp->SummonBeast(C.Player, MonsterId);
+    }
 
     EGHResult HandleMelee(AGHPlanetCharacter& Player, const FGHJourneyRequest& Request, AGHFieldStation* Camp)
     {

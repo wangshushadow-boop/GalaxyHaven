@@ -1190,8 +1190,8 @@
       "definition": "GHWorldParams.inl",
       "scenario": "Wildlife",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Galaxy/GHWorldCatalogs.cpp",
-        "GalaxyHavenGameplay/Private/Quest/GHQuestCatalog.cpp"
+        "GalaxyHavenGameplay/Private/Combat/GHMonsterCatalog.cpp",
+        "GalaxyHavenGameplay/Private/Galaxy/GHWorldCatalogs.cpp"
       ]
     },
     {
@@ -1230,8 +1230,8 @@
       "definition": "GHWorldParams.inl",
       "scenario": "Wildlife",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Galaxy/GHWorldCatalogs.cpp",
-        "GalaxyHavenGameplay/Private/Quest/GHQuestCatalog.cpp"
+        "GalaxyHavenGameplay/Private/Combat/GHMonsterCatalog.cpp",
+        "GalaxyHavenGameplay/Private/Galaxy/GHWorldCatalogs.cpp"
       ]
     },
     {
@@ -1244,8 +1244,8 @@
       "definition": "GHWorldParams.inl",
       "scenario": "Wildlife",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Galaxy/GHWorldCatalogs.cpp",
-        "GalaxyHavenGameplay/Private/Quest/GHQuestCatalog.cpp"
+        "GalaxyHavenGameplay/Private/Combat/GHMonsterCatalog.cpp",
+        "GalaxyHavenGameplay/Private/Galaxy/GHWorldCatalogs.cpp"
       ]
     },
     {
@@ -1336,8 +1336,8 @@
       "definition": "GHWorldParams.inl",
       "scenario": "TrainingServer",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Galaxy/GHWorldCatalogs.cpp",
-        "GalaxyHavenGameplay/Private/Quest/GHQuestCatalog.cpp"
+        "GalaxyHavenGameplay/Private/Combat/GHMonsterCatalog.cpp",
+        "GalaxyHavenGameplay/Private/Galaxy/GHWorldCatalogs.cpp"
       ]
     },
     {
@@ -1350,8 +1350,8 @@
       "definition": "GHWorldParams.inl",
       "scenario": "TrainingServer",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Galaxy/GHWorldCatalogs.cpp",
-        "GalaxyHavenGameplay/Private/Quest/GHQuestCatalog.cpp"
+        "GalaxyHavenGameplay/Private/Combat/GHMonsterCatalog.cpp",
+        "GalaxyHavenGameplay/Private/Galaxy/GHWorldCatalogs.cpp"
       ]
     },
     {
@@ -2010,9 +2010,9 @@
       "scenario": "DebugCombat",
       "consumers": [
         "GalaxyHavenClient/Private/UI/Debug/SGHDebugPanel.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHMonsterCatalog.cpp",
         "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp",
-        "GalaxyHavenGameplay/Private/Galaxy/GHWorldCatalogs.cpp",
-        "GalaxyHavenGameplay/Private/Quest/GHQuestCatalog.cpp"
+        "GalaxyHavenGameplay/Private/Galaxy/GHWorldCatalogs.cpp"
       ]
     },
     {
@@ -2198,9 +2198,9 @@
       "definition": "GHJourneyParams.inl",
       "scenario": "DebugDomains",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Galaxy/GHWorldCatalogs.cpp",
-        "GalaxyHavenGameplay/Private/Journey/GHJourneyCatalog.cpp",
-        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
+        "GalaxyHavenGameplay/Private/Data/GHOfferCatalog.cpp",
+        "GalaxyHavenGameplay/Private/Economy/GHQuotes.cpp",
+        "GalaxyHavenGameplay/Private/Galaxy/GHWorldCatalogs.cpp"
       ]
     },
     {
@@ -2213,7 +2213,7 @@
       "definition": "GHJourneyParams.inl",
       "scenario": "DebugDomains",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Journey/GHJourneyCatalog.cpp"
+        "GalaxyHavenGameplay/Private/Data/GHOfferCatalog.cpp"
       ]
     },
     {
@@ -2226,7 +2226,7 @@
       "definition": "GHJourneyParams.inl",
       "scenario": "DebugDomains",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Journey/GHJourneyCatalog.cpp"
+        "GalaxyHavenGameplay/Private/Data/GHOfferCatalog.cpp"
       ]
     },
     {
@@ -2239,7 +2239,7 @@
       "definition": "GHJourneyParams.inl",
       "scenario": "DebugDomains",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Journey/GHJourneyCatalog.cpp"
+        "GalaxyHavenGameplay/Private/Data/GHOfferCatalog.cpp"
       ]
     },
     {
@@ -2252,8 +2252,8 @@
       "definition": "GHJourneyParams.inl",
       "scenario": "DebugDomains",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Journey/GHJourneyCatalog.cpp",
-        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
+        "GalaxyHavenGameplay/Private/Data/GHOfferCatalog.cpp",
+        "GalaxyHavenGameplay/Private/Debug/GHBusinessValidation.cpp"
       ]
     },
     {
@@ -2266,8 +2266,8 @@
       "definition": "GHJourneyParams.inl",
       "scenario": "DebugDomains",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Journey/GHJourneyCatalog.cpp",
-        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
+        "GalaxyHavenGameplay/Private/Data/GHOfferCatalog.cpp",
+        "GalaxyHavenGameplay/Private/Debug/GHBusinessValidation.cpp"
       ]
     },
     {
@@ -2280,7 +2280,7 @@
       "definition": "GHJourneyParams.inl",
       "scenario": "Mill",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Journey/GHJourneyCatalog.cpp"
+        "GalaxyHavenGameplay/Private/Data/GHOfferCatalog.cpp"
       ]
     },
     {
@@ -2293,9 +2293,10 @@
       "definition": "GHJourneyParams.inl",
       "scenario": "Mill",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Galaxy/GHWorldCatalogs.cpp",
-        "GalaxyHavenGameplay/Private/Journey/GHJourneyCatalog.cpp",
-        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
+        "GalaxyHavenGameplay/Private/Data/GHOfferCatalog.cpp",
+        "GalaxyHavenGameplay/Private/Debug/GHBusinessValidation.cpp",
+        "GalaxyHavenGameplay/Private/Economy/GHQuotes.cpp",
+        "GalaxyHavenGameplay/Private/Galaxy/GHWorldCatalogs.cpp"
       ]
     },
     {
@@ -2308,8 +2309,8 @@
       "definition": "GHJourneyParams.inl",
       "scenario": "Mill",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Journey/GHJourneyCatalog.cpp",
-        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
+        "GalaxyHavenGameplay/Private/Data/GHOfferCatalog.cpp",
+        "GalaxyHavenGameplay/Private/Debug/GHBusinessValidation.cpp"
       ]
     },
     {
@@ -2322,8 +2323,8 @@
       "definition": "GHJourneyParams.inl",
       "scenario": "Mill",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Journey/GHJourneyCatalog.cpp",
-        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
+        "GalaxyHavenGameplay/Private/Data/GHOfferCatalog.cpp",
+        "GalaxyHavenGameplay/Private/Debug/GHBusinessValidation.cpp"
       ]
     },
     {
@@ -2336,22 +2337,24 @@
       "definition": "GHJourneyParams.inl",
       "scenario": "Mill",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Journey/GHJourneyCatalog.cpp",
-        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
+        "GalaxyHavenGameplay/Private/Data/GHOfferCatalog.cpp",
+        "GalaxyHavenGameplay/Private/Debug/GHBusinessValidation.cpp"
       ]
     },
     {
       "id": "MillWood",
       "key": "Crafting.MillWood",
       "label": "锯木厂木材",
-      "domain": "Crafting",
+      "domain": "Facility",
       "unit": "份",
       "policy": "下次开工",
       "definition": "GHJourneyParams.inl",
-      "scenario": "Mill",
+      "scenario": "FacilityVariant",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Journey/GHJourneyCatalog.cpp",
-        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
+        "GalaxyHavenGameplay/Private/Data/GHOfferCatalog.cpp",
+        "GalaxyHavenGameplay/Private/Debug/GHBusinessValidation.cpp",
+        "GalaxyHavenGameplay/Private/Economy/GHQuotes.cpp",
+        "GalaxyHavenGameplay/Private/Galaxy/GHWorldCatalogs.cpp"
       ]
     },
     {
@@ -2434,8 +2437,9 @@
       "scenario": "HarvestRace",
       "consumers": [
         "GalaxyHavenClient/Private/UI/Journey/GHCampPanel.cpp",
+        "GalaxyHavenGameplay/Private/Debug/GHBusinessValidation.cpp",
         "GalaxyHavenGameplay/Private/Facility/GHFieldStation.cpp",
-        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
+        "GalaxyHavenGameplay/Private/Resource/GHHarvest.cpp"
       ]
     },
     {
@@ -2449,8 +2453,9 @@
       "scenario": "HarvestRace",
       "consumers": [
         "GalaxyHavenClient/Private/UI/Journey/GHCampPanel.cpp",
+        "GalaxyHavenGameplay/Private/Debug/GHBusinessValidation.cpp",
         "GalaxyHavenGameplay/Private/Facility/GHFieldStation.cpp",
-        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
+        "GalaxyHavenGameplay/Private/Resource/GHHarvest.cpp"
       ]
     },
     {
@@ -2478,8 +2483,8 @@
       "scenario": "FightAndLoot",
       "consumers": [
         "GalaxyHavenClient/Private/UI/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenGameplay/Private/Debug/GHBusinessValidation.cpp",
         "GalaxyHavenGameplay/Private/Galaxy/GHWorldCatalogs.cpp",
-        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp",
         "GalaxyHavenGameplay/Private/Rewards/GHLootTable.cpp"
       ]
     },
@@ -2494,8 +2499,8 @@
       "scenario": "FightAndLoot",
       "consumers": [
         "GalaxyHavenClient/Private/UI/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenGameplay/Private/Debug/GHBusinessValidation.cpp",
         "GalaxyHavenGameplay/Private/Galaxy/GHWorldCatalogs.cpp",
-        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp",
         "GalaxyHavenGameplay/Private/Rewards/GHLootTable.cpp"
       ]
     },
@@ -2510,8 +2515,8 @@
       "scenario": "FightAndLoot",
       "consumers": [
         "GalaxyHavenClient/Private/UI/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenGameplay/Private/Debug/GHBusinessValidation.cpp",
         "GalaxyHavenGameplay/Private/Galaxy/GHWorldCatalogs.cpp",
-        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp",
         "GalaxyHavenGameplay/Private/Rewards/GHLootTable.cpp"
       ]
     },
@@ -2526,8 +2531,9 @@
       "scenario": "PackActions",
       "consumers": [
         "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp",
+        "GalaxyHavenGameplay/Private/Data/GHOfferRules.cpp",
+        "GalaxyHavenGameplay/Private/Debug/GHBusinessValidation.cpp",
         "GalaxyHavenGameplay/Private/Inventory/GHInventoryComponent.cpp",
-        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp",
         "GalaxyHavenGameplay/Private/Rewards/GHLootTable.cpp"
       ]
     },
@@ -2541,8 +2547,9 @@
       "definition": "GHJourneyParams.inl",
       "scenario": "PackActions",
       "consumers": [
+        "GalaxyHavenGameplay/Private/Data/GHOfferRules.cpp",
+        "GalaxyHavenGameplay/Private/Debug/GHBusinessValidation.cpp",
         "GalaxyHavenGameplay/Private/Inventory/GHInventoryComponent.cpp",
-        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp",
         "GalaxyHavenGameplay/Private/Rewards/GHLootTable.cpp"
       ]
     },
@@ -2595,8 +2602,8 @@
       "definition": "GHJourneyParams.inl",
       "scenario": "PackActions",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Inventory/GHInventoryComponent.cpp",
-        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
+        "GalaxyHavenGameplay/Private/Debug/GHBusinessValidation.cpp",
+        "GalaxyHavenGameplay/Private/Inventory/GHInventoryComponent.cpp"
       ]
     },
     {
@@ -3267,7 +3274,7 @@
       "consumers": [
         "GalaxyHavenClient/Private/UI/Surface/GHFlightHints.cpp",
         "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp",
-        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
+        "GalaxyHavenGameplay/Private/Debug/GHBusinessValidation.cpp"
       ]
     },
     {

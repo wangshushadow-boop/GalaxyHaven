@@ -1,6 +1,12 @@
 #include "Rewards/GHRewardQueue.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Combat/GHMonsterDefinition.h"
+#include "Engine/World.h"
+#include "Players/GHPlayerSession.h"
+#include "Quest/GHQuestPlans.h"
+#include "TimerManager.h"
+
+FGHRewardQueue::FResume FGHRewardQueue::Resume;
 
 EGHResult GH::Rewards::PlanLoot(const FGHLootSummary& Summary, FGHInventorySnapshot& Bag)
 {
@@ -12,9 +18,73 @@ EGHResult GH::Rewards::PlanLoot(const FGHLootSummary& Summary, FGHInventorySnaps
     return InventoryResult(Bag.PlanMaterials(Delta));
 }
 
+const FGHRewardQueue::FDefeat* FGHRewardQueue::Next(EGHMonsterSite Site) const
+{
+    if (Site != EGHMonsterSite::Camp && Site != EGHMonsterSite::Field) return nullptr;
+    const auto& Pending = Site == EGHMonsterSite::Camp ? Camp : Field;
+    return Pending.IsEmpty() ? nullptr : &Pending[0];
+}
+
+void UGHPlayerSession::ScheduleRewardRetry()
+{
+    if (RewardTimer.IsValid() || !IsBound() || Journal.Revision == MAX_int32 || !Rewards.HasDeferred() || !GetWorld() ||
+        GetWorld()->GetNetMode() != NM_DedicatedServer) return;
+    GetWorld()->GetTimerManager().SetTimer(RewardTimer, FTimerDelegate::CreateWeakLambda(this, [this]
+    {
+        RewardTimer.Invalidate();
+        FGHRewardQueue::Resume.ExecuteIfBound(*this);
+    }), 1.f, false);
+}
+
+bool FGHRewardQueue::CanQueue(const FDefeat& Event) const
+{
+    if ((Event.Site != EGHMonsterSite::Camp && Event.Site != EGHMonsterSite::Field) ||
+        Event.Encounter <= 0 || Event.MonsterId <= 0 || Event.PlayerId < 0 ||
+        (Event.Site == EGHMonsterSite::Camp && Event.Encounter != Event.Serial) ||
+        Event.TableId < 0 || Event.QuestId < 0 || (!Event.TableId && !Event.QuestId)) return false;
+    const bool bCamp = Event.Site == EGHMonsterSite::Camp;
+    const auto& Pending = bCamp ? Camp : Field;
+    const int32 Last = bCamp ? LastCampDefeat : LastFieldDefeat;
+    return Event.Serial > (Pending.IsEmpty() ? Last : Pending.Last().Serial);
+}
+
+bool UGHPlayerSession::DeferReward(const FGHRewardQueue::FDefeat& Event)
+{
+    // 日志永久耗尽后，重试已不可能提交。不能继续积压新事件。
+    if (!IsBound() || Journal.Revision == MAX_int32 || !Rewards.CanQueue(Event)) return false;
+    auto& Pending = Event.Site == EGHMonsterSite::Camp ? Rewards.Camp : Rewards.Field;
+    Pending.Add(Event);
+    return true;
+}
+
+bool UGHPlayerSession::CommitReward(const FGHRewardQueue::FDefeat& Event, const TOptional<FGHRewardQueue::FDrop>& Drop)
+{
+    if (!IsBound() || Rewards.Next(Event.Site) != &Event ||
+        (Event.TableId > 0) != Drop.IsSet() || (Drop && Drop->TableId != Event.TableId)) return false;
+    auto& Pending = Event.Site == EGHMonsterSite::Camp ? Rewards.Camp : Rewards.Field;
+    // 补抽成功后即锁定结果。即便本帧日志无法提交，也不会按后续权重重抽。
+    if (Drop && !Event.Drawn) Pending[0].Drawn = Drop;
+    if (!Rewards.CanGrant(Event.Site, Event.Serial, Drop.IsSet(), Journal.Loot)) return false;
+    const auto Kind = GH::Quests::KindForSite(Event.Site);
+    const bool bCredit = Event.QuestId == Journal.Quest.Id && Journal.Quest.TracksDefeat(Kind, Event.MonsterId);
+    // 前一笔补发可能刚好完成委托。多余助攻只封存序号，不产生新的日志版本。
+    if ((Drop || bCredit) && !Journal.CanAdvance()) return false;
+    if (bCredit && !GH::Quests::CreditDefeat(Journal.Quest, Kind, Event.MonsterId)) return false;
+    const bool bNewHead = Drop && !Journal.Loot.Pending;
+    Rewards.Grant(Event.Site, Event.Serial, Drop, Journal.Loot);
+    if (Drop || bCredit) ++Journal.Revision;
+    if (bNewHead) Journal.LootChanged = Journal.Revision;
+    if (bCredit) Journal.QuestChanged = Journal.Revision;
+    UE_LOG(LogTemp, Display, TEXT("Quest defeat player=%d encounter=%d monster=%d table=%d version=%d quest=%d progress=%d pending=%d serial=%d drop=%d credit=%d"),
+        Event.PlayerId, Event.Encounter, Event.MonsterId, Drop ? Drop->TableId : 0, Drop ? Drop->TableVersion : 0,
+        Journal.Quest.Id, Journal.Quest.Progress, Journal.Loot.Pending, Event.Serial, int32(Drop.IsSet()), int32(bCredit));
+    Pending.RemoveAt(0, 1, EAllowShrinking::No);
+    return true;
+}
+
 bool FGHRewardQueue::CanGrant(EGHMonsterSite Site, int32 Serial, bool bDrop, const FGHLootSummary& Summary) const
 {
-    if (Drops.Num() != Summary.Pending || (bDrop && Drops.Num() == MAX_int32)) return false;
+    if (Drops.Num() - HeadIndex != Summary.Pending || (bDrop && Summary.Pending == MAX_int32)) return false;
     return (Site == EGHMonsterSite::Camp && Serial > LastCampDefeat) ||
         (Site == EGHMonsterSite::Field && Serial > LastFieldDefeat);
 }
@@ -25,14 +95,19 @@ void FGHRewardQueue::Grant(EGHMonsterSite Site, int32 Serial, const TOptional<FD
     // 同一来源同步按序结算。只获得进度的助攻也要占用序号，防止重放时补发掉落。
     (Site == EGHMonsterSite::Field ? LastFieldDefeat : LastCampDefeat) = Serial;
     if (!Drop) return;
+    if (Drops.Num() == MAX_int32)
+    {
+        Drops.RemoveAt(0, HeadIndex, EAllowShrinking::No);
+        HeadIndex = 0;
+    }
     Drops.Add(*Drop);
     Refresh(Summary);
 }
 
 bool FGHRewardQueue::CanCollect(const FGHLootSummary& Summary) const
 {
-    if (Drops.IsEmpty() || Drops.Num() != Summary.Pending) return false;
-    const auto& Head = Drops[0];
+    if (Drops.IsEmpty() || Drops.Num() - HeadIndex != Summary.Pending) return false;
+    const auto& Head = Drops[HeadIndex];
     return Head.TableId == Summary.TableId && Head.TableVersion == Summary.Version &&
         Head.Material == Summary.Material && Head.Amount == Summary.Amount;
 }
@@ -40,7 +115,13 @@ bool FGHRewardQueue::CanCollect(const FGHLootSummary& Summary) const
 void FGHRewardQueue::Collect(FGHLootSummary& Summary)
 {
     check(CanCollect(Summary));
-    Drops.RemoveAt(0);
+    // 只在已领取部分至少占一半时批量前移，连续领取的总搬移量为线性。
+    ++HeadIndex;
+    if (HeadIndex >= Drops.Num() - HeadIndex)
+    {
+        Drops.RemoveAt(0, HeadIndex);
+        HeadIndex = 0;
+    }
     Refresh(Summary);
 }
 
@@ -48,8 +129,8 @@ void FGHRewardQueue::Refresh(FGHLootSummary& Summary) const
 {
     Summary = {};
     if (Drops.IsEmpty()) return;
-    const auto& Head = Drops[0];
-    Summary.Pending = Drops.Num();
+    const auto& Head = Drops[HeadIndex];
+    Summary.Pending = Drops.Num() - HeadIndex;
     Summary.Material = Head.Material;
     Summary.Amount = Head.Amount;
     Summary.TableId = Head.TableId;

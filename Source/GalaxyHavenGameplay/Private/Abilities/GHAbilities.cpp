@@ -8,12 +8,15 @@
 #include "NativeGameplayTags.h"
 #include "Net/UnrealNetwork.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/Controller.h"
 #include "GameFramework/RootMotionSource.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Engine/World.h"
 #include "TimerManager.h"
 #include <gametools/attributes/value.hpp>
 #include <gametools/skill/eligibility.hpp>
+#include <gametools/skill/grants.hpp>
+#include <algorithm>
 
 UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_GHDashCooldown, "GalaxyHaven.Cooldown.Dash");
 
@@ -115,12 +118,17 @@ static TSubclassOf<UGameplayAbility> SkillClass(EGHSkillBehavior Behavior)
     }
 }
 
+static bool IsLearnedSkill(const FGameplayAbilitySpec& Spec)
+{
+    return !Spec.PendingRemove && Spec.Ability && Spec.Ability->IsA<UGHLearnedAbility>();
+}
+
 // 同类技能各占一个 GAS 输入槽，激活时另核对能力类型。
 static FGameplayAbilitySpecHandle FindSkill(const UAbilitySystemComponent& System, int32 SkillId,
     const UGameplayAbility* Expected = nullptr)
 {
     for (const auto& Spec : System.GetActivatableAbilities())
-        if (Spec.InputID == SkillId && !Spec.PendingRemove && (!Expected || Spec.Ability == Expected))
+        if (Spec.InputID == SkillId && IsLearnedSkill(Spec) && (!Expected || Spec.Ability == Expected))
             return Spec.Handle;
     return {};
 }
@@ -173,19 +181,16 @@ UGHDashCooldown::UGHDashCooldown()
     Tags->SetAndApplyTargetTagChanges(Granted);
 }
 
-UGHPassiveAbility::UGHPassiveAbility()
+UGHLearnedAbility::UGHLearnedAbility()
 {
     InstancingPolicy = EGameplayAbilityInstancingPolicy::InstancedPerActor;
+    // 只有游戏的权威请求入口能够激活，客户端不能绕开回执与资格复核。
     NetExecutionPolicy = EGameplayAbilityNetExecutionPolicy::ServerOnly;
     NetSecurityPolicy = EGameplayAbilityNetSecurityPolicy::ServerOnly;
 }
 
 UGHDashAbility::UGHDashAbility()
 {
-    InstancingPolicy = EGameplayAbilityInstancingPolicy::InstancedPerActor;
-    // 只有游戏的权威请求入口能够激活，客户端不能绕开回执与资格复核。
-    NetExecutionPolicy = EGameplayAbilityNetExecutionPolicy::ServerOnly;
-    NetSecurityPolicy = EGameplayAbilityNetSecurityPolicy::ServerOnly;
     CostGameplayEffectClass = UGHDashCost::StaticClass();
     CooldownGameplayEffectClass = UGHDashCooldown::StaticClass();
 }
@@ -281,12 +286,48 @@ bool AGHPlanetCharacter::GrantSkill(int32 SkillId)
     return Ability && Abilities->GiveAbility(FGameplayAbilitySpec(Ability, 1, SkillId)).IsValid();
 }
 
-void AGHPlanetCharacter::RestoreSkills(TConstArrayView<int32> Learned)
+static void RevokeSkills(UAbilitySystemComponent& System, TFunctionRef<bool(int32)> Revoke)
 {
-    // 会话持有学习记录。重绑原角色时保留已有句柄和冷却，不再次购买。
-    for (const int32 Id : Learned)
-        if (!HasSkill(Id) && !GrantSkill(Id))
-            UE_LOG(LogTemp, Warning, TEXT("无法恢复已学技能 Id=%d"), Id);
+    // 先记下句柄，避免在遍历 GAS 容器时修改它们。
+    TArray<FGameplayAbilitySpecHandle> Skills;
+    TArray<FActiveGameplayEffectHandle> Cooldowns;
+    for (const auto& Spec : System.GetActivatableAbilities())
+        if (IsLearnedSkill(Spec) && Revoke(Spec.InputID)) Skills.Add(Spec.Handle);
+    for (const auto& Effect : &System.GetActiveGameplayEffects())
+        if (!Effect.IsPendingRemove && Effect.Spec.Def == GetDefault<UGHDashCooldown>() &&
+            Revoke(int32(Effect.Spec.GetLevel()))) Cooldowns.Add(Effect.Handle);
+    for (const auto& Handle : Skills) System.ClearAbility(Handle);
+    for (const auto& Handle : Cooldowns) System.RemoveActiveGameplayEffect(Handle);
+}
+
+bool AGHPlanetCharacter::RestoreSkills(TConstArrayView<int32> Learned)
+{
+    const auto All = [](int32) { return true; };
+    // 换人时，即使两本技能簿有相同的编号，也不能继承上一个人的句柄或冷却。
+    if (SkillOwner.Get() != GetController()) RevokeSkills(*Abilities, All);
+    SkillOwner = GetController();
+    TArray<int32> Held;
+    for (const auto& Spec : Abilities->GetActivatableAbilities())
+        if (IsLearnedSkill(Spec)) Held.Add(Spec.InputID);
+    const auto Plan = gametools::skill::plan_grants({Held.GetData(), size_t(Held.Num())},
+        {Learned.GetData(), size_t(Learned.Num())});
+    if (Plan)
+    {
+        if (!Plan->revoke.empty())
+            RevokeSkills(*Abilities, [&Plan](int32 Id)
+            {
+                return std::binary_search(Plan->revoke.begin(), Plan->revoke.end(), Id);
+            });
+        for (const int32 Id : Plan->grant)
+        {
+            if (GrantSkill(Id)) continue;
+            RevokeSkills(*Abilities, All);
+            return false;
+        }
+        return true;
+    }
+    RevokeSkills(*Abilities, All);
+    return false;
 }
 
 bool AGHPlanetCharacter::KnowsDash(int32 SkillId) const

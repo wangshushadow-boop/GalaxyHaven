@@ -21,7 +21,7 @@ namespace GH::WildCost
     // 同一领域共享版本号。用发现距离定位整个野兽参数域，避免维护另一张参数表。
     constexpr EGHParam WildlifeParam = EGHParam::WildDetection;
 
-    static bool WriteAIConfig(const UWorld& World, const FGHQuestCatalog& Catalog)
+    static bool WriteAIConfig(const UWorld& World, const FGHMonsterCatalog& Catalog)
     {
         if (Catalog.Version <= 0 || Catalog.WildMonsterIds.IsEmpty()) return false;
         FString Params, Species;
@@ -36,7 +36,7 @@ namespace GH::WildCost
         }
         for (const int32 Id : Catalog.WildMonsterIds)
         {
-            const auto* Monster = Catalog.FindMonster(Id);
+            const auto* Monster = Catalog.Find(Id);
             if (!Monster || Monster->Site != EGHMonsterSite::Field || Monster->Brain == EGHMonsterBrain::None)
                 return false;
             if (!Species.IsEmpty()) Species += TEXT(",");
@@ -128,7 +128,7 @@ bool UGHWildlife::PrepareCostScene(TArray<AGHPlanetCharacter*, TInlineAllocator<
         FailCost(TEXT("采样场景无法读取专服目录或野兽参数"));
         return false;
     }
-    const auto& Catalog = Game->Catalogs().Quests();
+    const auto& Catalog = Game->Catalogs().Monsters();
     const int32 Revision = Tuning->Revision(WildlifeParam);
     // 首端建场时只记录一次，等待第二端和零预热网络刷新时复用同一份配置。
     if (!CostRun.CatalogVersion)

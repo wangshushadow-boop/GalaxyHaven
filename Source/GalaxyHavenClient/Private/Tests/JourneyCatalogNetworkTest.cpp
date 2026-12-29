@@ -1,4 +1,4 @@
-#include "Journey/GHJourneyPlans.h"
+#include "Data/GHOfferCatalog.h"
 #include "Economy/GHTradePlans.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -82,7 +82,7 @@ namespace GH::CatalogTests
             return Wait(Request.Id, Id, Result);
         }
 
-        bool Reject(UGHJourney& Session, const FGHInventorySnapshot& Bag, int32 Version)
+        bool Reject(UGHJourney& Session, const FGHInventorySnapshot& Bag, const FGHOffers& Catalog)
         {
             const auto& J = Session.State();
             if (Step == 1)
@@ -91,13 +91,16 @@ namespace GH::CatalogTests
                 for (const auto Action : {A::Accept, A::Learn, A::Dash, A::Trade, A::BuildMill, A::StartRecipe, A::CraftRecipe})
                     if (Session.Send(Action) || Session.SendDefinition(Action, 0) || Session.LastRequest().Id != LastId)
                         return Fail(TEXT("缺少目录编号时不应发起请求"));
+                if (Session.SendDefinition(A::Trade, 2091) || Session.SendDefinition(A::BuildMill, 1091) ||
+                    Session.SendDefinition(A::StartRecipe, 8001) || Session.LastRequest().Id != LastId)
+                    return Fail(TEXT("客户端接受了其他目录中的编号"));
                 Before = Bag;
                 Original = J;
                 Invalid = Session.LastRequest();
                 Invalid.Action = A::Trade;
                 Invalid.Journal = J.Revision;
-                Invalid.CatalogVersion = Version;
-                Invalid.PriceVersion = Journey::QuoteVersion(A::Trade, Session.GetWorld());
+                Invalid.CatalogVersion = Catalog.Shops.Version;
+                Invalid.PriceVersion = Offers::QuoteVersion(A::Trade, Session.GetWorld());
             }
             if (!FGHInventorySnapshot::StaticStruct()->CompareScriptStruct(&Before, &Bag, 0) ||
                 Original.Wallet.Balance != J.Wallet.Balance || Original.Revision != J.Revision ||
@@ -113,10 +116,13 @@ namespace GH::CatalogTests
             case 1: Request.DefinitionId = MAX_int32; break;
             case 2: break;
             case 3: Request.DefinitionId = 2091; break;
-            case 4: --Request.CatalogVersion; Denial = R::Stale; break;
+            case 4: Request.CatalogVersion = Catalog.Recipes.Version; Denial = R::Stale; break;
             case 5: --Request.PriceVersion; Denial = R::Stale; break;
-            case 6: Request.Action = A::CraftRecipe; Request.DefinitionId = 0; break;
-            case 7: Request.Action = A::StartRecipe; break;
+            case 6: case 7:
+                Request.Action = Step == 6 ? A::CraftRecipe : A::StartRecipe;
+                Request.CatalogVersion = Catalog.Recipes.Version;
+                if (Step == 6) Request.DefinitionId = 0;
+                break;
             case 8: Request.DefinitionId = 0; break;
             case 9: Request.DefinitionId = 1002; --Request.Inventory; Denial = R::Stale; break;
             case 10: Request.DefinitionId = 1002; --Request.Layout; Denial = R::Stale; break;
@@ -126,7 +132,8 @@ namespace GH::CatalogTests
                 Request.PriceVersion = 0;
                 break;
             default:
-                UE_LOG(LogTemp, Display, TEXT("NetworkCatalogReject OK driver=%d rejected=11 version=%d"), !bObserver, Version);
+                UE_LOG(LogTemp, Display, TEXT("NetworkCatalogReject OK driver=%d rejected=11 shops=%d recipes=%d facilities=%d"),
+                    !bObserver, Catalog.Shops.Version, Catalog.Recipes.Version, Catalog.Facilities.Version);
                 return true;
             }
             Session.ServerAct(Request);
@@ -145,8 +152,9 @@ namespace GH::CatalogTests
             if (!Pawn || !Inventory || !Session || !State || World->GetNetMode() != NM_Client) return false;
             const auto& Bag = Inventory->GetSnapshot();
             const auto& J = Session->State();
-            const auto& Catalog = State->Catalogs().Journey();
-            if (!Catalog.Version || !Bag.Revision || !Bag.Layout.Version) return false;
+            const auto& Catalog = State->Catalogs().Offers();
+            if (!Catalog.Shops.Version || !Catalog.Recipes.Version || !Catalog.Facilities.Version ||
+                !Bag.Revision || !Bag.Layout.Version) return false;
             if (Pending)
             {
                 const auto& Reply = Session->Last();
@@ -165,15 +173,19 @@ namespace GH::CatalogTests
                     if (Other->GetLocalRole() == ROLE_SimulatedProxy)
                         bPeer = Pair.Ready(*Pawn, *Other, !bObserver);
                 if (!bPeer) return false;
-                const auto Price = GH::Economy::Price(Catalog.Find(1091), World);
+                const auto Price = GH::Economy::Price(Catalog.Shops.Find(1091), World);
+                const auto* Added = Catalog.Recipes.Find(2091);
                 if (!Price || Price->Coins != -7 || Price->Item != Plank || Price->Quantity != 1 ||
-                    !Catalog.Find(2091) || Catalog.Find(2091)->DurationMs.Get(World) != 2000)
+                    !Added || Added->DurationMs.Get(World) != 2000 || !Catalog.Facilities.Find(8001))
                     return Fail(TEXT("没有收到服务端独有的商品和配方"));
+                if (Catalog.Shops.Find(2091) || Catalog.Recipes.Find(1091) || Catalog.Facilities.Find(2091) ||
+                    Catalog.Shops.Version == Catalog.Recipes.Version)
+                    return Fail(TEXT("测试商品、配方与设施未独立发布"));
                 if (!bReject)
                 {
                     // 专服测试 INI 故意保留冲突的旧键。无调试权限的客户端仍应看到 CSV 基线。
-                    const auto MetalPrice = GH::Economy::Price(Catalog.Find(1004), World);
-                    const auto* Basic = Catalog.Find(2001);
+                    const auto MetalPrice = GH::Economy::Price(Catalog.Shops.Find(1004), World);
+                    const auto* Basic = Catalog.Recipes.Find(2001);
                     if (!MetalPrice || MetalPrice->Coins != -GH::Debug::Read(nullptr, EGHParam::BuyMetalPrice) ||
                         !Basic || Basic->Quantity.Get(World) != GH::Debug::Read(nullptr, EGHParam::OrderPlanks))
                         return Fail(TEXT("旧 INI 覆盖了 CSV 业务基线"));
@@ -182,7 +194,7 @@ namespace GH::CatalogTests
                 return Wait(Session->Send(A::Open));
             }
             if (!IsValid(J.Camp)) return false;
-            if (bReject) return Reject(*Session, Bag, Catalog.Version);
+            if (bReject) return Reject(*Session, Bag, Catalog);
             if (Step == 1)
             {
                 auto& Slate = FSlateApplication::Get();
@@ -224,8 +236,9 @@ namespace GH::CatalogTests
                         return Fail(TEXT("成品丢失或重复领取"));
                 }
             }
-            UE_LOG(LogTemp, Display, TEXT("NetworkCatalog OK driver=%d balance=%lld planks=%d version=%d"),
-                !bObserver, J.Wallet.Balance, Bag.Quantity(Plank), Catalog.Version);
+            UE_LOG(LogTemp, Display, TEXT("NetworkCatalog OK driver=%d balance=%lld planks=%d shops=%d recipes=%d facilities=%d"),
+                !bObserver, J.Wallet.Balance, Bag.Quantity(Plank),
+                Catalog.Shops.Version, Catalog.Recipes.Version, Catalog.Facilities.Version);
             return true;
         }
 

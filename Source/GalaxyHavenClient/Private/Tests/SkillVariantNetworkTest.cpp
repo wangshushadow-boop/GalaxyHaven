@@ -10,7 +10,7 @@
 #include "GameFramework/PlayerController.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Journey/GHJourney.h"
-#include "Journey/GHJourneyPlans.h"
+#include "Data/GHOfferCatalog.h"
 #include "Players/GHPlayerSession.h"
 #include "Misc/AutomationTest.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -21,6 +21,7 @@
 namespace GH::Camp
 {
     bool ClickSkill(const TSharedRef<SWidget>& Root, EGHAction Op, int32 Id);
+    bool HasSkillButton(const TSharedRef<SWidget>& Root, EGHAction Op, int32 Id);
 }
 
 namespace GH::SkillVariantTests
@@ -70,12 +71,15 @@ namespace GH::SkillVariantTests
         {
             auto View = FSlateApplication::Get().GetGameViewport();
             const int32 Previous = Session.LastRequest().Id;
-            if (!View || !Camp::ClickSkill(View.ToSharedRef(), Op, Id)) return false;
+            if (!View) return false;
+            if (Id == Prospecting && Camp::HasSkillButton(View.ToSharedRef(), A::Dash, Id))
+                return Fail(TEXT("被动技能不应展示施放按钮"));
+            if (!Camp::ClickSkill(View.ToSharedRef(), Op, Id)) return false;
             const auto& Request = Session.LastRequest();
             const auto* Game = Session.GetWorld()->GetGameState<AGHGalaxyGameState>();
             if (Request.Id != Previous + 1 || Request.Action != Op || Request.DefinitionId != Id ||
                 Request.CatalogVersion != Game->Catalogs().Skills().Version ||
-                Request.PriceVersion != int64(Journey::RulesVersion) + (Op == A::Learn ? Request.CatalogVersion : 0))
+                Request.PriceVersion != int64(Offers::RulesVersion) + (Op == A::Learn ? Request.CatalogVersion : 0))
                 return Fail(TEXT("按钮未提交对应技能和版本"));
             return Wait(Request.Id, Id, Result);
         }
@@ -94,7 +98,7 @@ namespace GH::SkillVariantTests
             const auto& Bag = Inventory->GetSnapshot();
             const auto& J = Player->State();
             const auto& Catalog = State->Catalogs().Skills();
-            if (!Catalog.Version || !Bag.Revision || !Bag.Layout.Version || !State->Catalogs().Journey().Version) return false;
+            if (!Catalog.Version || !Bag.Revision || !Bag.Layout.Version || !State->Catalogs().Offers().Shops.Version) return false;
             AGHPlanetCharacter* Peer = nullptr;
             for (auto* Other : TActorRange<AGHPlanetCharacter>(World))
                 if (Other->GetLocalRole() == ROLE_SimulatedProxy) Peer = Other;
@@ -174,7 +178,7 @@ namespace GH::SkillVariantTests
                     return Click(*Session, A::Learn, Overload);
                 case 9:
                     if (J.Wallet.Balance != 11 || !J.Skills.Knows(Overload)) return Fail(TEXT("学习过载步失败"));
-                    return Wait(Session->SendDefinition(A::Learn, Prospecting), Prospecting);
+                    return Click(*Session, A::Learn, Prospecting);
                 case 10:
                     if (!Pawn->HasSkill(Prospecting)) return false;
                     if (J.Wallet.Balance != 8 || !J.Skills.Knows(Prospecting) || Pawn->KnowsDash(Prospecting))
@@ -183,7 +187,7 @@ namespace GH::SkillVariantTests
                     Session->ServerAct(Request);
                     return Wait(Request.Id, Prospecting, R::Success, true);
                 case 11:
-                    return Wait(Session->SendDefinition(A::Learn, Prospecting), Prospecting, R::Already);
+                    return Click(*Session, A::Learn, Prospecting, R::Already);
                 case 12:
                     if (J.Wallet.Balance != 8 || J.Revision != Revision || Session->SendDefinition(A::Dash, Prospecting))
                         return Fail(TEXT("重放重复收费或将被动技能当作疾步提交"));

@@ -1,7 +1,7 @@
 #include "AI/GHWildDistribution.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
-#include "Quest/GHQuestCatalog.h"
+#include "Combat/GHMonsterCatalog.h"
 #include "Misc/AutomationTest.h"
 #include "Planet/GHHomeTerrain.h"
 
@@ -14,10 +14,10 @@ bool FGHWildDistributionTest::RunTest(const FString&)
     using namespace GH::Planet;
     constexpr uint32 Seed = 2026;
     const int32 Species[] = {6101, 6102};
-    FGHQuestCatalog Catalog;
+    FGHMonsterCatalog Catalog;
     for (int32 Id : Species)
     {
-        auto& Wolf = Catalog.Monsters.AddDefaulted_GetRef();
+        auto& Wolf = Catalog.Entries.AddDefaulted_GetRef();
         Wolf.Id = Id;
         Wolf.Site = EGHMonsterSite::Field;
         Wolf.OpenWeight = Wolf.GroveWeight = Wolf.BankWeight = Wolf.HighlandWeight = 1;
@@ -207,20 +207,20 @@ bool FGHWildDistributionTest::RunTest(const FString&)
         const EHabitat Habitats[] = {EHabitat::Open, EHabitat::Grove, EHabitat::Bank, EHabitat::Highland};
         TArray<FWildSite> Choices;
         for (int32 I = 0; I < 4; ++I) Choices.Add({Sites[I * 16].Surface, Habitats[I], 1.});
-        auto Example = Catalog.Monsters[0];
+        auto Example = Catalog.Entries[0];
         Example.GroveWeight = 2;
         Example.BankWeight = 3;
         Example.HighlandWeight = 4;
         for (int32 I = 0; I < 4; ++I)
             TestEqual(TEXT("每类只取对应列"), WeightFor(Habitats[I], Example), double(I + 1));
         auto Biased = Catalog;
-        Biased.Monsters[0].HighlandWeight = 5;
+        Biased.Entries[0].HighlandWeight = 5;
         // 高地面积十倍、适宜度减半，与物种高地偏好提高五倍使用完全相同的抽样权重。
         auto Terrain = Choices;
         Terrain[3].Surface.AreaM2 = 10.;
         Terrain[3].Suitability = .5;
         auto Banned = Catalog;
-        Banned.Monsters[0].HighlandWeight = 0;
+        Banned.Entries[0].HighlandWeight = 0;
         const auto Filtered = BuildOrders(Terrain, Banned, Species, Seed, 0);
         TestTrue(TEXT("面积和适宜度不能恢复零权重巢位"), Filtered &&
             !Filtered->ByMonster.FindChecked(6101).Contains(3) && Filtered->ByMonster.FindChecked(6102).Contains(3));

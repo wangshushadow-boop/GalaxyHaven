@@ -2,11 +2,13 @@
 #include <gametools/building/snap.hpp>
 #include <gametools/building/stock.hpp>
 #include <gametools/combat/draw.hpp>
+#include <gametools/combat/contribution.hpp>
 #include <gametools/combat/hit_window.hpp>
 #include <gametools/combat/magazine.hpp>
 #include <gametools/combat/periodic.hpp>
 #include <gametools/math/spring.hpp>
 #include <gametools/crafting/order.hpp>
+#include <gametools/crafting/recipe.hpp>
 #include <gametools/destruction/footprint.hpp>
 #include <gametools/economy/trade.hpp>
 #include <gametools/inventory/slots.hpp>
@@ -15,6 +17,7 @@
 #include <gametools/planet/path.hpp>
 #include <gametools/planet/slope.hpp>
 #include <gametools/skill/eligibility.hpp>
+#include <gametools/skill/grants.hpp>
 #include <gametools/terrain/field.hpp>
 #include <gametools/terrain/hydrology.hpp>
 #include <gametools/terrain/soil.hpp>
@@ -34,6 +37,16 @@ int main()
         Wallet.status != economy::TradeStatus::Success || Wallet.balance_after != 7)
     {
         std::fputs("check_learn or plan_balance failed\n", stderr);
+        return 1;
+    }
+
+    const std::int32_t Held[]{1, 2}, Desired[]{2, 3};
+    const auto Grants = skill::plan_grants(Held, Desired);
+    if (!Grants || Grants->grant != std::vector<std::int32_t>{3} || Grants->revoke != std::vector<std::int32_t>{1} ||
+        !combat::qualifies_for_credit({1, 1, 2., 2., 4., 4., combat::Deadline::Inclusive}) ||
+        crafting::max_batches(Held, Desired, 2, 6) != 1)
+    {
+        std::fputs("skill, combat or crafting rules failed\n", stderr);
         return 1;
     }
 

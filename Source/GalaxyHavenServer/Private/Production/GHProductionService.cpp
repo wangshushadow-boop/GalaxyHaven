@@ -31,11 +31,11 @@ EGHResult FGHProductionService::CheckOrderAccess(const AGHPlanetCharacter& Actor
 }
 
 EGHResult FGHProductionService::CommitOrder(UGHPlayerSession& Session, UGHInventoryComponent& Inventory,
-    const AGHFieldStation& Station, EGHAction Action, const FGHJourneyDefinition* Recipe,
+    const AGHFieldStation& Station, EGHAction Action, const FGHOffer* Recipe,
     int32 ExpectedInventory, int32 ExpectedLayout)
 {
     using R = EGHResult;
-    auto& J = Session.Journal;
+    const auto& J = Session.State();
     auto Bag = Inventory.GetSnapshot();
     auto Order = J.Order;
     if (Action == EGHAction::StartRecipe)
@@ -56,9 +56,7 @@ EGHResult FGHProductionService::CommitOrder(UGHPlayerSession& Session, UGHInvent
     // 玩家与工人竞争同一份库存。装备回调只能看到工单与库存都已提交的状态。
     return Inventory.CommitSnapshot(MoveTemp(Bag), ExpectedInventory, ExpectedLayout, [&]
     {
-        ++J.Revision;
-        J.Order = MoveTemp(Order);
-        Session.Production.Commit(Session);
+        Session.CommitOrder(MoveTemp(Order));
     }) ? R::Success : R::Stale;
 }
 
@@ -71,7 +69,7 @@ EGHResult FGHProductionService::Execute(UGHPlayerSession& Session, const GH::Jou
     if (Checked != R::Success) return Checked;
 
     const auto& Intent = C.Intent;
-    auto& J = Session.Journal;
+    const auto& J = Session.State();
     if (Intent.Action != EGHAction::BuildMill)
     {
         const auto* Station = SelectOrderStation(J, Intent.Action);
@@ -96,8 +94,7 @@ EGHResult FGHProductionService::Execute(UGHPlayerSession& Session, const GH::Jou
     Mill->SetMillFloor(Session, Site.FloorId, Intent.DefinitionId, MoveTemp(Site.Supports));
     if (!Inventory->CommitSnapshot(MoveTemp(Bag), Intent.Inventory, Intent.Layout, [&]
     {
-        J.Mill = Mill;
-        J.FacilityChanged = ++J.Revision;
+        Session.InstallMill(*Mill);
     }))
     {
         Mill->Destroy();

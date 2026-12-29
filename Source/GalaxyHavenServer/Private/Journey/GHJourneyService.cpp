@@ -1,5 +1,5 @@
 #include "Journey/GHJourneyService.h"
-#include "Players/GHPlayerTransactions.h"
+#include "Journey/GHJourneyHandlers.h"
 #include "Action/GHMotionCommands.h"
 #include "Production/GHProductionService.h"
 #include "Engine/World.h"
@@ -38,18 +38,24 @@ EGHResult FGHJourneyService::Decide(UGHPlayerSession& Session, const FGHJourneyR
     }
 
     auto* Camp = Session.State().Camp.Get();
+    EGHResult Result;
     switch (Kind)
     {
+    case ERoute::Encounter: return GH::Combat::HandleHunt(Context);
     case ERoute::Melee: return GH::Combat::HandleMelee(*Player, Request, Camp);
     case ERoute::Training: return GH::Combat::HandleTraining(*Player, Request.Action, Request.Motion, Camp);
     case ERoute::Mount: return GH::Mount::HandleRide(*Player, Request.Action, Camp);
     case ERoute::Skill: return GH::Skills::HandleDash(*Player, Request.Motion, Request.DefinitionId, Session.State().Skills);
-    default: break;
+    case ERoute::Learning: Result = GH::Skills::Purchase(Session, Context); break;
+    case ERoute::Quest: Result = GH::Quests::HandleQuest(Session, Context); break;
+    case ERoute::Trade: Result = GH::Economy::Trade(Session, Context); break;
+    case ERoute::Reward: Result = GH::Rewards::Collect(Session, Context); break;
+    case ERoute::Resource: Result = GH::Resource::Gather(Session, Context); break;
+    case ERoute::Equipment: Result = GH::Inventory::Equip(Session, Context); break;
+    case ERoute::StockCraft: Result = GH::Production::CraftStock(Session, Context); break;
+    case ERoute::Production: Result = FGHProductionService::Execute(Session, Context); break;
+    default: return EGHResult::Invalid;
     }
-
-    const auto Result = Kind == ERoute::Production
-        ? FGHProductionService::Execute(Session, Context)
-        : FGHPlayerTransactions::Execute(Session, Kind, Context);
-    if (Result == EGHResult::Success && IsValid(Camp)) ShowWorkGesture(*Player, *Camp, Request.Action);
+    if (Result == EGHResult::Success && IsValid(Camp)) GH::Action::ShowWorkGesture(*Player, *Camp, Request.Action);
     return Result;
 }

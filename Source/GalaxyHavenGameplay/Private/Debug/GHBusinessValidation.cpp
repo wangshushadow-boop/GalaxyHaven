@@ -1,0 +1,102 @@
+#include "Debug/GHBusinessValidation.h"
+#include "Data/GHOfferRules.h"
+#include "Players/GHPlayerSession.h"
+#include "Production/GHProductionPlans.h"
+#include "Rewards/GHLootTable.h"
+#include "Inventory/GHInventoryComponent.h"
+#include "Debug/GHDebug.h"
+#include "Engine/World.h"
+#include "Galaxy/GHGalaxyGameState.h"
+#include "Galaxy/GHInventoryGameMode.h"
+#include "GameFramework/PlayerController.h"
+
+namespace GH::Debug
+{
+    using namespace GH::Inventory;
+    using P = EGHParam;
+
+    FString ValidateBusiness(TConstArrayView<double> Values, const TBitArray<>& Seen, UWorld* World)
+    {
+        const auto* Game = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
+        const auto Changed = [&Seen](P Id){ return Seen[uint16(Id)]; };
+        const auto Amount = [Values](P Id){ return int32(Values[uint16(Id)]); };
+        if (Changed(P::LootOne) || Changed(P::LootTwo) || Changed(P::LootThree))
+        {
+            if (Values[uint16(P::LootOne)] + Values[uint16(P::LootTwo)] + Values[uint16(P::LootThree)] == 0 ||
+                (Game && !Game->Catalogs().Loot().AllowsWeights(Values)))
+                return TEXT("每张掉落表至少一项权重须大于零");
+        }
+        const bool bLimits = Changed(P::WoodLimit) || Changed(P::MaterialLimit);
+        for (P Key : {P::ChestCost, P::BowWood, P::WoodYield, P::MetalYield})
+        {
+            const P Limit = Key == P::MetalYield ? P::MaterialLimit : P::WoodLimit;
+            if ((bLimits || Changed(Key)) && Amount(Key) > Amount(Limit))
+                return FString::Printf(TEXT("%s=%d 超过 %s=%d"),
+                    Debug::Def(Key).Key, Amount(Key), Debug::Def(Limit).Key, Amount(Limit));
+        }
+
+        // 运行中只读取本局目录。导入、启动和显式保存时还没有本局目录，从当前批次的表构造。
+        if (bLimits || Changed(P::SellMetalCount) || Changed(P::SellWoodCount) || Changed(P::OrderWood) ||
+            Changed(P::OrderPlanks) || Changed(P::GearMetal) || Changed(P::GearPlank) || Changed(P::MillWood))
+        {
+            FGHOffers Loaded;
+            if (!Game)
+                if (auto Error = Offers::LoadCatalog(Loaded); !Error.IsEmpty()) return Error;
+            const auto& Catalogs = Game ? Game->Catalogs().Offers() : Loaded;
+            for (const auto* Catalog : {&Catalogs.Shops, &Catalogs.Recipes, &Catalogs.Facilities})
+                if (auto Error = Offers::CheckQuantities(*Catalog, Values); !Error.IsEmpty()) return Error;
+        }
+        if (!bLimits) return {};
+#if WITH_SERVER_CODE
+        // 掉落明细不进入客户端包。专服须保证最小空包也能整份领取。
+        if (!World || World->GetNetMode() != NM_Client)
+        {
+            FGHLootCatalog Loaded;
+            if (!Game)
+                if (auto Error = Rewards::LoadCatalog(Loaded, nullptr); !Error.IsEmpty()) return Error;
+            const auto& LootCatalog = Game ? Game->Catalogs().Loot() : Loaded;
+            for (const auto& Table : LootCatalog.Tables)
+                for (const auto& Entry : Table.Entries)
+                {
+                    auto Error = Offers::CheckAmount(Values, Entry.Material, Entry.Amount, TEXT("LootEntries.Amount"), Table.Id);
+                    if (!Error.IsEmpty()) return Error;
+                }
+        }
+#endif
+        if (!World) return {};
+        const auto CheckPlayer = [Values](const FGHInventorySnapshot& Stock, const FGHProductionOrder& Order) -> FString
+        {
+            if (Stock.Revision >= LastRegularVersion) return TEXT("库存版本已用尽");
+            const auto Materials = Stock.Layout.Materials();
+            if (!Materials) return TEXT("背包布局无效，无法复核容量");
+            for (int32 Item = 0; Item < ResourceCount; ++Item)
+            {
+                if (Stock.bFreeTerrain && Item >= Soil && Item <= CopperOre) continue;
+                const int32 Limit = int32(Values[uint16(Item == Wood ? P::WoodLimit : P::MaterialLimit)]);
+                if ((*Materials)[Item] > Limit || Stock.Quantity(Item, false) > Limit)
+                    return TEXT("新上限低于现有背包或箱子数量，请先整理物品");
+                if (!GH::Production::OrderFits(Order, Item, Limit))
+                    return TEXT("容量无法容纳待退原料或工单成品");
+            }
+            return {};
+        };
+        for (auto It = World->GetPlayerControllerIterator(); It; ++It)
+        {
+            if (!It->IsValid()) continue;
+            const auto* Bag = It->Get()->FindComponentByClass<UGHInventoryComponent>();
+            const auto* Session = It->Get()->FindComponentByClass<UGHPlayerSession>();
+            if (!Bag || !Session || !Bag->GetSnapshot().Revision) continue;
+            if (auto Error = CheckPlayer(Bag->GetSnapshot(),Session->State().Order); !Error.IsEmpty()) return Error;
+        }
+        if (const auto* Mode = World->GetAuthGameMode<AGHInventoryGameMode>())
+        {
+            for (const auto& Pair : Mode->PlayerSlots())
+            {
+                const auto& Saved = Pair.Value.Offline;
+                if (!Saved) continue;
+                if (auto Error = CheckPlayer(Saved->Inventory.Snapshot,Saved->Session.Journal.Order); !Error.IsEmpty()) return Error;
+            }
+        }
+        return {};
+    }
+}

@@ -4,7 +4,7 @@
 #include "Abilities/GHSkillCatalog.h"
 #include "Building/GHPartShape.h"
 #include "Building/GHBlueprintComponent.h"
-#include "Journey/GHJourneyPlans.h"
+#include "Data/GHOfferCatalog.h"
 #include "Quest/GHQuestCatalog.h"
 #include "Action/GHActions.h"
 #include "Animation/GHPoseTypes.h"
@@ -639,10 +639,11 @@ namespace GH::JourneyTests
             using namespace GH::Inventory;
             auto* World = Local.GetWorld();
             const auto* Game = World->GetGameState<AGHGalaxyGameState>();
-            if (!Game || !Game->Structures().IsReady() || !Game->Catalogs().Journey().Version) return false;
-            const auto& Catalog = Game->Catalogs().Journey();
-            const auto* Facility = Journey::ResolveDefinition(Action::BuildMill, 8091, World);
-            const auto* Work = Journey::ResolveDefinition(Action::StartRecipe, 2097, World);
+            if (!Game || !Game->Structures().IsReady()) return false;
+            const auto& Catalog = Game->Catalogs().Offers();
+            if (!Catalog.Shops.Version || !Catalog.Recipes.Version || !Catalog.Facilities.Version) return false;
+            const auto* Facility = Offers::ResolveDefinition(Action::BuildMill, 8091, World);
+            const auto* Work = Offers::ResolveDefinition(Action::StartRecipe, 2097, World);
             if (!Facility || Facility->Label != TEXT("砖坊") || Facility->Inputs.Num() != 1 ||
                 Facility->Inputs[0].Item != Wood || Facility->Inputs[0].Quantity.Get(World) != 2 ||
                 !Work || Work->FacilityId != 8091 || Work->Item != Brick || Work->Quantity.Get(World) != 2 ||
@@ -714,7 +715,7 @@ namespace GH::JourneyTests
                     if (!Camp::ClickDefinition(View.ToSharedRef(), Id)) return false;
                     Request = Session.LastRequest();
                     if (Request.Id != Before + 1 || Request.Action != Op || Request.DefinitionId != Id ||
-                        Request.CatalogVersion != Catalog.Version || Request.PriceVersion != Journey::QuoteVersion(Op, World))
+                        Request.CatalogVersion != Catalog.For(Op).Version || Request.PriceVersion != Offers::QuoteVersion(Op, World))
                         return Fail(TEXT("面板未提交对应的设施、工单或报价版本"));
                     Pending = Request.Id;
                     Expected = EExpect::Success;
@@ -741,8 +742,8 @@ namespace GH::JourneyTests
                         return Fail(TEXT("砖坊产物丢失或重复领取"));
                 }
             }
-            UE_LOG(LogTemp, Display, TEXT("NetworkFacilityVariant OK first=%d facility=8091 recipe=2097 brick=%d version=%d"),
-                bFirst, Bag.Quantity(Brick), Catalog.Version);
+            UE_LOG(LogTemp, Display, TEXT("NetworkFacilityVariant OK first=%d facility=8091 recipe=2097 brick=%d shops=%d recipes=%d facilities=%d"),
+                bFirst, Bag.Quantity(Brick), Catalog.Shops.Version, Catalog.Recipes.Version, Catalog.Facilities.Version);
             return true;
         }
 
@@ -874,8 +875,8 @@ namespace GH::JourneyTests
                 ++OldPrice.Id;
                 OldPrice.Action = Action::Trade;
                 OldPrice.DefinitionId = 1002;
-                OldPrice.CatalogVersion = Journey.GetWorld()->GetGameState<AGHGalaxyGameState>()->Catalogs().Journey().Version;
-                OldPrice.PriceVersion = GH::Journey::QuoteVersion(Action::Trade, Journey.GetWorld()) - 1;
+                OldPrice.CatalogVersion = Journey.GetWorld()->GetGameState<AGHGalaxyGameState>()->Catalogs().Offers().Shops.Version;
+                OldPrice.PriceVersion = GH::Offers::QuoteVersion(Action::Trade, Journey.GetWorld()) - 1;
                 return Resend(Journey, OldPrice, 8, EExpect::Stale);
             }
             case 8:
@@ -1174,7 +1175,7 @@ namespace GH::JourneyTests
         bool Variant(UGHJourney& Journey, const FGHInventorySnapshot& Bag)
         {
             const auto* Game = Journey.GetWorld()->GetGameState<AGHGalaxyGameState>();
-            if (!Game || !Game->Catalogs().Quests().Version) return false;
+            if (!Game || !Game->Catalogs().Quests().Version || !Game->Catalogs().Monsters().Version) return false;
             const auto& Catalog = Game->Catalogs().Quests();
             const auto& State = Journey.State();
             switch (Step)
@@ -1182,11 +1183,11 @@ namespace GH::JourneyTests
             case 1:
             {
                 const auto* Offer = Catalog.Find(5091);
-                const auto* Monster = Catalog.FindMonster(6091);
+                const auto* Monster = Game->Catalogs().Monsters().Find(6091);
                 if (!Offer || Offer->Label != TEXT("巡猎") || Offer->MonsterId != 6091 ||
                     Offer->Target != 1 || Offer->Reward != 137 || !Monster || Monster->Label != TEXT("巡猎兽") ||
                     Monster->Health != 80 || Monster->Power != 5 || Monster->RespawnMs != 8000 ||
-                    Monster->TableId != 7091 || Catalog.FindTable(7091))
+                    Monster->TableId != 7091 || Game->Catalogs().Loot().Version || !Game->Catalogs().Loot().Tables.IsEmpty())
                     return Fail(TEXT("委托、目标同步不符或客户端收到私有掉落表"));
                 ToggleCamp();
                 Step = 22;
@@ -1200,7 +1201,7 @@ namespace GH::JourneyTests
                 Request = Journey.LastRequest();
                 if (Request.Id != Before + 1 || Request.Action != Action::Accept ||
                     Request.DefinitionId != 5091 || Request.CatalogVersion != Catalog.Version ||
-                    Request.PriceVersion != int64(GH::Journey::RulesVersion) + Catalog.Version)
+                    Request.PriceVersion != int64(GH::Offers::RulesVersion) + Catalog.Version)
                     return Fail(TEXT("面板未提交选中的委托或报价版本"));
                 Pending = Request.Id;
                 Expected = EExpect::Success;
@@ -1273,8 +1274,8 @@ namespace GH::JourneyTests
                 if (!IsValid(Beast)) return false;
                 {
                     const auto* Game = Local.GetWorld()->GetGameState<AGHGalaxyGameState>();
-                    const int32 MonsterId = bVariant ? 6091 : Quests::DefaultMonster;
-                    const auto* Spec = Game ? Game->Catalogs().Quests().FindMonster(MonsterId) : nullptr;
+                    const int32 MonsterId = bVariant ? 6091 : Monsters::DefaultMonster;
+                    const auto* Spec = Game ? Game->Catalogs().Monsters().Find(MonsterId) : nullptr;
                     if (!Spec || Beast->MonsterId() != MonsterId || Beast->HealthLimit() != Spec->Health)
                         return Fail(TEXT("召唤目标与委托定义不符"));
                 }

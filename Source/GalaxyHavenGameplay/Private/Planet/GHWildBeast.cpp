@@ -31,7 +31,7 @@ void AGHWildBeast::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLife
 const FGHMonsterDefinition* AGHWildBeast::Definition() const
 {
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    const auto* Species = State ? State->Catalogs().Quests().FindMonster(DefinitionId) : nullptr;
+    const auto* Species = State ? State->Catalogs().Monsters().Find(DefinitionId) : nullptr;
     return Species && Species->Site == EGHMonsterSite::Field ? Species : nullptr;
 }
 
@@ -42,8 +42,8 @@ void AGHWildBeast::BeginPlay()
     {
         // 单独放入世界的野兽也使用目录中的第一种，无须在构造函数中维护默认属性。
         const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-        if (!DefinitionId && State && !State->Catalogs().Quests().WildMonsterIds.IsEmpty())
-            DefinitionId = State->Catalogs().Quests().WildMonsterIds[0];
+        if (!DefinitionId && State && !State->Catalogs().Monsters().WildMonsterIds.IsEmpty())
+            DefinitionId = State->Catalogs().Monsters().WildMonsterIds[0];
         const auto* Species = Definition();
         if (!Species || (Species->Brain != EGHMonsterBrain::Hunter && Species->Brain != EGHMonsterBrain::CautiousHunter))
         {

@@ -109,17 +109,17 @@ bool FGHProductionPoseTest::RunTest(const FString&)
         Job->Journal.Camp = Camp;
         Job->Journal.Order.Stage = EGHOrder::Running;
         Job->Journal.Order.Id = 1;
-        Job->Production.SetOperating(*Job, true);
+        Job->SetOperating(true);
         return Job;
     };
     const int32 Revision = Camp->Revision;
     auto* A = Start(First);
     const double Started = Camp->OperationStart();
-    A->Production.SetOperating(*A, true);
+    A->SetOperating(true);
     auto* B = Start(Second);
     TestTrue(TEXT("重入与两人的同号工单都不重启"), Camp->IsOperating() && Camp->OperationStart() == Started);
-    A->Production.Finish(*A);
-    A->Production.Finish(*A);
+    A->FinishProduction();
+    A->FinishProduction();
     TestTrue(TEXT("一人完工不影响另一人"), Camp->IsOperating() && B->Journal.Order.Stage == EGHOrder::Running &&
         A->Journal.Order.Stage == EGHOrder::Ready && A->Journal.Revision == 2);
     Second->Destroy();
@@ -131,8 +131,8 @@ bool FGHProductionPoseTest::RunTest(const FString&)
     A->Journal.Order.FacilityId = 8001;
     A->Journal.Order.Stage = EGHOrder::Running;
     ++A->Journal.Order.Id;
-    A->Production.SetOperating(*A, true);
-    A->Production.Finish(*A);
+    A->SetOperating(true);
+    A->FinishProduction();
     TestTrue(TEXT("失去支撑停机"), !Camp->IsOperating() && A->Journal.Order.Stage == EGHOrder::Refund);
     FGHWorkCue Cue;
     Cue.Gesture = EGHWorkGesture::Harvest;

@@ -98,12 +98,12 @@ bool FGHTrainingTest::RunTest(const FString&)
         Camp->SummonBeast(*Walker, 0) == EGHResult::Missing &&
         Camp->SummonBeast(*Walker, 6101) == EGHResult::Missing && !Camp->Beast);
     if (!TestTrue(TEXT("营地首次召唤"),
-        Camp->SummonBeast(*Walker, GH::Quests::DefaultMonster) == EGHResult::Success)) return false;
+        Camp->SummonBeast(*Walker, GH::Monsters::DefaultMonster) == EGHResult::Success)) return false;
     auto* Beast = Camp->Beast.Get();
     if (!TestNotNull(TEXT("训练兽选择可见地表"), Beast)) return false;
     if (!TestTrue(TEXT("专用服启动状态树且已有目标不能重复召唤"),
         Beast->Brain && Beast->IsActorTickEnabled() && Beast->Encounter() == 1 &&
-        Camp->SummonBeast(*Walker, GH::Quests::DefaultMonster) == EGHResult::Already && Camp->Beast == Beast)) return false;
+        Camp->SummonBeast(*Walker, GH::Monsters::DefaultMonster) == EGHResult::Already && Camp->Beast == Beast)) return false;
     // 专服夹具明确站在拳击范围内，实际召唤与移动仍由双端键鼠用例覆盖。
     Beast->SetActorLocation(Position + FVector(135,0,0));
     Player->SetControlRotation(FRotator::ZeroRotator);
@@ -423,9 +423,14 @@ bool FGHTrainingTest::RunTest(const FString&)
     TestTrue(TEXT("未学拒绝，学习只授予一次"), !Walker->TryDash(DefaultDash) && Walker->GrantSkill(DefaultDash) &&
         !Walker->GrantSkill(DefaultDash) && Walker->KnowsDash(DefaultDash));
     Player->UnPossess();
+    FGHSessionSnapshot Saved;
+    Session->ReleasePlayer(Saved);
+    Saved.Journal.Skills.RecordLearning(DefaultDash);
+    Session->RestorePlayer(MoveTemp(Saved));
     Player->Possess(Walker);
     Walker->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
-    TestTrue(TEXT("重绑不丢能力或重复扣费"), Walker->KnowsDash(DefaultDash) && Walker->TryDash(DefaultDash) &&
+    TestTrue(TEXT("重绑使用技能簿内的疾步"), Session->State().Skills.Knows(DefaultDash) &&
+        Walker->KnowsDash(DefaultDash) && Walker->TryDash(DefaultDash) &&
         Frame.SkillId == DefaultDash && Frame.DurationMs == 250 && Walker->DashCooldownMs(DefaultDash) > 0 &&
         Walker->Stamina() == 75 && !Walker->TryDash(DefaultDash) && Walker->Stamina() == 75);
     TestTrue(TEXT("疾步期间免伤但计入一次出招"), Until(Phase::Strike) && Beast->Counterattacks() == 1 &&
@@ -521,7 +526,7 @@ bool FGHTrainingTest::RunTest(const FString&)
     if (FParse::Param(FCommandLine::Get(), TEXT("GHQuestVariantTest")))
     {
         constexpr int32 Variant = 6091;
-        constexpr int32 Original = GH::Quests::DefaultMonster;
+        constexpr int32 Original = GH::Monsters::DefaultMonster;
         TestTrue(TEXT("无效编号、野外物种和重复召唤不更换营地遭遇"),
             !Beast->ChangeMonster(0) && !Beast->ChangeMonster(6101) && !Beast->ChangeMonster(Original) &&
             Beast->MonsterId() == Original && Beast->Encounter() == 2 && Beast->Health() == 120);
@@ -950,6 +955,8 @@ bool FGHTrainingTest::RunTest(const FString&)
     const AGHTrainingBeast::FParticipant Original(*Walker, true);
     Player->UnPossess();
     Replacement->Possess(Walker);
+    TestTrue(TEXT("无会话的控制器不能继承技能和冷却"), !Walker->HasSkill(DefaultDash) &&
+        !Walker->DashCooldownMs(DefaultDash));
     TestTrue(TEXT("新控制器不继承原玩家的命中贡献和预警"),
         Walker->GetController() == Replacement && !Original.Get() &&
         !(Original == AGHTrainingBeast::FParticipant(*Walker, true)));
@@ -966,7 +973,7 @@ bool FGHTrainingTest::RunTest(const FString&)
     AddExpectedErrorPlain(TEXT("训练兽状态树意外终止"));
     Beast->Tick(0.f);
     TestTrue(TEXT("状态树终止释放目标，再次召唤不复用旧遭遇号"),
-        !IsValid(Beast) && !Camp->Beast && Camp->SummonBeast(*Walker, GH::Quests::DefaultMonster) == EGHResult::Success &&
+        !IsValid(Beast) && !Camp->Beast && Camp->SummonBeast(*Walker, GH::Monsters::DefaultMonster) == EGHResult::Success &&
         Camp->Beast->Encounter() == LastEncounter + 1 && Camp->Beast->IsActorTickEnabled());
     return true;
 }

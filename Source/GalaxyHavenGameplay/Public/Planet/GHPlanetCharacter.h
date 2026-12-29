@@ -96,7 +96,8 @@ public:
     virtual void UnPossessed() override;
 
 private:
-    void RestoreSkills(TConstArrayView<int32> Learned);
+    bool RestoreSkills(TConstArrayView<int32> Learned);
+    TWeakObjectPtr<AController> SkillOwner;
     friend class UGHDashAbility;
     FGHDashCast* PendingDash = nullptr;
     friend class AGHBeast;

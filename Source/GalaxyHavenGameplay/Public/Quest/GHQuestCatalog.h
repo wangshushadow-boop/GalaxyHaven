@@ -2,8 +2,10 @@
 
 #include "CoreMinimal.h"
 #include "Combat/GHMonsterDefinition.h"
-#include "Rewards/GHLootTable.h"
 #include "GHQuestCatalog.generated.h"
+
+struct FGHMonsterCatalog;
+struct FGHLootCatalog;
 
 // 固定值参与目录版本，接单后按锁定的类型和怪物编号共同匹配。
 UENUM()
@@ -35,23 +37,14 @@ struct GALAXYHAVENGAMEPLAY_API FGHQuestCatalog
     GENERATED_BODY()
     UPROPERTY() int32 Version = 0;
     UPROPERTY() TArray<FGHQuestDefinition> Entries;
-    UPROPERTY() TArray<FGHMonsterDefinition> Monsters;
-    // 仅专服解析和持有抽样数据，客户端只接收已确定的个人奖励。
-    TArray<FGHLootTable> Tables;
-    // 专服按定义编号排序生成种群，客户端从每只野兽的复制编号查公开定义。
-    TArray<int32> WildMonsterIds;
     TOptional<FGHFieldHuntRules> FieldRules;
     const FGHQuestDefinition* Find(int32 Id) const;
-    const FGHMonsterDefinition* FindMonster(int32 Id) const;
-    const FGHLootTable* FindTable(int32 Id) const;
-    bool AllowsWeights(TConstArrayView<double> Values) const;
     bool CaptureValues(const UWorld* World);
 };
 
 namespace GH::Quests
 {
     inline constexpr int32 DefaultQuest = 5001;
-    inline constexpr int32 DefaultMonster = 6001;
 
     // 目录校验和击败结算共用地点映射，切换战术不影响委托资格。
     constexpr EGHQuestKind KindForSite(EGHMonsterSite Site)
@@ -64,5 +57,6 @@ namespace GH::Quests
         }
     }
 
-    GALAXYHAVENGAMEPLAY_API FString LoadCatalog(FGHQuestCatalog& Out, const UWorld* World);
+    GALAXYHAVENGAMEPLAY_API FString LoadCatalog(FGHQuestCatalog& Out, const FGHMonsterCatalog& Monsters,
+        const FGHLootCatalog& Loot, const UWorld* World);
 }

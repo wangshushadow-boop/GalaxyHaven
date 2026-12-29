@@ -56,7 +56,7 @@ namespace GH::Data
         if (FString Error = ReadPlanetTemplate(TEXT("Home"), HomeTemplate); !Error.IsEmpty()) return Error;
         if (FString Error = ValidateItems(); !Error.IsEmpty()) return Error;
         if (FString Error = ValidateProgression(); !Error.IsEmpty()) return Error;
-        if (FString Error = ValidateJourney(); !Error.IsEmpty()) return Error;
+        if (FString Error = ValidateOffers(); !Error.IsEmpty()) return Error;
         return ValidateStoredCapacity();
     }
 #endif

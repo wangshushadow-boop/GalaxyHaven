@@ -3,8 +3,9 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Engine/Engine.h"
 #include "Facility/GHFieldStation.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
-#include "Journey/GHJourneyPlans.h"
+#include "Data/GHOfferCatalog.h"
 #include "Journey/GHJourneyService.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
@@ -32,15 +33,16 @@ bool FGHSkillGrantTest::RunTest(const FString&)
             !Catalog.Find(Prospecting)->Supports(EGHAction::Dash) && Catalog.Find(LightStep))) return false;
 
         auto* PC = World->SpawnActor<APlayerController>();
+        auto* Other = World->SpawnActor<APlayerController>();
         auto* Pawn = World->SpawnActor<AGHPlanetCharacter>(Origin, FRotator::ZeroRotator);
         auto* Camp = World->SpawnActor<AGHFieldStation>(Origin + FVector(135, 0, -95), FRotator::ZeroRotator);
         AGHPlanetCharacter* Replacement = nullptr;
         ON_SCOPE_EXIT
         {
-            for (AActor* Actor : TArray<AActor*>{Pawn, Replacement, PC, Camp})
+            for (AActor* Actor : TArray<AActor*>{Pawn, Replacement, PC, Other, Camp})
                 if (IsValid(Actor)) Actor->Destroy();
         };
-        if (!TestTrue(TEXT("创建营地和玩家"), PC && Pawn && Camp)) return false;
+        if (!TestTrue(TEXT("创建营地和玩家"), PC && Other && Pawn && Camp)) return false;
         auto* Session = NewObject<UGHPlayerSession>(PC);
         Session->RegisterComponent();
         FGHSessionSnapshot Saved;
@@ -60,7 +62,7 @@ bool FGHSkillGrantTest::RunTest(const FString&)
             Intent.Journal = Journal.Revision;
             Intent.DefinitionId = Id;
             Intent.CatalogVersion = Catalog.Version;
-            Intent.PriceVersion = GH::Journey::QuoteVersion(Action, World, Catalog.Version);
+            Intent.PriceVersion = GH::Offers::QuoteVersion(Action, World, Catalog.Version);
             if (Action == A::Dash)
             {
                 Intent.Motion.Fighter = Pawn;
@@ -89,15 +91,50 @@ bool FGHSkillGrantTest::RunTest(const FString&)
                 Request(A::Learn, Id) == R::Success && Pawn->KnowsDash(Id))) return false;
             Balance -= Skill->LearnPrice;
         }
+        // 重绑原角色保留已购技能的冷却，移除购买失败时预先占用的能力。
+        Pawn->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+        const int32 Dash = GH::Skills::DefaultDash;
+        if (!TestTrue(TEXT("购买后按真实请求施放疾步"), Request(A::Dash, Dash) == R::Success &&
+            Pawn->DashCooldownMs(Dash) > 0)) return false;
+        const int64 Cooldown = Pawn->DashCooldownMs(Dash);
+        PC->UnPossess();
+        PC->Possess(Pawn);
+        Pawn->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+        if (!TestTrue(TEXT("同一玩家重绑保留共有技能和冷却"), Pawn->HasSkill(Prospecting) &&
+            Pawn->KnowsDash(Dash) && !Pawn->HasSkill(LightStep) && Pawn->DashCooldownMs(Dash) == Cooldown &&
+            Request(A::Dash, Dash) == R::Cooldown && Journal.Wallet.Balance == Balance &&
+            Journal.Revision == Before + 4)) return false;
+
         Replacement = World->SpawnActor<AGHPlanetCharacter>(Origin + FVector(0, 150, 0), FRotator::ZeroRotator);
         if (!TestNotNull(TEXT("创建新角色"), Replacement)) return false;
         PC->Possess(Replacement);
-        TestTrue(TEXT("换角只恢复技能簿内的能力，不重复扣费"), PC->GetPawn() == Replacement &&
+        if (!TestTrue(TEXT("换角只恢复技能簿内的能力，不重复扣费"), PC->GetPawn() == Replacement &&
             Replacement->HasSkill(Prospecting) && !Replacement->KnowsDash(Prospecting) &&
             !Replacement->TryDash(Prospecting) && !Replacement->HasSkill(LightStep) &&
             Replacement->KnowsDash(GH::Skills::DefaultDash) && Replacement->KnowsDash(3002) &&
             Replacement->KnowsDash(3003) && Journal.Skills.Learned.Num() == 4 &&
-            Journal.Wallet.Balance == Balance && Journal.Revision == Before + 4);
+            Journal.Wallet.Balance == Balance && Journal.Revision == Before + 4)) return false;
+
+        auto* OtherSession = NewObject<UGHPlayerSession>(Other);
+        OtherSession->RegisterComponent();
+        FGHSessionSnapshot Second;
+        Second.Journal.Skills.RecordLearning(Dash);
+        Second.Journal.Skills.RecordLearning(LightStep);
+        OtherSession->RestorePlayer(MoveTemp(Second));
+        Other->Possess(Pawn);
+        if (!TestTrue(TEXT("换人后只授予新技能簿，共有技能不继承旧冷却"), Other->GetPawn() == Pawn &&
+            Pawn->KnowsDash(Dash) && !Pawn->DashCooldownMs(Dash) && Pawn->KnowsDash(LightStep) &&
+            !Pawn->HasSkill(Prospecting) && !Pawn->HasSkill(3002) && !Pawn->HasSkill(3003) &&
+            Replacement->HasSkill(Prospecting) && Journal.Wallet.Balance == Balance)) return false;
+
+        Other->UnPossess();
+        OtherSession->ReleasePlayer(Second);
+        Second.Journal.Skills.RecordLearning(MAX_int32);
+        OtherSession->RestorePlayer(MoveTemp(Second));
+        AddExpectedError(TEXT("技能簿恢复失败"), EAutomationExpectedErrorFlags::Contains, 1);
+        Other->Possess(Pawn);
+        TestTrue(TEXT("无法授予的技能必须报告，不能遗留部分能力或修改技能簿"),
+            !Pawn->HasSkill(Dash) && !Pawn->HasSkill(LightStep) && OtherSession->State().Skills.Learned.Num() == 3);
         return true;
     });
 }

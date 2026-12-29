@@ -32,7 +32,7 @@ bool FGHWildTacticTest::RunTest(const FString&)
     return GH::WildlifeTests::OnStage(*this, *World, [this, World, AI, Catalogs](AGHHomeScene*, FVector Origin)
     {
         // 同一场景、同一物种只替换策略。同步模拟期间不发布目录，离开作用域自动恢复。
-        auto* Species = Catalogs->QuestCatalog.Monsters.FindByPredicate([](const auto& Row){ return Row.Id == 6101; });
+        auto* Species = Catalogs->MonsterCatalog.Entries.FindByPredicate([](const auto& Row){ return Row.Id == 6101; });
         if (!TestTrue(TEXT("正式荒原狼使用猎手策略"), Species && Species->Brain == EGHMonsterBrain::Hunter))
             return false;
         TGuardValue<EGHMonsterBrain> Cautious(Species->Brain, EGHMonsterBrain::CautiousHunter);

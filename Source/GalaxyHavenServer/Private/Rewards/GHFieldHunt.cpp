@@ -1,10 +1,12 @@
 #include "Rewards/GHFieldHunt.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerState.h"
+#include "Galaxy/GHWorldCatalogs.h"
 #include "Players/GHOnlineSession.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHWildBeast.h"
 #include "Rewards/GHQuestRewards.h"
+#include "Rewards/GHContribution.h"
 
 namespace
 {
@@ -60,17 +62,18 @@ void FGHFieldHunt::Prune(FEncounter& Encounter, const AGHWildBeast* Beast, doubl
     {
         auto* Pawn = Hit.Pawn.Get();
         auto* Session = Hit.Session.Get();
-        if (CreditTime > Hit.LastHitTime + Rules->CreditSeconds || !Session ||
-            FieldSession(Pawn, Beast->GetWorld()) != Session || Pawn->Actions().Life() != Hit.Life ||
+        if (!Session || FieldSession(Pawn, Beast->GetWorld()) != Session ||
             !HasFieldQuest(*Session, Beast->MonsterId()) || Session->State().Quest.Id != Hit.QuestId) return true;
         // 只在击败时检查距离。有效期内短暂离开后返回仍算贡献。
-        return DefeatPoint && FVector::DistSquared(Pawn->GetActorLocation(), *DefeatPoint) >
-            FMath::Square(Rules->CreditRangeCm);
+        return !GH::Rewards::HasCredit(Hit.Life, Pawn->Actions().Life(), CreditTime,
+            Hit.LastHitTime + Rules->CreditSeconds, GH::Rewards::EDeadline::Inclusive,
+            DefeatPoint ? FVector::DistSquared(Pawn->GetActorLocation(), *DefeatPoint) : 0.,
+            FMath::Square(Rules->CreditRangeCm));
     }, EAllowShrinking::No);
 }
 
 void FGHFieldHunt::Defeated(FEncounter& Encounter, const AGHWildBeast& Beast, AGHPlanetCharacter& Killer,
-    double DefeatTime, const FGHQuestCatalog& Catalog)
+    double DefeatTime, const UGHWorldCatalogs& Catalogs)
 {
     if (!Encounter.Generation || Encounter.Generation != Beast.Encounter() || Beast.Health() != 0 ||
         Beast.Phase() != EGHWildPhase::Down) return;
@@ -103,8 +106,7 @@ void FGHFieldHunt::Defeated(FEncounter& Encounter, const AGHWildBeast& Beast, AG
     }
     for (const auto& Entry : Recipients)
     {
-        if (FGHQuestRewards::GrantDefeat(*Entry.Session, Catalog, Event,
-            Entry.PlayerId, Entry.Eligibility, LootSeed))
-            Entry.Session->GetOwner()->ForceNetUpdate();
+        FGHQuestRewards::GrantDefeat(*Entry.Session, Catalogs.Monsters(), Catalogs.Loot(),
+            Event, Entry.PlayerId, Entry.Eligibility, LootSeed);
     }
 }

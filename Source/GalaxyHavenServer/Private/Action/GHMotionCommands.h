@@ -8,6 +8,11 @@ struct FGHJourneyRequest;
 struct FGHMotionIntent;
 struct FGHSkillBook;
 
+namespace GH::Action
+{
+    void ShowWorkGesture(AGHPlanetCharacter& Player, const AGHFieldStation& Camp, EGHAction Action);
+}
+
 namespace GH::Combat
 {
     EGHResult HandleMelee(AGHPlanetCharacter& Player, const FGHJourneyRequest& Request, AGHFieldStation* Camp);

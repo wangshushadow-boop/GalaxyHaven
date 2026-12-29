@@ -3,7 +3,7 @@
 #include "Engine/DataTable.h"
 #include "GHJourneyRows.generated.h"
 
-struct FGHJourneyCatalog;
+struct FGHOffers;
 
 // 可调数值列保留原文本，由业务层检查常量范围或该列允许的 F10 键。
 USTRUCT()
@@ -61,7 +61,7 @@ struct FGHMaterialCostRow : public FTableRowBase
     UPROPERTY(VisibleAnywhere) FString Comment;
 };
 
-namespace GH::Journey
+namespace GH::Offers
 {
     struct FCatalogRows
     {
@@ -70,8 +70,9 @@ namespace GH::Journey
         TArray<FGHMaterialCostRow> RecipeInputs;
         TArray<FGHFacilityRow> Facilities;
         TArray<FGHMaterialCostRow> FacilityCosts;
+        FString ShopError, RecipeError, FacilityError;
         FString Read();
     };
 
-    FString BuildCatalog(const FCatalogRows& Rows, FGHJourneyCatalog& Out);
+    FString BuildCatalog(const FCatalogRows& Rows, FGHOffers& Out);
 }

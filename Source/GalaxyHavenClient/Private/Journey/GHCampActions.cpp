@@ -4,7 +4,7 @@
 #include "Combat/GHTrainingBeast.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
-#include "Journey/GHJourneyPlans.h"
+#include "Data/GHOfferCatalog.h"
 
 namespace GH::Camp
 {
@@ -25,7 +25,7 @@ namespace GH::Camp
         if (!Game) return 0;
         if (Command == A::Learn || Command == A::Dash) return Game->Catalogs().Skills().Version;
         if (Command == A::Accept) return Game->Catalogs().Quests().Version;
-        return Game->Catalogs().Journey().Version;
+        return Game->Catalogs().Offers().For(Command).Version;
     }
 
     bool FEntryAction::Enabled() const
@@ -44,7 +44,7 @@ namespace GH::Camp
         if (!Game || CatalogVersion(Command, Game) != Version) return false;
         if (Command == A::Learn || Command == A::Dash) return true;
         if (Command == A::Accept) return GH::Quests::CheckAcceptQuest(Progress.Quest, Id) == EGHResult::Success;
-        return Journey::QuoteVersion(Command, World) == Quote;
+        return Offers::QuoteVersion(Command, World) == Quote;
     }
 
     void FEntryAction::Submit() const

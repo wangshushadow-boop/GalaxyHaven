@@ -1,6 +1,11 @@
 #include "Data/GHProgressionRows.h"
 #include "Abilities/GHSkillCatalog.h"
+#include "Combat/GHMonsterCatalog.h"
+#include "Data/GHCatalogInteger.h"
 #include "Data/GHDataTables.h"
+#include "Debug/GHDebug.h"
+#include "Misc/CommandLine.h"
+#include "Rewards/GHLootTable.h"
 #include "Quest/GHQuestCatalog.h"
 
 namespace GH::Data
@@ -19,8 +24,12 @@ namespace GH::Data
     {
         FGHSkillCatalog SkillsOut;
         if (auto Error = Skills::LoadCatalog(SkillsOut, nullptr); !Error.IsEmpty()) return Error;
+        FGHLootCatalog Loot;
+        if (auto Error = Rewards::LoadCatalog(Loot, nullptr); !Error.IsEmpty()) return Error;
+        FGHMonsterCatalog Species;
+        if (auto Error = Monsters::LoadCatalog(Species, Loot, nullptr); !Error.IsEmpty()) return Error;
         FGHQuestCatalog QuestsOut;
-        return Quests::LoadCatalog(QuestsOut, nullptr);
+        return Quests::LoadCatalog(QuestsOut, Species, Loot, nullptr);
     }
 }
 
@@ -40,23 +49,58 @@ FString GH::Skills::FSkillRows::Read(bool bVariant)
     return Error;
 }
 
-FString GH::Quests::FQuestRows::Read(EFixture Fixture)
+FString GH::Data::SelectWorldFixture(EWorldFixture& Out)
 {
-    const bool bVariant = Fixture == EFixture::QuestVariant;
-    const TCHAR* Extra = bVariant ? TEXT("QuestVariant/Quests") : nullptr;
+    Out = EWorldFixture::None;
+#if WITH_DEV_AUTOMATION_TESTS
+    if (IsRunningDedicatedServer())
+    {
+        if (FParse::Param(FCommandLine::Get(), TEXT("GHQuestVariantTest"))) Out = EWorldFixture::QuestVariant;
+        if (FParse::Param(FCommandLine::Get(), TEXT("GHFieldHunt")))
+        {
+            if (Out != EWorldFixture::None) return TEXT("委托测试配置 GHQuestVariantTest 和 GHFieldHunt 不能同时启用");
+            Out = EWorldFixture::FieldHunt;
+        }
+    }
+#endif
+    return {};
+}
+
+bool GH::Data::ParseBoundInteger(const FString& Text, EGHParam Key, uint8 Bit, int32& Value, uint8& Bindings)
+{
+    const auto& Def = Debug::Def(Key);
+    if (Text.Equals(Def.Key, ESearchCase::CaseSensitive))
+    {
+        Bindings |= Bit;
+        return true;
+    }
+    return ParseInteger(Text, int32(Def.Min), int32(Def.Max), Value);
+}
+
+FString GH::Quests::FQuestRows::Read(Data::EWorldFixture Fixture)
+{
+    const TCHAR* Extra = Fixture == Data::EWorldFixture::QuestVariant ? TEXT("QuestVariant/Quests") : nullptr;
     FieldRules.Reset();
 #if WITH_DEV_AUTOMATION_TESTS
-    if (Fixture == EFixture::FieldHunt)
+    if (Fixture == Data::EWorldFixture::FieldHunt)
     {
         Extra = TEXT("FieldHunt/Quests");
         FieldRules = FGHFieldHuntRules{15., 3000.};
     }
 #endif
-    auto Error = Data::Read(TEXT("World/Quests"), Quests, Extra);
-    if (!Error.IsEmpty()) return Error;
-    Error = Data::Read(TEXT("World/Monsters"), Monsters, bVariant ? TEXT("QuestVariant/Monsters") : nullptr);
-    if (!Error.IsEmpty()) return Error;
-    Error = Data::Read(TEXT("World/LootTables"), Tables, bVariant ? TEXT("QuestVariant/LootTables") : nullptr);
+    return Data::Read(TEXT("World/Quests"), Quests, Extra);
+}
+
+FString GH::Monsters::ReadRows(TArray<FGHMonsterRow>& Rows, Data::EWorldFixture Fixture)
+{
+    return Data::Read(TEXT("World/Monsters"), Rows,
+        Fixture == Data::EWorldFixture::QuestVariant ? TEXT("QuestVariant/Monsters") : nullptr);
+}
+
+FString GH::Rewards::FLootRows::Read(Data::EWorldFixture Fixture)
+{
+    const bool bVariant = Fixture == Data::EWorldFixture::QuestVariant;
+    auto Error = Data::Read(TEXT("World/LootTables"), Tables, bVariant ? TEXT("QuestVariant/LootTables") : nullptr);
     if (!Error.IsEmpty()) return Error;
     return Data::Read(TEXT("World/LootEntries"), Entries, bVariant ? TEXT("QuestVariant/LootEntries") : nullptr);
 }

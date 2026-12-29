@@ -1,5 +1,5 @@
 #include "Economy/GHTradePlans.h"
-#include "Journey/GHJourneyCatalog.h"
+#include "Data/GHOfferCatalog.h"
 #include "Inventory/GHInventoryComponent.h"
 #include <gametools/economy/trade.hpp>
 
@@ -8,10 +8,10 @@ namespace GH::Economy
     using namespace GH::Inventory;
     using namespace gametools;
 
-    TOptional<FPrice> Price(const FGHJourneyDefinition* Line, const UWorld* World)
+    TOptional<FPrice> Price(const FGHOffer* Line, const UWorld* World)
     {
         if (!Line || Line->Item >= ResourceCount || !Line->IsTrade()) return {};
-        const bool Sell = Line->Kind == EGHJourneyKind::Sell;
+        const bool Sell = Line->Kind == EGHOfferKind::Sell;
         const int32 Quantity = Line->Quantity.Get(World);
         const auto Q = economy::quote(Line->UnitPrice.Get(World), Quantity, 0);
         if (Q.status != economy::TradeStatus::Success) return {};
@@ -32,7 +32,7 @@ namespace GH::Economy
         }
     }
 
-    EGHResult Exchange(const FGHJourneyDefinition* Line, FGHInventorySnapshot& Bag, int64& Balance, const UWorld* World)
+    EGHResult Exchange(const FGHOffer* Line, FGHInventorySnapshot& Bag, int64& Balance, const UWorld* World)
     {
         const auto Offer = Price(Line, World);
         if (!Offer) return EGHResult::Invalid;

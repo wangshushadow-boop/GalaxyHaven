@@ -1,4 +1,4 @@
-#include "Journey/GHJourneyPlans.h"
+#include "Data/GHOfferCatalog.h"
 #include "Economy/GHTradePlans.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -20,7 +20,7 @@ namespace GH::CatalogLateJoin
     using A = EGHAction;
     using R = EGHResult;
     using P = EGHParam;
-    enum class EStep { Open, Begin, Tune, TuneRecipe, RejectRecipe, Sync, WaitPeer, FirstPickup, Mine, Sell, Buy, SecondOrder,
+    enum class EStep { Open, Begin, Tune, TuneRecipe, RejectRecipe, TuneFacility, Sync, WaitPeer, FirstPickup, Mine, Sell, Buy, SecondOrder,
                        Full, Expand, SecondPickup, OldPrice, NewPrice };
 
     struct FRun
@@ -50,18 +50,27 @@ namespace GH::CatalogLateJoin
             auto* Session = PC->FindComponentByClass<UGHJourney>();
             const auto* Stock = PC->FindComponentByClass<UGHInventoryComponent>();
             if (!Service || !Service->SessionId() || !Session || !Stock || !Stock->GetSnapshot().Revision) return false;
-            const auto& Catalog = Game->Catalogs().Journey();
-            if (!Catalog.Version) return false;
-            if (!Catalog.Find(1091) || !Catalog.Find(2091)) return Fail(TEXT("未收到专服附加目录"));
+            const auto& Catalog = Game->Catalogs().Offers();
+            if (!Catalog.Shops.Version || !Catalog.Recipes.Version || !Catalog.Facilities.Version) return false;
+            if (!Catalog.Shops.Find(1091) || !Catalog.Recipes.Find(2091)) return Fail(TEXT("未收到专服附加目录"));
             const auto& J = Session->State();
             const auto& Reply = Session->Last();
             const auto& Bag = Stock->GetSnapshot();
             const bool bWriter = Service->CanWrite();
             constexpr int32 RecipeId = 2001;
             constexpr int32 MetalId = 1004;
-            const auto Price = GH::Economy::Price(Catalog.Find(MetalId), World);
-            const auto* Recipe = Journey::ResolveDefinition(A::StartRecipe, RecipeId, World);
-            if (!Price || !Recipe) return Fail(TEXT("缺失基础价格或配方"));
+            const auto Price = GH::Economy::Price(Catalog.Shops.Find(MetalId), World);
+            const auto* Recipe = Offers::ResolveDefinition(A::StartRecipe, RecipeId, World);
+            const auto* Mill = Offers::ResolveDefinition(A::BuildMill, 8001, World);
+            if (!Price || !Recipe || !Mill || Mill->Inputs.Num() != 1 || Mill->Inputs[0].Item != Inventory::Wood)
+                return Fail(TEXT("缺失基础价格、配方或设施费用"));
+            const int32 MillWood = Mill->Inputs[0].Quantity.Get(World);
+            const auto QuotesMatch = [World](int32 Trade, int32 Work, int32 Build)
+            {
+                return Offers::QuoteVersion(A::Trade, World) == Offers::RulesVersion + Trade &&
+                    Offers::QuoteVersion(A::StartRecipe, World) == Offers::RulesVersion + Work &&
+                    Offers::QuoteVersion(A::BuildMill, World) == Offers::RulesVersion + Build;
+            };
 
             if (Step == EStep::Open)
             {
@@ -70,8 +79,8 @@ namespace GH::CatalogLateJoin
                 if (bWriter != (Instance == TEXT("Client1"))) return Fail(TEXT("调参授权错误"));
                 if (!Pawn->GetCharacterMovement()->IsMovingOnGround()) return false;
                 if (bWriter && (Price->Coins != -15 || Recipe->Quantity.Get(World) != 1 ||
-                    Journey::QuoteVersion(A::Trade, World) != Journey::RulesVersion))
-                    return Fail(TEXT("调参前的价格或配方错误"));
+                    MillWood != 4 || !QuotesMatch(0, 0, 0)))
+                    return Fail(TEXT("调参前的价格、配方或设施费用错误"));
                 InitialWood = Bag.Quantity(Inventory::Wood);
                 InitialPlanks = Bag.Quantity(Inventory::Plank);
                 Pending = Session->Send(A::Open);
@@ -107,9 +116,11 @@ namespace GH::CatalogLateJoin
             }
             if (Step == EStep::TuneRecipe)
             {
-                // 交易与工单分属两个调参领域，分别确认后再放行晚加入客户端。
                 if (Service->Last().Request != Edit) return false;
                 if (Service->Last().Status != TEXT("Applied")) return Fail(*Service->Last().Status);
+                if (!Catalog.Shops.Revision) return false;
+                if (Price->Coins != -18 || Recipe->Quantity.Get(World) != 1 || MillWood != 4 || !QuotesMatch(1, 0, 0))
+                    return Fail(TEXT("商品调价影响了配方或设施"));
                 Edit = Service->Submit({{P::OrderWood,3},{P::OrderPlanks,5}});
                 if (!Edit) return Fail(TEXT("超限配方提交失败"));
                 Step = EStep::RejectRecipe;
@@ -120,14 +131,14 @@ namespace GH::CatalogLateJoin
                 const auto& Refusal = Service->Last();
                 if (Refusal.Request != Edit) return false;
                 if (Refusal.Status != TEXT("Invalid") || !Refusal.Detail.Contains(TEXT("Recipes.Quantity")) ||
-                    Refusal.Revision != 0 || Catalog.RecipeRevision != 0 || Recipe->Quantity.Get(World) != 1)
+                    Refusal.Revision != 0 || Catalog.Recipes.Revision != 0 || Recipe->Quantity.Get(World) != 1)
                     return Fail(TEXT("超限配方未整批拒绝或影响了旧报价"));
                 Edit = Service->Submit({{P::OrderPlanks,3}});
                 if (!Edit) return Fail(TEXT("配方调参提交失败"));
-                Step = EStep::Sync;
+                Step = EStep::TuneFacility;
                 return false;
             }
-            if (Step == EStep::Sync && bWriter)
+            if ((Step == EStep::TuneFacility || Step == EStep::Sync) && bWriter)
             {
                 if (Service->Last().Request != Edit) return false;
                 if (Service->Last().Status != TEXT("Applied")) return Fail(*Service->Last().Status);
@@ -135,13 +146,21 @@ namespace GH::CatalogLateJoin
             const auto* Store = Service->Tuning();
             if (!Store || !Store->Revision(P::BuyMetalPrice) || !Store->Revision(P::OrderPlanks)) return false;
             // 调参回执与公开目录分别复制。等到两者都到达，再核对显示值和提交版本。
-            if (Catalog.TradeRevision != Store->Revision(P::BuyMetalPrice) ||
-                Catalog.RecipeRevision != Store->Revision(P::OrderPlanks)) return false;
-            if (Price->Coins != -18 || Recipe->Quantity.Get(World) != 3 ||
-                Journey::QuoteVersion(A::Trade, World) != Journey::RulesVersion + 1 ||
-                Journey::QuoteVersion(A::StartRecipe, World) != Journey::RulesVersion + 1 ||
-                Journey::QuoteVersion(A::BuildMill, World) != Journey::RulesVersion + 1)
-                return Fail(TEXT("交易或加工版本没有随领域同步"));
+            if (Catalog.Shops.Revision != Store->Revision(P::BuyMetalPrice) ||
+                Catalog.Recipes.Revision != Store->Revision(P::OrderPlanks)) return false;
+            if (Step == EStep::TuneFacility)
+            {
+                if (Price->Coins != -18 || Recipe->Quantity.Get(World) != 3 || MillWood != 4 ||
+                    Store->Revision(P::MillWood) || !QuotesMatch(1, 1, 0))
+                    return Fail(TEXT("配方调参不应改变设施用料或报价版本"));
+                Edit = Service->Submit({{P::MillWood,3}});
+                if (!Edit) return Fail(TEXT("设施调参提交失败"));
+                Step = EStep::Sync;
+                return false;
+            }
+            if (!Store->Revision(P::MillWood) || Catalog.Facilities.Revision != Store->Revision(P::MillWood)) return false;
+            if (Price->Coins != -18 || Recipe->Quantity.Get(World) != 3 || MillWood != 3 || !QuotesMatch(1, 1, 1))
+                return Fail(TEXT("商品、配方或设施未独立同步数值和报价版本"));
 
             if (!bWriter)
             {
@@ -156,9 +175,9 @@ namespace GH::CatalogLateJoin
                     Purchase.Journal = J.Revision;
                     Purchase.Inventory = Bag.Revision;
                     Purchase.Layout = Bag.Layout.Version;
-                    Purchase.CatalogVersion = Catalog.Version;
+                    Purchase.CatalogVersion = Catalog.Shops.Version;
                     Purchase.DefinitionId = MetalId;
-                    Purchase.PriceVersion = Journey::RulesVersion;
+                    Purchase.PriceVersion = Offers::RulesVersion;
                     Pending = Purchase.Id;
                     Session->ServerAct(Purchase);
                     Step = EStep::OldPrice;
@@ -170,7 +189,7 @@ namespace GH::CatalogLateJoin
                 {
                     // 除请求编号外只更新报价版本。新报价应通过版本检查，再因余额不足拒绝。
                     Pending = ++Purchase.Id;
-                    Purchase.PriceVersion = Journey::QuoteVersion(A::Trade, World);
+                    Purchase.PriceVersion = Offers::QuoteVersion(A::Trade, World);
                     Session->ServerAct(Purchase);
                     Step = EStep::NewPrice;
                     return false;

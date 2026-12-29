@@ -1,5 +1,4 @@
 #include "Rewards/GHLootTable.h"
-#include "Rewards/GHLootTableData.h"
 #include "Data/GHCatalogInteger.h"
 #include "Data/GHCatalogLimits.h"
 #include "Data/GHProgressionRows.h"
@@ -68,7 +67,7 @@ namespace GH::Rewards
     }
 
     // 同一张表可以只绑定部分权重。全局三项之和为正时，仍须逐表排除全零候选。
-    bool ValidWeights(TConstArrayView<FGHLootTable> Tables, TFunctionRef<double(EGHParam)> ReadWeight)
+    static bool ValidWeights(TConstArrayView<FGHLootTable> Tables, TFunctionRef<double(EGHParam)> ReadWeight)
     {
         for (const auto& Table : Tables)
         {
@@ -93,19 +92,20 @@ namespace GH::Rewards
         return FString::Printf(TEXT("World/LootTables.csv Id=%d 字段 %s 无效"), Id, Field);
     }
 
-    FString BuildTables(TConstArrayView<FGHLootTableRow> Definitions, TConstArrayView<FGHLootEntryRow> Entries,
-        TSet<int32>& Seen, TArray<FGHLootTable>& Tables, const UWorld* World)
+    FString BuildCatalog(const FLootRows& Rows, FGHLootCatalog& Out, const UWorld* World)
     {
+        if (auto Error = Data::CheckRows(TEXT("World/LootTables"), Rows.Tables.Num(), Data::LootTables); !Error.IsEmpty())
+            return Error;
+        FGHLootCatalog Candidate;
         // 抽样票号依赖明细顺序。只按同表内的唯一正序号分配，不能依赖 DataTable 的遍历顺序。
         TMap<int32, TArray<const FGHLootEntryRow*>> Grouped;
-        for (const auto& Row : Definitions)
+        for (const auto& Row : Rows.Tables)
         {
             if (Row.Id <= 0) return TableError(Row.Id, TEXT("Id"));
-            if (Seen.Contains(Row.Id)) return TableError(Row.Id, TEXT("Id 重复"));
-            Seen.Add(Row.Id);
+            if (Grouped.Contains(Row.Id)) return TableError(Row.Id, TEXT("Id 重复"));
             Grouped.Add(Row.Id);
         }
-        for (const auto& Row : Entries)
+        for (const auto& Row : Rows.Entries)
         {
             auto* Group = Grouped.Find(Row.TableId);
             if (!Group) return EntryError(Row, TEXT("TableId"));
@@ -116,7 +116,7 @@ namespace GH::Rewards
         }
         for (auto& Group : Grouped)
         {
-            auto& Table = Tables.AddDefaulted_GetRef();
+            auto& Table = Candidate.Tables.AddDefaulted_GetRef();
             Table.Id = Group.Key;
             if (Group.Value.IsEmpty()) return TableError(Table.Id, TEXT("Entries"));
             Group.Value.Sort([](const FGHLootEntryRow& A, const FGHLootEntryRow& B){ return A.SortOrder < B.SortOrder; });
@@ -130,6 +130,47 @@ namespace GH::Rewards
             }
             if (!Table.TotalWeight()) return TableError(Table.Id, TEXT("TotalWeight"));
         }
+        Candidate.Tables.Sort([](const auto& A, const auto& B){ return A.Id < B.Id; });
+        if (!Candidate.CaptureValues(World)) return TEXT("World/LootTables.csv 缺少有效掉落表");
+        Out = MoveTemp(Candidate);
         return {};
     }
+
+    FString LoadCatalog(FGHLootCatalog& Out, const UWorld* World)
+    {
+        Data::EWorldFixture Fixture;
+        if (auto Error = Data::SelectWorldFixture(Fixture); !Error.IsEmpty()) return Error;
+        FLootRows Rows;
+        if (auto Error = Rows.Read(Fixture); !Error.IsEmpty()) return Error;
+        return BuildCatalog(Rows, Out, World);
+    }
+}
+
+const FGHLootTable* FGHLootCatalog::Find(int32 Id) const
+{
+    return Tables.FindByPredicate([Id](const auto& Table){ return Table.Id == Id; });
+}
+
+bool FGHLootCatalog::AllowsWeights(TConstArrayView<double> Values) const
+{
+    return GH::Rewards::ValidWeights(Tables, [Values](EGHParam Key)
+    {
+        return Values.IsValidIndex(uint16(Key)) ? Values[uint16(Key)] : 0.;
+    });
+}
+
+bool FGHLootCatalog::CaptureValues(const UWorld* World)
+{
+    // 先核对所有表，再改权重。拒绝时旧表和旧版本同时保持有效。
+    const auto Read = [World](EGHParam Key){ return GH::Debug::Read(World, Key); };
+    if (Tables.IsEmpty() || !GH::Rewards::ValidWeights(Tables, Read)) return false;
+    uint32 Hash = 0;
+    for (auto& Table : Tables)
+    {
+        Table.CaptureValues(World);
+        Hash = FCrc::MemCrc32(&Table.Version, sizeof(Table.Version), Hash);
+    }
+    const int32 Previous = Version;
+    Version = FMath::Max(1, int32(Hash & MAX_int32));
+    return Version != Previous;
 }

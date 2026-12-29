@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Quest/GHQuestCatalog.h"
+#include "Combat/GHMonsterDefinition.h"
 #include "GHWildTactic.generated.h"
 
 UENUM()

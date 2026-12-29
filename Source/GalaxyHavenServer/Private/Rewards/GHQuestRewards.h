@@ -1,7 +1,8 @@
 #pragma once
 
 #include "Players/GHPlayerSession.h"
-#include "Quest/GHQuestCatalog.h"
+#include "Combat/GHMonsterCatalog.h"
+#include "Rewards/GHLootTable.h"
 
 class AGHTrainingBeast;
 
@@ -24,10 +25,12 @@ class FGHQuestRewards
 {
 public:
     static void Defeated(AGHTrainingBeast& Beast, const TArray<class AGHPlanetCharacter*>& Players);
+    static void Retry(UGHPlayerSession& Session);
 
 private:
     friend class FGHQuestRewardsTest;
     friend class FGHFieldHunt;
-    static bool GrantDefeat(UGHPlayerSession& Session, const FGHQuestCatalog& Catalog,
+    static bool Settle(UGHPlayerSession& Session, const FGHLootCatalog& Loot, EGHMonsterSite Site);
+    static bool GrantDefeat(UGHPlayerSession& Session, const FGHMonsterCatalog& Monsters, const FGHLootCatalog& Loot,
         const FDefeatEvent& Event, int32 PlayerId, FDefeatEligibility Eligibility, uint64 Seed);
 };

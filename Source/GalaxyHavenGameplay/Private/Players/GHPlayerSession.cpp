@@ -1,6 +1,8 @@
 #include "Players/GHPlayerSession.h"
+#include "Engine/World.h"
 #include "Net/UnrealNetwork.h"
 #include "Production/GHProductionPlans.h"
+#include "TimerManager.h"
 
 UGHPlayerSession::UGHPlayerSession()
 {
@@ -14,22 +16,51 @@ void UGHPlayerSession::RestorePlayer(FGHSessionSnapshot&& Saved)
     Rewards = MoveTemp(Saved.Rewards);
     Rewards.Refresh(Journal.Loot);
     Journal.Camp = Saved.Camp.Get();
-    Production.Restore(*this, Saved.Mill, Saved.RemainingSeconds);
+    RestoreProduction(Saved.Mill, Saved.RemainingSeconds);
     bBound = true;
+    if (Rewards.HasDeferred()) FGHRewardQueue::Resume.ExecuteIfBound(*this);
 }
 
 void UGHPlayerSession::EnterCamp(AGHFieldStation& Camp)
 {
-    if (!bBound || !GetOwner()->HasAuthority() || Journal.Camp == &Camp) return;
+    if (!bBound || !GetOwner()->HasAuthority() || Journal.Camp == &Camp || !Journal.CanAdvance()) return;
     Journal.Camp = &Camp;
     Journal.FacilityChanged = ++Journal.Revision;
+}
+
+void UGHPlayerSession::CommitWallet(FGHWallet Wallet)
+{
+    ++Journal.Revision;
+    if (Wallet.Balance == Journal.Wallet.Balance) return;
+    Journal.Wallet = Wallet;
+    Journal.WalletChanged = Journal.Revision;
+}
+
+void UGHPlayerSession::CommitLearning(FGHSkillBook&& Skills, FGHWallet Wallet)
+{
+    Journal.Skills = MoveTemp(Skills);
+    CommitWallet(Wallet);
+}
+
+void UGHPlayerSession::CommitQuest(FGHQuestProgress&& Quest, FGHWallet Wallet)
+{
+    Journal.Quest = MoveTemp(Quest);
+    CommitWallet(Wallet);
+    Journal.QuestChanged = Journal.Revision;
+}
+
+void UGHPlayerSession::CollectReward()
+{
+    Rewards.Collect(Journal.Loot);
+    Journal.LootChanged = ++Journal.Revision;
 }
 
 void UGHPlayerSession::ReleasePlayer(FGHSessionSnapshot& Out)
 {
     if (!bBound) return;
     bBound = false;
-    Out.RemainingSeconds = Production.Stop(*this);
+    if (RewardTimer.IsValid()) GetWorld()->GetTimerManager().ClearTimer(RewardTimer);
+    Out.RemainingSeconds = StopProduction();
     Out.Camp = Journal.Camp.Get();
     Out.Mill = Journal.Mill.Get();
     Journal.Camp = Journal.Mill = nullptr;
@@ -48,7 +79,8 @@ void UGHPlayerSession::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
 
 void UGHPlayerSession::EndPlay(const EEndPlayReason::Type Reason)
 {
-    if (GetOwner()->HasAuthority()) Production.Stop(*this);
+    if (RewardTimer.IsValid()) GetWorld()->GetTimerManager().ClearTimer(RewardTimer);
+    if (GetOwner()->HasAuthority()) StopProduction();
     Super::EndPlay(Reason);
 }
 

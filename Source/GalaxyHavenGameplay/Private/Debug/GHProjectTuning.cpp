@@ -1,7 +1,7 @@
 #include "Debug/GHDebug.h"
 #include "Data/GHDataTables.h"
 #include "HAL/FileManager.h"
-#include "Journey/GHJourneyPlans.h"
+#include "Debug/GHBusinessValidation.h"
 #include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
@@ -67,7 +67,7 @@ FString GH::Data::ValidateProjectCapacity(const FString& Settings)
     TArray<double> Candidate = ParameterDefaults();
     TBitArray<> Seen(false, Candidate.Num());
     if (auto Error = ParseProjectTuning(Settings, Candidate, Seen); !Error.IsEmpty()) return Error;
-    return Journey::Validate(Candidate, Seen, nullptr);
+    return Debug::ValidateBusiness(Candidate, Seen, nullptr);
 }
 
 FString GH::Data::ValidateStoredCapacity()

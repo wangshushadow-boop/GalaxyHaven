@@ -15,7 +15,7 @@
 #include "Inventory/GHStock.h"
 #include "Building/GHPartShape.h"
 #include "Journey/GHJourney.h"
-#include "Journey/GHJourneyPlans.h"
+#include "Data/GHOfferCatalog.h"
 #include "Quest/GHQuestCatalog.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Widgets/Input/SButton.h"
@@ -78,7 +78,7 @@ namespace GH::Camp
     static FString MonsterName(const UWorld* World, int32 Id)
     {
         const auto* Game = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
-        const auto* Monster = Game ? Game->Catalogs().Quests().FindMonster(Id) : nullptr;
+        const auto* Monster = Game ? Game->Catalogs().Monsters().Find(Id) : nullptr;
         return Monster ? Monster->Label : TEXT("目标");
     }
 
@@ -100,7 +100,7 @@ namespace GH::Camp
         }
         if (Id)
         {
-            const auto* Entry = Journey::ResolveDefinition(Command, Id, World);
+            const auto* Entry = Offers::ResolveDefinition(Command, Id, World);
             if (!Entry) return INVTEXT("目录已更新");
             return FText::FromString(Command == A::BuildMill ? TEXT("建造") + Entry->Label : Entry->Label);
         }
@@ -117,7 +117,7 @@ namespace GH::Camp
         case A::Hunt:
             if (!Quest.CanSummon()) return INVTEXT("前往野外");
             return FText::FromString(TEXT("召唤") + MonsterName(World,
-                Quest.Stage == EGHQuest::Active ? Quest.MonsterId : Quests::DefaultMonster));
+                Quest.Stage == EGHQuest::Active ? Quest.MonsterId : Monsters::DefaultMonster));
         case A::Guard: return INVTEXT("举盾");
         case A::MultiHit: return INVTEXT("双段攻击");
         case A::TurnIn:
@@ -340,7 +340,7 @@ namespace GH::Camp
             ];
     }
 
-    static FText DefinitionText(const FGHJourneyDefinition& Entry, const UWorld* World)
+    static FText DefinitionText(const FGHOffer& Entry, const UWorld* World)
     {
         if (const auto Offer = GH::Economy::Price(&Entry, World))
         {
@@ -358,11 +358,11 @@ namespace GH::Camp
             if (!Inputs.IsEmpty()) Inputs += TEXT(" + ");
             Inputs += FString::Printf(TEXT("%d %s"), Cost.Quantity.Get(World), GH::Inventory::MaterialName(Cost.Item));
         }
-        if (Entry.Kind == EGHJourneyKind::Facility)
+        if (Entry.Kind == EGHOfferKind::Facility)
             return FText::FromString(TEXT("建造") + Entry.Label + TEXT("   ·   ") + Inputs);
-        if (Entry.Kind == EGHJourneyKind::Work)
+        if (Entry.Kind == EGHOfferKind::Work)
         {
-            const auto* Required = Entry.FacilityId ? Journey::ResolveDefinition(A::BuildMill, Entry.FacilityId, World) : nullptr;
+            const auto* Required = Entry.FacilityId ? Offers::ResolveDefinition(A::BuildMill, Entry.FacilityId, World) : nullptr;
             const FString Title = Required ? Entry.Label + TEXT("   ·   需") + Required->Label + TEXT("\n") : Entry.Label + TEXT("   ");
             return FText::FromString(FString::Printf(TEXT("%s%s → %d %s   %g 秒"),
                 *Title, *Inputs, Entry.Quantity.Get(World), Inventory::MaterialName(Entry.Item), Entry.DurationMs.Get(World) / 1000.));
@@ -515,7 +515,7 @@ namespace GH::Camp
             ];
         }
 
-        TSharedRef<SWidget> DefinitionButton(const FGHJourneyDefinition& Entry, const UWorld* World) const
+        TSharedRef<SWidget> DefinitionButton(const FGHOffer& Entry, const UWorld* World) const
         {
             const FEntryAction Choice{Journal, Command, Entry.Id, Version, Quote, Entry.FacilityId};
             const auto Text = DefinitionText(Entry, World);
@@ -538,7 +538,7 @@ namespace GH::Camp
             const bool bSkills = Command == A::Learn;
             const bool bQuests = Command == A::Accept;
             const int32 Current = CatalogVersion(Command, Game);
-            const int64 CurrentQuote = bSkills || bQuests ? 0 : Journey::QuoteVersion(Command, World);
+            const int64 CurrentQuote = bSkills || bQuests ? 0 : Offers::QuoteVersion(Command, World);
             if (Current == Version && CurrentQuote == Quote) return;
             TRACE_CPUPROFILER_EVENT_SCOPE(GHUI_CampList);
             Version = Current;
@@ -567,9 +567,9 @@ namespace GH::Camp
                 return SingleColumn(Game->Catalogs().Quests().Entries, QuestRow, FMargin(3, 1), INVTEXT("暂无可接委托"));
             if (bSkills)
                 return SingleColumn(Game->Catalogs().Skills().Entries, SkillRow, FMargin(0), INVTEXT("暂无可用技能"));
-            TArray<const FGHJourneyDefinition*> Entries;
-            for (const auto& Entry : Game->Catalogs().Journey().Entries)
-                if (Journey::MatchesAction(Command, Entry)) Entries.Add(&Entry);
+            TArray<const FGHOffer*> Entries;
+            for (const auto& Entry : Game->Catalogs().Offers().For(Command).Entries)
+                if (Offers::MatchesAction(Command, Entry)) Entries.Add(&Entry);
             const int32 Begin = First(Entries.Num());
             TSharedPtr<SHorizontalBox> Row;
             const bool Trade = Command == A::Trade;
@@ -593,18 +593,22 @@ namespace GH::Camp
     };
 
 #if WITH_DEV_AUTOMATION_TESTS
-    static bool ClickButton(const TSharedRef<SWidget>& Root, FName Tag)
+    static TSharedPtr<SButton> FindButton(const TSharedRef<SWidget>& Root, FName Tag)
     {
         if (Root->GetTag() == Tag && Root->GetType() == TEXT("SButton"))
-        {
-            if (!Root->IsEnabled()) return false;
-            StaticCastSharedRef<SButton>(Root)->SimulateClick();
-            return true;
-        }
+            return StaticCastSharedRef<SButton>(Root);
         auto* Children = Root->GetChildren();
         for (int32 I = 0; I < Children->Num(); ++I)
-            if (ClickButton(Children->GetChildAt(I), Tag)) return true;
-        return false;
+            if (auto Button = FindButton(Children->GetChildAt(I), Tag)) return Button;
+        return nullptr;
+    }
+
+    static bool ClickButton(const TSharedRef<SWidget>& Root, FName Tag)
+    {
+        auto Button = FindButton(Root, Tag);
+        if (!Button || !Button->IsEnabled()) return false;
+        Button->SimulateClick();
+        return true;
     }
 
     bool ClickDefinition(const TSharedRef<SWidget>& Root, int32 Id)
@@ -620,6 +624,11 @@ namespace GH::Camp
     bool ClickSkill(const TSharedRef<SWidget>& Root, A Op, int32 Id)
     {
         return ClickButton(Root, SkillTag(Op, Id));
+    }
+
+    bool HasSkillButton(const TSharedRef<SWidget>& Root, A Op, int32 Id)
+    {
+        return FindButton(Root, SkillTag(Op, Id)).IsValid();
     }
 
     bool ClickQuest(const TSharedRef<SWidget>& Root, int32 Id)
@@ -714,7 +723,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
     {
         if (!Journal.IsValid() || !Walker.IsValid()) return FText::GetEmpty();
         const auto* Mill = Journal->State().Mill.Get();
-        const auto* Entry = IsValid(Mill) ? GH::Journey::ResolveDefinition(A::BuildMill, Mill->FacilityId, Journal->GetWorld()) : nullptr;
+        const auto* Entry = IsValid(Mill) ? GH::Offers::ResolveDefinition(A::BuildMill, Mill->FacilityId, Journal->GetWorld()) : nullptr;
         const FString Station = Entry ? Entry->Label + TEXT("  ") + Distance(*Walker.Get(),*Mill) : FString(TEXT("公共营地"));
         return FText::FromString(Station + TEXT("    ·    ") + OrderText(*Journal.Get()));
     };

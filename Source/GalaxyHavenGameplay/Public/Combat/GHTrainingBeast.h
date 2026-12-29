@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 #include "Combat/GHBeast.h"
 #include "Combat/GHTrainingRules.h"
-#include "Quest/GHQuestCatalog.h"
+#include "Combat/GHMonsterCatalog.h"
 #include "GHTrainingBeast.generated.h"
 
 class AController;
@@ -40,7 +40,7 @@ public:
     static FOnAppeared Appeared;
 
 private:
-    UPROPERTY(Replicated) int32 DefinitionId = GH::Quests::DefaultMonster;
+    UPROPERTY(Replicated) int32 DefinitionId = GH::Monsters::DefaultMonster;
     // 首次生成及复活由服务端按怪物目录填入，再与本次生命一起同步。
     UPROPERTY(Replicated) int32 LifeHealth = 0;
     friend class FGHTrainingTest;
@@ -83,7 +83,8 @@ private:
         // 同一控制者的同一生命只登记一次。近战须持续在场，弓箭和枪械按远程命中时限保留。
         bool bMelee;
         double RangedUntil = 0.;
-        AGHPlanetCharacter* Get(TOptional<double> At = {}) const;
+        AGHPlanetCharacter* ControlledPawn() const;
+        AGHPlanetCharacter* Get() const;
         bool operator==(const FParticipant& Other) const
         {
             return Pawn == Other.Pawn && Controller == Other.Controller && Life == Other.Life;

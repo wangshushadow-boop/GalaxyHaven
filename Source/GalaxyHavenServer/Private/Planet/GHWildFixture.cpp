@@ -15,7 +15,7 @@ bool UGHWildlife::PlaceFixture(int32 Index, const AGHPlanetCharacter* Near)
     using GH::AI::FSpawnPose;
     auto& World = *GetWorld();
     if (!IsCurrent(Scene.Get()) || !Herd.IsValidIndex(Index)) return false;
-    const auto& Species = World.GetGameState<AGHGalaxyGameState>()->Catalogs().Quests().WildMonsterIds;
+    const auto& Species = World.GetGameState<AGHGalaxyGameState>()->Catalogs().Monsters().WildMonsterIds;
     if (Herd[Index].Beast.IsValid() || Species.IsEmpty()) return false;
     const bool bInPack = Herd[Index].bInPack;
     const bool bPair = bInPack || bFieldTargets;

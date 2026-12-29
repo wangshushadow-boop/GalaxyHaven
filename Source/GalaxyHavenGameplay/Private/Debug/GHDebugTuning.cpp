@@ -5,7 +5,7 @@
 #include "Data/GHDataTables.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
-#include "Journey/GHJourneyPlans.h"
+#include "Debug/GHBusinessValidation.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Crc.h"
 
@@ -138,7 +138,7 @@ FString UGHDebugTuning::ValidateRules(TConstArrayView<double> Candidate, const T
         if (auto Error = Bow->ValidateEffects(V); !Error.IsEmpty()) return Error;
     }
     if (auto Error = GH::Melee::Validate(Candidate, Seen, World); !Error.IsEmpty()) return Error;
-    return GH::Journey::Validate(Candidate, Seen, World);
+    return GH::Debug::ValidateBusiness(Candidate, Seen, World);
 }
 
 FGHDebugReply UGHDebugTuning::Apply(const FGHDebugBatch& Batch, bool bLocal, bool bPreview)

@@ -10,7 +10,7 @@
 #include "GameFramework/PlayerState.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Journey/GHJourney.h"
-#include "Journey/GHJourneyPlans.h"
+#include "Data/GHOfferCatalog.h"
 #include "Quest/GHQuestCatalog.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Misc/AutomationTest.h"
@@ -208,7 +208,7 @@ namespace GH::BeastTests
                 Pending.Motion.Life = Local->Actions().Life();
                 Pending.Motion.TrainingTarget = Beast;
                 Pending.Building = State->Structures().Revision();
-                Pending.PriceVersion = GH::Journey::QuoteVersion(Pending.Action,World);
+                Pending.PriceVersion = GH::Offers::QuoteVersion(Pending.Action,World);
                 Pending.Journal = Journal.Revision;
                 Pending.Inventory = Bag.Revision;
                 Pending.Layout = Bag.Layout.Version;

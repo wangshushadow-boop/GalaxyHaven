@@ -1,5 +1,5 @@
 #include "AI/GHWildDistribution.h"
-#include "Quest/GHQuestCatalog.h"
+#include "Combat/GHMonsterCatalog.h"
 
 namespace GH::AI
 {
@@ -18,7 +18,7 @@ namespace GH::AI
             FRandomStream(int32(SiteTicket(Seed, "first"))).RandRange(0, SortedSpecies.Num() - 1)};
     }
 
-    TOptional<FWildOrders> BuildOrders(TArray<FWildSite> Sites, const FGHQuestCatalog& Catalog,
+    TOptional<FWildOrders> BuildOrders(TArray<FWildSite> Sites, const FGHMonsterCatalog& Catalog,
         TConstArrayView<int32> Species, uint32 Seed, uint32 Round)
     {
         FWildOrders Orders;
@@ -35,7 +35,7 @@ namespace GH::AI
         Weights.Reserve(Sites.Num());
         for (const int32 Id : Species)
         {
-            const auto* Monster = Catalog.FindMonster(Id);
+            const auto* Monster = Catalog.Find(Id);
             if (!Monster || Monster->Site != EGHMonsterSite::Field) return {};
             Weights.Reset();
             for (const auto& Site : Sites)

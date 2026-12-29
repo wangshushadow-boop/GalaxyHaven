@@ -1,4 +1,5 @@
 #include "AI/GHWorkBoard.h"
+#include "Data/GHOfferCatalog.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "GameFramework/PlayerController.h"
@@ -132,7 +133,7 @@ TOptional<FWorkAssignment> FGHWorkBoard::TryClaim(uint64 JobId, AGHPlanetCharact
         const auto Selection = GH::Journey::SelectDefinition(Game, Ticket.Action, Ticket.DefinitionId);
         if (Selection.Result != EGHResult::Success) return {};
         Snapshot.CatalogVersion = Selection.Version;
-        Snapshot.PriceVersion = GH::Journey::QuoteVersion(Ticket.Action, World.Get(), Selection.Version);
+        Snapshot.PriceVersion = GH::Offers::QuoteVersion(Ticket.Action, World.Get(), Selection.Version);
     }
     // 等工位的短期认领不得跨过授权截止时刻。重新认领时重新读取业务快照。
     const double Until = FMath::Min(Ticket.ExpiresAt, World->GetTimeSeconds() + 5.);
@@ -272,7 +273,7 @@ void UGHWorkSubsystem::UpdateActivity()
 {
     auto* World = GetWorld();
     if (!World) return;
-    // 第一张有效授权启动维护，最后一张授权或回执清除后停止。生产时钟仍由 FGHProductionRuntime 持有。
+    // 第一张有效授权启动维护，最后一张授权或回执清除后停止。工单计时器仍归玩家会话持有。
     if (Work.Jobs.IsEmpty())
     {
         if (DestroyHandle.IsValid()) World->RemoveOnActorDestroyedHandler(DestroyHandle);

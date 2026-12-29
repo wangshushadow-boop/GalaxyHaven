@@ -100,7 +100,7 @@ Loot_7003,7003,"铁背兽,矿物掉落"
 
 | 一起检查的表 | 分配规则 |
 |---|---|
-| 商品、配方、设施 | 三表共用正整数编号，合计最多启用 128 行。保留默认商品 `1001–1004`、配方 `2001–2002` 和锯木厂 `8001` 的原用途 |
+| 商品、配方、设施 | 每表独立使用正整数编号，各自最多启用 128 行。编号可以跨表重复。保留默认商品 `1001–1004`、配方 `2001–2002` 和锯木厂 `8001` 的原用途 |
 | 技能、效果 | 两表共用正整数编号。技能最多启用 128 行，效果最多 256 行。保留默认疾步 `3001` |
 | 委托、怪物、掉落表 | 三表共用正整数编号。委托最多启用 128 行，怪物最多 128 行，掉落组最多 256 行。保留默认委托 `5001` 和训练兽 `6001` |
 | 物品 | 沿用已有固定编号和槽位。同类装备变体使用 `128–191` 中未占用的编号，`142–144` 专供三种枪械 |
@@ -436,7 +436,7 @@ LootEntries  TableId=7003 的三行   铁矿、铜矿、金属
 | 骑士长剑判定 | Weapons 的距离、半角、偏移 | `Melee.SwordReachCm`、`Melee.SwordHalfAngleDeg`、`Melee.SwordOffsetMs` |
 | 营地买入金属和砖块 | Shops 的 `UnitPrice` | `Economy.BuyMetalPrice`、`Economy.BuyBrickPrice` |
 | 锯木原料、产量和工时 | RecipeInputs 的木材用量，Recipes 的产量和时长 | `Crafting.OrderWood`、`Crafting.OrderPlanks`、`Crafting.OrderDurationMs` |
-| 建厂 | FacilityCosts 的 `Quantity` | `Crafting.MillWood` |
+| 建厂 | FacilityCosts 的 `Quantity` | `Crafting.MillWood`（归入 `Facility` 调参域，独立于配方） |
 | 疾步学习和施放 | Skills 的学习价格，Effects 的消耗和冷却 | `Journey.LearnPrice`、`Dash.Cost`、`Dash.CooldownMs` |
 | 委托和训练兽 | Quests 的目标和奖励，Monsters 的生命值 | `Quest.QuestTarget`、`Quest.QuestReward`、`Training.MaxHealth` |
 | 野兽 | Monsters 的生命、撕咬伤害和复活时间 | `Wildlife.MaxHealth`、`Wildlife.BitePower`、`Wildlife.RespawnMs` |

@@ -36,7 +36,7 @@ bool UGHWildlife::StartPopulation()
     if (!Field) return false;
     const FPopulationRules Rules{int32(GH::Debug::Read(GetWorld(), EGHParam::WildMin)),
         int32(GH::Debug::Read(GetWorld(), EGHParam::WildMax))};
-    const auto Spec = GH::AI::MakePopulation(Field->WildlifeSeed(), Rules, Game->Catalogs().Quests().WildMonsterIds);
+    const auto Spec = GH::AI::MakePopulation(Field->WildlifeSeed(), Rules, Game->Catalogs().Monsters().WildMonsterIds);
     if (!Spec) return false;
 #if WITH_DEV_AUTOMATION_TESTS
     if (bFightTest)
@@ -58,7 +58,7 @@ void UGHWildlife::PrepareBatch(FPlacementBatch& Batch, double Now)
     if (!IsCurrent(Scene.Get())) return;
     const auto* Game = GetWorld()->GetGameState<AGHGalaxyGameState>();
     const auto Field = Game->Home().Terrain();
-    const auto& Catalog = Game->Catalogs().Quests();
+    const auto& Catalog = Game->Catalogs().Monsters();
     const auto& Ids = Catalog.WildMonsterIds;
     if (!Field || Ids.IsEmpty()) return;
 
@@ -85,7 +85,7 @@ bool UGHWildlife::ReserveSite(int32 Index, FPlacementBatch& Batch)
     const double StartTime = FPlatformTime::Seconds();
     auto& World = *GetWorld();
     const auto* Game = World.GetGameState<AGHGalaxyGameState>();
-    const auto& Ids = Game->Catalogs().Quests().WildMonsterIds;
+    const auto& Ids = Game->Catalogs().Monsters().WildMonsterIds;
     const auto Field = Game->Home().Terrain();
     if (!Field || Ids.IsEmpty()) return false;
     const int32 MonsterId = Herd[Index].MonsterId ? Herd[Index].MonsterId : Ids[(FirstSpecies + Index) % Ids.Num()];
@@ -145,7 +145,7 @@ void UGHWildlife::ReportPopulation(const FPlacementBatch& B) const
         ++Counts.FindOrAdd(Beast ? Beast->MonsterId() : Walker.MonsterId);
     }
     FString Species;
-    for (const int32 Id : Game->Catalogs().Quests().WildMonsterIds)
+    for (const int32 Id : Game->Catalogs().Monsters().WildMonsterIds)
         Species += FString::Printf(TEXT(" species%d=%d"), Id, Counts.FindRef(Id));
     UE_LOG(LogTemp, Display, TEXT("WildPopulation round=%u target=%d candidates=%d eligible=%d selected=%d ")
         TEXT("present=%d alive=%d down=%d missing=%d active=%d priority=%d/%d trail=%d trailChecks=%d detectionCm=%.2f ")

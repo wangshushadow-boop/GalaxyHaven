@@ -40,7 +40,7 @@ SCENARIOS = {
     "Movement": "DebugSprint", "Mount": "Mount", "Melee": "Actions", "Combat": "DebugCombat",
     "Building": "StockEdit", "Physics": "StockFall", "World": "DebugDomains", "Audio": "Actions",
     "Wildlife": "Wildlife", "Terrain": "Terrain", "Economy": "DebugDomains",
-    "Crafting": "Mill", "Inventory": "PackActions", "Journey": "TransactionReplay",
+    "Crafting": "Mill", "Facility": "FacilityVariant", "Inventory": "PackActions", "Journey": "TransactionReplay",
     "Vitals": "Guard", "Dash": "QuestTradeSkill", "Training": "TrainingServer", "Quest": "QuestTradeSkill",
     "Presentation": "DebugLocal", "Network": "DebugCatalog", "TerrainUI": "Terrain", "Harvest": "HarvestRace",
     "Loot": "FightAndLoot",

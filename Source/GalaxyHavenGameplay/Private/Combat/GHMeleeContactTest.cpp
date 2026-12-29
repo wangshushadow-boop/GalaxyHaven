@@ -427,7 +427,7 @@ bool FGHMeleeContactTest::RunTest(const FString&)
             const int64 Before = Moves.ImpactSequence;
             if (!TestTrue(TEXT("起招后在同一训练兽实体上换种"), Moves.Press(Id, Aim) &&
                 Moves.Release(Id, Aim ? Aim->Encounter() : 0, Aim) && Moves.Active.Instance &&
-                Sparring->ChangeMonster(bSelected ? GH::Quests::DefaultMonster : 6002))) return false;
+                Sparring->ChangeMonster(bSelected ? GH::Monsters::DefaultMonster : 6002))) return false;
             Moves.AdvanceMelee(Time + 250);
             TestTrue(TEXT("有无预选目标都不能跨代命中"), Sparring->Health() == Sparring->HealthLimit() &&
                 Moves.ImpactSequence == Before && !Moves.Active.Instance);

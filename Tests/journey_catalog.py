@@ -32,9 +32,10 @@ def published_version(case, data):
         quests = catalog_size(case, "World/Quests")
         monsters = catalog_size(case, "World/Monsters")
         tables = catalog_size(case, "World/LootTables")
-        published = re.search(rf"Quest catalog version=([1-9]\d*) quests={quests} monsters={monsters} tables={tables}\b", data)
+        published = re.search(rf"Quest catalog version=([1-9]\d*) quests={quests} monsters={monsters} tables={tables} "
+                              r"monsterVersion=[1-9]\d* lootVersion=[1-9]\d*\b", data)
         if not published:
-            print("专服委托、怪物或掉落表条数不符")
+            print("专服委托、怪物或掉落表条数或版本不符")
             return None
         serial = published[1]
         grants = re.findall(r"Quest defeat player=(\d+) encounter=(\d+) monster=6091 table=7091 "
@@ -91,33 +92,43 @@ def published_version(case, data):
         return serial
     if case in ("Catalog", "CatalogReject", "FacilityVariant"):
         fixture = case if case == "FacilityVariant" else "JourneyCatalog"
-        entries = catalog_size(fixture, "Economy/Shops", "Economy/Recipes", "Building/Facilities")
-        if case == "Catalog":
-            entries += 64
-        published = re.search(rf"Journey catalog version=([1-9]\d*) entries={entries}\b", data)
+        shops = catalog_size(fixture, "Economy/Shops") + (64 if case == "Catalog" else 0)
+        recipes = catalog_size(fixture, "Economy/Recipes")
+        facilities = catalog_size(fixture, "Building/Facilities")
+        published = re.search(rf"Offers shops=([1-9]\d*)/{shops} recipes=([1-9]\d*)/{recipes} "
+                              rf"facilities=([1-9]\d*)/{facilities}\b", data)
         if not published:
-            print("专服未发布测试目录")
+            print("未找到条数正确的商品、配方和设施目录")
             return None
-        serial = published[1]
+        shop_version, recipe_version, facility_version = published.groups()
         if case == "FacilityVariant":
-            decisions = re.findall(rf"Journey id=\d+ action=(\d+) owner=\S+ result=(\d+) replay=0 "
-                                   rf".* definition=(2097|8091) catalog={serial}\b", data)
-            if decisions != [("28", "1", "2097"), ("8", "0", "8091"), ("28", "0", "2097")]:
+            decisions = re.findall(r"Journey id=\d+ action=(\d+) owner=\S+ result=(\d+) replay=0 "
+                                   r".* definition=(2097|8091) catalog=(\d+)\b", data)
+            if decisions != [("28", "1", "2097", recipe_version), ("8", "0", "8091", facility_version),
+                             ("28", "0", "2097", recipe_version)]:
                 print("错站拒绝、设施建造或开工裁决不符", decisions)
                 return None
             if len(re.findall(r"Journey ready owner=\S+ order=1 revision=\d+ definition=2097\b", data)) != 1:
                 print("砖坊完工次数错误")
                 return None
-        if case == "Catalog" and not all(re.search(
-                rf"Journey id=\d+ .* result=0 replay=0 .* definition={item} catalog={serial}\b", data)
-                for item in (1091, 2091)):
-            print("专服缺少新增条目提交记录")
-            return None
-        return serial
+        if case == "Catalog":
+            accepted = re.findall(r"Journey id=\d+ action=(\d+) owner=\S+ result=0 replay=0 "
+                                  r".* definition=(1091|2091) catalog=(\d+)\b", data)
+            if accepted != [("27", "1091", shop_version), ("28", "2091", recipe_version)]:
+                print("商品与配方没有各自使用对应的目录版本", accepted)
+                return None
+        if case == "CatalogReject":
+            stale = re.findall(r"Journey id=\d+ action=27 owner=(\S+) result=2 replay=0 "
+                               rf".* definition=1091 catalog={recipe_version}\b", data)
+            if len(stale) != 2 or stale[0] == stale[1] or shop_version == recipe_version:
+                print("未验证两名玩家用配方版本交易时均被拒绝")
+                return None
+        return published.groups()
 
 
 def verify_version(case, actor, data, serial):
-    if not re.search(rf"Network{case} OK .* version={serial}\b", data):
+    versions = ("shops=%s recipes=%s facilities=%s" % serial if isinstance(serial, tuple) else f"version={serial}")
+    if not re.search(rf"Network{case} OK .* {versions}\b", data):
         print(actor, VERSION_ERRORS[case])
         return False
     if case == "Catalog" and not re.search(r"Catalog pagination pagesTurned=[1-9]\d*", data):

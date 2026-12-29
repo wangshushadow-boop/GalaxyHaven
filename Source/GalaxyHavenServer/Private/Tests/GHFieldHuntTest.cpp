@@ -2,16 +2,105 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Combat/GHImpactEvent.h"
+#include "Combat/GHTrainingBeast.h"
+#include "Galaxy/GHGalaxyGameState.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Inventory/GHMaterials.h"
 #include "Journey/GHJourney.h"
+#include "Journey/GHJourneyService.h"
+#include "Misc/ScopeExit.h"
+#include "Quest/GHQuestPlans.h"
 #include "Misc/AutomationTest.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHWildBeast.h"
 #include "Tests/AutomationCommon.h"
+
+namespace
+{
+    // 仅在同一专服帧内替换测试玩家的委托。退出时恢复原野外任务，训练兽不会留在联机场景中。
+    bool TrainingRecovery(FAutomationTestBase& Test, AGHPlanetCharacter& Pawn, UGHPlayerSession& Session,
+        const UGHWorldCatalogs& Catalogs)
+    {
+        using R = EGHResult;
+        auto* Camp = Session.State().Camp.Get();
+        auto* Bag = Pawn.GetController()->FindComponentByClass<UGHInventoryComponent>();
+        auto* Table = const_cast<FGHLootTable*>(Catalogs.Loot().Find(7001));
+        if (!Test.TestTrue(TEXT("训练兽测试营地和掉落表就绪"), IsValid(Camp) && !IsValid(Camp->Beast) && Bag && Table))
+            return false;
+        FGHSessionSnapshot Saved, Training;
+        Training.Camp = Camp;
+        if (!Test.TestTrue(TEXT("接取训练兽委托"),
+            GH::Quests::AcceptQuest(Training.Journal.Quest, Catalogs.Quests().Find(5001)) == R::Success)) return false;
+        Session.ReleasePlayer(Saved);
+        Session.RestorePlayer(MoveTemp(Training));
+        ON_SCOPE_EXIT
+        {
+            if (IsValid(Camp->Beast)) Camp->Beast->Destroy();
+            FGHSessionSnapshot Consumed;
+            Session.ReleasePlayer(Consumed);
+            Session.RestorePlayer(MoveTemp(Saved));
+        };
+        const auto Kill = [&]
+        {
+            if (Camp->SummonBeast(Pawn, 6001) != R::Success) return false;
+            auto& Beast = *Camp->Beast;
+            const auto Point = Beast.GetActorLocation();
+            Beast.RangedHit(Pawn, Point, Beast.Health(), Beast.Encounter(), EGHImpactSource::Arrow,
+                (Point - Pawn.GetActorLocation()).GetSafeNormal(), false);
+            return !Beast.Health();
+        };
+        const auto& J = Session.State();
+        {
+            TGuardValue<TArray<uint32>> Invalid(Table->Weights, TArray<uint32>{});
+            if (!Test.TestTrue(TEXT("训练兽抽取失败保留资格且不写进度"),
+                Kill() && Session.RewardQueue().HasDeferred() && J.Revision == 1 && !J.Loot.Pending && !J.Quest.Progress))
+                return false;
+        }
+        FGHSessionSnapshot Offline;
+        Session.ReleasePlayer(Offline);
+        Session.RestorePlayer(MoveTemp(Offline));
+        AGHTrainingBeast::Defeated.Broadcast(*Camp->Beast, TArray<AGHPlanetCharacter*>{&Pawn});
+        if (!Test.TestTrue(TEXT("恢复会话补发一次，重放同次训练兽击败不再入队"),
+            !Session.RewardQueue().HasDeferred() && J.Revision == 2 && J.Quest.Stage == EGHQuest::Ready &&
+            J.Loot.Pending == 1 && J.Loot.TableId == 7001 && J.LootChanged == 2)) return false;
+
+        const auto& Stock = Bag->GetSnapshot();
+        FGHJourneyRequest Intent;
+        Intent.Id = 1;
+        Intent.Action = EGHAction::Loot;
+        Intent.Journal = J.Revision;
+        Intent.Inventory = Stock.Revision;
+        Intent.Layout = Stock.Layout.Version;
+        const int32 Metal = Stock.Quantity(GH::Inventory::Metal), Amount = J.Loot.Amount;
+        // 同一帧退出时还原临时领奖材料。库存与布局版本继续递增。
+        ON_SCOPE_EXIT
+        {
+            if (Stock.Quantity(GH::Inventory::Metal) != Metal)
+            {
+                auto Next = Stock;
+                GH::Inventory::FAmounts Delta{};
+                Delta[GH::Inventory::Metal] = Metal - Stock.Quantity(GH::Inventory::Metal);
+                Test.TestTrue(TEXT("野外测试开始前清除训练掉落"),
+                    Next.PlanMaterials(Delta) == GH::Inventory::EChange::Success &&
+                    Bag->CommitSnapshot(MoveTemp(Next), Stock.Revision, Stock.Layout.Version, [] {}) &&
+                    Stock.Quantity(GH::Inventory::Metal) == Metal);
+            }
+        };
+        Camp->Beast->Destroy();
+        if (!Test.TestTrue(TEXT("队尾新掉落不使在途领取过期"),
+            Kill() && J.Loot.Pending == 2 && J.LootChanged == Intent.Journal && J.Revision == 3 &&
+            FGHJourneyService::Decide(Session, Intent) == R::Success && J.Revision == 4 && J.LootChanged == 4 &&
+            J.Loot.Pending == 1 && Stock.Quantity(GH::Inventory::Metal) == Metal + Amount)) return false;
+        Intent.Inventory = Stock.Revision;
+        Intent.Layout = Stock.Layout.Version;
+        return Test.TestTrue(TEXT("只更新背包版本也不能用旧日志领取下一份"),
+            FGHJourneyService::Decide(Session, Intent) == R::Stale && J.Revision == 4 && J.Loot.Pending == 1 &&
+            Stock.Quantity(GH::Inventory::Metal) == Metal + Amount);
+    }
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHFieldHuntTest, "GalaxyHaven.Server.FieldHunt",
     EAutomationTestFlags::ServerContext | EAutomationTestFlags::EngineFilter)
@@ -25,7 +114,15 @@ bool FGHFieldHuntTest::RunTest(const FString&)
         FParse::Param(FCommandLine::Get(), TEXT("GHFieldTargets")))) return false;
 
     const double Started = FPlatformTime::Seconds();
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, World, Started]
+    struct FRetry
+    {
+        TWeakObjectPtr<UGHPlayerSession> Killer;
+        int32 BeforeK = 0;
+        int32 BeforeA = 0;
+        int32 Shot = 0;
+    };
+    const auto Retry = MakeShared<FRetry>();
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, World, Started, Retry]
     {
         const double Now = FPlatformTime::Seconds();
         if (Now - Started > 110.)
@@ -38,6 +135,7 @@ bool FGHFieldHuntTest::RunTest(const FString&)
         {
             AGHPlanetCharacter* Pawn;
             const FGHJournal* Journal;
+            UGHPlayerSession* Session;
         };
         TArray<FPlayer, TInlineAllocator<2>> Players;
         for (auto It = World->GetPlayerControllerIterator(); It; ++It)
@@ -45,7 +143,7 @@ bool FGHFieldHuntTest::RunTest(const FString&)
             auto* PC = It->Get();
             auto* Pawn = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
             if (!IsValid(Pawn) || Pawn->Health() <= 0) continue;
-            const auto* Session = PC->FindComponentByClass<UGHPlayerSession>();
+            auto* Session = PC->FindComponentByClass<UGHPlayerSession>();
             // 以实际拒绝回执同步两端，不能靠固定等待时间猜测玩家是否完成接单和召唤。
             const auto* Commands = PC->FindComponentByClass<UGHJourney>();
             if (!Session || !Commands || Commands->Receipts.IsEmpty()) continue;
@@ -53,34 +151,51 @@ bool FGHFieldHuntTest::RunTest(const FString&)
             if (Last.Action != EGHAction::Hunt || Last.Result != EGHResult::Blocked) continue;
             const auto& J = Session->State();
             if (J.Quest.Id == 5191 && J.Quest.Stage == EGHQuest::Active && J.Quest.Kind == EGHQuestKind::FieldHunt)
-                Players.Add({Pawn, &J});
+                Players.Add({Pawn, &J, Session});
         }
         if (Players.Num() != 2) return false;
 
         auto* AI = World->GetSubsystem<UGHWildlife>();
-        if (!TestTrue(TEXT("本场有两只同代野兽，尚未分配击败序号"), AI && AI->FieldHunt.Rules &&
+        const auto& Catalogs = World->GetGameState<AGHGalaxyGameState>()->Catalogs();
+        const bool bWaiting = Retry->BeforeK != 0;
+        if (!TestTrue(TEXT("本场有两只同代野兽"), AI && AI->FieldHunt.Rules &&
             AI->Herd.Num() == 2 && AI->Herd[0].Beast.IsValid() && AI->Herd[1].Beast.IsValid() &&
-            AI->Herd[0].Beast != AI->Herd[1].Beast && AI->Herd[0].Encounter.Generation == AI->Herd[1].Encounter.Generation &&
-            AI->FieldHunt.DefeatSerial == 0)) return true;
-        for (const auto& Player : Players)
+            AI->Herd[0].Beast != AI->Herd[1].Beast && AI->Herd[0].Beast->Encounter() == AI->Herd[1].Beast->Encounter() &&
+            AI->FieldHunt.DefeatSerial == int32(bWaiting))) return true;
+        if (bWaiting)
         {
-            if (!TestTrue(TEXT("接单后无初始进度和待领掉落"), Player.Journal->Quest.MonsterId == 6101 &&
-                Player.Journal->Quest.Target == 2 && !Player.Journal->Quest.Progress && !Player.Journal->Loot.Pending))
-                return true;
-            // 两种可能掉落的材料都填至上限，客户端先验证拒绝，再腾出一个单位重领。
-            auto* Bag = Player.Pawn->GetController()->FindComponentByClass<UGHInventoryComponent>();
-            if (!TestNotNull(TEXT("玩家库存"), Bag)) return true;
-            const auto& Current = Bag->GetSnapshot();
-            auto Next = Current;
-            GH::Inventory::FAmounts Delta{};
-            for (const auto Item : {GH::Inventory::Wood, GH::Inventory::Stone})
-                Delta[Item] = Current.Limit(Item) - Current.Quantity(Item);
-            if (!TestTrue(TEXT("填满野外掉落材料"), Next.PlanMaterials(Delta) == GH::Inventory::EChange::Success &&
-                Bag->CommitSnapshot(MoveTemp(Next), Current.Revision, Current.Layout.Version, [] {}))) return true;
+            if (Players[0].Session != Retry->Killer.Get()) Players.Swap(0, 1);
+            if (!TestTrue(TEXT("原击杀者会话仍在线"), Players[0].Session == Retry->Killer.Get())) return true;
+            if (Players[0].Session->RewardQueue().HasDeferred()) return false;
+            const auto& K = *Players[0].Journal;
+            const auto& A = *Players[1].Journal;
+            if (!TestTrue(TEXT("服务端定时补发，未重击或重算助攻"),
+                K.Revision == Retry->BeforeK + 1 && A.Revision == Retry->BeforeA + 1 &&
+                K.Quest.Progress == 1 && A.Quest.Progress == 1 && K.Loot.Pending == 1 &&
+                K.LootChanged == K.Revision && K.QuestChanged == K.Revision &&
+                K.Loot.TableId == 7101 && !A.Loot.Pending)) return true;
         }
-
-        int32 Shot = 0;
-        for (int32 I = 0; I < 2; ++I)
+        else
+        {
+            if (!TrainingRecovery(*this, *Players[0].Pawn, *Players[0].Session, Catalogs)) return true;
+            for (const auto& Player : Players)
+            {
+                if (!TestTrue(TEXT("接单后无初始进度和待领掉落"), Player.Journal->Quest.MonsterId == 6101 &&
+                    Player.Journal->Quest.Target == 2 && !Player.Journal->Quest.Progress && !Player.Journal->Loot.Pending))
+                    return true;
+                // 两种可能掉落的材料都填至上限，客户端先验证拒绝，再腾出一个单位重领。
+                auto* Bag = Player.Pawn->GetController()->FindComponentByClass<UGHInventoryComponent>();
+                if (!TestNotNull(TEXT("玩家库存"), Bag)) return true;
+                const auto& Current = Bag->GetSnapshot();
+                auto Next = Current;
+                GH::Inventory::FAmounts Delta{};
+                for (const auto Item : {GH::Inventory::Wood, GH::Inventory::Stone})
+                    Delta[Item] = Current.Limit(Item) - Current.Quantity(Item);
+                if (!TestTrue(TEXT("填满野外掉落材料"), Next.PlanMaterials(Delta) == GH::Inventory::EChange::Success &&
+                    Bag->CommitSnapshot(MoveTemp(Next), Current.Revision, Current.Layout.Version, [] {}))) return true;
+            }
+        }
+        const int32 I = int32(bWaiting);
         {
             auto& Walker = AI->Herd[I];
             auto& Wolf = *Walker.Beast.Get();
@@ -94,7 +209,7 @@ bool FGHFieldHuntTest::RunTest(const FString&)
             const auto Hit = [&](AGHPlanetCharacter& Pawn, int32 Power)
             {
                 const FVector Point = Wolf.GetActorLocation();
-                Wolf.RangedHit(Pawn, Point, Power, ++Shot, EGHImpactSource::Arrow,
+                Wolf.RangedHit(Pawn, Point, Power, ++Retry->Shot, EGHImpactSource::Arrow,
                     (Point - Pawn.GetActorLocation()).GetSafeNormal(), false);
             };
             Hit(*Assist.Pawn, 1);
@@ -136,15 +251,31 @@ bool FGHFieldHuntTest::RunTest(const FString&)
             }
 
             // 击杀者只打致命一箭，检验击败通知前已经登记最后一击。
+            if (I == 0)
+            {
+                auto* Table = const_cast<FGHLootTable*>(Catalogs.Loot().Find(7101));
+                if (!TestNotNull(TEXT("野外掉落表"), Table)) return true;
+                TGuardValue<TArray<uint32>> Invalid(Table->Weights, TArray<uint32>{});
+                Hit(*Killer.Pawn, Wolf.Health());
+                AI->OnDefeated(Wolf, *Assist.Pawn, World->GetTimeSeconds());
+                if (!TestTrue(TEXT("击败后抽取失败，改报击杀者不能顶替原奖励或重复发助攻"),
+                    !Wolf.Health() && !Walker.Encounter.Generation && Walker.Encounter.Contributions.IsEmpty() &&
+                    AI->FieldHunt.DefeatSerial == 1 && K.Revision == BeforeK && !K.Loot.Pending && !K.Quest.Progress &&
+                    Killer.Session->RewardQueue().HasDeferred() && A.Revision == BeforeA + 1 && A.Quest.Progress == 1 &&
+                    !A.Loot.Pending && !Assist.Session->RewardQueue().HasDeferred())) return true;
+                Retry->Killer = Killer.Session;
+                Retry->BeforeK = BeforeK;
+                Retry->BeforeA = BeforeA;
+                return false;
+            }
             Hit(*Killer.Pawn, Wolf.Health());
             if (!TestTrue(TEXT("击败只分配一个世界序号并封存本生命贡献"),
                 !Wolf.Health() && Wolf.Phase() == EGHWildPhase::Down && !Walker.Encounter.Generation &&
                 Walker.Encounter.Contributions.IsEmpty() && AI->FieldHunt.DefeatSerial == I + 1)) return true;
-            const auto Stage = I == 0 ? EGHQuest::Active : EGHQuest::Ready;
             if (!TestTrue(TEXT("双方各推进一次，仅击杀者新增一份掉落"),
                 K.Revision == BeforeK + 1 && A.Revision == BeforeA + 1 &&
                 K.QuestChanged == K.Revision && A.QuestChanged == A.Revision &&
-                K.Quest.Stage == Stage && A.Quest.Stage == Stage && K.Quest.Progress == I + 1 && A.Quest.Progress == I + 1 &&
+                K.Quest.Stage == EGHQuest::Ready && A.Quest.Stage == EGHQuest::Ready && K.Quest.Progress == 2 && A.Quest.Progress == 2 &&
                 K.LootChanged == K.Revision && A.LootChanged == AssistLoot && A.Loot.Pending == I &&
                 K.Loot.Pending == 1 && K.Loot.TableId == 7101 && K.Loot.Version > 0 && K.Loot.Amount == 1 &&
                 (K.Loot.Material == GH::Inventory::Wood || K.Loot.Material == GH::Inventory::Stone))) return true;

@@ -2,7 +2,7 @@
 
 #include "AI/GHWildHabitat.h"
 
-struct FGHQuestCatalog;
+struct FGHMonsterCatalog;
 
 namespace GH::AI
 {
@@ -49,7 +49,7 @@ namespace GH::AI
 
     TOptional<FPopulationSpec> MakePopulation(uint32 Seed, const FPopulationRules& Rules,
         TConstArrayView<int32> SortedSpecies);
-    TOptional<FWildOrders> BuildOrders(TArray<FWildSite> Sites, const FGHQuestCatalog& Catalog,
+    TOptional<FWildOrders> BuildOrders(TArray<FWildSite> Sites, const FGHMonsterCatalog& Catalog,
         TConstArrayView<int32> Species, uint32 Seed, uint32 Round);
     // 天然分布只读取种子、地貌与已占巢心，不依赖当前玩家或碰撞加载进度。
     TOptional<FPlacement> SelectSite(FPlacementBatch& Batch, int32 MonsterId, int32 Index,

@@ -15,7 +15,7 @@ bool FGHDataTablesTest::RunTest(const FString&)
     FRegistry Registry;
     RegisterBusiness(Registry);
     RegisterItems(Registry);
-    RegisterJourney(Registry);
+    RegisterOffers(Registry);
     RegisterProgression(Registry);
     RegisterPlanets(Registry);
     for (const auto& Entry : Registry.Types)

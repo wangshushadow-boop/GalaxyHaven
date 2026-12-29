@@ -519,10 +519,10 @@ python Scripts/workspace.py data --check
 以[批量锯木样例](Tests/GameData/JourneyCatalog/)为例，在 [Shops.csv](GameData/Economy/Shops.csv) 加入商品 1091，在 [Recipes.csv](GameData/Economy/Recipes.csv) 加入配方 2091，再在 [RecipeInputs.csv](GameData/Economy/RecipeInputs.csv) 加入 `OwnerId=2091` 的 3 木材投入。按 **J** 打开营地查看新按钮。
 
 - 接取委托、学习或使用技能、交易、建厂及制作都显式提交所选目录编号。疾步快捷键指定技能 3001。专服复核编号、动作类型、目录版本和适用的报价。
-- 商品、配方和设施共用唯一正整数 ID，`SortOrder` 决定显示顺序，同序按 ID 排列。`Enabled` 使用 `On` 或 `Off`。保留原六个 ID 和锯木厂 8001 的用途。
+- 商品、配方和设施各自使用表内唯一的正整数 ID，每表最多启用 128 项。`SortOrder` 决定显示顺序，同序按 ID 排列。`Enabled` 使用 `On` 或 `Off`。保留原六个 ID 和锯木厂 8001 的用途。
 - `Buy` 与 `Sell` 在 `Camp` 交易。例中出售 2 金属得到 20 星币，再买 1 木板剩 13 星币。
 - `Work` 配置产物、产量和毫秒时长。`Mill` 允许在公共营地或个人设施加工，填写设施编号可限定工位。例中扣 3 木材，2 秒后领 2 木板。`Craft` 在 `Portable` 即时制作勘探背包，时长填 `-`。
-- 数值可按现有配置使用对应的 F10 参数键。专服把当前数值和报价版本一起下发，未开启调试的客户端也使用专服报价。开工时保存实际投入、产出与时长，后续调参只影响新单。
+- 数值可按现有配置使用对应的 F10 参数键。商品、配方和设施分别维护目录版本与调价版本。`Crafting.MillWood` 属于 `Facility` 调参域。专服把当前数值和报价版本一起下发，未开启调试的客户端也使用专服报价。开工时保存实际投入、产出与时长，后续调参只影响新单。
 
 使用仓库默认配置运行 `python Tests/verify_journey.py --quick Server Catalog CatalogReject CatalogLateJoin JourneyIsolation`。专服用 `-GHJourneyCatalogTest` 追加示例。当前正式营地目录包含 11 项商品、12 项配方和 6 种生产设施。可在[配置手册](GameData/README.md#building)中按设施编号查找建造费用和专用工单。
 
@@ -549,8 +549,8 @@ python Scripts/workspace.py data --check
 
 - `Quests` 在行名后填写编号、开关、目标类型、名称、怪物编号、击败次数和星币奖励。正式表使用 `Defeat`，野外 `FieldHunt` 仅在[专用测试配置](Tests/GameData/FieldHunt/Quests.csv)中启用。面板和专服共用[接单条件](Source/GalaxyHavenGameplay/Private/Quest/GHQuestPlans.cpp)。进行中或待交单时均不能接新单，交单后可接其他委托，同一编号本局只领奖一次。怪物编号、目标次数和报酬沿用接单时的值。
 - `Monsters` 用 `Site` 区分营地 `Camp` 和野外 `Field`，用 `Brain` 指定行为。营地同时只保留一只训练兽。接到不同目标的委托后，可在原目标未受伤、无人参战且没有在途箭矢时重新召唤。切换会更新遭遇编号，旧攻击不能命中新目标。两类怪物共用怪物表和掉落表。野外物种按开阔地、林地、岸带、高地填写 1～100 的整数偏好，营地四项均为 0。详见[配置说明](GameData/README.md)。
-- `LootTables` 定义编号。`LootEntries` 每行指定表编号、顺序、材料、数量和整数权重。每张表至少一项权重大于零，按 `SortOrder` 分配票号。例如三行分别配置 1、2、3 份金属，权重设为 6、3、1 时对应概率为 60%、30%、10%。专服抽样后只向本人同步待领结果。满包时队列保留原材料、数量和表版本。
-- 保留默认委托 5001 和训练兽 6001，可用 `Off` 停用委托。三类编号必须为互不重复的正整数。启用的委托和怪物各不超过 128 条，掉落表最多 256 张，每张最多 64 项。加载时允许先写引用，再写定义。错误配置会在日志标出失败位置，整批校验成功后才发布。
+- `LootTables` 定义编号。`LootEntries` 每行指定表编号、顺序、材料、数量和整数权重。每张表至少一项权重大于零，按 `SortOrder` 分配票号。例如三行分别配置 1、2、3 份金属，权重设为 6、3、1 时对应概率为 60%、30%、10%。抽取或结算失败的击败事件按营地和野外分别排队，使用原资格与种子重试。已抽中的结果随同服会话恢复。专服只向本人同步待领结果。满包时队列保留原材料、数量和表版本。
+- 保留默认委托 5001 和训练兽 6001，可用 `Off` 停用委托。三类编号必须为互不重复的正整数。启用的委托和怪物各不超过 128 条，掉落表最多 256 张，每张最多 64 项。加载时允许先写引用，再写定义。专服依次验证掉落表、怪物和委托并分别发布。委托加载失败不影响已载入的怪物和掉落。修改掉落权重或怪物强度不会影响在途接单。
 - 默认定义使用原 F10 参数键，也可填常量。调参后，目标和奖励在下次接单时生效，生命在下次出生时生效，反击力在预警时确定，复活时间在倒地时确定，掉落权重在下次击败时生效。
 
 保留仓库默认配置，运行 `python Tests/verify_journey.py --quick QuestServer QuestVariant FightAndLoot QuestTradeSkill`。前两项仅给专服加 `-GHQuestVariantTest` 并追加[巡猎测试配置](Tests/GameData/QuestVariant/)，请避免与手动添加的示例重复。弓箭贡献与领奖可单独运行 `python Tests/verify_journey.py --quick ArcheryParty --max-fps 60`。
@@ -864,6 +864,9 @@ Item_129,129,练习头盔,Helmet,-,-,-,true,练习同槽换装
 | [构件受击](Source/GalaxyHavenGameplay/Private/Building/GHBlockMaterial.cpp) | 单次命中扣减防护并计算剩余耐久 | 材质、耐久上限、减伤值、命中判断和损毁提交 |
 | [支撑与分载](Source/GalaxyHavenGameplay/Private/Building/GHBuildingSupport.cpp) | 有向支撑图索引、最优路径、整数分载及连锁失效 | 选取影响域、识别接面与地锚、计算自重和容量、映射现场槽位并提交 |
 | [组合层级](Source/GalaxyHavenGameplay/Private/Building/GHAssemblyGroups.cpp)与[编辑](Source/GalaxyHavenGameplay/Private/Building/GHAssemblyEdit.cpp) | 父子关系与路径预算、现场路径展开和重建、成组与拆组、提取、嵌入和替换时的编号映射 | 实例编号、基准件和位姿、支点重映射、碰撞复核、现场损伤、蓝图编解码与专服提交 |
+| [技能授予](Source/GalaxyHavenGameplay/Private/Abilities/GHAbilities.cpp) | 校验技能编号集合，列出应撤销与补授的编号 | 角色换主时清除旧能力与冷却，使用 GAS 按技能簿授予 |
+| [战斗贡献](Source/GalaxyHavenGameplay/Private/Rewards/GHContribution.cpp) | 核对生命代次、时限与距离 | 按训练兽、野兽各自规则确定进度和掉落归属 |
+| [方材加工](Source/GalaxyHavenGameplay/Private/Inventory/GHStock.cpp) | 按原料与剩余仓位计算最大制作批数 | 材质、形状、用料和库存提交 |
 | [生产工单](Source/GalaxyHavenGameplay/Private/Production/GHProductionPlans.cpp) | 按开工时的用量决定完工领成品或中途失厂退原料 | 设施支撑复核、计时和库存提交，整单成功入包后确认领取 |
 | [任务进度](Source/GalaxyHavenGameplay/Private/Quest/GHQuestPlans.cpp) | 接单、累计进度、达标与交单的阶段转换 | 委托目录、接单资格、领取历史、奖励和日志提交 |
 

@@ -67,20 +67,28 @@ public:
     UGHDashCooldown();
 };
 
-// 被动能力的持有状态由 GAS 管理，无主动施放入口。
-UCLASS()
-class UGHPassiveAbility final : public UGameplayAbility
+// 只有技能簿授予的能力参与换控交接，角色自身的其他能力不受影响。
+UCLASS(Abstract)
+class UGHLearnedAbility : public UGameplayAbility
 {
     GENERATED_BODY()
 public:
-    UGHPassiveAbility();
+    UGHLearnedAbility();
+};
+
+// 被动能力的持有状态由 GAS 管理，无主动施放入口。
+UCLASS()
+class UGHPassiveAbility final : public UGHLearnedAbility
+{
+    GENERATED_BODY()
+public:
     virtual bool CanActivateAbility(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* Info,
         const FGameplayTagContainer* SourceTags = nullptr, const FGameplayTagContainer* TargetTags = nullptr,
         FGameplayTagContainer* RelevantTags = nullptr) const override { return false; }
 };
 
 UCLASS()
-class UGHDashAbility final : public UGameplayAbility
+class UGHDashAbility final : public UGHLearnedAbility
 {
     GENERATED_BODY()
 public:

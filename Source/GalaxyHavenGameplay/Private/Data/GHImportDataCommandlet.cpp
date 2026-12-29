@@ -16,7 +16,7 @@ namespace GH::Data
         FRegistry Registry;
         RegisterBusiness(Registry);
         RegisterItems(Registry);
-        RegisterJourney(Registry);
+        RegisterOffers(Registry);
         RegisterProgression(Registry);
         RegisterPlanets(Registry);
         const FString Root = FPaths::ProjectDir() / TEXT("GameData/");

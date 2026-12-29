@@ -1,8 +1,6 @@
 #include "Journey/GHJourneyHandlers.h"
-#include "Combat/GHTrainingBeast.h"
 #include "EngineUtils.h"
 #include "Planet/GHPlanetCharacter.h"
-#include "Quest/GHQuestCatalog.h"
 
 namespace GH::Journey::Server
 {
@@ -13,7 +11,8 @@ namespace GH::Journey::Server
     {
         switch (Action)
         {
-        case A::Open: case A::Hunt: return ERoute::Camp;
+        case A::Open: return ERoute::Camp;
+        case A::Hunt: return ERoute::Encounter;
         case A::Charge: case A::ReleaseCharge: case A::CancelCharge: return ERoute::Melee;
         case A::Guard: case A::MultiHit: return ERoute::Training;
         case A::Dash: return ERoute::Skill;
@@ -55,59 +54,9 @@ namespace GH::Journey::Server
 
     R CampAction(const FContext& C, AGHFieldStation*& Opened)
     {
-        auto* Camp = C.Journal.Camp.Get();
-        if (C.Intent.Action == A::Open)
-        {
-            if (IsValid(Camp)) return R::Success;
-            if (!C.Journal.CanAdvance(A::Open)) return R::Stale;
-            Opened = OpenCamp(C.Player);
-            return Opened ? R::Success : R::NoFloor;
-        }
-        if (C.Player.Ranged().DrawingBow()) return R::Blocked;
-        if (!IsValid(Camp)) return R::NotReady;
-        if (!C.Player.Actions().Allows(EGHMotion::Interact)) return R::Blocked;
-        if (!Camp->InReach(C.Player)) return R::TooFar;
-        if (C.Intent.Journal < C.Journal.QuestChanged || C.Intent.Journal > C.Journal.Revision) return R::Stale;
-        if (!C.Journal.Quest.CanSummon()) return R::Blocked;
-        // 空营地只接受遭遇号为 0 的召唤，旧的换种请求不能触发重召。
-        const bool bHasBeast = IsValid(Camp->Beast);
-        if (C.Intent.Motion.Encounter != (bHasBeast ? Camp->Beast->Encounter() : 0)) return R::Stale;
-        const bool bHunting = C.Journal.Quest.Stage == EGHQuest::Active;
-        const int32 MonsterId = bHunting ? C.Journal.Quest.MonsterId : GH::Quests::DefaultMonster;
-        if (bHasBeast)
-        {
-            if (!bHunting || Camp->Beast->MonsterId() == MonsterId) return R::Already;
-            return Camp->Beast->ChangeMonster(MonsterId) ? R::Success : R::Busy;
-        }
-        return Camp->SummonBeast(C.Player, MonsterId);
-    }
-
-    void ShowWorkGesture(AGHPlanetCharacter& Player, const AGHFieldStation& Camp, EGHAction Action)
-    {
-        // 仅首次提交播放手势。重放由请求层直接返回，不进入提交路径。
-        auto& Hands = Player.Hands();
-        switch (Action)
-        {
-        case A::Harvest:
-        case A::Mine:
-        {
-            const bool bWood = Action == A::Harvest;
-            const FVector Point = Camp.GetActorTransform().TransformPosition(FVector(bWood ? -31. : 33., 0., 76.));
-            Hands.ShowGesture(bWood ? EGHWorkGesture::Harvest : EGHWorkGesture::Mine, Point);
-            break;
-        }
-        case A::StartRecipe:
-        case A::CraftRecipe:
-        case A::StockCraft:
-            Hands.ShowGesture(EGHWorkGesture::Operate);
-            break;
-        case A::BuildMill:
-            Hands.ShowGesture(EGHWorkGesture::Place);
-            break;
-        case A::Collect:
-            Hands.ShowGesture(EGHWorkGesture::Pickup);
-            break;
-        default: break;
-        }
+        if (IsValid(C.Journal.Camp)) return R::Success;
+        if (!C.Journal.CanAdvance(A::Open)) return R::Stale;
+        Opened = OpenCamp(C.Player);
+        return Opened ? R::Success : R::NoFloor;
     }
 }

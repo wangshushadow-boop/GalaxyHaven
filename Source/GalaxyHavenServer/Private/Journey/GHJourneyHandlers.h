@@ -7,7 +7,7 @@ namespace GH::Journey::Server
 {
     enum class ERoute : uint8
     {
-        Invalid, Camp, Melee, Training, Skill, Mount,
+        Invalid, Camp, Encounter, Melee, Training, Skill, Mount,
         Resource, Production, Equipment, Quest, Reward, Learning, Trade, StockCraft
     };
 
@@ -21,7 +21,46 @@ namespace GH::Journey::Server
         FSelection Selection;
     };
 
-    void ShowWorkGesture(AGHPlanetCharacter& Player, const AGHFieldStation& Camp, EGHAction Action);
     ERoute Route(EGHAction Action);
     EGHResult CampAction(const FContext& C, AGHFieldStation*& Opened);
+}
+
+namespace GH::Combat
+{
+    EGHResult HandleHunt(const GH::Journey::Server::FContext& C);
+}
+
+namespace GH::Skills
+{
+    EGHResult Purchase(UGHPlayerSession& Session, const GH::Journey::Server::FContext& C);
+}
+
+namespace GH::Quests
+{
+    EGHResult HandleQuest(UGHPlayerSession& Session, const GH::Journey::Server::FContext& C);
+}
+
+namespace GH::Economy
+{
+    EGHResult Trade(UGHPlayerSession& Session, const GH::Journey::Server::FContext& C);
+}
+
+namespace GH::Rewards
+{
+    EGHResult Collect(UGHPlayerSession& Session, const GH::Journey::Server::FContext& C);
+}
+
+namespace GH::Resource
+{
+    EGHResult Gather(UGHPlayerSession& Session, const GH::Journey::Server::FContext& C);
+}
+
+namespace GH::Inventory
+{
+    EGHResult Equip(UGHPlayerSession& Session, const GH::Journey::Server::FContext& C);
+}
+
+namespace GH::Production
+{
+    EGHResult CraftStock(UGHPlayerSession& Session, const GH::Journey::Server::FContext& C);
 }

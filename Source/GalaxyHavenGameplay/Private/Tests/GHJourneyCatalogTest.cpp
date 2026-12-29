@@ -1,4 +1,4 @@
-#include "Journey/GHJourneyRules.h"
+#include "Data/GHOfferCatalog.h"
 #include "Economy/GHTradePlans.h"
 #include "Production/GHProductionPlans.h"
 #include "Inventory/GHInventoryComponent.h"
@@ -16,7 +16,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHJourneyCatalogTest, "GalaxyHaven.Journey.Cat
 bool FGHJourneyCatalogTest::RunTest(const FString&)
 {
     using namespace GH::Inventory;
-    using namespace GH::Journey;
+    using namespace GH::Offers;
     using A = EGHAction;
 
     {
@@ -31,7 +31,7 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
         TestTrue(TEXT("允许最大整数"), ParseInteger(TEXT("02147483647"), 1, MAX_int32, Value) && Value == MAX_int32);
     }
 
-    FGHJourneyCatalog Catalog;
+    FGHOffers Catalog;
     FCatalogRows Rows;
     if (auto Error = Rows.Read(); !Error.IsEmpty())
     {
@@ -43,9 +43,16 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
         AddError(Error);
         return false;
     }
-    TestTrue(TEXT("目录版本有效"), Catalog.Version > 0);
-    const int32 Version = Catalog.Version;
-    const int32 Count = Catalog.Entries.Num();
+    const int32 TradeVersion = Catalog.Shops.Version;
+    const int32 RecipeVersion = Catalog.Recipes.Version;
+    const int32 FacilityVersion = Catalog.Facilities.Version;
+    const int32 Count = Catalog.Shops.Entries.Num();
+    TestTrue(TEXT("三份目录均有有效版本"), TradeVersion > 0 && RecipeVersion > 0 && FacilityVersion > 0);
+    const auto Unchanged = [&]
+    {
+        return Catalog.Shops.Version == TradeVersion && Catalog.Recipes.Version == RecipeVersion &&
+            Catalog.Facilities.Version == FacilityVersion;
+    };
     if (!TestTrue(TEXT("主表和用料表均有数据"), Rows.Shops.Num() >= 2 && Rows.Recipes.Num() >= 2 &&
         !Rows.Facilities.IsEmpty() && Rows.RecipeInputs.Num() >= 2 && !Rows.FacilityCosts.IsEmpty())) return false;
     {
@@ -58,33 +65,45 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
             ++Offer.Id;
             Large.Shops.Add(Offer);
         }
-        FGHJourneyCatalog Published;
+        FGHOffers Published;
         TestTrue(TEXT("公开目录可填满"), BuildCatalog(Large, Published).IsEmpty() &&
-            Published.Entries.Num() == GH::Data::PublicRows);
-        const int32 Before = Published.Version;
+            Published.Shops.Entries.Num() == GH::Data::PublicRows && Published.Recipes.Version == RecipeVersion &&
+            Published.Facilities.Version == FacilityVersion);
+        const int32 Before = Published.Shops.Version;
         ++Offer.Id;
         Large.Shops.Add(Offer);
         TestTrue(TEXT("越界保留原有目录"), BuildCatalog(Large, Published).Contains(TEXT("超过上限")) &&
-            Published.Version == Before && !Published.Find(Offer.Id));
+            Published.Shops.Version == Before && !Published.Shops.Find(Offer.Id));
         Large.Shops.Last().Enabled = TEXT("Off");
         TestTrue(TEXT("停用条目不占联机名额"), BuildCatalog(Large, Published).IsEmpty() &&
-            Published.Version == Before);
+            Published.Shops.Version == Before);
+    }
+    {
+        FCatalogRows ShopsOnly;
+        ShopsOnly.Shops = Rows.Shops;
+        FGHOffers Published;
+        TestTrue(TEXT("仅配置商店时不要求存在配方和设施"), BuildCatalog(ShopsOnly, Published).IsEmpty() &&
+            Published.Shops.Version == TradeVersion && Published.Recipes.Entries.IsEmpty() &&
+            Published.Facilities.Entries.IsEmpty());
+        TestTrue(TEXT("三域同时缺失时不清空已发布内容"), !BuildCatalog(FCatalogRows{}, Published).IsEmpty() &&
+            Published.Shops.Version == TradeVersion && Published.Shops.Entries.Num() == Count);
     }
     Rows.Shops.Swap(0, 1);
     Rows.RecipeInputs.Swap(0, 1);
     TestTrue(TEXT("重排不改变定义和版本"), BuildCatalog(Rows, Catalog).IsEmpty() &&
-        Catalog.Version == Version && Catalog.Find(2001) != nullptr);
-    const auto Invalid = [this, &Rows, &Catalog, Version, Count](const TCHAR* Field, auto Change)
+        Unchanged() && Catalog.Recipes.Find(2001) != nullptr);
+    const auto Invalid = [&](const TCHAR* Field, auto Change)
     {
         auto Copy = Rows;
         Change(Copy);
         const FString Reason = BuildCatalog(Copy, Catalog);
         TestTrue(*FString::Printf(TEXT("配置错误定位到 %s，保留已发布目录，实际诊断 %s"), Field, *Reason),
             Reason.Contains(Field) && Reason.Contains(TEXT("Id=")) &&
-            Catalog.Version == Version && Catalog.Entries.Num() == Count && !Catalog.Find(9001));
+            Unchanged() && Catalog.Shops.Entries.Num() == Count && !Catalog.Shops.Find(9001));
     };
     Invalid(TEXT("Id 非正或重复"), [](auto& R){ R.Shops[0].Id = R.Shops[1].Id; });
-    Invalid(TEXT("Id 非正或重复"), [](auto& R){ R.Facilities[0].Id = R.Shops[1].Id; });
+    Invalid(TEXT("Id 非正或重复"), [](auto& R){ R.Recipes[0].Id = R.Recipes[1].Id; });
+    Invalid(TEXT("Id 非正或重复"), [](auto& R){ R.Facilities.Add(FGHFacilityRow(R.Facilities[0])); });
     Invalid(TEXT("Item"), [](auto& R){ R.Shops[0].Item = TEXT("BadItem"); });
     Invalid(TEXT("UnitPrice"), [](auto& R){ R.Shops[0].UnitPrice = TEXT("Crafting.OrderWood"); });
     Invalid(TEXT("Quantity"), [](auto& R){ R.Shops[0].Quantity = TEXT("0"); });
@@ -95,7 +114,10 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
     Invalid(TEXT("Enabled"), [](auto& R){ R.Recipes[0].Enabled = TEXT("?"); });
     Invalid(TEXT("Behavior"), [](auto& R){ R.Facilities[0].Behavior = TEXT("Other"); });
     Invalid(TEXT("Station"), [](auto& R){ R.Facilities[0].Station = TEXT("Camp"); });
-    Invalid(TEXT("Quantity"), [](auto& R){ R.FacilityCosts[0].Material = TEXT("Metal"); });
+    Invalid(TEXT("Quantity"), [](auto& R)
+    {
+        for (auto& Cost : R.FacilityCosts) if (Cost.OwnerId == 8001) Cost.Material = TEXT("Metal");
+    });
     Invalid(TEXT("Material 重复"), [](auto& R){ R.FacilityCosts.Add(FGHMaterialCostRow(R.FacilityCosts[0])); });
     Invalid(TEXT("Material 重复"), [](auto& R){ R.RecipeInputs.Add(FGHMaterialCostRow(R.RecipeInputs[0])); });
     Invalid(TEXT("OwnerId 未定义"), [](auto& R){ R.RecipeInputs[0].OwnerId = 9999; });
@@ -137,7 +159,7 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
     {
         return *R.Recipes.FindByPredicate([](const auto& Row){ return Row.Id == 2002; });
     };
-    if (!TestTrue(TEXT("默认生产和制作指令存在"), Catalog.Find(2001) && Catalog.Find(2002))) return false;
+    if (!TestTrue(TEXT("默认生产和制作指令存在"), Catalog.Recipes.Find(2001) && Catalog.Recipes.Find(2002))) return false;
     Invalid(TEXT("Product"), [&](auto& R){ WorkRow(R).Product = TEXT("SurveyPack"); });
     Invalid(TEXT("Quantity"), [&](auto& R){ WorkRow(R).Product = TEXT("Brick"); });
     Invalid(TEXT("Station"), [&](auto& R){ WorkRow(R).Station = TEXT("1001"); });
@@ -147,15 +169,44 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
     Invalid(TEXT("Quantity"), [&](auto& R){ Craft(R).Quantity = TEXT("2"); });
     Invalid(TEXT("Kind/Item"), [&](auto& R){ WorkRow(R).Product = TEXT("Brick"); WorkRow(R).Quantity = TEXT("1"); });
     Invalid(TEXT("Kind/Item"), [&](auto& R){ WorkRow(R).Station = TEXT("8001"); });
-    Invalid(TEXT("Kind/Item"), [&](auto& R)
     {
-        const int32 Id = WorkRow(R).Id;
-        WorkRow(R).Id = 8001;
-        R.Facilities[0].Id = 9001;
-        R.FacilityCosts[0].OwnerId = 9001;
-        for (auto& Cost : R.RecipeInputs)
-            if (Cost.OwnerId == Id) Cost.OwnerId = 8001;
-    });
+        auto Shared = Rows;
+        auto Shop = Rows.Shops[0];
+        Shop.Id = 8001;
+        Shop.Enabled = TEXT("On");
+        Shared.Shops.Add(Shop);
+        auto Recipe = WorkRow(Rows);
+        Recipe.Id = 8001;
+        Shared.Recipes.Add(Recipe);
+        for (auto Cost : Rows.RecipeInputs)
+            if (Cost.OwnerId == 2001)
+            {
+                Cost.OwnerId = Recipe.Id;
+                Shared.RecipeInputs.Add(Cost);
+            }
+        FGHOffers Published;
+        if (!TestTrue(TEXT("跨域同号由操作定位，材料明细不串单"), BuildCatalog(Shared, Published).IsEmpty() &&
+            Published.Shops.Version != TradeVersion && Published.Recipes.Version != RecipeVersion &&
+            Published.Facilities.Version == FacilityVersion &&
+            ResolveDefinition(A::Trade, 8001, Published) && ResolveDefinition(A::StartRecipe, 8001, Published) &&
+            ResolveDefinition(A::BuildMill, 8001, Published) && !ResolveDefinition(A::CraftRecipe, 8001, Published) &&
+            Published.Shops.Find(8001)->Inputs.IsEmpty() && Published.Recipes.Find(8001)->Inputs.Num() == 1 &&
+            Published.Facilities.Find(8001)->Inputs.Num() == 1)) return false;
+        const int32 Before = Published.Shops.Version;
+        auto Mixed = Rows;
+        Mixed.Shops[0].Item = TEXT("Unknown");
+        TestTrue(TEXT("商品错误只保留旧商品，合法配方仍独立更新"),
+            BuildCatalog(Mixed, Published).Contains(TEXT("Item")) && Published.Shops.Version == Before &&
+            Published.Shops.Find(8001) && Published.Recipes.Version == RecipeVersion &&
+            !Published.Recipes.Find(8001) && Published.Facilities.Version == FacilityVersion);
+        Mixed = Shared;
+        Mixed.Shops = Rows.Shops;
+        Mixed.RecipeError = TEXT("RecipeInputs 无法读取");
+        TestTrue(TEXT("配方源表缺失时，忽略残留配方行，商品仍可发布"),
+            BuildCatalog(Mixed, Published).Contains(TEXT("RecipeInputs")) && Published.Recipes.Version == RecipeVersion &&
+            !Published.Recipes.Find(8001) && Published.Shops.Version == TradeVersion && !Published.Shops.Find(8001) &&
+            Published.Facilities.Version == FacilityVersion);
+    }
     for (const auto& Offer : Rows.Shops)
     {
         if (Offer.Id < 1001 || Offer.Id > 1004) continue;
@@ -172,7 +223,7 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
     Extra.Enabled = TEXT("Off");
     Rows.Shops.Add(Extra);
     TestTrue(TEXT("未启用的项目不可选也不改变报价"), BuildCatalog(Rows, Catalog).IsEmpty() &&
-        !Catalog.Find(9001) && Catalog.Version == Version);
+        !Catalog.Shops.Find(9001) && Unchanged());
 
     auto* World = UWorld::CreateWorld(EWorldType::Game, false);
     FAmounts Initial{};
@@ -219,12 +270,12 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
         Bag.Quantity(Plank) == 0 && Bag.Quantity(Metal) == 1);
     const auto Before = Bag;
     int64 Balance = 0;
-    TestTrue(TEXT("余额不足不扣款"), GH::Economy::Exchange(Catalog.Find(1004), Bag, Balance, World) == EGHResult::Funds && !Balance);
-    TestTrue(TEXT("卖出时缺料不入账"), GH::Economy::Exchange(Catalog.Find(1001), Bag, Balance, World) == EGHResult::Missing && !Balance);
+    TestTrue(TEXT("余额不足不扣款"), GH::Economy::Exchange(Catalog.Shops.Find(1004), Bag, Balance, World) == EGHResult::Funds && !Balance);
+    TestTrue(TEXT("卖出时缺料不入账"), GH::Economy::Exchange(Catalog.Shops.Find(1001), Bag, Balance, World) == EGHResult::Missing && !Balance);
     Balance = MAX_int64;
-    TestTrue(TEXT("卖出溢出不扣料"), GH::Economy::Exchange(Catalog.Find(1002), Bag, Balance, World) == EGHResult::WalletLimit && Balance == MAX_int64);
+    TestTrue(TEXT("卖出溢出不扣料"), GH::Economy::Exchange(Catalog.Shops.Find(1002), Bag, Balance, World) == EGHResult::WalletLimit && Balance == MAX_int64);
     Balance = -1;
-    TestTrue(TEXT("非法余额拒绝交易"), GH::Economy::Exchange(Catalog.Find(1002), Bag, Balance, World) == EGHResult::Invalid && Balance == -1);
+    TestTrue(TEXT("非法余额拒绝交易"), GH::Economy::Exchange(Catalog.Shops.Find(1002), Bag, Balance, World) == EGHResult::Invalid && Balance == -1);
     TestTrue(TEXT("重复制作拒绝"), GH::Production::Recipe(Gear, Bag, World) == EGHResult::Already);
     TestTrue(TEXT("拒绝后库存和布局保持不变"),
         FGHInventorySnapshot::StaticStruct()->CompareScriptStruct(&Bag, &Before, 0));
@@ -238,7 +289,7 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
         AppendFixture(TEXT("FacilityVariant/FacilityCosts"), Rows.FacilityCosts).IsEmpty())) return false;
     Rows.Facilities.Last().Enabled = TEXT("Off");
     TestTrue(TEXT("启用的工单不可引用停用设施"), BuildCatalog(Rows, Catalog).Contains(TEXT("Station")) &&
-        Catalog.Version == Version);
+        Unchanged());
     Rows.Facilities.Last().Enabled = TEXT("On");
     for (auto& Cost : Rows.RecipeInputs)
         if (Cost.OwnerId == 2097 && Cost.Material == TEXT("Metal")) Cost.Quantity = TEXT("2");
@@ -255,7 +306,15 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
     WoodCost.OwnerId = 2098;
     WoodCost.Material = TEXT("Wood");
     WoodCost.Quantity = TEXT("2");
-    TestTrue(TEXT("工单可前向引用新设施"), BuildCatalog(Rows, Catalog).IsEmpty() && Catalog.Version != Version);
+    TestTrue(TEXT("工单可前向引用新设施"), BuildCatalog(Rows, Catalog).IsEmpty() && Catalog.Shops.Version == TradeVersion &&
+        Catalog.Recipes.Version != RecipeVersion && Catalog.Facilities.Version != FacilityVersion);
+    {
+        auto InvalidUpdate = Rows;
+        InvalidUpdate.Facilities.Last().Enabled = TEXT("Off");
+        TestTrue(TEXT("失败的更新不能让保留的旧配方失去对应设施"),
+            BuildCatalog(InvalidUpdate, Catalog).Contains(TEXT("Station")) &&
+            Catalog.Recipes.Find(2097) && Catalog.Facilities.Find(8091));
+    }
     TestFalse(TEXT("设施请求不可冒用工单编号"), !!ResolveDefinition(A::BuildMill, 2097, Catalog));
     Bag = Stock;
     TestTrue(TEXT("默认锯木厂费用与调参一致"), GH::Production::Recipe(ResolveDefinition(A::BuildMill, 8001, Catalog), Bag, World) ==
@@ -264,7 +323,7 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
     TestTrue(TEXT("设施材料合并扣费"), GH::Production::Recipe(ResolveDefinition(A::BuildMill, 8091, Catalog), Bag, World) ==
         EGHResult::Success && Bag.Quantity(Wood) == 2 && Bag.Quantity(Metal) == 1 && Bag.Revision == 2);
     FGHProductionOrder Order;
-    const auto* Work = Catalog.Find(2097);
+    const auto* Work = Catalog.Recipes.Find(2097);
     TestTrue(TEXT("营地和其他设施不能办理专用工单"), GH::Production::StartOrder(Work, 0, Bag, Order, World) == EGHResult::Invalid &&
         GH::Production::StartOrder(Work, 8001, Bag, Order, World) == EGHResult::Invalid);
     TestTrue(TEXT("缺一项原料不扣费、不建单"), GH::Production::StartOrder(Work, 8091, Bag, Order, World) == EGHResult::Missing &&
@@ -295,12 +354,12 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
         GH::Production::CollectOrder(Order, Bag) == EGHResult::NotReady && Bag.Revision == 3 && Bag.Quantity(Brick) == 2);
     Bag = Stock;
     Bag.WoodLimit = 4;
-    TestTrue(TEXT("同料加工按扣费后容量检查，超限不扣费"), GH::Production::StartOrder(Catalog.Find(2098), 0, Bag, Order, World)
+    TestTrue(TEXT("同料加工按扣费后容量检查，超限不扣费"), GH::Production::StartOrder(Catalog.Recipes.Find(2098), 0, Bag, Order, World)
         == EGHResult::NoRoom && Bag.Revision == Stock.Revision &&
         FGHBagLayout::StaticStruct()->CompareScriptStruct(&Bag.Layout, &Stock.Layout, 0) && Order.DefinitionId == 2097 &&
         Order.Stage == EGHOrder::Collected && Order.Produced(Brick) == 2);
     Bag.WoodLimit = 5;
-    TestTrue(TEXT("同料加工先扣全量投入，不提前净额结算"), GH::Production::StartOrder(Catalog.Find(2098), 0, Bag, Order, World)
+    TestTrue(TEXT("同料加工先扣全量投入，不提前净额结算"), GH::Production::StartOrder(Catalog.Recipes.Find(2098), 0, Bag, Order, World)
         == EGHResult::Success && Bag.Quantity(Wood) == 2 && Order.Consumed(Wood) == 2 && Order.Produced(Wood) == 3 &&
         !Order.Consumed(Metal) && !Order.Produced(Brick));
     Order.Stage = EGHOrder::Ready;

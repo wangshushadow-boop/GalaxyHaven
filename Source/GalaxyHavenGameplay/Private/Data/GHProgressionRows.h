@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Engine/DataTable.h"
+#include "Debug/GHParamId.h"
 #include "Quest/GHQuestCatalog.h"
 #include "GHProgressionRows.generated.h"
 
@@ -102,18 +103,39 @@ namespace GH::Skills
     FString BuildCatalog(const FSkillRows& Rows, FGHSkillCatalog& Out, const UWorld* World = nullptr);
 }
 
+namespace GH::Data
+{
+    enum class EWorldFixture : uint8 { None, QuestVariant, FieldHunt };
+    FString SelectWorldFixture(EWorldFixture& Out);
+    bool ParseBoundInteger(const FString& Text, EGHParam Key, uint8 Bit, int32& Value, uint8& Bindings);
+}
+
+namespace GH::Rewards
+{
+    struct FLootRows
+    {
+        TArray<FGHLootTableRow> Tables;
+        TArray<FGHLootEntryRow> Entries;
+        FString Read(Data::EWorldFixture Fixture);
+    };
+    FString BuildCatalog(const FLootRows& Rows, FGHLootCatalog& Out, const UWorld* World = nullptr);
+}
+
+namespace GH::Monsters
+{
+    FString ReadRows(TArray<FGHMonsterRow>& Rows, Data::EWorldFixture Fixture);
+    FString BuildCatalog(TConstArrayView<FGHMonsterRow> Rows, FGHMonsterCatalog& Out,
+        const FGHLootCatalog& Loot, const UWorld* World = nullptr);
+}
+
 namespace GH::Quests
 {
     struct FQuestRows
     {
-        enum class EFixture : uint8 { None, QuestVariant, FieldHunt };
-
         TArray<FGHQuestRow> Quests;
-        TArray<FGHMonsterRow> Monsters;
-        TArray<FGHLootTableRow> Tables;
-        TArray<FGHLootEntryRow> Entries;
         TOptional<FGHFieldHuntRules> FieldRules;
-        FString Read(EFixture Fixture = EFixture::None);
+        FString Read(Data::EWorldFixture Fixture);
     };
-    FString BuildCatalog(const FQuestRows& Rows, FGHQuestCatalog& Out, const UWorld* World = nullptr);
+    FString BuildCatalog(const FQuestRows& Rows, FGHQuestCatalog& Out, const FGHMonsterCatalog& Monsters,
+        const FGHLootCatalog& Loot, const UWorld* World = nullptr);
 }

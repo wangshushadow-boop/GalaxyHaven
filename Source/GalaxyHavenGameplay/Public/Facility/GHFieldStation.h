@@ -47,6 +47,9 @@ public:
     bool InReach(const APawn& Player) const;
     EGHResult CheckWorkAccess(const APawn& Player) const;
     bool Serves(const UGHPlayerSession& Session) const;
+    void BindOperator(UGHPlayerSession& Session, bool bProtected);
+    void ReleaseOperator(UGHPlayerSession& Session);
+    void SetOperating(UGHPlayerSession& Session, int32 Id, bool bRunning);
     bool HasSupport() const;
     void Take(bool bWood, int32 Remaining);
     static bool InUse(UWorld& World, int32 Id);
@@ -57,7 +60,6 @@ public:
     }
     uint64 SessionSeed = 0;
 private:
-    friend struct FGHProductionRuntime;
     int32 LastBeastEncounter = 0;
     UFUNCTION() void OnBeastDestroyed(AActor* DestroyedBeast);
     TWeakObjectPtr<UGHPlayerSession> Operator;
@@ -70,7 +72,6 @@ private:
     void SetInUse(bool bInUse);
     // 专服为每个会话只保存正在本机加工的工单号。客户端只收到运转起点，负数表示停机。
     TMap<TWeakObjectPtr<UGHPlayerSession>, int32> ActiveOrders;
-    void SetOperating(UGHPlayerSession& Session, int32 Id, bool bRunning);
     UPROPERTY(ReplicatedUsing=RefreshOperation) double OperatingSince = -1.;
     UFUNCTION() void RefreshOperation();
     int64 LastWood = 0;

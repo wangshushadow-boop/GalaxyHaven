@@ -1,6 +1,7 @@
 #include "Inventory/GHStock.h"
 #include "Inventory/GHInventoryComponent.h"
 #include <gametools/inventory/batch.hpp>
+#include <gametools/crafting/recipe.hpp>
 #include <algorithm>
 
 int32 FGHInventorySnapshot::StockCount(uint8 Material, EGHShape Shape) const
@@ -28,9 +29,7 @@ static GH::Stock::FCraftQuote QuoteCraft(const FGHInventorySnapshot& Source,
     const int32 Current = Source.StockCount(Material,Shape);
     if (Current < 0 || Current > GH::Stock::Capacity) return Quote;
     const int32 Room = GH::Stock::Capacity - Current;
-    Quote.Maximum = Room;
-    for (int32 I = 0; I < ResourceCount; ++I)
-        if (Units[I]) Quote.Maximum = FMath::Min(Quote.Maximum,(*Totals)[I] / Units[I]);
+    Quote.Maximum = gametools::crafting::max_batches(Units, *Totals, 1, Room);
     if (Count > Room) Quote.Status = EChange::NoCapacity;
     else if (Count > Quote.Maximum) Quote.Status = EChange::Insufficient;
     else Quote.Status = EChange::Success;

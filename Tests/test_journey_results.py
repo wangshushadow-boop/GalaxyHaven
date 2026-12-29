@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 from journey_building import verify_race
-from journey_catalog import catalog_size
+from journey_catalog import catalog_size, published_version, verify_version
 from verify_journey import server_flags
 from journey_peers import verify_results
 
@@ -26,6 +26,31 @@ class JourneyResultsTest(unittest.TestCase):
     def check(self, case):
         with redirect_stdout(StringIO()):
             return verify_results(self.session, case, ("Client1", "Client2"))
+
+    def test_independent_offer_versions(self):
+        shops, recipes, facilities = (catalog_size("JourneyCatalog", path)
+            for path in ("Economy/Shops", "Economy/Recipes", "Building/Facilities"))
+        header = f"Offers shops=11/{shops} recipes=22/{recipes} facilities=33/{facilities}\n"
+        rejected = "".join(f"Journey id=5 action=27 owner={p} result=2 replay=0 revision=2 definition=1091 catalog=22\n"
+                           for p in ("A", "B"))
+        versions = published_version("CatalogReject", header + rejected)
+        self.assertEqual(versions, ("11", "22", "33"))
+        result = "NetworkCatalogReject OK driver=1 rejected=11 shops=11 recipes=22 facilities=33"
+        self.assertTrue(verify_version("CatalogReject", "Client1", result, versions))
+        with redirect_stdout(StringIO()):
+            self.assertFalse(verify_version("CatalogReject", "Client2", result.replace("recipes=22", "recipes=11"), versions))
+            self.assertIsNone(published_version("CatalogReject", header + rejected.replace("owner=B", "owner=A")))
+            self.assertIsNone(published_version("CatalogReject", header + rejected.replace("catalog=22", "catalog=11")))
+
+    def test_trade_and_order_have_distinct_receipts(self):
+        shops, recipes, facilities = (catalog_size("JourneyCatalog", path)
+            for path in ("Economy/Shops", "Economy/Recipes", "Building/Facilities"))
+        log = (f"Offers shops=1/{shops + 64} recipes=2/{recipes} facilities=3/{facilities}\n"
+               "Journey id=1 action=27 owner=A result=0 replay=0 revision=2 definition=1091 catalog=1\n"
+               "Journey id=2 action=28 owner=A result=0 replay=0 revision=3 definition=2091 catalog=2\n")
+        self.assertEqual(published_version("Catalog", log), ("1", "2", "3"))
+        with redirect_stdout(StringIO()):
+            self.assertIsNone(published_version("Catalog", log.replace("catalog=2", "catalog=1")))
 
     def test_terrain_requires_six_edits_and_matching_collisions(self):
         edits = "".join(f"LogTemp: Display: GalaxyHaven terrain committed player={player} tool={tool}\n"

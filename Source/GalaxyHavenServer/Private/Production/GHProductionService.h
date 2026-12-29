@@ -8,7 +8,7 @@ class AGHPlanetCharacter;
 class UGHInventoryComponent;
 class UGHPlayerSession;
 struct FGHJournal;
-struct FGHJourneyDefinition;
+struct FGHOffer;
 struct FWorkTicket;
 struct FWorkClaim;
 struct FWorkSnapshot;
@@ -28,6 +28,6 @@ private:
     static EGHResult CheckOrderAccess(const AGHPlanetCharacter& Actor, const AGHFieldStation* Station,
         const UGHPlayerSession& Session, int32 OrderId, EGHOrder Stage);
     static EGHResult CommitOrder(UGHPlayerSession& Session, UGHInventoryComponent& Inventory,
-        const AGHFieldStation& Station, EGHAction Action, const FGHJourneyDefinition* Recipe,
+        const AGHFieldStation& Station, EGHAction Action, const FGHOffer* Recipe,
         int32 ExpectedInventory, int32 ExpectedLayout);
 };
