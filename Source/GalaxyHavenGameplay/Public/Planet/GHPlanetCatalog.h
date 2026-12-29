@@ -1,0 +1,56 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GHPlanetCatalog.generated.h"
+
+// 单位为米。上限约束单个观察者的一次网格查询预算。
+USTRUCT()
+struct FGHStreamingRadii
+{
+    GENERATED_BODY()
+    static constexpr int32 MaxCacheM = 192;
+
+    UPROPERTY() FString Key;
+    UPROPERTY() int32 CoreM = 0;
+    UPROPERTY() int32 ActiveM = 0;
+    UPROPERTY() int32 PreloadM = 0;
+    UPROPERTY() int32 CacheM = 0;
+
+    bool Valid() const;
+};
+
+USTRUCT()
+struct FGHPlanetDefinition
+{
+    GENERATED_BODY()
+
+    UPROPERTY() FString Id;
+    UPROPERTY() int32 HomeSlot = 0; // 零为现有公共节点，正数为追加的家园编号。
+    UPROPERTY() TArray<FString> Templates;
+    UPROPERTY() int32 MinDiameterM = 0;
+    UPROPERTY() int32 MaxDiameterM = 0;
+    UPROPERTY() FString Streaming;
+
+    bool Allows(const FString& TemplateId, int32 DiameterM) const
+    {
+        return FMath::IsWithinInclusive(DiameterM, MinDiameterM, MaxDiameterM) &&
+            Templates.ContainsByPredicate([&](const FString& Name)
+                { return Name.Equals(TemplateId, ESearchCase::CaseSensitive); });
+    }
+};
+
+// 只登记可登陆节点。星位和地表种子归星图，生成参数归地貌表。
+UCLASS(Config=Game)
+class GALAXYHAVENGAMEPLAY_API UGHPlanetCatalog : public UObject
+{
+    GENERATED_BODY()
+public:
+    UPROPERTY(Config) FString DefaultId;
+    UPROPERTY(Config) TArray<FGHPlanetDefinition> Planets;
+    UPROPERTY(Config) TArray<FGHStreamingRadii> Policies;
+    UPROPERTY(Config) TArray<FString> ResourceForests;
+
+    const FGHPlanetDefinition* Find(const FString& Id) const;
+    const FGHStreamingRadii* Policy(const FString& Key) const;
+    FString Validate(const TSet<FString>& TemplateIds) const;
+};

@@ -231,7 +231,7 @@ EPlacement UGHConstructionComponent::PreviewSpanPoint(FVector Eye, FVector Aim, 
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     if (!State || !Hit.bBlockingHit || !Hit.GetComponent()) return EPlacement::Miss;
     FVector Point;
-    const auto* Host = Construction::SpanPoint(State->Structures().Pieces(),Hit,Point);
+    const auto* Host = Construction::SpanPoint(State->Planet().Structures().Pieces(),Hit,Point);
     if (!Host && !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface")) &&
         !Cast<UGHBuildingBox>(Hit.GetComponent())) return EPlacement::Miss;
     Anchor.Pattern = EGHBuildPattern::Span;
@@ -255,10 +255,10 @@ EPlacement UGHConstructionComponent::PreviewStock(const FGHBuildRequest& Intent,
     const auto& Pawn = Character();
     const auto* Controller = Pawn.GetController();
     const auto* Inventory = Controller ? Controller->FindComponentByClass<UGHInventoryComponent>() : nullptr;
-    if (!Inventory || !State || !State->Structures().IsReady() || State->Home().Revision()<0)
+    if (!Inventory || !State || !State->Planet().Structures().IsReady() || State->Planet().Revision()<0)
         return EPlacement::Stale;
     const auto& Bag = Inventory->GetSnapshot();
-    const auto& Parts = State->Structures().Pieces();
+    const auto& Parts = State->Planet().Structures().Pieces();
 #if WITH_DEV_AUTOMATION_TESTS
     GH::Building::Baseline::FPreview BaselinePreview{{},Intent.Action,Intent.Pattern,Plan,R,Parts.Num()};
 #endif
@@ -377,7 +377,7 @@ EPlacement UGHConstructionComponent::PreviewStock(const FGHBuildRequest& Intent,
         Status = TracePlacement(R.Drag.Eye,R.Drag.Aim,End,R.SnapEnds.Y);
         if (Status != EPlacement::Ready) return Status;
         const auto Area = GetBuildArea();
-        Status = Construction::Span(Parts,Bag,R,Hit,End,Plan,State->Structures().Grid(),&Area);
+        Status = Construction::Span(Parts,Bag,R,Hit,End,Plan,State->Planet().Structures().Grid(),&Area);
         if (Status != EPlacement::Ready) return Status;
         for (auto& Part : Plan.Added)
         {
@@ -407,7 +407,7 @@ EPlacement UGHConstructionComponent::PreviewStock(const FGHBuildRequest& Intent,
         }
         FPiece Origin;
         const auto Prerequisite = Ray != EPlacement::Ready ? Ray : bMissingStock ? EPlacement::Shortage : EPlacement::Ready;
-        Status = Module::Preview(Pawn,Parts,Hit,Spec,Origin,R,Prerequisite,State->Structures().Grid(),Plan,Heading);
+        Status = Module::Preview(Pawn,Parts,Hit,Spec,Origin,R,Prerequisite,State->Planet().Structures().Grid(),Plan,Heading);
         if (Prerequisite != EPlacement::Ready) Status = Prerequisite;
         if (R.Pattern != EGHBuildPattern::One && Origin.FloorId &&
             (Status == EPlacement::Ready || Status == EPlacement::Occupied))
@@ -441,7 +441,7 @@ EPlacement UGHConstructionComponent::PreviewStock(const FGHBuildRequest& Intent,
     if (Status != EPlacement::Ready) return Status;
     Plan.Problem = 0;
     const bool bDrag = !bSpan && R.Pattern != EGHBuildPattern::One;
-    if (bDrag) Module::AutoLinkBatch(Parts,Plan.Added,State->Structures().Grid());
+    if (bDrag) Module::AutoLinkBatch(Parts,Plan.Added,State->Planet().Structures().Grid());
     if (bSpan || bDrag)
     {
         Status = Construction::CheckStructure(Parts,Plan,LoadRules(*GetWorld()),bDrag);

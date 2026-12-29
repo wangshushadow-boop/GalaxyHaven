@@ -25,7 +25,7 @@ bool GH::Combat::PrepareSight(UWorld& World)
 {
     auto* Game = World.GetGameState<AGHGalaxyGameState>();
     if (!Game || !Game->HasAuthority()) return false;
-    auto& Structures = Game->Structures();
+    auto& Structures = Game->Planet().Structures();
     const int32 Before = Structures.Revision();
     Structures.AdvanceBurns();
     return Structures.Revision() != Before;

@@ -20,7 +20,7 @@
 #include "StateTree.h"
 #include "StateTreeExecutionContext.h"
 #include "TimerManager.h"
-#include "Planet/GHHomeScene.h"
+#include "Planet/GHPlanetFrame.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHPlanetMovement.h"
 #include <gametools/combat/strike.hpp>
@@ -61,7 +61,7 @@ bool FGHTrainingTest::RunTest(const FString&)
     }
 
     // 在共享星球的外侧搭一个临时平面，独立验证真正的属性集、能力和服务端命中校验。
-    const FVector Position = GH::Planet::HomeCenter + FVector(0,0,30000);
+    const FVector Position = GH::Planet::FrameFor(World).ToWorld(FVector(0,0,300));
     auto* Player = World->SpawnActor<APlayerController>();
     auto* Walker = World->SpawnActor<AGHPlanetCharacter>(Position, FRotator::ZeroRotator);
     auto* Camp = World->SpawnActor<AGHFieldStation>();

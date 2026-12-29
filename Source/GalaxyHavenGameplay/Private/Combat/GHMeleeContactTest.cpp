@@ -15,7 +15,7 @@
 #include "Misc/AutomationTest.h"
 #include "Misc/CommandLine.h"
 #include "Misc/ScopeExit.h"
-#include "Planet/GHHomeScene.h"
+#include "Planet/GHPlanetFrame.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHWildBeast.h"
 
@@ -80,9 +80,12 @@ bool FGHMeleeContactTest::RunTest(const FString&)
         !Fist.Control(0, 1).bInterrupt && Fist.Control(0, 3).bInterrupt && !Fist.Control(1, 0).bInterrupt &&
         Fist.Control(2, 0).bInterrupt && Fist.Control(3, 0).bInterrupt);
 
+    const auto Coordinates = GH::Planet::FrameFor(World);
     for (const FVector& Up : {FVector::UpVector, FVector::ForwardVector, -FVector::UpVector})
     {
-        const FVector Center = GH::Planet::HomeCenter + Up * 30000.;
+        const FVector Center = Coordinates.ToWorld(Up * 300.);
+        TestTrue(TEXT("当前星球的重力和战斗方向相反"), Coordinates.GravityAt(Center).Equals(-Up) &&
+            Coordinates.UpAt(Center).Equals(Up) && Coordinates.ToLocal(Center).Equals(Up * 300.));
         const FVector Dir = FVector::RightVector;
         const auto Check = [&](const FGHMeleeShape& Shape, double Distance, double Height, double Angle)
         {
@@ -111,7 +114,7 @@ bool FGHMeleeContactTest::RunTest(const FString&)
     }
 
     // 固定服务器时钟，模拟真实角色和兽在两次组件更新间移动。双方都走 Press / Release。
-    const FVector Origin = GH::Planet::HomeCenter + FVector(0., 0., 35000.);
+    const FVector Origin = Coordinates.ToWorld(FVector(0., 0., 350.));
     const FVector NearPoint = Origin + FVector(160., 0., 0.);
     auto* First = World->SpawnActor<APlayerController>();
     auto* Second = World->SpawnActor<APlayerController>();

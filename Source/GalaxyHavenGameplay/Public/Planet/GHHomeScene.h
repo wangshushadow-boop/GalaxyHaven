@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "Building/GHBuildingImpact.h"
+#include "Planet/GHPlanetFrame.h"
 #include "GHHomeScene.generated.h"
 
 class AGHGalaxyGameState;
@@ -19,8 +20,6 @@ namespace GH::Planet
     struct FChunkMesh;
     struct FChunkStreaming;
     class FChunkDemand;
-    // 在 Entry 空场景中避开默认出生点，坐标单位为厘米。
-    inline const FVector HomeCenter(0, 0, 100000);
     inline constexpr double LandingRadiusM = 48.;
 
     // 输入星心局部米坐标，返回逐米采样的玩家中心世界厘米坐标。任一段不通则整条为空。
@@ -53,8 +52,6 @@ public:
     bool WantsCollision(const FBox& WorldBounds) const;
     // 仅按真实玩家位置判断。施工、落点和 AI 的临时保留不会反过来唤醒野怪。
     bool HasObserver(FVector PointCm, bool bRetain) const;
-    DECLARE_MULTICAST_DELEGATE_OneParam(FChestChanged, AActor*);
-    FChestChanged OnChestChanged;
     // 树槽下标。空表表示开场或整批快照。
     DECLARE_MULTICAST_DELEGATE_OneParam(FTreeSlotsChanged, TConstArrayView<int32>);
     FTreeSlotsChanged OnTreeSlotsChanged;
@@ -83,7 +80,8 @@ public:
 
 private:
     friend class UGHBuildingState;
-    friend class UGHHomeState;
+    friend class UGHPlanetInstance;
+    friend class UGHRegionPresence;
     friend class AGHBuildingDebris;
     friend class UGHBuildingBox;
     friend class UGHWinchComponent;
@@ -112,7 +110,6 @@ private:
     bool TerrainInstalled(FIntVector Key) const;
     bool ChunkInstalled(FIntVector Key) const;
     void SyncActiveChunks();
-    void SyncFacilities();
     bool RestoreContacts(GH::Planet::FChunkDemand& Demand) const;
     bool KeepRigidBodies(GH::Planet::FChunkDemand& Demand);
     bool TrackContact(const AActor& Actor, GH::Planet::FChunkDemand* Demand = nullptr);

@@ -89,7 +89,7 @@ bool FGHDebugCommandsNetworkTest::RunTest(const FString&)
             using namespace GH::Building;
             auto* State = World->GetGameState<AGHGalaxyGameState>();
             auto* Journal = PC->FindComponentByClass<UGHJourney>();
-            if (!State || !State->Structures().IsReady() || !Journal) return false;
+            if (!State || !State->Planet().Structures().IsReady() || !Journal) return false;
             const auto* Camp = Journal->State().Camp.Get();
             const auto* Beast = IsValid(Camp) ? Camp->Beast.Get() : nullptr;
             if (Run->Journey)
@@ -232,9 +232,9 @@ bool FGHDebugCommandsNetworkTest::RunTest(const FString&)
                 if (Reply.Operation != Run->Build) return false;
                 if (Reply.Result != EPlacement::Ready || !Reply.PieceId || Reply.Action != EGHBuildAction::Place ||
                     Reply.bReplay || Reply.InventoryRevision != Run->Revision+4) return Fail(TEXT("木方施工回执错误"));
-                if (State->Structures().Revision() < Reply.Revision || Stock.Revision < Reply.InventoryRevision) return false;
+                if (State->Planet().Structures().Revision() < Reply.Revision || Stock.Revision < Reply.InventoryRevision) return false;
                 Run->Piece = Reply.PieceId;
-                const auto* Placed = State->Structures().Pieces().FindByPredicate([&](const FPiece& P){ return P.Id == Run->Piece; });
+                const auto* Placed = State->Planet().Structures().Pieces().FindByPredicate([&](const FPiece& P){ return P.Id == Run->Piece; });
                 if (!Placed || !Placed->Fixed() || !Placed->GroundModule() || Placed->Spec.Shape != Run->Cube.Shape || Placed->Spec.Material != 1 || Module::SpanCm(Placed->Spec) != 20. ||
                     !Placed->Body.IsValid() || Stock.Revision != Reply.InventoryRevision ||
                     Stock.StockCount(1,EGHShape::Cube) || Stock.Quantity(Wood) != Run->Initial-1)
@@ -248,16 +248,16 @@ bool FGHDebugCommandsNetworkTest::RunTest(const FString&)
             }
             case 14:
                 if (Last.Status != TEXT("Applied") || Last.bReplay) return Fail(*Last.Detail);
-                if (State->Structures().Revision() <= Pawn->Construction().GetBuildReply().Revision) return false;
+                if (State->Planet().Structures().Revision() <= Pawn->Construction().GetBuildReply().Revision) return false;
                 Service->ServerApply(Batch);
                 ++Run->Step;
                 return false;
             case 15:
                 if (!Last.bReplay || Stock.Revision < Run->Revision+5) return false;
-                if (Last.Status != TEXT("Applied") || State->Structures().Revision()!=Pawn->Construction().GetBuildReply().Revision+1 ||
+                if (Last.Status != TEXT("Applied") || State->Planet().Structures().Revision()!=Pawn->Construction().GetBuildReply().Revision+1 ||
                     Stock.Revision != Run->Revision+5 || Stock.Quantity(Wood) != Run->Initial ||
                     Stock.StockCount(1,EGHShape::Cube) ||
-                    !State->Structures().Pieces().ContainsByPredicate([&](const FPiece& Piece){
+                    !State->Planet().Structures().Pieces().ContainsByPredicate([&](const FPiece& Piece){
                         return Piece.Id == Run->Piece && Piece.bRemoved && !Piece.Body.IsValid() && !Piece.GroupId;
                     })) return Fail(TEXT("拆除未生效、重复执行或返还原料不符"));
                 return Act(EGHAction::Open);

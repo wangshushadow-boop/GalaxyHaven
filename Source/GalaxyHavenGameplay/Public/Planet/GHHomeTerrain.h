@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Inventory/GHMaterials.h"
 #include "Planet/GHEnvironment.h"
+#include "Planet/GHPlanetFrame.h"
 #include "Planet/GHPlanetGeneration.h"
 #include "Planet/GHResourceRoutes.h"
 #include "Planet/GHSurfaceSites.h"
@@ -11,12 +12,13 @@
 struct FHitResult;
 class AGHFallenRock;
 class AGHHomeScene;
-class UGHHomeState;
+class UGHPlanetInstance;
 class FGHSupportTest;
 
 namespace GH::Planet
 {
     struct FInitialTerrain;
+    struct FFallenRock;
     enum class ESurfaceSource : uint8 { Natural, Geometry, Colored };
 
     // 区块键使用游戏轴序，每轴向下取整。格点坐标与块键不能直接相加。
@@ -25,7 +27,7 @@ namespace GH::Planet
     {
         FChunkKey Min, Max;
         static TOptional<FChunkBox> Query(const FBox& BoundsM, double MarginM);
-        static TOptional<FChunkBox> FromWorld(const FBox& BoundsCm, double MarginCm = 0.);
+        static TOptional<FChunkBox> FromWorld(const FPlanetFrame& Frame, const FBox& BoundsCm, double MarginCm = 0.);
         void Visit(TFunctionRef<void(FChunkKey)> Visitor) const
         {
             for (int32 X = Min.X; X <= Max.X; ++X)
@@ -49,7 +51,7 @@ namespace GH::Planet
     {
         TMap<FIntVector, float> Samples;
         TArray<FChunkKey> Keys;
-        TArray<FBox> RockBoundsCm;
+        TConstArrayView<TSharedRef<const FFallenRock>> Rocks;
     };
 
     // 初始地标使用星心局部米制坐标。台地中心留给建造，两处落点靠近外沿。
@@ -199,7 +201,7 @@ namespace GH::Planet
             const TMap<FIntVector, Inventory::EResource>& Fills);
         TArray<TSharedRef<const FFallenRock>> PlanCollapse(const FBrushPlan& Plan) const;
         friend class ::FGHSupportTest;
-        friend class ::UGHHomeState;
+        friend class ::UGHPlanetInstance;
         TArray<TSharedRef<const FFallenRock>> Fallen;
         TSet<int32> RemovedTrees;
         explicit FHomeTerrain(TSharedRef<const FInitialTerrain> InInitial) : Initial(MoveTemp(InInitial)) {}

@@ -11,6 +11,7 @@
 #include "Misc/AutomationTest.h"
 #include "PlanetNetworkChecks.h"
 #include "Tests/AutomationCommon.h"
+#include "Tests/GHPlanetChecks.h"
 
 namespace GH::Building::HomeReopenTest
 {
@@ -58,8 +59,8 @@ bool FGHHomeReopenNetworkTest::RunTest(const FString&)
         const double Now = FPlatformTime::Seconds();
         auto* World = GEngine->GameViewport ? GEngine->GameViewport->GetWorld() : nullptr;
         auto* State = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
-        const int32 Rev = State ? State->Structures().Revision() : INDEX_NONE;
-        const int32 Terrain = State ? State->Home().Revision() : INDEX_NONE;
+        const int32 Rev = State ? State->Planet().Structures().Revision() : INDEX_NONE;
+        const int32 Terrain = State ? State->Planet().Revision() : INDEX_NONE;
         const auto Fail = [&](const TCHAR* Reason)
         {
             AddError(FString::Printf(TEXT("重开家园后%s，建筑=%d 地形=%d 落地=%d 残件组=%d"),
@@ -67,12 +68,13 @@ bool FGHHomeReopenNetworkTest::RunTest(const FString&)
             return true;
         };
         constexpr int32 EditedTerrain = 3 + 1 + 6 + 1 + 1; // 台地施工、挖树根、填岩柱、断柱和在途开挖。
-        if (Rev > 3 || Terrain > EditedTerrain) return Fail(TEXT("出现额外编辑"));
+        constexpr int32 EditedBuilding = 2 + 1 + 1; // 搭建两件、击伤上层、挖断地基。
+        if (Rev > EditedBuilding || Terrain > EditedTerrain) return Fail(TEXT("出现额外编辑"));
         if (Run->Done) return Now - Run->Done > 3;
         if (Now - Run->Start > 100) return Fail(TEXT("等待双端降落或恢复残件超时"));
-        auto* Scene = State ? State->Home().Scene() : nullptr;
-        if (!Scene || !Scene->IsReady() || World->GetNetMode() != NM_Client || !State->Structures().IsReady() ||
-            Rev != 3 || Terrain != EditedTerrain || !State->Home().Terrain()) return false;
+        auto* Scene = State ? State->Planet().Scene() : nullptr;
+        if (!Scene || !Scene->IsReady() || World->GetNetMode() != NM_Client || !State->Planet().Structures().IsReady() ||
+            Rev != EditedBuilding || Terrain != EditedTerrain || !State->Planet().Terrain()) return false;
         auto* PC = World->GetFirstPlayerController();
         auto* Local = PC ? Cast<AGHPlanetCharacter>(PC->GetPawn()) : nullptr;
         if (!Local || !Local->GetPlayerState()) return false;
@@ -89,8 +91,8 @@ bool FGHHomeReopenNetworkTest::RunTest(const FString&)
         const int32 Player = Local->GetPlayerState()->GetPlayerId();
         const int32 Peer = Other->GetPlayerState()->GetPlayerId();
         if (Player == Peer) return Fail(TEXT("玩家编号重复"));
-        const auto& Parts = State->Structures().Pieces();
-        const int32 Samples = State->Home().Terrain()->GetChanges().Num();
+        const auto& Parts = State->Planet().Structures().Pieces();
+        const int32 Samples = State->Planet().Terrain()->GetChanges().Num();
         if (!Samples || Parts.Num() != 2 || !NetworkChecks::StaticScene(*State, 0))
             return Fail(TEXT("缺失地形或建筑记录，或存在静态重影"));
         const auto& Base = Parts[0];
@@ -101,6 +103,7 @@ bool FGHHomeReopenNetworkTest::RunTest(const FString&)
                     P.Spec.Shape != EGHShape::Cube || P.Spec.Material != 1;
             }) || !FMath::IsNearlyEqual(FVector::Dist(Base.Pose().GetLocation(), Next.Pose().GetLocation()),20.,.01))
             return Fail(TEXT("方块身份、接面或残件分组不符"));
+        if (Base.ModuleDamage || Next.ModuleDamage <= 0) return Fail(TEXT("上层损伤丢失或串到下层"));
         Run->Groups = 0;
         AGHBuildingDebris* Group = nullptr;
         for (auto* Actor : TActorRange<AGHBuildingDebris>(World))
@@ -113,17 +116,28 @@ bool FGHHomeReopenNetworkTest::RunTest(const FString&)
         if (Run->Groups != 1 || Scene->FindDebris(Base.Id) != Group ||
             !HomeReopenTest::Matches(*Group, Base, Next))
             return Fail(TEXT("残件组、成员、模型或组合碰撞不符"));
-        const auto Field = State->Home().Terrain();
-        if (Field->Density(FIntVector(2,-80,0)) <= 0.) return Fail(TEXT("缺少追平期间的隧道"));
-        if (Field->Trees().IsEmpty() || !Field->TreeRemoved(Field->Trees()[0].Id)) return Fail(TEXT("断根树木重新出现"));
-        const FVector Root = Field->Trees()[0].RootM;
-        const FVector Probe = GH::Planet::HomeCenter + Root * 100. + Root.GetSafeNormal() * 50.;
-        if (World->OverlapAnyTestByObjectType(Probe, FQuat::Identity, FCollisionObjectQueryParams(ECC_WorldDynamic),
+        const auto Field = State->Planet().Terrain();
+        const FIntVector Tunnel = GH::Planet::Checks::TunnelProbe(*Field);
+        if (Field->Density(Tunnel) <= 0.) return Fail(TEXT("缺少追平期间的隧道"));
+        const FVector Center = State->Planet().Frame().ToWorld(FVector(Tunnel));
+        const FVector Wall = Center + FVector::RightVector * 400.;
+        if (!Scene->EnsureMovement(Center, Wall, 100.)) return false;
+        FHitResult Hit;
+        if (!World->LineTraceSingleByObjectType(Hit, Center, Wall, FCollisionObjectQueryParams(ECC_WorldStatic)) ||
+            !Hit.GetComponent() || !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface")))
+            return Fail(TEXT("追平后的隧道缺少洞壁碰撞"));
+        const auto* Tree = GH::Planet::Checks::ReopenTree(*Field);
+        if (!Tree || !Field->TreeRemoved(Tree->Id)) return Fail(TEXT("断根树木重新出现"));
+        const FVector Root = Tree->RootM;
+        const FVector Probe = State->Planet().Frame().ToWorld(Root) + Root.GetSafeNormal() * 50.;
+        if (!Scene->EnsureMovement(Probe, Probe, 100.)) return false;
+        if (Scene->IsTreeActive(Tree->Id) || World->OverlapAnyTestByObjectType(Probe, FQuat::Identity, FCollisionObjectQueryParams(ECC_WorldDynamic),
             FCollisionShape::MakeSphere(2.))) return Fail(TEXT("仍有断根树干的碰撞"));
         const int32 Rocks = GH::Planet::CountReadyRocks(*World);
         if (Rocks <= 0) return Fail(TEXT("落石缺少复制形状或碰撞"));
-        UE_LOG(LogTemp, Display, TEXT("NetworkHomeReopen OK player=%d peer=%d rev=%d terrain=%d samples=%d surface=%08x rocks=%d records=%d group=%d base=%d next=%d cubes=2 boxes=2 landed=2"),
-            Player, Peer, Rev, Terrain, Samples, Scene->PlateauCRC(), Rocks, Parts.Num(), Group->GetGroupId(), Base.Id, Next.Id);
+        UE_LOG(LogTemp, Display, TEXT("NetworkHomeReopen OK player=%d peer=%d rev=%d terrain=%d samples=%d surface=%08x rocks=%d damage=%d edits=%08x records=%d group=%d base=%d next=%d cubes=2 boxes=2 landed=2"),
+            Player, Peer, Rev, Terrain, Samples, Scene->PlateauCRC(), Rocks, Next.ModuleDamage,
+            GH::Planet::Checks::EditDigest(*Field), Parts.Num(), Group->GetGroupId(), Base.Id, Next.Id);
         Run->Done = Now;
         return false;
     }));

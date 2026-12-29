@@ -7,6 +7,7 @@
 #include "Building/GHConstruction.h"
 #include "Building/GHBuildValidation.h"
 #include "Building/GHModuleGround.h"
+#include "Building/GHRigidPlacement.h"
 #include "Building/GHModuleDamage.h"
 #include "Building/GHPartShape.h"
 #include "Combat/GHArrow.h"
@@ -29,7 +30,9 @@
 #include "Planet/GHHomeLayout.h"
 #include "Planet/GHLandform.h"
 #include "Planet/GHWildBeast.h"
+#include "Planet/GHRegionPresence.h"
 #include "Tests/AutomationCommon.h"
+#include "Tests/GHPlanetChecks.h"
 
 namespace GH::Building
 {
@@ -76,7 +79,7 @@ namespace GH::Building
         UGHInventoryComponent& First, int32 Index, FTestDismantle Remove)
     {
         using namespace GH::Inventory;
-        const FPiece Target = State.Structures().Pieces()[Index];
+        const FPiece Target = State.Planet().Structures().Pieces()[Index];
         FConstructionCost Quote;
         if (!Test.TestTrue(TEXT("完整石方块拆除只返一份原石"),Target.Fixed() && Target.Body.IsValid() &&
             Quote.Refund(Target) && Quote.Returns[Stone] == GH::Stock::UnitsPerItem)) return false;
@@ -87,7 +90,7 @@ namespace GH::Building
         if (!Test.TestNotNull(TEXT("第二名玩家背包"),Second)) return false;
         Second->RestorePlayer({});
         const auto A = First.GetSnapshot(), B = Second->GetSnapshot();
-        const int32 Revision = State.Structures().Revision();
+        const int32 Revision = State.Planet().Structures().Revision();
         auto Full = B;
         Full.bFreeTerrain = false;
         FAmounts Fill{};
@@ -102,8 +105,8 @@ namespace GH::Building
                 return Payment.Prepare(Full,Quote) == EChange::Success && Payment.Apply(Full);
             }) &&
             bTried && FGHInventorySnapshot::StaticStruct()->CompareScriptStruct(&Full,&Before,0) &&
-            State.Structures().Revision() == Revision && State.Structures().Pieces()[Index].Fixed() &&
-            State.Structures().Pieces()[Index].Body == Target.Body && Target.Body.IsValid())) return false;
+            State.Planet().Structures().Revision() == Revision && State.Planet().Structures().Pieces()[Index].Fixed() &&
+            State.Planet().Structures().Pieces()[Index].Body == Target.Body && Target.Body.IsValid())) return false;
         if (!Test.TestTrue(TEXT("两名玩家预留返料，尚未写回库存"),
             First.PrepareConstruction(Quote,&Payment) == EChange::Success &&
             Second->PrepareConstruction(Quote,&Pending) == EChange::Success &&
@@ -111,14 +114,14 @@ namespace GH::Building
             First.GetSnapshot().Revision == A.Revision && Second->GetSnapshot().Revision == B.Revision)) return false;
         if (!Test.TestTrue(TEXT("首个请求拆下原件并只结算一次"),
             Remove(Target,[&]{ return First.CommitConstruction(MoveTemp(Payment),A.Revision); }) &&
-            State.Structures().Revision() == Revision+1 && State.Structures().Pieces()[Index].bRemoved &&
+            State.Planet().Structures().Revision() == Revision+1 && State.Planet().Structures().Pieces()[Index].bRemoved &&
             First.GetSnapshot().Revision == A.Revision+1 && First.GetSnapshot().Stock == A.Stock &&
             First.GetSnapshot().Quantity(Stone) == A.Quantity(Stone)+1)) return false;
         int32 Attempts = 0;
         if (!Test.TestTrue(TEXT("另一名玩家的在途请求和首名重放都不能再次返料"),
             !Remove(Target,[&]{ ++Attempts; return Second->CommitConstruction(MoveTemp(Pending),B.Revision); }) &&
             !Remove(Target,[&]{ ++Attempts; return false; }) &&
-            !Attempts && State.Structures().Revision() == Revision+1 && First.GetSnapshot().Revision == A.Revision+1 &&
+            !Attempts && State.Planet().Structures().Revision() == Revision+1 && First.GetSnapshot().Revision == A.Revision+1 &&
             FGHInventorySnapshot::StaticStruct()->CompareScriptStruct(&Second->GetSnapshot(),&B,0))) return false;
         Second->ServerMove(GH::Pack::FirstBuildSlot,GH::Pack::FirstBuildSlot+1,1,B.Layout.Version);
         const auto Original = B.Layout.Materials();
@@ -166,7 +169,7 @@ namespace GH::Building
         FTransform DragPlane = FTransform::Identity;
         const auto Box = [&](FVector Center,FVector Extent,bool bGround)
         {
-            auto* Shape = NewObject<UBoxComponent>(State.Home().Scene());
+            auto* Shape = NewObject<UBoxComponent>(State.Planet().Scene());
             Shape->SetMobility(EComponentMobility::Static);
             Shape->InitBoxExtent(Extent);
             Shape->SetWorldTransform(FTransform(DragPlane.GetRotation(),DragPlane.TransformPosition(Center)));
@@ -182,7 +185,7 @@ namespace GH::Building
         const auto Platform = [&](double Range)
         {
             Origin = Pawn.GetActorLocation()+Frame.GetAxisX()*Range+Up*20.;
-            DragPlane = FTransform(Module::GravityFrame(Origin),Origin);
+            DragPlane = FTransform(Module::SurfaceFrame(GH::Planet::FrameFor(Pawn.GetWorld()).UpAt(Origin), FQuat::Identity),Origin);
             Box(FVector(90.,90.,-5.),FVector(130.,130.,5.),true);
             // 按首击的真实命中点和方材局部轴构造末端射线，与玩家拖动使用同一个放置平面。
             FGHBuildRequest Intent,Actual;
@@ -212,8 +215,8 @@ namespace GH::Building
             Intent.Spec.Material = 2;
             const int32 Before = Bag.GetSnapshot().StockCount(2,EGHShape::Cube);
             const int32 InventoryVersion = Bag.GetSnapshot().Revision;
-            const int32 Revision = State.Structures().Revision();
-            const int32 Size = State.Structures().Pieces().Num();
+            const int32 Revision = State.Planet().Structures().Revision();
+            const int32 Size = State.Planet().Structures().Pieces().Num();
             FConstructionPlan Plan;
             const auto Status = Pawn.Construction().PreviewStock(Intent,Plan,Actual);
             const FString Case = FString::Printf(TEXT("%d×%d×%d 状态=%d 末格=(%d,%d) 实装=%d 跳过=%d 缺料=%d"),
@@ -223,19 +226,19 @@ namespace GH::Building
                 !Plan.bRisk && Plan.Added.Num()==Added &&
                 Plan.SkippedCount==Skipped && Plan.Skipped.Num()==Skipped && Plan.Shortage==Shortage &&
                 Plan.Cost.Required(Slot)==Added)) return false;
-            if (!Test.TestTrue(TEXT("仅预览、取消均不改世界及余额"),State.Structures().Revision()==Revision &&
-                State.Structures().Pieces().Num()==Size && Bag.GetSnapshot().Revision==InventoryVersion &&
+            if (!Test.TestTrue(TEXT("仅预览、取消均不改世界及余额"),State.Planet().Structures().Revision()==Revision &&
+                State.Planet().Structures().Pieces().Num()==Size && Bag.GetSnapshot().Revision==InventoryVersion &&
                 Bag.GetSnapshot().StockCount(2,EGHShape::Cube)==Before)) return false;
             if (!bCommit) return true;
             int32 First = 0;
             const auto Receipt = UGHConstructionComponent::BuildAuthority.Execute(Pawn,Actual,First);
             if (!Test.TestTrue(TEXT("专服只为成功落位的方材结算"),Receipt==EPlacement::Ready && First>0 &&
-                State.Structures().Revision()==Revision+1 && State.Structures().Pieces().Num()==Size+Added &&
+                State.Planet().Structures().Revision()==Revision+1 && State.Planet().Structures().Pieces().Num()==Size+Added &&
                 Bag.GetSnapshot().Revision==InventoryVersion+1 &&
                 Bag.GetSnapshot().StockCount(2,EGHShape::Cube)==Before-Added)) return false;
             for (int32 I=Size; I<Size+Added; ++I)
             {
-                const auto& P = State.Structures().Pieces()[I];
+                const auto& P = State.Planet().Structures().Pieces()[I];
                 if (!Test.TestTrue(TEXT("成功件的身份、接地和碰撞都已发布"),
                     P.Id==First+I-Size && P.Fixed() && P.GroundModule() && P.Contacts && P.Body.IsValid() &&
                     P.Pose().Equals(Plan.Added[I-Size].Pose(),.01))) return false;
@@ -243,7 +246,7 @@ namespace GH::Building
             return true;
         };
         if (!Platform(480.)) return false;
-        const int32 FootIndex = State.Structures().Pieces().Num();
+        const int32 FootIndex = State.Planet().Structures().Pieces().Num();
         if (!Count(EGHBuildPattern::Line,5,1,1,5,0,0,false) ||
             !Count(EGHBuildPattern::Plane,3,4,1,12,0,0,false) ||
             !Count(EGHBuildPattern::Volume,2,2,3,12,0,0,false)) return false;
@@ -268,7 +271,7 @@ namespace GH::Building
             Bag.CommitSnapshot(MoveTemp(Supply),Bag.GetSnapshot().Revision,Bag.GetSnapshot().Layout.Version, [] {}) == EGHResult::Success &&
             Bag.GetSnapshot().StockCount(2,EGHShape::Rod4)==2)) return false;
         FGHBuildRequest Intent,Actual;
-        const auto& Foot = State.Structures().Pieces()[FootIndex];
+        const auto& Foot = State.Planet().Structures().Pieces()[FootIndex];
         const int32 FootId = Foot.Id;
         Intent.Eye = Foot.Pose().TransformPosition(FVector(0.,0.,180.));
         Intent.Aim = -Foot.Pose().GetUnitAxis(EAxis::Z);
@@ -284,32 +287,32 @@ namespace GH::Building
         Intent.Pattern = EGHBuildPattern::Volume;
         Intent.Drag = {Intent.Eye,Intent.Aim};
         Intent.Layers = 2;
-        const int32 Version = State.Structures().Revision();
+        const int32 Version = State.Planet().Structures().Revision();
         const int32 StockRevision = Bag.GetSnapshot().Revision;
-        const int32 Start = State.Structures().Pieces().Num();
+        const int32 Start = State.Planet().Structures().Pieces().Num();
         if (!Test.TestTrue(TEXT("默认承载下两根叠放可施工，试算不扣料"),
             Pawn.Construction().PreviewStock(Intent,Plan,Actual)==EPlacement::Ready && !Plan.bRisk && !Plan.Problem &&
             Plan.Added.Num()==2 && Plan.Cost.Required(GH::Stock::Index(2,EGHShape::Rod4))==2 &&
-            State.Structures().Revision()==Version && StockRevision==Bag.GetSnapshot().Revision)) return false;
+            State.Planet().Structures().Revision()==Version && StockRevision==Bag.GetSnapshot().Revision)) return false;
         int32 Problem = 0;
         if (!Test.TestTrue(TEXT("降低承载后同一方案被拒，构件与库存不变"),
             Validation::CheckBatch({Foot},Plan.Added,FLoadRules(.01),Problem)==EPlacement::Overload && Problem &&
-            State.Structures().Pieces().Num()==Start && State.Structures().Revision()==Version &&
+            State.Planet().Structures().Pieces().Num()==Start && State.Planet().Structures().Revision()==Version &&
             Bag.GetSnapshot().Revision==StockRevision && Bag.GetSnapshot().StockCount(2,EGHShape::Rod4)==2)) return false;
         int32 First = 0;
         if (!Test.TestTrue(TEXT("正常施工只发布一次，按两根实扣"),
             UGHConstructionComponent::BuildAuthority.Execute(Pawn,Actual,First)==EPlacement::Ready &&
-            First==Plan.Added[0].Id && State.Structures().Revision()==Version+1 &&
-            State.Structures().Pieces().Num()==Start+2 && Bag.GetSnapshot().Revision==StockRevision+1 &&
+            First==Plan.Added[0].Id && State.Planet().Structures().Revision()==Version+1 &&
+            State.Planet().Structures().Pieces().Num()==Start+2 && Bag.GetSnapshot().Revision==StockRevision+1 &&
             Bag.GetSnapshot().StockCount(2,EGHShape::Rod4)==0)) return false;
-        const auto& Parts = State.Structures().Pieces();
+        const auto& Parts = State.Planet().Structures().Pieces();
         int32 Replay = 0;
         if (!Test.TestTrue(TEXT("重放施工请求不能再扣费或创建残件"),
             UGHConstructionComponent::BuildAuthority.Execute(Pawn,Actual,Replay)!=EPlacement::Ready &&
-            !Replay && State.Structures().Revision()==Version+1 && Bag.GetSnapshot().Revision==StockRevision+1 &&
-            Parts[Start].Fixed() && Parts[Start+1].Fixed() && !State.Home().Scene()->FindDebris(First))) return false;
+            !Replay && State.Planet().Structures().Revision()==Version+1 && Bag.GetSnapshot().Revision==StockRevision+1 &&
+            Parts[Start].Fixed() && Parts[Start+1].Fixed() && !State.Planet().Scene()->FindDebris(First))) return false;
         if (!VerifyStockDismantle(Test,State,Bag,FootIndex,Remove)) return false;
-        const auto* Group = State.Home().Scene()->FindDebris(First);
+        const auto* Group = State.Planet().Scene()->FindDebris(First);
         return Test.TestTrue(TEXT("拆除唯一支点后两根横梁一起进入物理场景"),
             Parts[Start].GroupId==First && Parts[Start+1].GroupId==First &&
             Group && Group->IsActiveGroup() && Group->GetMembers().Num()==2);
@@ -321,7 +324,7 @@ namespace GH::Planet
     // 独立专服用例可在重开后继续改造现场。比较两个岔口之间沿原山口和穿山平硐的折线长度。
     static bool CheckPassage(FAutomationTestBase& Test, AGHGalaxyGameState& State)
     {
-        auto& Home = State.Home();
+        auto& Home = State.Planet();
         const auto& G = State.GetChart().Generation;
         FHomeLayout Layout;
         FGHPlanetTemplateRow Config;
@@ -338,7 +341,7 @@ namespace GH::Planet
         const auto Capsule = GetDefault<AGHPlanetCharacter>()->GetCapsuleComponent()->GetCollisionShape();
         const auto Blocked = [&]
         {
-            return State.GetWorld()->SweepTestByObjectType(HomeCenter + A * 100., HomeCenter + B * 100.,
+            return State.GetWorld()->SweepTestByObjectType(State.Planet().Frame().ToWorld(A), State.Planet().Frame().ToWorld(B),
                 Pose, FCollisionObjectQueryParams(ECC_WorldStatic), Capsule);
         };
         const FVector Mid = (A + B) * .5;
@@ -355,25 +358,33 @@ namespace GH::Planet
             !Home.CommitBrush(Fill, [] { return true; }).IsEmpty() && Blocked());
     }
 
-    // 落点附近是平地。单独切断赤道岩柱，确保重开时有实际落石需要复制。
-    static bool PrepareCollapse(FAutomationTestBase& Test, UGHHomeState& Home)
+    // 施工留在两端入场订阅内。岩柱选在台地侧面，避开落点、地基和断根树。
+    static FVector PillarBase(const FHomeTerrain& Field)
+    {
+        const auto& Sites = Field.Landmarks();
+        const FVector Side = (Sites.Landing[1] - Sites.Landing[0]).GetSafeNormal();
+        const auto* Tree = Checks::ReopenTree(Field);
+        const double Offset = Tree && (Tree->RootM - Sites.Plateau).Dot(Side) > 0. ? -16. : 16.;
+        const FVector Axis = (Sites.Plateau + Side * Offset).GetSafeNormal();
+        return Axis * (Field.Radius() + Field.SurfaceHeight(Axis));
+    }
+
+    static bool PrepareCollapse(FAutomationTestBase& Test, UGHPlanetInstance& Home)
     {
         const auto Field = Home.Terrain();
         const auto Edit = [&](ETool Tool, FVector Point, FVector Direction)
         {
             return !Home.CommitBrush(Field->PlanBrush(Tool, Point, Direction, 0), [] { return true; }).IsEmpty();
         };
-        if (!Test.TestTrue(TEXT("家园有可断根的树"), !Field->Trees().IsEmpty())) return false;
-        const auto& Tree = Field->Trees()[0];
-        if (!Test.TestTrue(TEXT("挖空树根自动清除树木"), !Field->TreeRemoved(Tree.Id) &&
-            Edit(ETool::Dig, Tree.RootM, -Tree.RootM.GetSafeNormal()) && Field->TreeRemoved(Tree.Id))) return false;
-        const FVector Axis = FVector::ForwardVector;
-        int32 X = FMath::CeilToInt(Field->Radius() + Field->SurfaceHeight(Axis));
-        while (X > 0 && Field->Density(FIntVector(X,0,0)) >= 0) --X;
+        const auto* Tree = Checks::ReopenTree(*Field);
+        if (!Test.TestTrue(TEXT("可断根的树具有真实碰撞"), Tree && Home.Scene()->IsTreeActive(Tree->Id))) return false;
+        if (!Test.TestTrue(TEXT("挖空树根自动清除树木"), !Field->TreeRemoved(Tree->Id) &&
+            Edit(ETool::Dig, Tree->RootM, -Tree->RootM.GetSafeNormal()) && Field->TreeRemoved(Tree->Id))) return false;
+        const FVector Base = PillarBase(*Field), Axis = Base.GetSafeNormal();
         for (int32 I = 0; I <= 10; I += 2)
-            if (!Test.TestTrue(TEXT("逐段填筑岩柱"), Edit(ETool::Fill, Axis * (X + I), Axis))) return false;
+            if (!Test.TestTrue(TEXT("逐段填筑岩柱"), Edit(ETool::Fill, Base + Axis * I, Axis))) return false;
         const int32 Old = Home.Scene()->GetRocks().Num();
-        return Test.TestTrue(TEXT("切断岩柱后释放落石"), Edit(ETool::Tunnel, Axis * (X + 6), -Axis) &&
+        return Test.TestTrue(TEXT("切断岩柱后释放落石"), Edit(ETool::Tunnel, Base + Axis * 6., -Axis) &&
             Home.Scene()->GetRocks().Num() > Old);
     }
 }
@@ -563,64 +574,66 @@ bool FGHHomeSceneTest::RunTest(const FString&)
     if (!TestNotNull(TEXT("需要独立服务端世界"), World)) return false;
     auto* State = World->GetGameState<AGHGalaxyGameState>();
     if (!TestNotNull(TEXT("存在权威游戏状态"), State) ||
-        !TestNull(TEXT("不占用已有家园"), State->Home().Scene())) return false;
+        !TestNull(TEXT("不占用已有家园"), State->Planet().Scene())) return false;
     const auto& Generation = State->GetChart().Generation;
     TestTrue(TEXT("提供共享星球参数"), Generation.PlanetId == TEXT("H1") && Generation.DiameterM == 200);
     TestEqual(TEXT("仅有公共星球"), State->GetChart().Planets.Num(), 25);
 
-    if (!TestTrue(TEXT("服务端有地形数据"), State->Home().HomeTerrain.IsValid())) return false;
+    if (!TestTrue(TEXT("服务端有地形数据"), State->Planet().HomeTerrain.IsValid())) return false;
     const auto FreshTerrain = FHomeTerrain::Create(Generation);
     if (!TestTrue(TEXT("按本局描述重建天然地形"), FreshTerrain.IsValid())) return false;
-    const auto SavedTerrain = State->Home().HomeTerrain;
-    const auto SavedPieces = MoveTemp(State->Structures().HomePieces);
-    const auto SavedBuildings = MoveTemp(State->Structures().Buildings);
-    const auto SavedGrid = MoveTemp(State->Structures().BuildingGrid);
-    const auto SavedChunks = MoveTemp(State->Structures().BuildChunks);
+    const auto SavedTerrain = State->Planet().HomeTerrain;
+    const auto SavedPieces = MoveTemp(State->Planet().Structures().HomePieces);
+    const auto SavedBuildings = MoveTemp(State->Planet().Structures().Buildings);
+    const auto SavedGrid = MoveTemp(State->Planet().Structures().BuildingGrid);
+    const auto SavedChunks = MoveTemp(State->Planet().Structures().BuildChunks);
     const auto SavedHistory = MakeShared<TArray<TMap<int32,FGHPlacedPart>>>();
-    for (auto& Delta : State->Structures().BuildHistory) SavedHistory->Add(MoveTemp(Delta));
-    const int32 SavedRevision = State->Structures().BuildRevision;
-    const int32 SavedTerrainRevision = State->Home().TerrainRevision;
-    const auto SavedGroundChunks = MoveTemp(State->Home().GroundChunks);
-    const auto SavedGroundHistory = MoveTemp(State->Home().GroundHistory);
-    const auto SavedStructureHistory = MoveTemp(State->Home().StructureHistory);
-    const bool bSavedOpen = State->Home().bOpenedBefore;
-    State->Structures().BuildRevision = State->Home().TerrainRevision = 0;
+    for (auto& Delta : State->Planet().Structures().BuildHistory) SavedHistory->Add(MoveTemp(Delta));
+    const int32 SavedRevision = State->Planet().Structures().BuildRevision;
+    const int32 SavedTerrainRevision = State->Planet().TerrainRevision;
+    const auto SavedGroundChunks = MoveTemp(State->Planet().GroundChunks);
+    const auto SavedGroundHistory = MoveTemp(State->Planet().GroundHistory);
+    const auto SavedStructureHistory = MoveTemp(State->Planet().StructureHistory);
+    const bool bSavedOpen = State->Planet().bOpenedBefore;
+    State->Planet().Structures().BuildRevision = State->Planet().TerrainRevision = 0;
     const auto Restore = [State, SavedTerrain, SavedPieces, SavedBuildings, SavedHistory, SavedRevision,
         SavedTerrainRevision, SavedGroundHistory, SavedStructureHistory, bSavedOpen, SavedGrid, SavedChunks, SavedGroundChunks]
     {
-        State->Home().Close();
-        State->Home().bOpenedBefore = bSavedOpen;
-        State->Home().HomeTerrain = SavedTerrain;
-        State->Structures().HomePieces = SavedPieces;
-        State->Structures().Buildings = SavedBuildings;
-        State->Structures().BuildingGrid = SavedGrid;
-        State->Structures().BuildChunks = SavedChunks;
-        for (int32 I = 0; I < SavedHistory->Num(); ++I) State->Structures().BuildHistory[I] = MoveTemp((*SavedHistory)[I]);
-        State->Structures().BuildRevision = SavedRevision;
-        State->Home().TerrainRevision = SavedTerrainRevision;
-        State->Home().GroundChunks = SavedGroundChunks;
-        State->Home().GroundHistory = SavedGroundHistory;
-        State->Home().StructureHistory = SavedStructureHistory;
+        State->Planet().Close();
+        State->Planet().bOpenedBefore = bSavedOpen;
+        State->Planet().HomeTerrain = SavedTerrain;
+        State->Planet().Structures().HomePieces = SavedPieces;
+        State->Planet().Structures().Buildings = SavedBuildings;
+        State->Planet().Structures().BuildingGrid = SavedGrid;
+        State->Planet().Structures().BuildChunks = SavedChunks;
+        for (int32 I = 0; I < SavedHistory->Num(); ++I) State->Planet().Structures().BuildHistory[I] = MoveTemp((*SavedHistory)[I]);
+        State->Planet().Structures().BuildRevision = SavedRevision;
+        State->Planet().TerrainRevision = SavedTerrainRevision;
+        State->Planet().GroundChunks = SavedGroundChunks;
+        State->Planet().GroundHistory = SavedGroundHistory;
+        State->Planet().StructureHistory = SavedStructureHistory;
         return true;
     };
-    State->Home().bOpenedBefore = false;
-    State->Home().HomeTerrain = FreshTerrain;
+    State->Planet().bOpenedBefore = false;
+    State->Planet().HomeTerrain = FreshTerrain;
 
     // 未生成完就离开。迟到的异步结果不能覆盖重新打开的场景。
-    TWeakObjectPtr<AGHHomeScene> First = State->Home().Open();
-    State->Home().Close();
+    TWeakObjectPtr<AGHHomeScene> First = State->Planet().Open();
+    State->Planet().Close();
     TestFalse(TEXT("取消首次生成"), First.IsValid());
-    auto* Scene = State->Home().Open();
+    auto* Scene = State->Planet().Open();
     if (!TestNotNull(TEXT("无界面创建家园"), Scene))
     {
         Restore();
         return false;
     }
-    TestTrue(TEXT("重复打开复用当前场景"), Scene == State->Home().Open());
+    TestTrue(TEXT("重复打开复用当前场景"), Scene == State->Planet().Open());
     struct FVisit
     {
         TWeakObjectPtr<AGHInventoryPlayerController> FailedPlayer;
         TWeakObjectPtr<AGHBuildingDebris> OldGroup;
+        TWeakObjectPtr<UGHRegionPresence> Presence;
+        TArray<EGHRegionState> Events;
         FDelegateHandle Ready;
         double Start = FPlatformTime::Seconds();
         bool bRestored = false;
@@ -628,40 +641,40 @@ bool FGHHomeSceneTest::RunTest(const FString&)
     auto Visit = MakeShared<FVisit>();
     const auto RunVisit = [this, State, Visit](bool bMissingBag)
     {
-        auto* Scene = State->Home().Open();
+        auto* Scene = State->Planet().Open();
         if (!TestNotNull(TEXT("进入家园"), Scene)) return true;
         if (!bMissingBag && FGHBuildingFireTest::Enabled() && GH::Archery::TimeMs(*State->GetWorld()) < 4000 &&
             FPlatformTime::Seconds() - Visit->Start < 40) return false;
         if (Scene->IsLoading() && FPlatformTime::Seconds() - Visit->Start < 40) return false;
         if (!TestTrue(TEXT("无客户端时地形碰撞就绪"), Scene->IsReady()))
         {
-            State->Home().Close();
+            State->Planet().Close();
             return true;
         }
-        // 同帧施工会用到首棵树及赤道岩柱。两处可能都在初始台地以外，先等真实碰撞就绪。
+        // 先等树根与岩柱周围的实际碰撞就绪，再同帧施工。
         if (!bMissingBag)
         {
-            const auto Field = State->Home().Terrain();
-            const FVector Axis = FVector::ForwardVector;
-            const FVector Foot = HomeCenter + Axis * (Field->Radius() + Field->SurfaceHeight(Axis)) * 100.;
-            bool bLoaded = Scene->EnsureMovement(Foot, Foot + Axis * 1000., 1600.);
-            if (!Field->Trees().IsEmpty())
+            const auto Field = State->Planet().Terrain();
+            const FVector Base = PillarBase(*Field);
+            const FVector Foot = State->Planet().Frame().ToWorld(Base);
+            bool bLoaded = Scene->EnsureMovement(Foot, Foot + Base.GetSafeNormal() * 1000., 1600.);
+            if (const auto* Tree = Checks::ReopenTree(*Field))
             {
-                const FVector Root = HomeCenter + Field->Trees()[0].RootM * 100.;
+                const FVector Root = State->Planet().Frame().ToWorld(Tree->RootM);
                 bLoaded &= Scene->EnsureMovement(Root, Root, 1200.);
             }
             if (!bLoaded && FPlatformTime::Seconds() - Visit->Start < 40.) return false;
-            if (!TestTrue(TEXT("远处树根和岩柱区域可施工"), bLoaded))
+            if (!TestTrue(TEXT("树根和岩柱区域可施工"), bLoaded))
             {
-                State->Home().Close();
+                State->Planet().Close();
                 return true;
             }
         }
         auto* Player = State->GetWorld()->SpawnActor<AGHInventoryPlayerController>();
         ON_SCOPE_EXIT
         {
-            State->Home().Close();
-            TestNull(TEXT("退出后释放当前场景"), State->Home().Scene());
+            State->Planet().Close();
+            TestNull(TEXT("退出后释放当前场景"), State->Planet().Scene());
             if (IsValid(Player))
             {
                 TestNull(TEXT("退出后解除控制"), Player->GetPawn());
@@ -717,7 +730,7 @@ bool FGHHomeSceneTest::RunTest(const FString&)
                 FText Error;
                 TestTrue(TEXT("准备满背包"), Bag->ApplyMaterials(Full, PaidRevision, Error));
                 TestTrue(TEXT("满背包拒绝整次挖掘"), Walker->TerrainTool().EditTerrain(ETool::Dig, Eye, Aim).IsEmpty() &&
-                    State->Home().HomeTerrain->GetChanges().IsEmpty() && Stock.Revision == PaidRevision + 1 && Stock.Quantity(Stone) == 0);
+                    State->Planet().HomeTerrain->GetChanges().IsEmpty() && Stock.Revision == PaidRevision + 1 && Stock.Quantity(Stone) == 0);
                 Full[Soil] *= -1;
                 TestFalse(TEXT("拒绝过期扣料请求"), Bag->ApplyMaterials(Full, PaidRevision, Error));
                 TestTrue(TEXT("归还测试材料"), Bag->ApplyMaterials(Full, PaidRevision + 1, Error));
@@ -734,7 +747,7 @@ bool FGHHomeSceneTest::RunTest(const FString&)
                 const FVector Stale = Before.ImpactPoint + Aim * 80;
                 TestTrue(TEXT("过期命中不会挖到后面的洞壁"), Walker->TerrainTool().EditTerrain(ETool::Dig, Eye, Aim, &Stale).IsEmpty());
                 TestTrue(TEXT("拒绝未知工具且地形不变"), Walker->TerrainTool().EditTerrain(static_cast<ETool>(255), Eye, Aim).IsEmpty() &&
-                    State->Home().HomeTerrain->GetChanges().IsEmpty());
+                    State->Planet().HomeTerrain->GetChanges().IsEmpty());
                 const auto Revision = Stock.Revision;
                 TestTrue(TEXT("普通服零材料也能填土，且不改动背包"),
                     Stock.Quantity(Soil) == 0 && Stock.Quantity(Stone) == 0 &&
@@ -761,7 +774,7 @@ bool FGHHomeSceneTest::RunTest(const FString&)
                 Forged.Kind = uint8(EPart::None);
                 int32 FakeId = 0;
                 TestTrue(TEXT("篡改构件类型被拒且未计费"),Authority.Execute(*Walker,Forged,FakeId)!=EPlacement::Ready &&
-                    !FakeId && State->Structures().HomePieces.IsEmpty() && Bag->GetSnapshot().StockCount(1,EGHShape::Cube)==Initial+2);
+                    !FakeId && State->Planet().Structures().HomePieces.IsEmpty() && Bag->GetSnapshot().StockCount(1,EGHShape::Cube)==Initial+2);
                 if (!TestTrue(TEXT("单件预览应只有一个落位"),Plan.Added.Num()==1)) return true;
                 // 两根合法平端方材必须能进入碰撞暂存阶段，避免在规格校验时就提前返回。
                 auto Low = Plan.Added[0];
@@ -776,12 +789,12 @@ bool FGHHomeSceneTest::RunTest(const FString&)
                 High.LocalCm.Z = 120;
                 High.HostId = Low.Id;
                 TArray<FPiece> Trial{Low,High};
-                const auto Baseline = State->Structures().BuildRevision;
+                const auto Baseline = State->Planet().Structures().BuildRevision;
                 const auto BagVersion = Bag->GetSnapshot().Revision;
                 auto Invalid = Trial;
                 Invalid[1].Spec.StartCm = Invalid[1].Spec.EndCm;
                 TestFalse(TEXT("批量中有零长度方材时整笔拒绝"),
-                    State->Structures().CommitConstruction({Invalid},[]{ return true; }) == GH::Building::EPlacement::Ready);
+                    State->Planet().Structures().CommitConstruction({Invalid},[]{ return true; }) == GH::Building::EPlacement::Ready);
                 for (const bool bFailShape : {true,false})
                 {
                     TGuardValue<int32> Failure(Scene->FailBlueprintPart,bFailShape ? 1 : INDEX_NONE);
@@ -811,63 +824,70 @@ bool FGHHomeSceneTest::RunTest(const FString&)
                         }
                         return false;
                     };
-                    const bool bApplied = State->Structures().CommitConstruction({Trial},Pay) == GH::Building::EPlacement::Ready;
+                    const bool bApplied = State->Planet().Structures().CommitConstruction({Trial},Pay) == GH::Building::EPlacement::Ready;
                     TInlineComponentArray<UGHBuildingBox*> Remains;
                     Scene->GetComponents(Remains);
                     if (!TestTrue(bFailShape ? TEXT("创建第二件失败回滚第一件且不扣款") :
                         TEXT("拒付后没有残留碰撞、版本或余额变化"),!bApplied && bCostCalled != bFailShape &&
-                        Remains.IsEmpty() && State->Structures().HomePieces.IsEmpty() && State->Structures().BuildRevision==Baseline &&
+                        Remains.IsEmpty() && State->Planet().Structures().HomePieces.IsEmpty() && State->Planet().Structures().BuildRevision==Baseline &&
                         Bag->GetSnapshot().Revision==BagVersion && Bag->GetSnapshot().StockCount(1,EGHShape::Cube)==Initial+2)) return true;
                 }
                 if (Authority.Execute(*Walker,Quote,Id)!=EPlacement::Ready) Id=0;
             }
-            if (!TestTrue(TEXT("实扣一根且立即有碰撞"),Id && State->Structures().HomePieces.Num()==1 &&
-                State->Structures().HomePieces[0].Body.IsValid() && Bag->GetSnapshot().StockCount(1,EGHShape::Cube)==Initial+1)) return true;
+            if (!TestTrue(TEXT("实扣一根且立即有碰撞"),Id && State->Planet().Structures().HomePieces.Num()==1 &&
+                State->Planet().Structures().HomePieces[0].Body.IsValid() && Bag->GetSnapshot().StockCount(1,EGHShape::Cube)==Initial+1)) return true;
             int32 Second = 0;
             TestTrue(TEXT("重放不能再扣一次"),Authority.Execute(*Walker,Quote,Second)!=EPlacement::Ready &&
                 !Second && Bag->GetSnapshot().StockCount(1,EGHShape::Cube)==Initial+1);
             // 斜射线瞄准顶面。射向中心容易先命中侧面，使第二件恰与起伏地表相交。
-            const auto FirstPose = State->Structures().HomePieces[0].Pose();
+            const auto FirstPose = State->Planet().Structures().HomePieces[0].Pose();
             const auto Top = FirstPose.TransformPosition(FVector(0.,0.,10.));
             Input.Eye = FirstPose.TransformPosition(FVector(-40.,0.,110.));
             Input.Aim = (Top-Input.Eye).GetSafeNormal();
             if (!TestTrue(TEXT("沿首件顶面添加第二件"),Walker->Construction().PreviewStock(Input,Plan,Quote)==EPlacement::Ready &&
                 Quote.TargetId == Id && Authority.Execute(*Walker,Quote,Second)==EPlacement::Ready && Second>Id &&
                 Bag->GetSnapshot().StockCount(1,EGHShape::Cube)==Initial &&
-                State->Structures().HomePieces[1].Pose().GetLocation().Equals(FirstPose.TransformPosition(FVector(0.,0.,20.)),.01)))
+                State->Planet().Structures().HomePieces[1].Pose().GetLocation().Equals(FirstPose.TransformPosition(FVector(0.,0.,20.)),.01)))
                 return true;
-            if (!FGHBuildingFireTest::Check(*this, State->Structures(), *Scene, *Walker)) return true;
-            const auto& SceneParts = State->Structures().HomePieces;
+            if (!FGHBuildingFireTest::Check(*this, State->Planet().Structures(), *Scene, *Walker)) return true;
+            auto& Buildings = State->Planet().Structures();
+            const auto& SceneParts = Buildings.HomePieces;
             const int32 InitialCount = SceneParts.Num();
             const int32 Floor = InitialCount - 2;
             Id = SceneParts[Floor].Id;
+            const int32 BeforeHit = Buildings.Revision();
+            if (!TestTrue(TEXT("只击伤上层，保留两件及其连接"),
+                Buildings.HitModules(Floor + 1, SceneParts[Floor + 1].Pose().GetLocation(), 9, 0.) == EPlacement::Ready &&
+                Buildings.Revision() == BeforeHit + 1 && SceneParts[Floor + 1].Fixed() &&
+                SceneParts[Floor + 1].ModuleDamage > 0 && !SceneParts[Floor].ModuleDamage)) return true;
+            const int32 Damage = SceneParts[Floor + 1].ModuleDamage;
             // 挖填后的坡面也可能碰到上层。模拟整段地面移除，逐件清掉所有实际地锚。
             FStructureEdit LostGround;
             for (int32 I = Floor; I < InitialCount; ++I)
                 if (SceneParts[I].Contacts) LostGround.Add(I,SceneParts[I]).Contacts = 0;
-            const auto OldBody = State->Structures().HomePieces[Floor].Body;
-            const int32 OldRevision = State->Structures().BuildRevision;
+            const auto OldBody = State->Planet().Structures().HomePieces[Floor].Body;
+            const int32 OldRevision = State->Planet().Structures().BuildRevision;
             for (bool bFailSpawn : {true, false})
             {
-                TGuardValue<bool> SpawnFailure(State->Structures().bFailDebrisSpawn, bFailSpawn);
+                TGuardValue<bool> SpawnFailure(State->Planet().Structures().bFailDebrisSpawn, bFailSpawn);
                 bool bCostCalled = false;
-                const bool bApplied = State->Structures().ResolveSupports(LostGround, {}, nullptr,
+                const bool bApplied = State->Planet().Structures().ResolveSupports(LostGround, {}, nullptr,
                     [&] { bCostCalled = true; return false; }) == GH::Building::EPlacement::Ready;
                 TestTrue(bFailSpawn ? TEXT("残件创建失败不触发扣料") : TEXT("扣料失败销毁暂存残件"),
-                    !bApplied && bCostCalled != bFailSpawn && State->Structures().BuildRevision == OldRevision &&
-                    !Scene->FindDebris(Id) && State->Structures().HomePieces.Num() == InitialCount &&
-                    State->Structures().HomePieces[Floor].Fixed() && State->Structures().HomePieces[Floor].Contacts &&
-                    OldBody.IsValid() && State->Structures().HomePieces[Floor].Body == OldBody);
+                    !bApplied && bCostCalled != bFailSpawn && State->Planet().Structures().BuildRevision == OldRevision &&
+                    !Scene->FindDebris(Id) && State->Planet().Structures().HomePieces.Num() == InitialCount &&
+                    State->Planet().Structures().HomePieces[Floor].Fixed() && State->Planet().Structures().HomePieces[Floor].Contacts &&
+                    OldBody.IsValid() && State->Planet().Structures().HomePieces[Floor].Body == OldBody);
             }
             // 成功路径必须从实际地形施工触发，不能直接改地锚绕开脏块和支撑复核。
-            const auto Dig = State->Home().Terrain()->PlanBrush(FTerrainBrush(ETool::Dig, 5),
-                (FirstPose.GetLocation() - HomeCenter) * .01, -Up, 0);
+            const auto Dig = State->Planet().Terrain()->PlanBrush(FTerrainBrush(ETool::Dig, 5),
+                State->Planet().Frame().ToLocal(FirstPose.GetLocation()), -Up, 0);
             if (!TestTrue(TEXT("挖空地基后复核支撑并移交两根方材"),
-                !State->Home().CommitBrush(Dig, [] { return true; }).IsEmpty() &&
-                State->Structures().FootingsReady() && State->Structures().BuildRevision == OldRevision + 1)) return true;
+                !State->Planet().CommitBrush(Dig, [] { return true; }).IsEmpty() &&
+                State->Planet().Structures().FootingsReady() && State->Planet().Structures().BuildRevision == OldRevision + 1)) return true;
             auto* Group = Scene->FindDebris(Id);
             if (!TestTrue(TEXT("形成一组双成员残件"), Group && Group->GetMembers().Num() == 2)) return true;
-            if (!PrepareCollapse(*this, State->Home())) return true;
+            if (!PrepareCollapse(*this, State->Planet())) return true;
             Visit->OldGroup = Group;
             auto* Body = CastChecked<UPrimitiveComponent>(Group->GetRootComponent());
             // 在挖坑底部上方恢复运动，避免额外的高处跌落把恢复测试变成撞击断裂测试。
@@ -876,21 +896,25 @@ bool FGHHomeSceneTest::RunTest(const FString&)
             Body->SetPhysicsAngularVelocityInRadians(Up * .2);
             const auto Pose = Group->GetActorTransform();
             const auto Relative = Group->GetMembers()[1].Relative;
-            const auto BuildRev = State->Structures().BuildRevision;
-            const auto TerrainRev = State->Home().TerrainRevision;
+            const auto BuildRev = State->Planet().Structures().BuildRevision;
+            const auto TerrainRev = State->Planet().TerrainRevision;
             const auto CRC = Scene->PlateauCRC();
+            const auto Edits = Checks::EditDigest(*State->Planet().Terrain());
             // 在下一次物理积分前核对，避免帧长影响速度和姿态断言。
-            Visit->Ready = State->Home().OnGenerated.AddLambda(
-                [this, State, Visit, Id, Pose, Relative, BuildRev, TerrainRev, CRC, Up]
+            Visit->Ready = State->Planet().OnGenerated.AddLambda(
+                [this, State, Visit, Id, Pose, Relative, BuildRev, TerrainRev, CRC, Edits, Floor, Damage, Up]
             {
-                auto* Reopened = State->Home().Scene();
+                auto* Reopened = State->Planet().Scene();
                 auto* NewGroup = Reopened ? Reopened->FindDebris(Id) : nullptr;
                 if (!TestTrue(TEXT("同一组恢复两名成员"), Reopened && Reopened->IsReady() &&
                     NewGroup && NewGroup->IsActiveGroup() && NewGroup->GetMembers().Num() == 2)) return;
                 auto* NewBody = CastChecked<UPrimitiveComponent>(NewGroup->GetRootComponent());
-                Visit->bRestored = TestTrue(TEXT("保留地形基线、版本、刚体、成员和运动"),
-                    Reopened->PlateauCRC() == CRC && TerrainRev > 0 && State->Home().TerrainRevision == TerrainRev &&
-                    State->Structures().BuildRevision == BuildRev && NewBody->IsSimulatingPhysics() &&
+                const auto& Parts = State->Planet().Structures().Pieces();
+                Visit->bRestored = TestTrue(TEXT("保留地形基线、修改、损伤、版本、刚体、成员和运动"),
+                    Parts.IsValidIndex(Floor + 1) && !Parts[Floor].ModuleDamage && Parts[Floor + 1].ModuleDamage == Damage &&
+                    Checks::EditDigest(*State->Planet().Terrain()) == Edits &&
+                    Reopened->PlateauCRC() == CRC && TerrainRev > 0 && State->Planet().TerrainRevision == TerrainRev &&
+                    State->Planet().Structures().BuildRevision == BuildRev && NewBody->IsSimulatingPhysics() &&
                     NewGroup->GetActorTransform().Equals(Pose, .01) && NewGroup->GetMembers()[1].Relative.Equals(Relative) &&
                     NewBody->GetPhysicsLinearVelocity().Equals(Up * 50, .01) &&
                     NewBody->GetPhysicsAngularVelocityInRadians().Equals(Up * .2, .001));
@@ -901,29 +925,40 @@ bool FGHHomeSceneTest::RunTest(const FString&)
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([RunVisit] { return RunVisit(true); }));
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, Visit]
     {
-        TestTrue(TEXT("缺库存早退已同时清理控制器和家园"), !Visit->FailedPlayer.IsValid() && !State->Home().Scene());
+        TestTrue(TEXT("缺库存早退已同时清理控制器和家园"), !Visit->FailedPlayer.IsValid() && !State->Planet().Scene());
+        const auto& Home = State->Planet();
+        const FVector Center = Home.Frame().ToWorld(Home.Terrain()->Landmarks().Plateau);
+        Visit->Presence = NewObject<UGHRegionPresence>(State);
+        Visit->Presence->RegisterComponent();
+        Visit->Presence->Watch(FBox::BuildAABB(Center, FVector(50.)), UGHRegionPresence::FChanged::CreateLambda(
+            [Visit](EGHRegionState Event) { Visit->Events.Add(Event); }));
         Visit->Start = FPlatformTime::Seconds();
         return true;
     }));
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([RunVisit] { return RunVisit(false); }));
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, Visit, Restore]
     {
-        if (!State->Home().Scene())
+        if (!State->Planet().Scene())
         {
             TestTrue(TEXT("关闭后旧残件已销毁"), !Visit->OldGroup.IsValid());
             Visit->Start = FPlatformTime::Seconds();
-            State->Home().Open();
-            State->Home().Close(); // 取消生成不得吞掉尚未移交的运动快照。
+            State->Planet().Open();
+            State->Planet().Close(); // 取消生成不得吞掉尚未移交的运动快照。
         }
-        auto* Reopened = State->Home().Open();
+        auto* Reopened = State->Planet().Open();
         if (Reopened && Reopened->IsLoading() && FPlatformTime::Seconds() - Visit->Start < 40) return false;
-        State->Home().OnGenerated.Remove(Visit->Ready);
+        State->Planet().OnGenerated.Remove(Visit->Ready);
+        const TArray<EGHRegionState> Expected{EGHRegionState::Deactivated, EGHRegionState::Activated,
+            EGHRegionState::Deactivated, EGHRegionState::Restored};
+        TestTrue(TEXT("台地订阅只在进入、退出和恢复时各切换一次"),
+            Visit->Presence.IsValid() && Visit->Presence->IsPresent() && Visit->Events == Expected);
+        if (Visit->Presence.IsValid()) Visit->Presence->DestroyComponent();
         if (TestTrue(TEXT("重开家园就绪"), Reopened && Visit->bRestored))
         {
             if (!HasAnyErrors() && FParse::Param(FCommandLine::Get(), TEXT("GHKeepReopenedHome")))
             {
                 Visit->Start = FPlatformTime::Seconds();
-                UE_LOG(LogTemp, Display, TEXT("ServerReopen ready terrain=%d"), State->Home().Revision());
+                UE_LOG(LogTemp, Display, TEXT("ServerReopen ready terrain=%d"), State->Planet().Revision());
                 return true;
             }
             auto* Visitor = State->GetWorld()->SpawnActor<AGHInventoryPlayerController>();
@@ -938,9 +973,9 @@ bool FGHHomeSceneTest::RunTest(const FString&)
                     if (TestNotNull(TEXT("重开后玩家库存存在"),Bag))
                         TestTrue(TEXT("服务端方材线面体建造"),GH::Building::VerifyStockBatch(*this,*State,*Walker,*Bag,
                             [&](const GH::Building::FPiece& Target,TFunctionRef<bool()> Charge)
-                            { return State->Structures().Dismantle(Target,Charge) == GH::Building::EPlacement::Ready; }));
+                            { return State->Planet().Structures().Dismantle(Target,Charge) == GH::Building::EPlacement::Ready; }));
                 }
-                State->Home().Close();
+                State->Planet().Close();
                 Visitor->Destroy();
             }
         }
@@ -951,23 +986,31 @@ bool FGHHomeSceneTest::RunTest(const FString&)
         ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, Visit]
         {
             if (HasAnyErrors()) return true;
-            auto& Home = State->Home();
+            auto& Home = State->Planet();
             auto* Scene = Home.Scene();
+            // 隧道放在台地下方的实体内。持续保留笔刷邻域，不假定任意星球坐标已加载。
+            const auto Probe = Checks::TunnelProbe(*Home.Terrain());
+            const FVector Center = Home.Frame().ToWorld(FVector(Probe));
+            const bool bLoaded = Scene && Scene->EnsureMovement(Center, Center, 900.);
             // 首份快照已发出但未确认时继续施工。旧快照和新挖的隧道都必须在降落前追平。
-            for (auto It = State->GetWorld()->GetPlayerControllerIterator(); Scene && It; ++It)
+            for (auto It = State->GetWorld()->GetPlayerControllerIterator(); bLoaded && It; ++It)
             {
                 auto* Player = It->Get();
                 auto* Sync = Player ? Player->FindComponentByClass<UGHBuildingSync>() : nullptr;
                 if (!Sync || !Sync->InFlight()) continue;
-                const auto Plan = Home.Terrain()->PlanBrush(ETool::Tunnel, FVector(0,-80,0), FVector::ForwardVector, 0);
-                if (!TestTrue(TEXT("追平期间开挖隧道"), !Home.CommitBrush(Plan, [] { return true; }).IsEmpty())) return true;
-                UE_LOG(LogTemp, Display, TEXT("ServerReopen final rev=%d terrain=%d samples=%d surface=%08x rocks=%d"),
-                    State->Structures().Revision(), Home.Revision(), Home.Terrain()->GetChanges().Num(),
-                    Scene->PlateauCRC(), Scene->GetRocks().Num());
+                const auto Plan = Home.Terrain()->PlanBrush(ETool::Tunnel, FVector(Probe) - FVector::ForwardVector * 2.,
+                    FVector::ForwardVector, 0);
+                if (!TestTrue(TEXT("追平期间开挖隧道"), Plan.Cut.Contains(Probe) &&
+                    !Home.CommitBrush(Plan, [] { return true; }).IsEmpty() && Home.Terrain()->Density(Probe) > 0.)) return true;
+                const auto& Parts = Home.Structures().Pieces();
+                if (!TestTrue(TEXT("追平期间保留受损方块"), Parts.Num() == 2 && Parts[1].ModuleDamage > 0)) return true;
+                UE_LOG(LogTemp, Display, TEXT("ServerReopen final rev=%d terrain=%d samples=%d surface=%08x rocks=%d damage=%d edits=%08x"),
+                    Home.Structures().Revision(), Home.Revision(), Home.Terrain()->GetChanges().Num(),
+                    Scene->PlateauCRC(), Scene->GetRocks().Num(), Parts[1].ModuleDamage, Checks::EditDigest(*Home.Terrain()));
                 return true;
             }
             if (FPlatformTime::Seconds() - Visit->Start < 90.) return false;
-            AddError(TEXT("未观察到重连客户端的在途快照"));
+            AddError(bLoaded ? TEXT("未观察到重连客户端的在途快照") : TEXT("隧道施工区未加载"));
             return true;
         }));
     }

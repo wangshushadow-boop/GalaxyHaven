@@ -19,14 +19,15 @@ bool UGHBuildingState::PrepareFootings(const TMap<FIntVector, float>& Samples)
     // 结算前按含断裂的最终格点查全局索引，未驻留的固定件也参与筛选。
     TSet<FIntVector> Points;
     Samples.GetKeys(Points);
-    const auto Candidates = Module::AffectedFootings(Grid(), HomePieces, GH::Planet::HomeCenter, Points);
+    const auto Candidates = Module::AffectedFootings(Grid(), HomePieces, GH::Planet::FrameFor(GetWorld()).CenterCm, Points);
     return Module::EnsureFootingAreas(*Scene, HomePieces, Candidates);
 }
 
-void UGHBuildingState::RefreshFootings(FVector Center, const TArray<FIntVector>& Dirty, const TSet<FIntVector>& Points)
+void UGHBuildingState::RefreshFootings(const TArray<FIntVector>& Dirty, const TSet<FIntVector>& Points)
 {
     auto* Scene = ActiveScene();
-    if (!GetOwner()->HasAuthority() || Center.ContainsNaN() || (Points.IsEmpty() && FootingsReady())) return;
+    const FVector Center = GH::Planet::FrameFor(GetWorld()).CenterCm;
+    if (!GetOwner()->HasAuthority() || (Points.IsEmpty() && FootingsReady())) return;
     if (!Scene || !Scene->IsReady())
     {
         // 施工已经结算但碰撞安装失败时，把本次地锚留给重开后的现场复核。
@@ -103,7 +104,7 @@ void UGHBuildingState::RefreshFootings(FVector Center, const TArray<FIntVector>&
 
 void UGHBuildingState::RetryFootings()
 {
-    RefreshFootings(GH::Planet::HomeCenter, {}, {});
+    RefreshFootings({}, {});
 }
 
 void UGHBuildingBox::Bind(int32 Index)
@@ -126,7 +127,7 @@ void UGHBuildingBox::Impact(UPrimitiveComponent*, AActor* OtherActor, UPrimitive
     // 火致残件仍被固定构件挡住，不能触发撤锚和断边。
     if (Group && (!Group->IsActiveGroup() || Group->FromFire())) return;
     const auto& State = *Scene->State;
-    const auto& Parts = State.Structures().Pieces();
+    const auto& Parts = State.Planet().Structures().Pieces();
     if (!Parts.IsValidIndex(PieceIndex)) return;
     const auto& Target = Parts[PieceIndex];
     if (!Target.Owns(this)) return;
@@ -141,7 +142,7 @@ void UGHBuildingBox::Impact(UPrimitiveComponent*, AActor* OtherActor, UPrimitive
     {
         const double Magnitude = Impulse.Size();
         const double Threshold = Speed * Target.MassKg();
-        const int32 Revision = State.Structures().Revision();
+        const int32 Revision = State.Planet().Structures().Revision();
         UE_LOG(LogTemp, Display, TEXT("GalaxyHaven impact source=%d target=%d impulse=%.1f threshold=%.1f queued=%d rev=%d"),
             Group->GetGroupId(), Target.Id, Magnitude, Threshold, bQueued, Revision);
     }

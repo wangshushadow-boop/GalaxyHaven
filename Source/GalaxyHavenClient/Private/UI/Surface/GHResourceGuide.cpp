@@ -1,6 +1,7 @@
 #include "UI/Surface/SGHPlanetView.h"
 #include "Components/CapsuleComponent.h"
 #include "Planet/GHHomeTerrain.h"
+#include "Planet/GHPlanetFrame.h"
 #include "Planet/GHPlanetCharacter.h"
 
 namespace
@@ -54,8 +55,8 @@ FText SGHPlanetView::ResourceGuide() const
         return FText::GetEmpty();
 
     const bool bEnglish = Preferences->English();
-    const FVector Feet = (Walker->GetActorLocation() - GH::Planet::HomeCenter -
-        Walker->GetActorUpVector() * Walker->GetCapsuleComponent()->GetScaledCapsuleHalfHeight()) * .01;
+    const FVector Feet = GH::Planet::FrameFor(Walker->GetWorld()).ToLocal(Walker->GetActorLocation() -
+        Walker->GetActorUpVector() * Walker->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
     FString Guide;
     for (const auto& Route : Terrain->Routes())
     {

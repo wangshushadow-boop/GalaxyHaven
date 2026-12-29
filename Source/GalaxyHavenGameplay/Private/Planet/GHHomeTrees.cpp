@@ -10,7 +10,7 @@ namespace GH::Planet
 {
     bool TreeHasGround(const UWorld& World, const AActor& Owner, const FTree& Tree)
     {
-        const FVector Root = HomeCenter + Tree.RootM * 100.;
+        const FVector Root = FrameFor(&World).ToWorld(Tree.RootM);
         const FVector Up = Tree.RootM.GetSafeNormal();
         FHitResult Hit;
         return World.LineTraceSingleByObjectType(Hit, Root + Up * 50., Root - Up * 35.,
@@ -18,12 +18,12 @@ namespace GH::Planet
             Hit.GetActor() == &Owner && Hit.GetComponent() && Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface"));
     }
 
-    FTrunk::FTrunk(const FTree& Tree)
+    FTrunk::FTrunk(const FPlanetFrame& Frame, const FTree& Tree)
     {
         Up = Tree.RootM.GetSafeNormal();
         const double Top = Tree.HeightM * 60.;
         constexpr double Buried = 30.;
-        Center = HomeCenter + Tree.RootM * 100. + Up * ((Top - Buried) * .5);
+        Center = Frame.ToWorld(Tree.RootM) + Up * ((Top - Buried) * .5);
         Radius = Tree.RadiusM * 100.;
         HalfHeight = FMath::Max(Radius, (Top + Buried) * .5);
     }
@@ -67,7 +67,7 @@ int32 AGHHomeScene::TreeId(const UPrimitiveComponent* Body) const
 void AGHHomeScene::RemoveTrees(TConstArrayView<int32> Ids)
 {
     if (Ids.IsEmpty()) return;
-    const auto Trees = State->Home().Terrain()->Trees();
+    const auto Trees = State->Planet().Terrain()->Trees();
     TArray<int32> Changed;
     for (int32 Id : Ids)
     {
@@ -83,14 +83,15 @@ void AGHHomeScene::RemoveTrees(TConstArrayView<int32> Ids)
 bool AGHHomeScene::SyncTrees(TConstArrayView<FIntVector> ChangedKeys, TConstArrayView<int32> Restored)
 {
     using GH::Planet::FTrunk;
-    const auto Field = State->Home().Terrain();
+    const auto& Frame = State->Planet().Frame();
+    const auto Field = State->Planet().Terrain();
     const auto Trees = Field->Trees();
     // 天然位置在本次访问内不变。索引只存槽位，砍伐和冲毁记录始终按编号查询。
     if (TreeSlots.IsEmpty())
     {
         for (int32 I = 0; I < Trees.Num(); ++I)
         {
-            const auto Range = GH::Planet::FChunkBox::FromWorld(FTrunk(Trees[I]).Bounds());
+            const auto Range = GH::Planet::FChunkBox::FromWorld(Frame, FTrunk(Frame, Trees[I]).Bounds());
             if (Range) Range->Visit([&](FIntVector Key) { TreeSlots.FindOrAdd(Key).Add(I); });
         }
     }
@@ -112,7 +113,7 @@ bool AGHHomeScene::SyncTrees(TConstArrayView<FIntVector> ChangedKeys, TConstArra
     for (const int32 I : Candidates)
     {
         const auto& Tree = Trees[I];
-        const FTrunk Trunk(Tree);
+        const FTrunk Trunk(Frame, Tree);
         if (Field->TreeRemoved(Tree.Id) || !WantsCollision(Trunk.Bounds()))
         {
             if (auto* Old = Trunks.FindRef(Tree.Id).Get()) Old->DestroyComponent();
@@ -124,7 +125,7 @@ bool AGHHomeScene::SyncTrees(TConstArrayView<FIntVector> ChangedKeys, TConstArra
         if (!Body)
         {
             bReady = false;
-            State->Home().Fail(INVTEXT("树木碰撞创建失败，请重新连接服务器。"));
+            State->Planet().Fail(INVTEXT("树木碰撞创建失败，请重新连接服务器。"));
             return false;
         }
         Trunks.Add(Tree.Id, Body);
@@ -152,7 +153,7 @@ bool AGHHomeScene::PrepareTrees(const TMap<FIntVector, float>& Samples, TArray<i
         return false;
     };
 
-    const auto Field = State->Home().Terrain();
+    const auto Field = State->Planet().Terrain();
     const auto Trees = Field->Trees();
     bool bComplete = true;
     for (int32 I = 0; I < Trees.Num(); ++I)
@@ -160,7 +161,7 @@ bool AGHHomeScene::PrepareTrees(const TMap<FIntVector, float>& Samples, TArray<i
         const auto& Tree = Trees[I];
         if (Field->TreeRemoved(Tree.Id) || !Changed(Tree.RootM)) continue;
         Roots.Add(I);
-        const FVector Root = GH::Planet::HomeCenter + Tree.RootM * 100.;
+        const FVector Root = State->Planet().Frame().ToWorld(Tree.RootM);
         if (!EnsureMovement(Root, Root, 50.)) bComplete = false;
     }
     return bComplete;
@@ -169,7 +170,7 @@ bool AGHHomeScene::PrepareTrees(const TMap<FIntVector, float>& Samples, TArray<i
 TArray<int32> AGHHomeScene::UnsupportedTrees(TConstArrayView<int32> Roots) const
 {
     TArray<int32> Lost;
-    const auto Trees = State->Home().Terrain()->Trees();
+    const auto Trees = State->Planet().Terrain()->Trees();
     for (int32 I : Roots)
     {
         const auto& Tree = Trees[I];

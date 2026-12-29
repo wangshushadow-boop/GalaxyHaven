@@ -263,6 +263,25 @@ class WorkspaceTest(unittest.TestCase):
                 self.assertIn("/Engine/Maps/Entry?GalaxySeed=0", run.call_args.args)
                 self.assertIn("-server", run.call_args.args)
 
+    @patch.object(workspace, "run")
+    @patch.object(workspace, "engine", return_value=ROOT / "Engine")
+    @patch.object(Path, "is_file", return_value=True)
+    def test_planet_launch(self, exists, engine, run):
+        def launch(mode, *args):
+            with patch.object(sys, "argv", ["workspace.py", "run", mode, *args]):
+                workspace.main()
+            return [arg for arg in run.call_args.args if str(arg).startswith("-GHPlanet")]
+
+        # 脚本只检查命令行格式。星球是否可登陆、允许的模板和直径由专服目录判断。
+        self.assertEqual(launch("server", "--diameter", "210"), ["-GHPlanetDiameter=210"])
+        self.assertEqual(launch("server", "--planet", "A2", "--planet-template", "Forest", "--diameter", "500"),
+                         ["-GHPlanet=A2", "-GHPlanetTemplate=Forest", "-GHPlanetDiameter=500"])
+        self.assertEqual(launch("server", "--planet", "D6"), ["-GHPlanet=D6"])
+        for args in (("client", "--planet", "A2"), ("server", "--diameter", "4294967496"),
+                     ("server", "--planet", "A2 -GHAllItems"), ("server", "--planet-template", "")):
+            with self.assertRaises(SystemExit), redirect_stderr(StringIO()):
+                launch(*args)
+
     def test_launch_builds_tools_before_editor(self):
         steps = []
         with patch.object(sys, "argv", ["workspace.py", "run", "editor", "--build-if-needed"]), \

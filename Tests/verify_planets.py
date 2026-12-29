@@ -2,7 +2,6 @@
 import argparse
 import json
 import math
-import os
 from pathlib import Path
 import re
 import subprocess
@@ -17,6 +16,7 @@ from verify_journey import ROOT, workspace
 
 # 同一银河种子比较大小。干旱家园另测一个种子，覆盖非默认初始地貌。
 CASES = {"home": ("H1", 200, "Home", 2026), "arid": ("H1", 240, "Arid", 3141),
+         "a2": ("A2", 500, "Forest", 2026),
          **{str(d): ("A1", d, "Forest", 2026) for d in (400, 500, 600)}}
 METRIC = re.compile(r"LogTemp: Display: GalaxyHaven (?:planet perf )?(select|field|scene|update|join|forest|route) (.*)")
 
@@ -43,11 +43,43 @@ def one(text, pattern):
     return found[0]
 
 
+def check_landings(logs, seed):
+    # 每次连接有自己的降落中心，不能要求两名玩家的区域校验值相同。
+    natural = r"GalaxyHaven landing region player=(\S+) region=(\d+) natural=(\w+)"
+    server = logs["Server"]
+    regions = {(player, area): crc for player, area, crc in re.findall(natural, server)}
+    ready = r"GalaxyHaven building ready player=(\S+) rev=(\d+) terrain=(\d+) parts=\d+ region=(\d+) crc=(\w+)"
+    landed = [(area, regions.get((player, area)), build, terrain, crc)
+              for player, build, terrain, area, crc in re.findall(ready, server)]
+    require(server.count("GalaxyHaven landing: up=") == len(landed) == len(logs) - 1,
+            "专服安全降落与碰撞确认次数不符")
+    # 双端站稳后、传送到采集点之前采样。按玩家编号匹配，允许角色移动校正带来的厘米级误差。
+    landing = rf"ResourceLanding galaxy={seed} player=(\d+) x=([-\d.]+) y=([-\d.]+) z=([-\d.]+)"
+    positions = {player: tuple(map(float, xyz)) for player, *xyz in re.findall(landing, server)}
+    require(len(positions) == 2, "专服银河种子或初始落点人数不符")
+    expected = []
+    for name, text in logs.items():
+        if name == "Server":
+            continue
+        if name.startswith("Client"):
+            player, *xyz = one(text, landing)
+            require(player in positions and math.dist(positions.pop(player), tuple(map(float, xyz))) <= 5.,
+                    name + " 玩家身份或落点与专服不一致")
+        _, area, digest = one(text, natural)
+        pattern = rf"GalaxyHaven landing confirmed region={area} rev=(\d+) terrain=(\d+) crc=(\w+)"
+        confirmations = re.findall(pattern, text)
+        require(confirmations, name + " 缺少降落碰撞确认")
+        expected.append((area, digest, *confirmations[-1]))
+    require(all(row[1] for row in landed) and sorted(landed) == sorted(expected),
+            "双端降落区域的天然地形、修订或碰撞与专服不一致")
+
+
 def collect(folder, names, case, serial):
     planet, size, template, _ = CASES[case]
     logs = {name: read_log(folder / f"{name}.log") for name in names}
     report = {name: metrics(text) for name, text in logs.items()}
     server = report["Server"]
+    check_landings(logs, CASES[case][3])
     description = one(logs["Server"], r"LogTemp: Display: GalaxyHaven planet (id=.*)")
     require(description.startswith(f"id={planet} ") and f" diameter={size} template={template} " in description,
             f"启动参数不符 {description}")
@@ -84,10 +116,10 @@ def collect(folder, names, case, serial):
             sum(forest[k + "_trees"] for k in zones[1:]) == forest["trees"] == server["scene"][0]["living"],
             "生态分区面积或树数不符")
     require(all(0 <= s["trunks"] <= s["living"] for s in server["scene"]), "驻留树干超过全星存活树数")
-    if planet == "A1":
+    if template == "Forest":
         routes = {row["kind"]: row for row in server["route"]}
         require(set(routes) == {"wood", "copper"} and
-                all(r["length_m"] > 0 and r[k] > 0 for k, r in routes.items()), "初林路线没有有效收益")
+                all(r["length_m"] > 0 and r[k] > 0 for k, r in routes.items()), "森林模板路线没有有效收益")
         grove = routes["wood"]
         require(grove["length_m"] <= .4 * size and grove["trees"] >= 2 and
                 0 < grove["reachable"] <= grove["trees"] and grove["wood"] == grove["reachable"] * int(wood),
@@ -126,7 +158,7 @@ def run(editor, case, args):
 
     try:
         test = "GalaxyHaven.Server.ResourceRace"
-        options = ["-GHHomeTemplate=Arid"] if template == "Arid" else []
+        options = [f"-GHPlanetTemplate={template}"] if template == "Arid" else []
         if not args.serial:
             options.append("-useperfthreads")
         log = start("Server", f"/Engine/Maps/Entry?GalaxySeed={seed}", "-server", "-nullrhi",
@@ -157,7 +189,7 @@ def run(editor, case, args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("cases", nargs="*", help="可选 home、arid、400、500、600，默认全部")
+    parser.add_argument("cases", nargs="*", help="可选 " + "、".join(CASES) + "，默认全部")
     parser.add_argument("--port", type=int, default=18176)
     parser.add_argument("--restore", action="store_true", help="双端离服后重连检查树号、地形与碰撞")
     parser.add_argument("--serial", action="store_true", help="用引擎专服默认串行策略作性能对照")

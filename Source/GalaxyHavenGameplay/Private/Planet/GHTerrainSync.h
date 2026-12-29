@@ -4,7 +4,7 @@
 #include "Inventory/GHMaterials.h"
 #include "GHTerrainSync.generated.h"
 
-class UGHHomeState;
+class UGHPlanetInstance;
 
 namespace GH::Planet
 {
@@ -52,7 +52,7 @@ struct FGHTerrainPage
     UPROPERTY() TArray<int32> Groups;
     UPROPERTY() TArray<uint32> Rocks;
 
-    void Collect(const UGHHomeState& Home, const GH::Planet::FCoverage& Previous,
+    void Collect(const UGHPlanetInstance& Home, const GH::Planet::FCoverage& Previous,
         const GH::Planet::FCoverage& Target);
     int32 Num() const;
     FGHTerrainPage Slice(int32 Start) const;
@@ -78,6 +78,6 @@ namespace GH::Planet
         bool bActors = false;
 
         bool Append(const FGHTerrainPage& Page, int32 Current);
-        bool Prepare(const UGHHomeState& Home, const FCoverage& Previous);
+        bool Prepare(const UGHPlanetInstance& Home, const FCoverage& Previous);
     };
 }

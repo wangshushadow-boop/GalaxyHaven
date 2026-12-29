@@ -37,8 +37,8 @@ namespace GH::Building::FallTest
 
     static bool Burned(const AGHGalaxyGameState& State)
     {
-        const auto& Parts = State.Structures().Pieces();
-        const auto* Group = State.Home().Scene()->FindDebris(2);
+        const auto& Parts = State.Planet().Structures().Pieces();
+        const auto* Group = State.Planet().Scene()->FindDebris(2);
         double Movement = 0.;
         return Parts.Num() == 3 && Parts[0].bRemoved && Parts[1].GroupId == 2 && Parts[2].GroupId == 2 &&
             !Parts[1].ModuleDamage && !Parts[2].ModuleDamage && NetworkChecks::StaticScene(State, 0) &&
@@ -92,7 +92,7 @@ static bool RunStockFall(FAutomationTestBase& Test, bool bFire)
         const double Now = FPlatformTime::Seconds();
         auto* World = GEngine->GameViewport ? GEngine->GameViewport->GetWorld() : nullptr;
         auto* State = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
-        const int32 Rev = State ? State->Structures().Revision() : INDEX_NONE;
+        const int32 Rev = State ? State->Planet().Structures().Revision() : INDEX_NONE;
         const auto Fail = [&](const TCHAR* Why,int32 Code = 0)
         {
             Test.AddError(FString::Printf(TEXT("%s %s 版本=%d 已查=%d 操作=%d 代号=%d"),
@@ -105,8 +105,8 @@ static bool RunStockFall(FAutomationTestBase& Test, bool bFire)
         auto* Pawn = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
         auto* Book = PC ? PC->FindComponentByClass<UGHBlueprintComponent>() : nullptr;
         const auto* Inventory = PC ? PC->FindComponentByClass<UGHInventoryComponent>() : nullptr;
-        const auto* Scene = State ? State->Home().Scene() : nullptr;
-        if (!Scene || !Scene->IsReady() || !State->Structures().IsReady() || World->GetNetMode() != NM_Client ||
+        const auto* Scene = State ? State->Planet().Scene() : nullptr;
+        if (!Scene || !Scene->IsReady() || !State->Planet().Structures().IsReady() || World->GetNetMode() != NM_Client ||
             !Pawn || !Pawn->GetPlayerState() || !Pawn->GetCharacterMovement()->IsMovingOnGround() ||
             !Book || !Inventory || !Inventory->GetSnapshot().Revision) return false;
         const int32 Player = Pawn->GetPlayerState()->GetPlayerId();
@@ -136,7 +136,7 @@ static bool RunStockFall(FAutomationTestBase& Test, bool bFire)
             Run->Operation = 0;
         }
         if (Rev > 4 || Rev < Run->Checked || Rev > Run->Checked+1) return Fail(TEXT("跳过了预期的脱落阶段"));
-        const auto& Parts = State->Structures().Pieces();
+        const auto& Parts = State->Planet().Structures().Pieces();
         const auto& Bag = Inventory->GetSnapshot();
         const int32 Cubes = Bag.StockCount(1,EGHShape::Cube);
         const int32 Rods = Bag.StockCount(1,EGHShape::Rod4);

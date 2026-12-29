@@ -8,7 +8,6 @@
 
 namespace
 {
-    using GH::Planet::HomeCenter;
     using GH::AI::FPlacementBatch;
     using GH::AI::FPopulationRules;
     using GH::AI::ESpawnReject;
@@ -25,14 +24,15 @@ namespace
 bool UGHWildlife::IsCurrent(const AGHHomeScene* Expected) const
 {
     const auto* Game = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    return Expected && Scene.Get() == Expected && Expected->IsReady() && Game && Game->Home().Scene() == Expected;
+    return Expected && Scene.Get() == Expected && Expected->IsReady() && Game &&
+        Habitat.Get() == &Game->Planet() && Habitat->Scene() == Expected;
 }
 
 bool UGHWildlife::StartPopulation()
 {
     if (!IsCurrent(Scene.Get())) return false;
     const auto* Game = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    const auto Field = Game->Home().Terrain();
+    const auto Field = Habitat->Terrain();
     if (!Field) return false;
     const FPopulationRules Rules{int32(GH::Debug::Read(GetWorld(), EGHParam::WildMin)),
         int32(GH::Debug::Read(GetWorld(), EGHParam::WildMax))};
@@ -57,7 +57,7 @@ void UGHWildlife::PrepareBatch(FPlacementBatch& Batch, double Now)
     Batch.Count = Herd.Num();
     if (!IsCurrent(Scene.Get())) return;
     const auto* Game = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    const auto Field = Game->Home().Terrain();
+    const auto Field = Habitat->Terrain();
     const auto& Catalog = Game->Catalogs().Monsters();
     const auto& Ids = Catalog.WildMonsterIds;
     if (!Field || Ids.IsEmpty()) return;
@@ -86,23 +86,24 @@ bool UGHWildlife::ReserveSite(int32 Index, FPlacementBatch& Batch)
     auto& World = *GetWorld();
     const auto* Game = World.GetGameState<AGHGalaxyGameState>();
     const auto& Ids = Game->Catalogs().Monsters().WildMonsterIds;
-    const auto Field = Game->Home().Terrain();
+    const auto Field = Habitat->Terrain();
     if (!Field || Ids.IsEmpty()) return false;
     const int32 MonsterId = Herd[Index].MonsterId ? Herd[Index].MonsterId : Ids[(FirstSpecies + Index) % Ids.Num()];
+    const auto& Coordinates = Habitat->Frame();
     // 换巢也避开自己的旧位置，避免再选回已确认失效的邻域。
     TArray<FVector, TInlineAllocator<64>> Occupied;
     for (const auto& Walker : Herd)
-        if (Walker.MonsterId || Walker.Beast.IsValid()) Occupied.Add((Walker.Home - HomeCenter).GetSafeNormal());
+        if (Walker.MonsterId || Walker.Beast.IsValid()) Occupied.Add(Coordinates.UpAt(Walker.Home));
 
-    const auto NaturalCenter = [](const FSurfaceSite& Site)
+    const auto NaturalCenterM = [](const FSurfaceSite& Site)
     {
-        return HomeCenter + Site.FootM * 100. + Site.FootM.GetSafeNormal() * AGHWildBeast::BodyHeight;
+        return Site.FootM + Site.FootM.GetSafeNormal() * (AGHWildBeast::BodyHeight * .01);
     };
     const auto Visible = [&](const FSurfaceSite& Site)
     {
         const auto Up = Site.ApproachUp;
         const auto Eye = Up * (Field->Radius() + Field->SurfaceHeight(Up) + 1.4);
-        const auto From = (NaturalCenter(Site) - HomeCenter) / 100.;
+        const auto From = NaturalCenterM(Site);
         const int32 Steps = FMath::CeilToInt(FVector::Distance(From, Eye));
         for (int32 I = 1; I < Steps; ++I)
         {
@@ -115,7 +116,7 @@ bool UGHWildlife::ReserveSite(int32 Index, FPlacementBatch& Batch)
     Batch.Stats.Elapsed += FPlatformTime::Seconds() - StartTime;
     if (!Choice) return false;
     auto& Walker = Herd[Index];
-    Walker.Home = NaturalCenter(Choice->Site);
+    Walker.Home = Coordinates.ToWorld(NaturalCenterM(Choice->Site));
     Walker.SiteId = Choice->Site.Id;
     Walker.MonsterId = MonsterId;
     Walker.RetryAt = 0.;
@@ -130,9 +131,9 @@ void UGHWildlife::ReportPopulation(const FPlacementBatch& B) const
     const auto& Stats = B.Stats;
     if ((!Stats.Selected && B.Round % 10) || !IsCurrent(Scene.Get())) return;
     const auto* Game = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    const auto Field = Game->Home().Terrain();
-    if (!Field || !Game->Home().Planet()) return;
-    const FVector Plateau = HomeCenter + Field->Landmarks().Plateau * 100.;
+    const auto Field = Habitat->Terrain();
+    if (!Field || !Habitat->Node()) return;
+    const FVector Plateau = Habitat->Frame().ToWorld(Field->Landmarks().Plateau);
     int32 Present = 0, Down = 0, Active = 0;
     TMap<int32, int32> Counts;
     for (const auto& Walker : Herd)
@@ -152,7 +153,7 @@ void UGHWildlife::ReportPopulation(const FPlacementBatch& B) const
         TEXT("priorityScope=batch seed=%u planet=%s algo=v3%s elapsedUs=%.1f plateau=%.1f,%.1f,%.1f"),
         B.Round, B.Count, B.Candidates, B.Orders ? B.Orders->Sites.Num() : 0, Stats.Selected,
         Present, Present - Down, Down, B.Count - Present, Active, Stats.Priority, B.Quota(), Stats.Trail, Stats.TrailChecks, B.DetectionCm, B.Seed,
-        *Game->Home().Planet()->Id, *Species, Stats.Elapsed * 1.e6, Plateau.X, Plateau.Y, Plateau.Z);
+        *Habitat->Node()->Id, *Species, Stats.Elapsed * 1.e6, Plateau.X, Plateau.Y, Plateau.Z);
     UE_LOG(LogTemp, Display, TEXT("WildReject reserved=%d water=%d steep=%d spacing=%d invalid=%d"),
         Stats.Habitat.Reserved, Stats.Habitat.Water, Stats.Habitat.Steep, Stats.Spacing, Stats.Invalid);
 }
@@ -187,10 +188,12 @@ TOptional<FSpawnPose> UGHWildlife::FindHome(const FWalker& Walker, int32 Index, 
 {
     Status = EHomeStatus::Invalid;
     const auto* Beast = Walker.Beast.Get();
-    const auto Field = GetWorld()->GetGameState<AGHGalaxyGameState>()->Home().Terrain();
+    if (!IsCurrent(Scene.Get())) return {};
+    const auto& Coordinates = Habitat->Frame();
+    const auto Field = Habitat->Terrain();
     if (!Field) return {};
 
-    const FVector Up = (Walker.Home - HomeCenter).GetSafeNormal();
+    const FVector Up = Coordinates.UpAt(Walker.Home);
     if (!Up.IsNormalized()) return {};
     FVector X, Y;
     Up.FindBestAxisVectors(X, Y);
@@ -231,7 +234,7 @@ TOptional<FSpawnPose> UGHWildlife::FindHome(const FWalker& Walker, int32 Index, 
             if (Occupied.IsEmpty())
                 for (const auto& Other : Herd)
                     if (&Other != &Walker && (Other.SiteId != INDEX_NONE || Other.Beast.IsValid()))
-                        Occupied.Add((Other.Home - HomeCenter).GetSafeNormal());
+                        Occupied.Add(Coordinates.UpAt(Other.Home));
             const auto ClearHome = GH::Planet::MeetsSpacing(Direction, Occupied, Field->Radius(), FPopulationRules::GapM);
             if (!ClearHome) return {};
             if (!*ClearHome) { ++UnusableCount; continue; }

@@ -19,7 +19,15 @@ bool FGHSurfaceSitesTest::RunTest(const FString&)
     const auto Order = RankSites({{92, 0, 2.}, {7, 0, 2.}, {8, 0, 0.}});
     TestTrue(TEXT("返回稀疏编号，跳过零权"), Order && *Order == TArray<int32>{7, 92});
     TestFalse(TEXT("负编号无效"), RankSites({{-1, 1, 1.}}).IsSet());
+    const FPlanetFrame Shifted{FVector(200., -350., 760.)};
     const FVector North = FVector::UpVector;
+    const FVector Top = Shifted.ToWorld(North * 100.);
+    const auto Tangent = Shifted.TangentDelta(Top, Shifted.ToWorld(FVector(1., 0., 1.)));
+    TestTrue(TEXT("移动星心后坐标可逆，重力向内，切向位移仍为厘米"),
+        Shifted.ToLocal(Top).Equals(North * 100.) && Shifted.GravityAt(Top).Equals(-North) &&
+        Shifted.UpAt(Shifted.CenterCm).IsZero() && Tangent && Tangent->Equals(FVector(10000., 0., 0.), .001));
+    TestFalse(TEXT("星球背面不能投影到当前切面"),
+        Shifted.TangentDelta(Top, Shifted.ToWorld(-North)).IsSet());
     const auto Blocked = MeetsSpacing(North, {North * 2.}, 100., 1.);
     TestTrue(TEXT("过近和无效分开返回"), Blocked && !*Blocked &&
         !MeetsSpacing(North, {North, FVector::ZeroVector}, 100., 1.));
@@ -89,8 +97,8 @@ bool FGHSurfaceSitesTest::RunTest(const FString&)
                 Site.AreaM2 > 0. && Site.AreaM2 == Again[I].AreaM2 &&
                 Site.FootM == Again[I].FootM && Site.PlateauArcM == Again[I].PlateauArcM &&
                 Site.ApproachArcM == Again[I].ApproachArcM && Site.ApproachUp == Again[I].ApproachUp)) return false;
-            const FVector WorldCm = HomeCenter + Site.FootM * 100.;
-            const FVector Up = (WorldCm - HomeCenter).GetSafeNormal();
+            const FVector WorldCm = FPlanetFrame{}.ToWorld(Site.FootM);
+            const FVector Up = FPlanetFrame{}.UpAt(WorldCm);
             if (!TestTrue(TEXT("脚点相对星心，以米计算地表半径和台地弧长"),
                 FMath::Abs(Site.FootM.Size() - R - Field->SurfaceHeight(Up)) < .0011 &&
                 FMath::Abs(Site.PlateauArcM - R * FMath::Acos(Up.Dot(Plateau))) < 1.e-7)) return false;

@@ -44,8 +44,8 @@ namespace GH::Building::VoxelDrill
         const auto* Body = Source.Body.Get();
         const auto* World = Body && Body->IsRegistered() ? Body->GetWorld() : nullptr;
         const auto* Game = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
-        if (!Game || !Game->Structures().IsReady()) return -1;
-        const auto& State = Game->Structures();
+        if (!Game || !Game->Planet().Structures().IsReady()) return -1;
+        const auto& State = Game->Planet().Structures();
         const auto& Parts = State.Pieces();
         const int32 Slot = Body->PieceIndex;
         if (!Parts.IsValidIndex(Slot) || Parts[Slot].Body.Get() != Body ||
@@ -54,7 +54,7 @@ namespace GH::Building::VoxelDrill
 
         // 两份副本仅钻孔形状可能不同。完全相同时无需重复现场查询与承载结算。
         if (Reference.Drill == Rebuilt.Drill) return 0;
-        auto* Scene = Game->Home().Scene();
+        auto* Scene = Game->Planet().Scene();
         if (!Module::EnsurePart(Scene, Source)) return -1;
         for (FPiece* Part : {&Reference,&Rebuilt})
         {

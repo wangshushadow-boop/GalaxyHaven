@@ -381,7 +381,7 @@ void SGHDebugInspect::Draw(AGHPlanetCharacter& Pawn)
         Details+=FString::Printf(TEXT("\n本机选位辅助构件  #%d"),Guide);
     }
     TArray<const GH::Building::FPiece*,TInlineAllocator<48>> Nearby;
-    for (const auto& Piece : State->Structures().Pieces())
+    for (const auto& Piece : State->Planet().Structures().Pieces())
     {
         if (!Piece.Fixed()) continue;
         if (bSnap && Piece.Id==Guide) Line(Candidate,Piece.Pose().GetLocation(),Teal);

@@ -120,7 +120,7 @@ def wildlife_spawns(data, diameter):
         return None
 
     def radial(xyz):
-        # 世界坐标减 GH::Planet::HomeCenter，长度仍为厘米。
+        # 世界坐标减 Entry 地图星心，长度仍为厘米。
         x, y, z = map(float, xyz.split(","))
         point = x, y, z - 100000
         radius = math.hypot(*point)
@@ -351,26 +351,27 @@ def verify_peers(session, case):
         totals = []
         for actor in ("Client1", "Client2"):
             data = read_log(session / f"{actor}.log")
-            shapes = re.search(r"terrain applied .* total=(\d+) rev=6 rocks=(\d+)", data)
+            shapes = re.search(r"region applied .* total=(\d+) rev=6 rocks=(\d+)", data)
             result = re.search(r"NetworkTerrain both players collision OK samples=([1-9]\d*) crc=(\w+) rocks=(\d+)", data)
             if not shapes or not result or shapes.groups() != (result[1], result[3]):
                 return False
             if actor == "Client2" and os.environ.get("GH_TERRAIN_LATE_JOIN") == "1":
-                first = re.search(r"terrain applied .* rev=(\d+) ", data)
+                first = re.search(r"region applied .* rev=(\d+) ", data)
                 if not first or first[1] != "3":
                     return False
             totals.append(result.groups())
         return totals[0] == totals[1]
     if case == "HomeReopen":
         server = read_log(session / "Server.log")
-        expected = re.search(r"ServerReopen final (rev=3 terrain=12 samples=[1-9]\d* surface=\w+ rocks=[1-9]\d*)", server)
+        expected = re.search(r"ServerReopen final (rev=4 terrain=12 samples=[1-9]\d* surface=[0-9a-f]{8} "
+                             r"rocks=[1-9]\d* damage=[1-9]\d* edits=[0-9a-f]{8})\b", server)
         if not expected:
             return False
         peers = []
         caught_up = False
         for actor in ("Client1", "Client2"):
             data = read_log(session / f"{actor}.log")
-            revisions = re.findall(r"LogTemp: Display: GalaxyHaven terrain applied .* rev=(\d+) ", data)
+            revisions = re.findall(r"LogTemp: Display: GalaxyHaven region applied .* rev=(\d+) ", data)
             if revisions not in (["11", "12"], ["12"]):
                 return False
             caught_up |= revisions == ["11", "12"]

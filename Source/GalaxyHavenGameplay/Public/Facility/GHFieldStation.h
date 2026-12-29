@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "Planet/GHRegionPresence.h"
 #include "Shared/GHResult.h"
 #include "GHFieldStation.generated.h"
 
@@ -17,8 +18,8 @@ class GALAXYHAVENGAMEPLAY_API AGHFieldStation : public AActor
     GENERATED_BODY()
 public:
     AGHFieldStation();
-    DECLARE_MULTICAST_DELEGATE_TwoParams(FOnDisplay, AGHFieldStation&, bool /*只更新运转*/);
-    static FOnDisplay Display;
+    DECLARE_DELEGATE_TwoParams(FOnDisplay, AGHFieldStation&, bool /*只更新运转*/);
+    FOnDisplay Display;
     virtual void BeginPlay() override;
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
@@ -30,16 +31,11 @@ public:
     UPROPERTY(Replicated) int32 FacilityId = 0;
     static constexpr double WorkHeight = 65.;
     static FVector WorkExtent() { return FVector(70,55,60); }
-    FBox AreaBounds() const
-    {
-        return FBox::BuildAABB(FVector(0., 0., WorkHeight), WorkExtent()).TransformBy(GetActorTransform());
-    }
     // 选址只产生候选台面。施工和服役都需要校验整个足迹的实际接地覆盖。
     static TOptional<FTransform> MillPose(const GH::Building::FPiece& Base);
     static bool MillSupport(const FTransform& Pose, TConstArrayView<GH::Building::FPiece> Parts, TArray<int32>& Supports);
     void SetMillFloor(UGHPlayerSession& Session, int32 Id, int32 DefinitionId, TArray<int32> Supports);
-    void SetAreaActive(bool bActive);
-    bool IsAreaActive() const { return bAreaActive; }
+    bool IsAreaActive() const { return Presence->IsPresent(); }
     EGHResult SummonBeast(AGHPlanetCharacter& Player, int32 MonsterId);
     UPROPERTY(Replicated) TObjectPtr<AGHTrainingBeast> Beast;
     bool IsOperating() const { return OperatingSince >= 0.; }
@@ -80,6 +76,11 @@ private:
     int64 MetalDelayMs = 5000;
     UFUNCTION() void RefreshDisplay();
     UFUNCTION() void RefreshWorkArea();
-    bool bAreaActive = true;
+    FBox AreaBounds() const
+    {
+        return FBox::BuildAABB(FVector(0., 0., WorkHeight), WorkExtent()).TransformBy(GetActorTransform());
+    }
+    UPROPERTY() TObjectPtr<UGHRegionPresence> Presence;
+    void OnRegionChanged(EGHRegionState State);
     UPROPERTY() TObjectPtr<class UBoxComponent> WorkArea;
 };

@@ -9,7 +9,6 @@ namespace GH::Building::Module
 {
     FBox SolidBounds(const FPiece& Part);
     int32 GroundHeight(const FPiece& Part);
-    FQuat GravityFrame(FVector Point);
     EPlacement Ground(const FHitResult& Hit, int32 Turns, FPiece& Part, FQuat Frame, FQuat Twist = FQuat::Identity);
     FVector GroundOrigin(const FPiece& P);
     const FPiece* GroundAnchor(TConstArrayView<FPiece> Parts, FVector Point, FVector Up,

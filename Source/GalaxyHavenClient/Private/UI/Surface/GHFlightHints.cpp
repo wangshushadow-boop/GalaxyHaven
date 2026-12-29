@@ -111,7 +111,7 @@ FText SGHPlanetView::SurfaceStatus() const
     if (bNetworkPlayer && Scene.IsValid() && Scene->IsReady())
     {
         const auto* State = Scene->GetWorld()->GetGameState<AGHGalaxyGameState>();
-        if (State && !State->Home().Error().IsEmpty()) return State->Home().Error();
+        if (State && !State->Planet().Error().IsEmpty()) return State->Planet().Error();
         if (WaitingForOrbit())
             return LOCTEXT("AwaitSurfaceView","正在生成星球远景…");
         if (!Camera.Actor()) return LOCTEXT("AwaitPawn","地表已就绪，等待服务端分配角色…");

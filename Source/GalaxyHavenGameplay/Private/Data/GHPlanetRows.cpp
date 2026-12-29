@@ -1,5 +1,6 @@
 #include "Data/GHPlanetRows.h"
 #include "Data/GHDataTables.h"
+#include "Planet/GHPlanetCatalog.h"
 
 namespace GH::Data
 {
@@ -31,13 +32,13 @@ namespace GH::Data
         if (!FMath::IsWithinInclusive(Row.BaseTemperatureC, -10, 45) ||
             !FMath::IsWithinInclusive(Row.RainfallMm, 0, 3000))
             return TEXT("基温须为 -10～45 摄氏度，年雨量须为 0～3000 毫米");
-        if (Row.TemplateId != TEXT("Arid"))
+        if (Row.RunoffPercent || Row.RiverThresholdM3)
         {
             if (Row.RainfallMm < 500 || !FMath::IsWithinInclusive(Row.RunoffPercent, 1, 100) ||
                 !FMath::IsWithinInclusive(Row.RiverThresholdM3, 1, 50000))
                 return TEXT("湿润星球年雨量至少 500 毫米，径流比例为 1～100%，成河阈值为 1～50000 立方米");
         }
-        else if (Row.RainfallMm > 300 || Row.RunoffPercent || Row.RiverThresholdM3)
+        else if (Row.RainfallMm > 300)
             return TEXT("干旱家园年雨量最多 300 毫米，径流比例和成河阈值均须为零");
         if (!FMath::IsWithinInclusive(Row.TreeCoverPercent, 1, 100) ||
             !FMath::IsWithinInclusive(Row.TreeSpacingM, 3, 15) || !FMath::IsWithinInclusive(Row.TreeWood, 1, 50))
@@ -49,18 +50,20 @@ namespace GH::Data
     {
         TArray<FGHPlanetTemplateRow> Rows;
         if (auto Error = Read(PlanetTemplatesPath, Rows); !Error.IsEmpty()) return Error;
-        if (Rows.Num() != 3) return TEXT("PlanetTemplates 需要 Home、Arid 和 Forest 各一行");
+        TSet<FString> Names;
         const FGHPlanetTemplateRow* Selected = nullptr;
-        for (const TCHAR* Name : {TEXT("Home"), TEXT("Arid"), TEXT("Forest")})
+        for (const auto& Row : Rows)
         {
-            const auto* Row = Rows.FindByPredicate([Name](const auto& Item)
-                { return Item.TemplateId.Equals(Name, ESearchCase::CaseSensitive); });
-            if (!Row) return FString::Printf(TEXT("PlanetTemplates 缺少 %s，区分大小写"), Name);
-            if (auto Error = ValidateTemplate(*Row); !Error.IsEmpty()) return Row->TemplateId + TEXT(" ") + Error;
-            if (TemplateId.Equals(Name, ESearchCase::CaseSensitive)) Selected = Row;
+            if (Row.TemplateId.IsEmpty() || Names.Contains(Row.TemplateId)) return TEXT("星球模板编号缺失或重复");
+            Names.Add(Row.TemplateId);
+            if (auto Error = ValidateTemplate(Row); !Error.IsEmpty()) return Row.TemplateId + TEXT(" ") + Error;
+            if (TemplateId.Equals(Row.TemplateId, ESearchCase::CaseSensitive)) Selected = &Row;
         }
+        const auto* Catalog = GetDefault<UGHPlanetCatalog>();
+        if (auto Error = Catalog->Validate(Names); !Error.IsEmpty()) return Error;
         if (!Selected) return TEXT("未知星球模板 ") + TemplateId;
         Out = *Selected;
+        Out.bResourceForest = Catalog->ResourceForests.Contains(TemplateId);
         return {};
     }
 }

@@ -3,26 +3,33 @@
 #include "Components/ActorComponent.h"
 #include "Galaxy/GHGalaxyChart.h"
 #include "Planet/GHHomeTerrain.h"
-#include "GHHomeState.generated.h"
+#include "Planet/GHPlanetCatalog.h"
+#include "Planet/GHPlanetFrame.h"
+#include "GHPlanetInstance.generated.h"
 
+class UGHRegionPresence;
 class AGHHomeScene;
 class AGHFallenRock;
 class UGHBuildingState;
 namespace GH::Planet { struct FTerrainUpdate; }
 
-// 持久到世界结束的地形与初始校验值。可卸载的网格和碰撞由 HomeScene 管理。
+// 本局星球实例。地形、树木和建筑独立于当前安装的场景和玩家连接。
 UCLASS()
-class GALAXYHAVENGAMEPLAY_API UGHHomeState : public UActorComponent
+class GALAXYHAVENGAMEPLAY_API UGHPlanetInstance : public UActorComponent
 {
     GENERATED_BODY()
 
 public:
-    const TOptional<FGHChartPlanet>& Planet() const { return LocalHome; }
+    const GH::Planet::FPlanetFrame& Frame() const { return Coordinates; }
+    UGHBuildingState& Structures() const { return *BuildingState; }
+    bool IsSolidAt(FVector WorldCm) const { return HomeTerrain && HomeTerrain->IsSolid(Coordinates.ToLocal(WorldCm)); }
+    const TOptional<FGHChartPlanet>& Node() const { return ActiveNode; }
     TSharedPtr<const GH::Planet::FHomeTerrain> Terrain() const { return HomeTerrain; }
+    const FGHStreamingRadii& Radii() const { return StreamingRadii; }
     int32 Revision() const { return TerrainRevision; }
     uint32 LocalCoverage() const;
     const FText& Error() const { return HomeError; }
-    void Fail(const FText& Reason) { HomeError = Reason; }
+    void Fail(const FText& Reason) { HomeError = Reason; RefreshRegions({}); }
     FSimpleMulticastDelegate OnGenerated;
 
     void Initialize(const FGHGalaxyChart& Chart, TSharedPtr<GH::Planet::FHomeTerrain> Field);
@@ -50,7 +57,14 @@ private:
     friend class FGHHomeSceneTest;
     friend class FGHSurfacePathTest;
     friend class FGHWildPopulationTest;
-    TOptional<FGHChartPlanet> LocalHome;
+    friend class AGHGalaxyGameState;
+    friend class UGHRegionPresence;
+    TMultiMap<FIntVector, TWeakObjectPtr<UGHRegionPresence>> RegionObservers;
+    void RefreshRegions(TConstArrayView<FIntVector> Keys);
+    UPROPERTY() TObjectPtr<UGHBuildingState> BuildingState;
+    GH::Planet::FPlanetFrame Coordinates;
+    FGHStreamingRadii StreamingRadii;
+    TOptional<FGHChartPlanet> ActiveNode;
     TSharedPtr<GH::Planet::FHomeTerrain> HomeTerrain;
     TWeakObjectPtr<AGHHomeScene> HomeScene;
     // 已结算但地表安装失败时，重开后用最终地表补查同一份天然树表。

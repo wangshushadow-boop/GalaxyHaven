@@ -42,7 +42,7 @@ bool FGHPackHuntTest::RunTest(const FString&)
         auto* AI = World->GetSubsystem<UGHWildlife>();
         auto* Game = World->GetGameState<AGHGalaxyGameState>();
         if (!AI || !Game || !AI->Pack.IsActive() || !AI->PackTarget.IsValid() || AI->Herd.Num() != 2 ||
-            AI->PackBuildingRevision != Game->Structures().Revision()) return false;
+            AI->PackBuildingRevision != Game->Planet().Structures().Revision()) return false;
         const GH::AI::FPackOrder* Pin = nullptr;
         const GH::AI::FPackOrder* Flank = nullptr;
         for (const auto& Walker : AI->Herd)
@@ -66,7 +66,7 @@ bool FGHPackHuntTest::RunTest(const FString&)
             if (!Pin || !Flank) return false;
             Run->Pin = Pin->OrderId;
             Run->Flank = Flank->OrderId;
-            const FVector Up = (Flank->GoalCm - GH::Planet::HomeCenter).GetSafeNormal();
+            const FVector Up = Game->Planet().Frame().UpAt(Flank->GoalCm);
             // 在侧翼落点立一根两米方材。由实际玩家的预览、计费与权威建造入口产生实体碰撞。
             Input.Aim = (Flank->GoalCm - Up * AGHWildBeast::BodyHeight - Input.Eye).GetSafeNormal();
             Input.Spec.Material = 1;
@@ -74,7 +74,7 @@ bool FGHPackHuntTest::RunTest(const FString&)
             if (!TestTrue(TEXT("封锁侧翼位置"), Player.Construction().PreviewStock(Input, Plan, Quote) == EPlacement::Ready &&
                 Plan.Added.Num() == 1 && Authority.Execute(Player, Quote, PieceId) == EPlacement::Ready)) return true;
             Run->Wall = Plan.Added[0].Pose().GetLocation();
-            Run->Revision = Game->Structures().Revision();
+            Run->Revision = Game->Planet().Structures().Revision();
             return false;
         }
         if (!Run->bRemoved)
@@ -85,7 +85,7 @@ bool FGHPackHuntTest::RunTest(const FString&)
             Input.Aim = (Run->Wall - Input.Eye).GetSafeNormal();
             if (!TestTrue(TEXT("拆除障碍"), Player.Construction().PreviewStock(Input, Plan, Quote) == EPlacement::Ready &&
                 Authority.Execute(Player, Quote, PieceId) == EPlacement::Ready &&
-                Game->Structures().Revision() > Run->Revision)) return true;
+                Game->Planet().Structures().Revision() > Run->Revision)) return true;
             Run->bRemoved = true;
             return false;
         }

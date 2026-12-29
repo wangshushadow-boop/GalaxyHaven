@@ -1,5 +1,6 @@
 #include "Planet/GHHomeTerrain.h"
 #include "Planet/GHLandform.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "Planet/GHHomeLayout.h"
 #include "Planet/GHHomeClimate.h"
 #include "Planet/GHHomeForest.h"
@@ -21,16 +22,14 @@ namespace GH::Planet
         namespace Terrain = gametools::terrain;
 
         // 算法、坐标约定和量化规则随地表版本更新，独立于星图版本。
-        constexpr int32 SurfaceVersion = 10;
+        constexpr int32 SurfaceVersion = 11;
 
         TOptional<FGHPlanetGeneration> Describe(const FString& Id, int32 Diameter, uint32 Seed,
             int32 Candidate, const FString& TemplateId, FGHPlanetTemplateRow& Config)
         {
-            const bool bForest = Id.Equals(TEXT("A1"), ESearchCase::CaseSensitive);
-            if (!bForest && !Id.Equals(TEXT("H1"), ESearchCase::CaseSensitive)) return {};
-            if (Candidate < 0 || bForest != TemplateId.Equals(TEXT("Forest"), ESearchCase::CaseSensitive) ||
-                !(bForest ? FMath::IsWithinInclusive(Diameter, 400, 600) :
-                    FMath::IsWithinInclusive(Diameter, 180, 240))) return {};
+            const auto* Catalog = GetDefault<UGHPlanetCatalog>();
+            const auto* Definition = Catalog->Find(Id);
+            if (!Definition || Candidate < 0 || !Definition->Allows(TemplateId, Diameter)) return {};
             if (const FString Error = Data::ReadPlanetTemplate(TemplateId, Config); !Error.IsEmpty())
             {
                 UE_LOG(LogTemp, Error, TEXT("星球模板加载失败 %s"), *Error);
@@ -38,8 +37,11 @@ namespace GH::Planet
             }
             if (Candidate >= Config.CandidateLimit) return {};
             // 只按固定顺序摘要生成参数，排除备注和结构体填充字节。
-            FString Values = Config.TemplateId;
-            for (int32 Value : {Config.ReliefM, Config.RegionScaleM, Config.RidgeHeightM, Config.RidgeHalfWidthM,
+            const auto& Radii = *Catalog->Policy(Definition->Streaming);
+            FString Values = Id + TEXT("|") + Config.TemplateId + TEXT("|") + Radii.Key;
+            for (int32 Value : {Definition->HomeSlot, Definition->MinDiameterM, Definition->MaxDiameterM,
+                Radii.CoreM, Radii.ActiveM, Radii.PreloadM, Radii.CacheM, int32(Config.bResourceForest),
+                Config.ReliefM, Config.RegionScaleM, Config.RidgeHeightM, Config.RidgeHalfWidthM,
                 Config.CaveRadiusM, Config.CaveDepthM, Config.SoilDepthM, Config.PlateauRadiusM, Config.PassOffsetM,
                 Config.WallThicknessM, Config.MinCopper, Config.MinStone, Config.CandidateLimit,
                 Config.BaseTemperatureC, Config.RainfallMm, Config.RunoffPercent, Config.RiverThresholdM3,
@@ -93,7 +95,7 @@ namespace GH::Planet
             if (!Climate.Build(Seed, Land.Radius, Config, Layout, [this](FVector Unit) { return BaseHeight(Unit); }))
                 return TEXT("土层或水文生成无效");
             Forest = GrowForest(Field, Climate, Config, Galaxy::Sample(Seed, "trees"));
-            if (Config.TemplateId == TEXT("Forest"))
+            if (Config.bResourceForest)
             {
                 Routes = PlanResourceRoutes(Field, Climate, Layout);
                 if (Routes.IsEmpty()) return TEXT("找不到可达的河岸林");

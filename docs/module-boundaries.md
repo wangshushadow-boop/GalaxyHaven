@@ -76,7 +76,7 @@ flowchart TD
 |---|---|---|
 | 世界与落地 | [GameState](../Source/GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp) 发布星图、种子、生成器版本、目录和公共参数。[玩家控制器](../Source/GalaxyHavenGameplay/Private/Galaxy/GHInventoryGameMode.cpp) 持有自己的地形和建筑同步进度。 | 双端依参数生成初始地表。专服核对版本、种子、碰撞就绪和 CRC，先同步地形，再同步建筑，确认后落地。 |
 | 地形与场景 | [FHomeTerrain](../Source/GalaxyHavenGameplay/Public/Planet/GHHomeTerrain.h) 保存地表和稀疏编辑。[地形工具](../Source/GalaxyHavenGameplay/Private/Planet/GHTerrainToolComponent.cpp) 提交变更，[HomeScene](../Source/GalaxyHavenGameplay/Private/Planet/GHHomeScene.cpp) 更新碰撞。 | [地形同步](../Source/GalaxyHavenGameplay/Private/Planet/GHTerrainSync.cpp) 补齐编辑。[建筑网格](../Source/GalaxyHavenGameplay/Private/Building/GHBuildingGrid.cpp) 和接头缓存可以重建，候选仍需精确几何判定。 |
-| 构件事实 | [FPieceState](../Source/GalaxyHavenGameplay/Public/Building/GHHomeBuilding.h) 共用身份、几何、姿态、接点、钻孔、损伤与编组等字段。`HomePieces` 中的 `FPiece` 另有辅助轴、运动和碰撞体引用。 | [FGHPlacedPart](../Source/GalaxyHavenGameplay/Public/Galaxy/GHGalaxyGameState.h) 独立持有发布时的状态和修订号。`Buildings` 是网络基线，不能用它再次结算。 |
+| 构件事实 | [FPieceState](../Source/GalaxyHavenGameplay/Public/Building/GHHomeBuilding.h) 共用身份、几何、姿态、接点、钻孔、损伤与编组等字段。`HomePieces` 中的 `FPiece` 另有辅助轴、运动和碰撞体引用。 | [FGHPlacedPart](../Source/GalaxyHavenGameplay/Public/Building/GHBuildingState.h) 独立持有发布时的状态和修订号。`Buildings` 是网络基线，不能用它再次结算。 |
 | 施工与组合 | [FConstructionPlan](../Source/GalaxyHavenGameplay/Public/Building/GHConstruction.h) 只对本次计算有效，记录新增、更新、保留、退役、跳过、费用与失败原因。 | [本地设计](../Source/GalaxyHavenClient/Private/Building/GHBlueprintLibrary.cpp) 与[会话登记](../Source/GalaxyHavenGameplay/Private/Building/GHBlueprintComponent.cpp) 分开。登记 ID 只证明设计可引用，施工还要复核来源、现场与材料。 |
 | 固定件与残件 | [固定结构](../Source/GalaxyHavenGameplay/Private/Building/GHBuildingPhysics.cpp) 依接地、接面和载荷求解。[残件](../Source/GalaxyHavenGameplay/Private/Building/GHBuildingDebris.cpp) 的实时位姿和速度由专服刚体推进。 | 残件等成员和地形版本齐备再激活。[再断裂](../Source/GalaxyHavenGameplay/Private/Building/GHBuildingImpact.cpp) 按仍有效的边求无锚连通组，不能重新当作固定结构求承重。 |
 | 增量与快照 | [PublishPieces](../Source/GalaxyHavenGameplay/Private/Building/GHBuildingSync.cpp) 推进 `BuildRevision`、发布基线与增量。每个连接单独确认。 | 客户端[校验记录和整批引用](../Source/GalaxyHavenGameplay/Private/Building/GHBuildingReplica.cpp)，缺页时补发或重取快照。恢复只更新副本和场景。 |
@@ -201,9 +201,9 @@ flowchart LR
 | Action、Combat、Attributes、Skill、Equipment | 动作时序、连招、命中窗口、弹匣、拉弓与松弦、数值与资格计算 | 输入和预测、权威角色帧、命中对象、物品目录、GAS 与表现 |
 | Inventory、Crafting、Resource、Economy、Quest、Loot | 批量数量和格位运算、合成与工单阶段、采集、交易、进度和抽样 | 所有权、容量配置、工位、计时器、随机票号、真实入账与重放 |
 | Planet、Terrain | 球网、短弧与空间路径、[选点与间距](../Source/GalaxyHavenGameplay/Private/Planet/GHSurfaceSites.cpp)、顶点面积与汇流、密度及挖填 | 星球模板、随机种子、[降雨与湖泊](../Source/GalaxyHavenGameplay/Private/Planet/GHHomeClimate.cpp)、河床、矿层和采集结算 |
-| Voxel | 单元分块、格点采样范围与受影响块反查 | [区块加载](../Source/GalaxyHavenGameplay/Private/Planet/GHChunkStreaming.cpp)、[地形编辑](../Source/GalaxyHavenGameplay/Private/Planet/GHHomeTerrain.cpp)、碰撞和同步 |
+| Voxel | 单元分块、格点采样、受影响块反查、多观察者需求合并、排序和订阅判定 | [区块加载](../Source/GalaxyHavenGameplay/Private/Planet/GHChunkStreaming.cpp)、[地形编辑](../Source/GalaxyHavenGameplay/Private/Planet/GHHomeTerrain.cpp)、碰撞和同步 |
 
-[依赖锁](../dependencies.yaml)指向 GameTools `663e5dc`。已验证 Linux 独立安装包及游戏侧的安装消费测试。UE 链接仍需对应平台的引擎工具链。
+[依赖锁](../dependencies.yaml)指向 GameTools `64b9856`。已验证 Linux 独立安装包及游戏侧的安装消费测试。UE 链接仍需对应平台的引擎工具链。
 
 [UE 外部模块](../Source/ThirdParty/GameTools/GameTools.Build.cs)读取游戏侧 `BuildArtifacts/GameTools/<平台>` 中的安装头和静态库。开发构建允许使用平级工作树。锁定构建要求干净的指定提交，需先确认包含所需接口的 GameTools 版本已发布，再更新锁并从干净环境验证[安装消费](../Tests/gametools_install_test.cpp)。仅有本机头文件或旧安装包不足以证明可以复现。
 
@@ -312,6 +312,22 @@ python3 Scripts/workspace.py data --check
 python3 Tests/verify_journey.py --quick ItemServer ItemVariant AllItems CraftAndWear PackActions FieldPack
 python3 Tests/verify_journey.py --quick Server ArcheryInterrupt WorkOrder JourneyIsolation TransactionReplay Catalog CatalogReject CatalogLateJoin
 python3 Tests/verify_journey.py --quick DebugServer DebugDomains DebugPreset DebugRace
+```
+
+### P3 星球与区域
+
+- **P3.1**　专服按[可登陆目录](../Config/DefaultGame.ini)选择星位、模板、直径与加载策略。双端依据同一描述生成地表，核验版本与配置摘要。增加苔谷 A2 只需登记已有公共节点，复用初林的地貌与加载策略。
+- **P3.2**　[星球实例](../Source/GalaxyHavenGameplay/Public/Planet/GHPlanetInstance.h)提供世界厘米与星心局部米换算、重力和地表查询，关联地形、建筑及专服生态。移动、战斗、施工和场景装卸共用这套查询。仍为一服一星，状态保留至进程结束。
+- **P3.3**　GameTools 合并区块需求。UE 安装完成后按变化区块通知[区域组件](../Source/GalaxyHavenGameplay/Private/Planet/GHRegionPresence.cpp)。物件跨块时整批只判断一次，最后一块离场才停用。箱子和工坊自行切换碰撞与外观，区域通知无权结算工单、修改库存或删除建筑。
+
+Linux 独立测试通过 GameTools 109 项、GalaxyHaven 5 项。用临时 C++ 测试替身验证目录越界、模板和摘要冲突、跨块切换及重开。四个观察者的 11,170 条需求合并为 4,205 块，顺序和订阅结果与迁移前一致。区域组件随机切换 10 万次未发现重复或遗漏通知。
+
+当前缺少 UE 5.9 编辑器及 Linux v26 SDK，重构前后均无法实跑引擎联测。下列 H1 重开用例比较实际编辑点、回填材料、构件损伤、残件与碰撞。三颗星分别核对专服和两端的种子、校验值、落点与碰撞。
+
+```bash
+python3 Scripts/workspace.py build all --locked
+python3 Tests/verify_journey.py --quick Terrain HomeReopen
+python3 Tests/verify_planets.py home 500 a2 --restore
 ```
 
 ### 一服双端必须覆盖的场景

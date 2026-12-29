@@ -93,8 +93,8 @@ bool GH::Planet::FDrillStroke::Advance(uint32 StrokeId, const FHitResult& Hit, d
 FGHTerrainRequest::FGHTerrainRequest(const AGHGalaxyGameState& State, const GH::Planet::FTerrainBrush& Brush,
     FVector Origin, FVector Direction, FVector Hit)
     : Eye(Origin), Aim(Direction), ImpactPoint(Hit), Tool(uint8(Brush.Tool)), RadiusSteps(Brush.HalfMeters),
-      TerrainRevision(State.Home().Revision()), BuildRevision(State.Structures().Revision()),
-      CoverageGeneration(State.Home().LocalCoverage()), TuningRevision(Brush.Revision)
+      TerrainRevision(State.Planet().Revision()), BuildRevision(State.Planet().Structures().Revision()),
+      CoverageGeneration(State.Planet().LocalCoverage()), TuningRevision(Brush.Revision)
 {
 }
 
@@ -127,7 +127,7 @@ GH::Planet::EBrushResult UGHTerrainToolComponent::TraceBrush(GH::Planet::FTerrai
         if (const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent()))
         {
             const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-            const auto& Parts = State->Structures().Pieces();
+            const auto& Parts = State->Planet().Structures().Pieces();
             if (!Parts.IsValidIndex(Box->PieceIndex)) return EBrushResult::Miss;
             const auto& Part = Parts[Box->PieceIndex];
             if (!Part.Active() || !Part.Owns(Box)) return EBrushResult::Miss;
@@ -199,14 +199,14 @@ void UGHTerrainToolComponent::ServerEditTerrain_Implementation(const FGHTerrainR
         return;
     }
     auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    auto* Scene = State ? State->Home().Scene() : nullptr;
-    if (!Scene || !Scene->IsReady() || !State->Structures().IsReady() ||
+    auto* Scene = State ? State->Planet().Scene() : nullptr;
+    if (!Scene || !Scene->IsReady() || !State->Planet().Structures().IsReady() ||
         Request.Eye.ContainsNaN() || !Request.Aim.IsNormalized() || Request.ImpactPoint.ContainsNaN()) return;
     const double Now = GetWorld()->GetTimeSeconds();
     if (Now < NextEditTime) return;
     NextEditTime = Now + GH::Debug::Read(GetWorld(), EGHParam::TerrainInterval) / 1000.;
     // 由角色和当前工具限定作用区。区外修改不影响射线，区内仍须重新瞄准。
-    auto& Structures = State->Structures();
+    auto& Structures = State->Planet().Structures();
     Structures.AdvanceBurns();
     const double Extra = Brush.Tool == GH::Planet::ETool::Tunnel ? Brush.LengthM * 100. :
         GH::Debug::Read(GetWorld(), EGHParam::TerrainClearance);
@@ -217,7 +217,7 @@ void UGHTerrainToolComponent::ServerEditTerrain_Implementation(const FGHTerrainR
         Request.Eye;
     const auto* Sync = Controller->FindComponentByClass<UGHBuildingSync>();
     if (!Sync || !Sync->CanEdit(Request.TerrainRevision, Request.BuildRevision, Request.CoverageGeneration) ||
-        !Sync->Covers(Area) || !State->Home().IsCurrentSite(Request.TerrainRevision, Request.BuildRevision, Area) ||
+        !Sync->Covers(Area) || !State->Planet().IsCurrentSite(Request.TerrainRevision, Request.BuildRevision, Area) ||
         Structures.Revision() == MAX_int32)
     {
         ClientBrushResult(false, INVTEXT("施工现场已改变，请重新瞄准"));
@@ -289,18 +289,18 @@ TArray<FIntVector> UGHTerrainToolComponent::EditTerrain(GH::Planet::FTerrainBrus
         return {};
     }
     auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    if (!State || !State->Home().Terrain()) return {};
+    if (!State || !State->Planet().Terrain()) return {};
     auto* Bag = InventoryOf(Walker);
     if (!Bag) return {};
     using namespace GH::Inventory;
     const int32 InventoryRevision = Bag->GetSnapshot().Revision;
     // 测试阶段所有服都直接回填泥土。填土不读材料余额，不改背包或库存版本。
     const bool bFreeFill = Tool == GH::Planet::ETool::Fill;
-    const auto Plan = State->Home().Terrain()->PlanBrush(Brush, (Hit.ImpactPoint - GH::Planet::HomeCenter) / 100.0,
+    const auto Plan = State->Planet().Terrain()->PlanBrush(Brush, State->Planet().Frame().ToLocal(Hit.ImpactPoint),
         Aim, MAX_int32);
     // 游戏线程内同步结算。库存拒绝时不改密度、承重、碰撞或同步队列。
     FText Error;
-    auto Dirty = State->Home().CommitBrush(Plan, [&]
+    auto Dirty = State->Planet().CommitBrush(Plan, [&]
     {
         return bFreeFill || Brush.Harvest <= 0 || Bag->ApplyMaterials(Plan.Amounts, InventoryRevision, Error);
     }, &Error);
@@ -318,7 +318,7 @@ TArray<FIntVector> UGHTerrainToolComponent::EditTerrain(GH::Planet::FTerrainBrus
         *Feedback = FText::FromString(Summary.TrimEnd());
     }
     UE_LOG(LogTemp, Display, TEXT("GalaxyHaven terrain committed player=%s tool=%d samples=%d chunks=%d total=%d radius=%.1fm"),
-        *Walker.GetName(), int32(Tool), Plan.Samples.Num(), Dirty.Num(), State->Home().Terrain()->GetChanges().Num(), Brush.RadiusM());
+        *Walker.GetName(), int32(Tool), Plan.Samples.Num(), Dirty.Num(), State->Planet().Terrain()->GetChanges().Num(), Brush.RadiusM());
     return Dirty;
 }
 
@@ -327,7 +327,7 @@ bool UGHTerrainToolComponent::DrillObject(const FHitResult& Hit, const FGHTerrai
 {
     using namespace GH::Building;
     auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    auto* Scene = State ? State->Home().Scene() : nullptr;
+    auto* Scene = State ? State->Planet().Scene() : nullptr;
     const int32 TargetPiece = Request.TargetPiece;
     auto* MovingTarget = Request.MovingTarget.Get();
     if (!GetOwner()->HasAuthority() || !Scene || !Scene->IsReady() || (MovingTarget && Hit.GetActor() != MovingTarget))
@@ -339,8 +339,8 @@ bool UGHTerrainToolComponent::DrillObject(const FHitResult& Hit, const FGHTerrai
         auto* Bag = InventoryOf(Character());
         if (!Bag) return false;
         GH::Inventory::FAmounts Reward{};
-        Reward[GH::Inventory::Wood] = State->Home().Terrain()->TreeWood();
-        if (!State->Home().ChopTree(Request.TreeId, [&]
+        Reward[GH::Inventory::Wood] = State->Planet().Terrain()->TreeWood();
+        if (!State->Planet().ChopTree(Request.TreeId, [&]
             { return Bag->ApplyMaterials(Reward, Request.InventoryRevision, Feedback); })) return false;
         Feedback = FText::Format(INVTEXT("木材 +{0}"), FText::AsNumber(Reward[GH::Inventory::Wood]));
         return true;
@@ -349,9 +349,9 @@ bool UGHTerrainToolComponent::DrillObject(const FHitResult& Hit, const FGHTerrai
     if (TargetPiece == INDEX_NONE)
     {
         auto* Rock = Cast<AGHFallenRock>(MovingTarget);
-        return Rock && State->Home().ChipRock(*Rock, Point, Brush.RadiusCm());
+        return Rock && State->Planet().ChipRock(*Rock, Point, Brush.RadiusCm());
     }
-    auto& Structures = State->Structures();
+    auto& Structures = State->Planet().Structures();
     if (TargetPiece <= 0) return false;
     auto Cut = LastCut;
     if (!Cut.Advance(Request.DrillStroke,Hit,Brush.CuttingRadiusCm())) return false;

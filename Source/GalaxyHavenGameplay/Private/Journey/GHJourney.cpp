@@ -83,7 +83,7 @@ int32 UGHJourney::Submit(FGHJourneyRequest Request, int32 PressId, AGHBeast* Tar
         Request.Layout = Bag.Layout.Version;
     }
     Request.Resource = IsValid(Journal.Camp) ? Journal.Camp->Revision : 0;
-    Request.Building = StateActor->Structures().Revision();
+    Request.Building = StateActor->Planet().Structures().Revision();
     auto* Pawn = CastChecked<APlayerController>(GetOwner())->GetPawn<AGHPlanetCharacter>();
     Input.Capture(Request, Pawn, Journal.Camp, PressId, Target);
     Sent = MoveTemp(Request);

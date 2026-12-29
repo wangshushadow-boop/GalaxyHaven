@@ -1,12 +1,10 @@
 #include "AI/GHNavigationGoal.h"
 #include "AI/GHSurfaceTraversal.h"
 #include "AI/GHWildCost.h"
-#include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
 
 namespace GH::AI
 {
-    using GH::Planet::HomeCenter;
     constexpr double ProjectionSpanCm = 100.;
 
     double FSurfaceGoal::Range() const
@@ -14,9 +12,9 @@ namespace GH::AI
         return Type == EWildGoal::Home ? WildHomeRange : Type == EWildGoal::Bite ? BiteRangeCm : PointTolerance;
     }
 
-    FBox FSurfaceGoal::ProjectionBounds() const
+    FBox FSurfaceGoal::ProjectionBounds(const FTraversalContext& Context) const
     {
-        const FVector Up = (CenterCm - HomeCenter).GetSafeNormal();
+        const FVector Up = Context.Coordinates.UpAt(CenterCm);
         const FVector Foot = CenterCm - Up * AGHWildBeast::BodyHeight;
         return FBox(ForceInit) + (Foot + Up * ProjectionSpanCm) + (Foot - Up * ProjectionSpanCm);
     }
@@ -24,10 +22,11 @@ namespace GH::AI
     bool FSurfaceGoal::ProjectPoint(const FTraversalContext& Context)
     {
         if (Type != EWildGoal::Point) return false;
-        const FVector Offset = CenterCm - HomeCenter;
+        const FVector Offset = CenterCm - Context.Coordinates.CenterCm;
         const double Floor = Offset.Size() - AGHWildBeast::BodyHeight;
         FVector Point;
-        if (!Ground(Context.World, Offset.GetSafeNormal(), Floor + ProjectionSpanCm, Floor - ProjectionSpanCm, Point) ||
+        if (!Ground(Context.World, Context.Coordinates, Offset.GetSafeNormal(),
+            Floor + ProjectionSpanCm, Floor - ProjectionSpanCm, Point) ||
             FVector::DistSquared(Point, Context.HomeCm) > FMath::Square(Context.LeashCm)) return false;
         CenterCm = Point;
         return true;
@@ -43,13 +42,13 @@ namespace GH::AI
             Beast.HasSightFrom(Position, *Target, BiteRangeCm, Cost ? &Cost->Sight : nullptr);
     }
 
-    bool FSurfaceGoal::ForEachFinish(const FVector& From, double LimitCm,
+    bool FSurfaceGoal::ForEachFinish(const FTraversalContext& Context, const FVector& From, double LimitCm,
         TFunctionRef<bool(const FVector&, double)> Visit) const
     {
         if (!FMath::IsFinite(LimitCm) || LimitCm <= 0.) return false;
         if (Type == EWildGoal::Point)
         {
-            const auto Delta = SurfaceDelta(From, (CenterCm - HomeCenter).GetSafeNormal());
+            const auto Delta = Context.Coordinates.TangentDelta(From, CenterCm);
             if (!Delta) return false;
             const double Distance = Delta->Size();
             return Distance > UE_KINDA_SMALL_NUMBER && Distance <= LimitCm && Visit(*Delta / Distance, Distance);
@@ -60,11 +59,11 @@ namespace GH::AI
         const FVector Offset = CenterCm - From;
         if (Offset.SizeSquared() > FMath::Square(Range() + LimitCm + Rise)) return false;
 
-        const FVector Radial = From - HomeCenter;
+        const FVector Radial = From - Context.Coordinates.CenterCm;
         const double Radius = Radial.Size();
         if (Radius <= UE_DOUBLE_SMALL_NUMBER) return false;
         const FVector Up = Radial / Radius;
-        if (Up.Dot(CenterCm - HomeCenter) <= 0.) return false;
+        if (Up.Dot(CenterCm - Context.Coordinates.CenterCm) <= 0.) return false;
         const FVector Tangent = FVector::VectorPlaneProject(Offset, Up);
         FVector Forward = Tangent.GetSafeNormal(), Right;
         if (Forward.IsNearlyZero()) Up.FindBestAxisVectors(Forward, Right);

@@ -12,7 +12,6 @@
 
 namespace
 {
-    using GH::Planet::HomeCenter;
     using GH::AI::Ground;
     using GH::AI::WildClearance;
     using GH::AI::EPathReject;
@@ -36,20 +35,25 @@ void UGHWildlife::OnWorldBeginPlay(UWorld& World)
     Super::OnWorldBeginPlay(World);
     if (World.GetNetMode() != NM_DedicatedServer) return;
     if (auto* State = World.GetGameState<AGHGalaxyGameState>())
-        State->Home().OnGenerated.AddUObject(this, &ThisClass::Start);
+    {
+        Habitat = &State->Planet();
+        Habitat->OnGenerated.AddUObject(this, &ThisClass::Start);
+        Start();
+    }
 }
 
 void UGHWildlife::Start()
 {
     auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    auto* Home = State ? State->Home().Scene() : nullptr;
+    if (!State || Habitat.Get() != &State->Planet()) return;
+    auto* Home = Habitat->Scene();
     if (!Home || !Home->IsReady() || Scene.IsValid()) return;
     const int32 SpeciesCount = State->Catalogs().Monsters().WildMonsterIds.Num();
     if (!SpeciesCount) return;
     FieldHunt.Start(State->Catalogs().Quests().FieldRules);
     Scene = Home;
     Home->OnDestroyed.AddDynamic(this, &ThisClass::Stop);
-    Radius = State->Home().Terrain()->Radius() * 100.;
+    Radius = Habitat->Terrain()->Radius() * 100.;
     if (Herd.IsEmpty()) Random.Initialize(int32(FGuid::NewGuid().A));
     auto AdvanceStep = &ThisClass::Advance;
     bTrace = FParse::Param(FCommandLine::Get(), TEXT("GHTraceWildlife"));
@@ -138,7 +142,7 @@ bool UGHWildlife::AdvancePush(FWalker& Walker, double Now)
         GH::Debug::Read(GetWorld(), EGHParam::WildLeash), WildClearance, Cost};
     while (Goal - Push.Moved > UE_KINDA_SMALL_NUMBER)
     {
-        const FVector Up = (Beast.GetActorLocation() - HomeCenter).GetSafeNormal();
+        const FVector Up = Surface.Coordinates.UpAt(Beast.GetActorLocation());
         const FVector Direction = FVector::VectorPlaneProject(Push.Direction, Up).GetSafeNormal();
         const double Length = FMath::Min(Push.Step, Goal - Push.Moved);
         const auto Step = ProbeMove(Surface, Beast, Direction, Length, GH::AI::ESurfaceUse::Push);
@@ -296,11 +300,12 @@ bool UGHWildlife::AdvanceBody(FStepContext& Frame)
 
     // 脚下有向上的地表就能站定战斗。出生和迈步仍使用原来的坡度限制。
     const FVector Start = Beast.GetActorLocation();
-    const double Floor = FVector::Distance(HomeCenter, Start) - Height;
+    const auto& Coordinates = Habitat->Frame();
+    const double Floor = FVector::Distance(Coordinates.CenterCm, Start) - Height;
     FVector Here;
-    const FVector Up = (Start - HomeCenter).GetSafeNormal();
+    const FVector Up = Coordinates.UpAt(Start);
     const double Support = GH::AI::MaxStepHeight;
-    if (!Ground(*GetWorld(), Up, Floor + Support, Floor - Support, Here, UE_KINDA_SMALL_NUMBER))
+    if (!Ground(*GetWorld(), Coordinates, Up, Floor + Support, Floor - Support, Here, UE_KINDA_SMALL_NUMBER))
     {
         // 真正失去支撑时取消本轮扑咬，落地后再重新索敌和预警。
         TraceEvent(Beast, TEXT("Fall"), TEXT("LostSupport"), TEXT("Interrupted"));
@@ -309,8 +314,8 @@ bool UGHWildlife::AdvanceBody(FStepContext& Frame)
         // 只检查本步会经过的高度。缺块时原地等待，已确认的空区按球形重力继续下落。
         const double Gravity = FMath::Abs(GetWorld()->GetGravityZ());
         const double Drop = (Walker.FallSpeed + .5 * Gravity * StepSeconds) * StepSeconds;
-        const FVector Top = HomeCenter + Up * (Floor + Support);
-        const FVector Bottom = HomeCenter + Up * FMath::Max(Floor - Drop, 0.);
+        const FVector Top = Coordinates.CenterCm + Up * (Floor + Support);
+        const FVector Bottom = Coordinates.CenterCm + Up * FMath::Max(Floor - Drop, 0.);
         if (Floor <= UE_KINDA_SMALL_NUMBER)
         {
             // 脚部已抵达重力中心。保留同一条生命，待巢区有人时再选取实际落脚点。
@@ -443,9 +448,9 @@ TArray<AGHPlanetCharacter*, TInlineAllocator<8>> UGHWildlife::LivingPlayers() co
 
 void UGHWildlife::Advance()
 {
-    if (!Scene.IsValid() || !Scene->IsReady()) return;
+    if (!IsCurrent(Scene.Get())) return;
     // 这一批野兽的索敌和反击共用更新后的遮挡。
-    if (GH::Combat::PrepareSight(*GetWorld()) && (!Scene.IsValid() || !Scene->IsReady())) return;
+    if (GH::Combat::PrepareSight(*GetWorld()) && !IsCurrent(Scene.Get())) return;
     const double Now = GetWorld()->GetTimeSeconds();
     auto Players = LivingPlayers();
 #if WITH_DEV_AUTOMATION_TESTS

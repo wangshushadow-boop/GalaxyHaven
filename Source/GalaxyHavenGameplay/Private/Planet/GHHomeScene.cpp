@@ -13,8 +13,6 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 
-using GH::Planet::HomeCenter;
-
 AGHHomeScene::AGHHomeScene()
 {
     PrimaryActorTick.bCanEverTick = true;
@@ -33,45 +31,45 @@ void AGHHomeScene::FinishStart(uint32 MeshCRC, int32 Surfaces, double StartTime,
 {
     bLoading = false;
     bReady = true;
-    SyncFacilities();
     const double TreeStart = FPlatformTime::Seconds();
-    if (State->HasAuthority()) State->Home().FinishRoots(*this);
+    if (State->HasAuthority()) State->Planet().FinishRoots(*this);
     SyncTrees();
     const double TreeMs = (FPlatformTime::Seconds() - TreeStart) * 1000.;
     if (bReady)
     {
         TArray<AGHFallenRock*> Spawned;
-        if (!SpawnRocks(State->Home().Terrain()->Rocks().Num(), Spawned))
+        if (!SpawnRocks(State->Planet().Terrain()->Rocks().Num(), Spawned))
         {
             bReady = false;
-            State->Home().Fail(INVTEXT("家园落石恢复失败，请重新连接服务器。"));
+            State->Planet().Fail(INVTEXT("家园落石恢复失败，请重新连接服务器。"));
         }
         else
         {
             ReleaseRocks(Spawned);
-            if (!State->Structures().RestoreScene(*this)) FailBuildingCollision();
+            if (!State->Planet().Structures().RestoreScene(*this)) FailBuildingCollision();
         }
     }
     if (bReady)
     {
+        State->Planet().RefreshRegions({});
         OnTreeSlotsChanged.Broadcast({});
         // 日志只比较固定台地区。每个连接的实际入场区域另行核对。
         UE_LOG(LogTemp, Display, TEXT("GalaxyHaven home ready: radius=%.0fm chunks=%d crc=%08x mesh=%08x"),
-            State->Home().Terrain()->Radius(), Surfaces, InitialPlateauCRC, MeshCRC);
+            State->Planet().Terrain()->Radius(), Surfaces, InitialPlateauCRC, MeshCRC);
         const double SceneMs = (FPlatformTime::Seconds() - StartTime) * 1000.;
         const auto& G = State->GetChart().Generation;
         const auto Memory = FPlatformMemory::GetStats();
         constexpr double MiB = 1024. * 1024.;
-        const auto Field = State->Home().Terrain();
+        const auto Field = State->Planet().Terrain();
         int32 Living = 0;
         for (const auto& Tree : Field->Trees())
             if (!Field->TreeRemoved(Tree.Id)) ++Living;
         UE_LOG(LogTemp, Display, TEXT("GalaxyHaven planet perf scene id=%s diameter_m=%d seed=%u side=%s reopen=%d rev=%d chunks=%d trunks=%d living=%d scene_ms=%.3f install_ms=%.3f tree_ms=%.3f process_mib=%.2f process_peak_mib=%.2f"),
             *G.PlanetId, G.DiameterM, G.TerrainSeed, State->HasAuthority() ? TEXT("server") : TEXT("client"),
-            int32(bReopen), State->Home().Revision(), Chunks.Num(), Trunks.Num(), Living,
+            int32(bReopen), State->Planet().Revision(), Chunks.Num(), Trunks.Num(), Living,
             SceneMs, InstallMs, TreeMs, Memory.UsedPhysical / MiB, Memory.PeakUsedPhysical / MiB);
     }
-    State->Home().OnGenerated.Broadcast();
+    State->Planet().OnGenerated.Broadcast();
 }
 
 AGHPlanetCharacter* AGHHomeScene::Land(APlayerController& Player)
@@ -82,7 +80,7 @@ AGHPlanetCharacter* AGHHomeScene::Land(APlayerController& Player)
     const auto Center = LandingCenter(Player);
     if (!Center) return nullptr;
     APawn* Previous = Player.GetPawn();
-    auto* Walker = AGHPlanetCharacter::Land(Player, *State->Home().Terrain(), *Center);
+    auto* Walker = AGHPlanetCharacter::Land(Player, State->Planet(), *Center);
     if (Walker) PreviousPawns.Add(Walker, Previous);
     return Walker;
 }
@@ -90,6 +88,7 @@ AGHPlanetCharacter* AGHHomeScene::Land(APlayerController& Player)
 void AGHHomeScene::EndPlay(const EEndPlayReason::Type Reason)
 {
     bReady = bLoading = false;
+    if (State.IsValid()) State->Planet().RefreshRegions({});
     Streaming.Reset();
     if (Reason == EEndPlayReason::Destroyed)
     {
@@ -122,7 +121,7 @@ void AGHHomeScene::RefreshTerrain(const TArray<FIntVector>& Dirty)
     TArray<FIntVector> Resident;
     for (const auto Key : Dirty)
         if (TerrainInstalled(Key)) Resident.Add(Key);
-    if (!Resident.IsEmpty() && InstallChunks(GH::Planet::BuildChunks(*State->Home().Terrain(), MoveTemp(Resident))))
+    if (!Resident.IsEmpty() && InstallChunks(GH::Planet::BuildChunks(*State->Planet().Terrain(), MoveTemp(Resident))))
         RefreshFloors();
 }
 
@@ -138,7 +137,7 @@ bool AGHHomeScene::InstallChunks(TArray<GH::Planet::FChunkMesh>&& Built)
     if (!GH::Planet::ChunksComplete(Built))
     {
         bReady = false;
-        State->Home().Fail(INVTEXT("地形区块生成失败，请重新连接服务器。"));
+        State->Planet().Fail(INVTEXT("地形区块生成失败，请重新连接服务器。"));
         return false;
     }
     // 同一帧内更新小块网格和碰撞，下一次射线和角色落地都使用新表面。
@@ -167,7 +166,7 @@ bool AGHHomeScene::InstallChunks(TArray<GH::Planet::FChunkMesh>&& Built)
         if (!Surface->IsRegistered() || !Surface->IsPhysicsStateCreated() || !Surface->IsCollisionEnabled())
         {
             bReady = false;
-            State->Home().Fail(INVTEXT("地形区块碰撞创建失败，请重新连接服务器。"));
+            State->Planet().Fail(INVTEXT("地形区块碰撞创建失败，请重新连接服务器。"));
             return false;
         }
         RecordInstalled(Chunk);
@@ -181,7 +180,7 @@ bool AGHHomeScene::InstallChunks(TArray<GH::Planet::FChunkMesh>&& Built)
         const auto Bounds = Body->Bounds.GetBox().ExpandBy(10);
         if (Built.ContainsByPredicate([&](const auto& Chunk)
         {
-            return GH::Planet::FHomeTerrain::IntersectsChunk(HomeCenter,Chunk.Key,Bounds);
+            return GH::Planet::FHomeTerrain::IntersectsChunk(State->Planet().Frame().CenterCm, Chunk.Key, Bounds);
         }) && Body->IsSimulatingPhysics()) Body->WakeAllRigidBodies();
     }
     return true;
@@ -208,11 +207,11 @@ bool AGHHomeScene::SpawnRocks(int32 Count, TArray<AGHFallenRock*>& Spawned)
 
 void AGHHomeScene::ReleaseRocks(TConstArrayView<AGHFallenRock*> Spawned)
 {
-    const auto& Fallen = State->Home().Terrain()->Rocks();
+    const auto& Fallen = State->Planet().Terrain()->Rocks();
     check(Rocks.Num() + Spawned.Num() == Fallen.Num());
     for (auto* Actor : Spawned)
     {
-        Actor->Start(Fallen[Rocks.Num()], State->Home().Revision());
+        Actor->Start(Fallen[Rocks.Num()], State->Planet().Revision());
         Rocks.Add(Actor);
         TrackContact(*Actor);
     }
@@ -227,7 +226,7 @@ void AGHHomeScene::FailBuildingCollision()
 {
     bReady = false;
     UE_LOG(LogTemp, Error, TEXT("GalaxyHaven home building collision failed"));
-    State->Home().Fail(INVTEXT("家园建筑碰撞创建失败，请重新连接服务器。"));
+    State->Planet().Fail(INVTEXT("家园建筑碰撞创建失败，请重新连接服务器。"));
 }
 
 void AGHHomeScene::RemoveBuilding(UGHBuildingBox& Box)

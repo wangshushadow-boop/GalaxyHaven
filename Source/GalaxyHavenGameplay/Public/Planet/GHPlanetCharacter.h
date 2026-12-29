@@ -39,9 +39,10 @@ struct FGHTraversalState
 class AGHBeast;
 class AGHGroundItem;
 class UGHVitals;
+class UGHPlanetInstance;
 struct FGHDashCast;
 
-// 角色移动使用 UE 厘米坐标。地表碰撞来自当前家园，重力方向只取决于球心。
+// 角色移动使用 UE 厘米坐标。地表碰撞和重力方向由当前星球提供。
 UCLASS()
 class GALAXYHAVENGAMEPLAY_API AGHPlanetCharacter : public ACharacter, public IAbilitySystemInterface
 {
@@ -156,5 +157,5 @@ private:
     bool bRejected = false;
     FText ToolFeedback;
     friend class AGHHomeScene;
-    static AGHPlanetCharacter* Land(APlayerController& Player, const GH::Planet::FHomeTerrain& Field, FVector FocusCm);
+    static AGHPlanetCharacter* Land(APlayerController& Player, const UGHPlanetInstance& Instance, FVector FocusCm);
 };

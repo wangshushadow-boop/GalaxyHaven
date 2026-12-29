@@ -15,7 +15,7 @@ namespace GH::Building
         if (!Part.Fixed() || !ValidPlacement(Part)) return EPlacement::Invalid;
         // 首次选星使用独立的候选地表。正式场景须先补齐碰撞，避免把缺块判成空地。
         const auto* State = World.GetGameState<AGHGalaxyGameState>();
-        if (auto* Scene = State ? State->Home().Scene() : nullptr; Scene && !Module::EnsurePart(Scene,Part))
+        if (auto* Scene = State ? State->Planet().Scene() : nullptr; Scene && !Module::EnsurePart(Scene,Part))
             return EPlacement::Pending;
         FCollisionObjectQueryParams Objects;
         for (const auto Channel : {ECC_Pawn,ECC_PhysicsBody,ECC_WorldDynamic,ECC_WorldStatic})

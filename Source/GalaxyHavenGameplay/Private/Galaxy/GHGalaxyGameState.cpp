@@ -1,13 +1,14 @@
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Engine/World.h"
 #include "Net/UnrealNetwork.h"
+#include "Planet/GHPlanetCatalog.h"
 #include <gametools/math/space.hpp>
 
 AGHGalaxyGameState::AGHGalaxyGameState()
 {
     WorldCatalogs = CreateDefaultSubobject<UGHWorldCatalogs>(TEXT("WorldCatalogs"));
-    HomeState = CreateDefaultSubobject<UGHHomeState>(TEXT("Home"));
-    BuildingState = CreateDefaultSubobject<UGHBuildingState>(TEXT("Structures"));
+    ActivePlanet = CreateDefaultSubobject<UGHPlanetInstance>(TEXT("Planet"));
+    ActivePlanet->BuildingState = CreateDefaultSubobject<UGHBuildingState>(TEXT("Structures"));
 }
 
 FVector AGHGalaxyGameState::FBlastCue::Position(FVector V, FVector A, double Age, double Drag) const
@@ -48,8 +49,8 @@ void AGHGalaxyGameState::PublishChart()
         GameplayRules = Store->Snapshot(0);
         Store->Changed.AddUObject(this, &ThisClass::OnTuned, Store);
     }
-    Home().Initialize(Chart, MoveTemp(Field));
-    if (!Home().Terrain())
+    Planet().Initialize(Chart, MoveTemp(Field));
+    if (!Planet().Terrain())
     {
         Chart = {};
         Chart.bFailed = true;
@@ -72,8 +73,9 @@ void AGHGalaxyGameState::ConfigureRules(UGHDebugTuning& Store)
     Store.SetBaseline(P::Skin, Placement.ContactSkinCm);
     Store.SetBaseline(P::SnapEnter, Placement.SnapEnterCm);
     Store.SetBaseline(P::SnapExit, Placement.SnapExitCm);
-    // 调参页的下局家园直径范围只覆盖 H1，初林由专服启动参数与星图决定。
-    if (Chart.Generation.PlanetId == TEXT("H1"))
+    // 下局预设只适用于独立家园。
+    const auto* Definition = GetDefault<UGHPlanetCatalog>()->Find(Chart.Generation.PlanetId);
+    if (Definition && Definition->HomeSlot > 0)
     {
         Store.SetBaseline(P::NewSeed, Chart.Generation.TerrainSeed);
         Store.SetBaseline(P::NewDiameter, Chart.Generation.DiameterM);
@@ -109,11 +111,11 @@ void AGHGalaxyGameState::OnRep_World()
     auto* Store = GetWorld()->GetSubsystem<UGHDebugTuning>();
     if (!Store || !Store->Receive(GameplayRules))
     {
-        Home().Fail(NSLOCTEXT("GHPlanet", "RulesMismatch", "玩法参数版本不兼容，请更新客户端。"));
-        UE_LOG(LogTemp, Error, TEXT("%s"), *Home().Error().ToString());
+        Planet().Fail(NSLOCTEXT("GHPlanet", "RulesMismatch", "玩法参数版本不兼容，请更新客户端。"));
+        UE_LOG(LogTemp, Error, TEXT("%s"), *Planet().Error().ToString());
         return;
     }
-    if (Home().Terrain()) return;
-    Structures().AwaitSnapshot();
-    Home().Initialize(Chart, nullptr);
+    if (Planet().Terrain()) return;
+    Planet().Structures().AwaitSnapshot();
+    Planet().Initialize(Chart, nullptr);
 }

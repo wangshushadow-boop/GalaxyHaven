@@ -6,6 +6,7 @@
 #include "DynamicMesh/DynamicMeshAttributeSet.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "Facility/GHFieldStation.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "GameFramework/PlayerController.h"
 #include "Inventory/GHGroundItem.h"
@@ -51,8 +52,8 @@ void SGHPlanetView::OpenScene(APlayerController& Controller)
     if (Ground) GroundMaterial.Reset(UMaterialInstanceDynamic::Create(Ground,GetTransientPackage()));
     if (State && TerrainMaterial.IsValid() && GroundMaterial.IsValid() && SceneryMaterial.IsValid())
     {
-        Terrain = State->Home().Terrain();
-        Scene = State->Home().Open();
+        Terrain = State->Planet().Terrain();
+        Scene = State->Planet().Open();
     }
     if (Scene.IsValid())
     {
@@ -62,7 +63,7 @@ void SGHPlanetView::OpenScene(APlayerController& Controller)
             for (auto* Character : TActorRange<AGHPlanetCharacter>(World)) DecorateActor(Character);
             for (auto* Item : TActorRange<AGHGroundItem>(World)) DecorateActor(Item);
             for (auto* Chest : TActorRange<AGHStorageChest>(World)) DecorateActor(Chest);
-            Scene->OnChestChanged.AddSP(this, &SGHPlanetView::DecorateActor);
+            for (auto* Station : TActorRange<AGHFieldStation>(World)) DecorateActor(Station);
             SpawnHandle = World->AddOnActorSpawnedHandler(
                 FOnActorSpawned::FDelegate::CreateSP(this, &SGHPlanetView::DecorateActor));
             // 地表可以先于视图就绪。重回星图后复用已有的地表与角色。
@@ -94,7 +95,7 @@ void SGHPlanetView::OpenScene(APlayerController& Controller)
         DistantPlanet = UGHDistantPlanet::Attach(*Scene, Terrain.ToSharedRef(), Ground);
         GH::Planet::BindVegetation(*Scene, Terrain.ToSharedRef(), SceneryMaterial.Get());
         UGHPlanetWater::Attach(*Scene, Terrain.ToSharedRef());
-        Buildings.BindScene(*Scene, State->Structures().Pieces(), TerrainMaterial.Get());
+        Buildings.BindScene(*Scene, State->Planet().Structures().Pieces(), TerrainMaterial.Get());
         Scene->OnDebrisAdded.AddSPLambda(this, [this](AGHBuildingDebris& Group)
         {
             Buildings.AddDebris(Group, TerrainMaterial.Get());
@@ -115,7 +116,7 @@ void SGHPlanetView::CloseScene()
     if (Scene.IsValid() && !bNetworkPlayer)
     {
         auto* State = Scene->GetWorld()->GetGameState<AGHGalaxyGameState>();
-        if (State && State->Home().Scene() == Scene.Get()) State->Home().Close();
+        if (State && State->Planet().Scene() == Scene.Get()) State->Planet().Close();
         Scene.Reset();
     }
 }

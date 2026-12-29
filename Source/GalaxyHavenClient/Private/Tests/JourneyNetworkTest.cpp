@@ -365,7 +365,7 @@ namespace GH::JourneyTests
             if (Book->Completed() != PlatformUpload) return false;
             if (Book->Result() != EPlacement::Ready) return Fail(TEXT("台面设计登记失败"));
             const FVector Mid = Other ? (Local.GetActorLocation() + Other->GetActorLocation()) * .5 : Local.GetActorLocation();
-            const FVector Up = (Mid - Planet::HomeCenter).GetSafeNormal();
+            const FVector Up = Planet::FrameFor(Local.GetWorld()).UpAt(Mid);
             const FVector Across = Other ? Up.Cross(Other->GetActorLocation() - Local.GetActorLocation()).GetSafeNormal() :
                 Local.GetActorForwardVector();
             for (double Range : {450., 400., 500., 360.})
@@ -403,9 +403,9 @@ namespace GH::JourneyTests
             using namespace GH::Building;
             auto* World = Local.GetWorld();
             const auto* Galaxy = World->GetGameState<AGHGalaxyGameState>();
-            if (!Galaxy || !Galaxy->Structures().IsReady()) return false;
+            if (!Galaxy || !Galaxy->Planet().Structures().IsReady()) return false;
             const auto& State = Journey.State();
-            const auto& Pieces = Galaxy->Structures().Pieces();
+            const auto& Pieces = Galaxy->Planet().Structures().Pieces();
             if (!bFirst)
             {
                 // 在同一台面上重复申请，不能扣掉第二人的木材。
@@ -425,7 +425,7 @@ namespace GH::JourneyTests
                 const auto& Removed = Local.Construction().GetBuildReply();
                 if (Removed.Operation != BuildOperation) return false;
                 if (Removed.Result != EPlacement::Ready) return Fail(TEXT("领取后拆除台面仍被拒绝"));
-                if (Galaxy->Structures().Revision() < Removed.Revision || Bag.Revision < Removed.InventoryRevision ||
+                if (Galaxy->Planet().Structures().Revision() < Removed.Revision || Bag.Revision < Removed.InventoryRevision ||
                     IsValid(State.Mill)) return false;
                 int32 Lost = 0;
                 for (const auto& P : Pieces) Lost += int32(P.bRemoved);
@@ -440,9 +440,9 @@ namespace GH::JourneyTests
             if (Step == 3) Placed = Local.Construction().GetBuildReply();
             if (Step >= 3)
             {
-                if (Placed.Operation != BuildOperation || Galaxy->Structures().Revision() < Placed.Revision ||
+                if (Placed.Operation != BuildOperation || Galaxy->Planet().Structures().Revision() < Placed.Revision ||
                     Bag.Revision < Placed.InventoryRevision) return false;
-                if (Placed.Result != EPlacement::Ready || Galaxy->Structures().Revision() != Placed.Revision ||
+                if (Placed.Result != EPlacement::Ready || Galaxy->Planet().Structures().Revision() != Placed.Revision ||
                     Pieces.Num() != 7 || Pieces[0].Id != Placed.PieceId ||
                     Pieces.ContainsByPredicate([](const FPiece& P){
                         return !P.GroundModule() || P.Spec.Shape != EGHShape::Rod2 || P.Spec.Material != 1 ||
@@ -515,7 +515,7 @@ namespace GH::JourneyTests
                 if (Local.TerrainTool().TraceBrush(Brush,Eye,-Up,Hit) != Planet::EBrushResult::Ready ||
                     !Part.Owns(Cast<UGHBuildingBox>(Hit.GetComponent())) || !Cut.Advance(0,Hit,Brush.CuttingRadiusCm()))
                     return Fail(TEXT("钻机未命中同一台面"));
-                const auto Opening = Galaxy->Structures().CheckOpening(Cut,0);
+                const auto Opening = Galaxy->Planet().Structures().CheckOpening(Cut,0);
                 if (Step == 3)
                 {
                     if (Bag.StockCount(1,EGHShape::Rod2) != 0 || Bag.Revision != Placed.InventoryRevision)
@@ -637,7 +637,7 @@ namespace GH::JourneyTests
             using namespace GH::Inventory;
             auto* World = Local.GetWorld();
             const auto* Game = World->GetGameState<AGHGalaxyGameState>();
-            if (!Game || !Game->Structures().IsReady()) return false;
+            if (!Game || !Game->Planet().Structures().IsReady()) return false;
             const auto& Catalog = Game->Catalogs().Offers();
             if (!Catalog.Shops.Version || !Catalog.Recipes.Version || !Catalog.Facilities.Version) return false;
             const auto* Facility = Offers::ResolveDefinition(Action::BuildMill, 8091, World);
@@ -648,7 +648,7 @@ namespace GH::JourneyTests
                 Work->DurationMs.Get(World) != 2000 || Work->Inputs.Num() != 2)
                 return Fail(TEXT("客户端未收到砖坊费用、专用配方或产物"));
             const auto& State = Session.State();
-            const auto& Pieces = Game->Structures().Pieces();
+            const auto& Pieces = Game->Planet().Structures().Pieces();
             if (!bFirst)
             {
                 if (State.Mill || State.Order.Stage != EGHOrder::Idle || State.Order.Id || State.Order.DefinitionId ||

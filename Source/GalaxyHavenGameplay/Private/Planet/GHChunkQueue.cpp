@@ -17,7 +17,7 @@ namespace GH::Planet
         {
             const auto* Slot = Slots.Find(Request.Key);
             if (Slot && Slot->bInstalled) Keep.Add(Request.Key);
-            else if (Request.Tier < EChunkTier::Cache && ++Waiting <= Window) Keep.Add(Request.Key);
+            else if (Request.Priority.tier < EChunkTier::Cache && ++Waiting <= Window) Keep.Add(Request.Key);
         }
         Retire.Reset();
         for (auto It = Slots.CreateIterator(); It; ++It)
@@ -38,11 +38,11 @@ namespace GH::Planet
         TArray<FChunkKey> Keys;
         for (const auto& Request : Order)
         {
-            if (Request.Tier == EChunkTier::Cache) break;
+            if (Request.Priority.tier == EChunkTier::Cache) break;
             auto& Slot = Slots.FindOrAdd(Request.Key);
             if (Slot.bInstalled) continue;
             if (++Waiting > Window) break;
-            bWaitingForInstall |= Request.Tier <= EChunkTier::Active;
+            bWaitingForInstall |= Request.Priority.tier <= EChunkTier::Active;
             if (Slot.Pending || Slot.Request) continue;
             Slot.Request = Serial + 1;
             Keys.Add(Request.Key);

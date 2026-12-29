@@ -11,7 +11,7 @@
 #include "GameFramework/PlayerController.h"
 #include "Net/UnrealNetwork.h"
 #include "Players/GHPlayerSession.h"
-#include "Planet/GHHomeScene.h"
+#include "Planet/GHPlanetFrame.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Rewards/GHContribution.h"
 #include "StateTree.h"
@@ -64,7 +64,8 @@ EGHResult AGHTrainingBeast::SpawnNear(AGHPlanetCharacter& Character, int32 Id, i
     UWorld* World = Character.GetWorld();
     if (!CampMonster(World, Id)) return EGHResult::Missing;
     const FVector Start = Character.GetActorLocation();
-    const FVector Up = (Start - GH::Planet::HomeCenter).GetSafeNormal();
+    const auto Coordinates = GH::Planet::FrameFor(World);
+    const FVector Up = Coordinates.UpAt(Start);
     const FCollisionQueryParams Query(SCENE_QUERY_STAT(TrainingLanding), true, &Character);
     double SpawnDistance = GH::Debug::Read(World, EGHParam::TrainSpawn);
 #if WITH_DEV_AUTOMATION_TESTS
@@ -80,7 +81,7 @@ EGHResult AGHTrainingBeast::SpawnNear(AGHPlanetCharacter& Character, int32 Id, i
         if (!World->LineTraceSingleByChannel(Ground, Probe + Up * 300., Probe - Up * 600., ECC_Visibility, Query) ||
             !Ground.GetComponent()->ComponentHasTag(TEXT("HomeSurface")) || Up.Dot(Ground.ImpactNormal) < .8)
             continue;
-        const FVector Normal = (Ground.ImpactPoint - GH::Planet::HomeCenter).GetSafeNormal();
+        const FVector Normal = Coordinates.UpAt(Ground.ImpactPoint);
         const FVector Position = Ground.ImpactPoint + Normal * 85.;
         if (World->LineTraceTestByChannel(Start + Up * 50., Position, ECC_Visibility, Query)) continue;
         const FRotator Facing = FRotationMatrix::MakeFromZX(Normal, Start - Position).Rotator();

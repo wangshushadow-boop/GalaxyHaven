@@ -148,7 +148,7 @@ void AGHHomeScene::StepStructures(float DeltaSeconds)
 {
     if (!State.IsValid() || !State->HasAuthority()) return;
     // 按目标限额，不按碰撞盒计数。剩余目标保留原顺序，下一步再用最新结构复核。
-    auto& Structures = State->Structures();
+    auto& Structures = State->Planet().Structures();
     Structures.AdvanceBurns();
     TArray<GH::Building::FImpact> Batch;
     const int32 Budget = FMath::Max(1, int32(GH::Debug::Read(GetWorld(), EGHParam::ImpactTargetsPerStep)));

@@ -1,37 +1,56 @@
 #include "Planet/GHPlanetCharacter.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Building/GHBuildingSync.h"
 #include "Engine/Engine.h"
 #include "EngineUtils.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerState.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Misc/AutomationTest.h"
-#include "Misc/Crc.h"
+#include "Tests/GHPlanetChecks.h"
 #include "Planet/GHHomeScene.h"
 #include "Tests/AutomationCommon.h"
 
 namespace GH::Planet::ResourceTest
 {
     // 在三端从初始树表选出同一个目标。重连时仍查原编号，不能跳过已经移除的树。
-    const FTree* Target(const FHomeTerrain& Field)
+    const FTree* Target(const FHomeTerrain& Field, int32 PreloadM)
     {
         FVector Center = Field.Landmarks().Plateau;
         for (const auto& Route : Field.Routes())
             if (Route.Kind == EResourceRoute::Wood) Center = Route.PointsM.Last();
         const FTree* Best = nullptr;
         for (const auto& Tree : Field.Trees())
+        {
+            // 空服重连从台地订阅。预留出生偏移与笔刷邻域，不依赖全星同步。
+            if (FVector::Dist(Tree.RootM, Field.Landmarks().Plateau) + 12. > PreloadM) continue;
             if (!Best || FVector::DistSquared(Tree.RootM, Center) < FVector::DistSquared(Best->RootM, Center))
                 Best = &Tree;
+        }
         return Best;
+    }
+
+    void LogLanding(const AGHGalaxyGameState& State, const AGHPlanetCharacter& Pawn)
+    {
+        const FVector P = Pawn.GetActorLocation();
+        UE_LOG(LogTemp, Display, TEXT("ResourceLanding galaxy=%u player=%d x=%.2f y=%.2f z=%.2f"),
+            State.GetChart().Seed, Pawn.GetPlayerState()->GetPlayerId(), P.X, P.Y, P.Z);
     }
 
     // 路线终点可能在台地加载圈外。只请求真实站位和树根射线需要的碰撞。
     bool TargetReady(AGHGalaxyGameState& State, const FTree& Tree)
     {
-        const FVector Root = HomeCenter + Tree.RootM * 100.;
-        return State.Home().Scene()->EnsureMovement(Root, Root, 550.);
+        const FVector Root = State.Planet().Frame().ToWorld(Tree.RootM);
+        if (!State.HasAuthority())
+        {
+            auto* PC = State.GetWorld()->GetFirstPlayerController();
+            const auto* Sync = PC ? PC->FindComponentByClass<UGHBuildingSync>() : nullptr;
+            if (!Sync || !Sync->Ready() || !Sync->Covers(FBox::BuildAABB(Root, FVector(550.)))) return false;
+        }
+        return State.Planet().Scene()->EnsureMovement(Root, Root, 550.);
     }
 
     AGHGalaxyGameState* Ready(ENetMode Mode)
@@ -40,37 +59,18 @@ namespace GH::Planet::ResourceTest
         {
             auto* World = Context.World();
             auto* State = World && World->GetNetMode() == Mode ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
-            if (State && State->Home().Scene() && State->Home().Scene()->IsReady() && State->Structures().IsReady())
+            if (State && State->Planet().Scene() && State->Planet().Scene()->IsReady() && State->Planet().Structures().IsReady())
                 return State;
         }
         return nullptr;
     }
 
-    uint32 Digest(const FHomeTerrain& Field)
-    {
-        TArray<FIntVector> Points;
-        Field.GetChanges().GenerateKeyArray(Points);
-        Points.Sort([](const auto& A, const auto& B)
-        {
-            if (A.X != B.X) return A.X < B.X;
-            return A.Y != B.Y ? A.Y < B.Y : A.Z < B.Z;
-        });
-        uint32 CRC = 0;
-        for (FIntVector P : Points)
-        {
-            CRC = FCrc::MemCrc32(&P, sizeof(P), CRC);
-            const float Value = Field.GetChanges().FindChecked(P);
-            CRC = FCrc::MemCrc32(&Value, sizeof(Value), CRC);
-        }
-        return CRC;
-    }
-
     // 伐木后树干碰撞消失，开挖后树根下方必须能探到真实凹坑。
     bool Cleared(const AGHGalaxyGameState& State, const FTree& Tree)
     {
-        const auto Field = State.Home().Terrain();
+        const auto Field = State.Planet().Terrain();
         if (!Field->TreeRemoved(Tree.Id) || Field->GetChanges().IsEmpty()) return false;
-        const FVector Root = HomeCenter + Tree.RootM * 100., Up = Tree.RootM.GetSafeNormal();
+        const FVector Root = State.Planet().Frame().ToWorld(Tree.RootM), Up = Tree.RootM.GetSafeNormal();
         FHitResult Hit;
         if (!State.GetWorld()->LineTraceSingleByChannel(Hit, Root + Up * 500., Root - Up * 400., ECC_Visibility))
             return false;
@@ -99,8 +99,8 @@ bool FGHServerResourceRace::RunTest(const FString&)
         if (FPlatformTime::Seconds() - Run->Start > 300.) { AddError(TEXT("等待双人采集超时")); return true; }
         auto* State = Ready(NM_DedicatedServer);
         if (!State) return false;
-        const auto Field = State->Home().Terrain();
-        const auto* Tree = Target(*Field);
+        const auto Field = State->Planet().Terrain();
+        const auto* Tree = Target(*Field, State->Planet().Radii().PreloadM);
         if (!TestNotNull(TEXT("存在可采树"), Tree)) return true;
         TArray<AGHPlanetCharacter*> Walkers;
         int32 Wood = 0;
@@ -109,14 +109,15 @@ bool FGHServerResourceRace::RunTest(const FString&)
             auto* PC = Cast<APlayerController>(Pawn->GetController());
             const auto* Bag = PC ? PC->FindComponentByClass<UGHInventoryComponent>() : nullptr;
             if (!Bag || !Bag->GetSnapshot().Revision) continue;
-            if (!Run->bPlaced && Pawn->HeldItem() != EGHHeldItem::Shovel) return false;
+            if (!Run->bPlaced && (!Pawn->GetPlayerState() || !Pawn->GetCharacterMovement()->IsMovingOnGround() ||
+                Pawn->HeldItem() != EGHHeldItem::Shovel)) return false;
             Wood += Bag->GetSnapshot().Quantity(GH::Inventory::Wood);
             Walkers.Add(Pawn);
         }
         if (Walkers.Num() != 2) return false;
         if (!Run->bPlaced)
         {
-            auto& Home = State->Home();
+            auto& Home = State->Planet();
             if (!TargetReady(*State, *Tree)) return false;
             // 试算满包拒绝，不改变随后参与竞采的玩家背包。
             auto Full = Walkers[0]->GetController()->FindComponentByClass<UGHInventoryComponent>()->GetSnapshot();
@@ -135,9 +136,10 @@ bool FGHServerResourceRace::RunTest(const FString&)
             for (int32 I = 0; I < 2; ++I)
             {
                 auto* Pawn = Walkers[I];
+                LogLanding(*State, *Pawn);
                 const FVector Away = Side * (I ? -1. : 1.);
                 const FVector Normal = (Tree->RootM + Away * 2.5).GetSafeNormal();
-                const FVector Body = HomeCenter + Normal * ((Field->Radius() + Field->SurfaceHeight(Normal)) * 100. + 130.);
+                const FVector Body = State->Planet().Frame().ToWorld(Normal * (Field->Radius() + Field->SurfaceHeight(Normal) + 1.3));
                 const FRotator Facing = FRotationMatrix::MakeFromZX(Normal, -Away).Rotator();
                 Pawn->GetCharacterMovement()->SetGravityDirection(-Normal);
                 if (!TestTrue(TEXT("玩家到达采集点"), Pawn->TeleportTo(Body, Facing))) return true;
@@ -148,12 +150,12 @@ bool FGHServerResourceRace::RunTest(const FString&)
             UE_LOG(LogTemp, Display, TEXT("ServerResourceRace placed tree=%d"), Tree->Id);
             return false;
         }
-        const int32 Rev = State->Home().Revision();
+        const int32 Rev = State->Planet().Revision();
         if (Rev < 2) return false;
         if (TestTrue(TEXT("两次竞采只成功伐木和挖掘各一次"), Rev == 2 && Cleared(*State, *Tree) &&
             Wood - Run->Wood == Field->TreeWood()))
             UE_LOG(LogTemp, Display, TEXT("ServerResourceRace OK tree=%d wood=%d rev=%d samples=%d crc=%08x"),
-                Tree->Id, Wood - Run->Wood, Rev, Field->GetChanges().Num(), Digest(*Field));
+                Tree->Id, Wood - Run->Wood, Rev, Field->GetChanges().Num(), Checks::EditDigest(*Field));
         return true;
     }));
     return true;
@@ -180,7 +182,7 @@ bool FGHClientResourceRace::RunTest(const FString&)
     {
         const double Now = FPlatformTime::Seconds();
         auto* State = Ready(NM_Client);
-        const int32 Rev = State ? State->Home().Revision() : INDEX_NONE;
+        const int32 Rev = State ? State->Planet().Revision() : INDEX_NONE;
         const auto Fail = [&](const TCHAR* Reason)
         {
             AddError(FString::Printf(TEXT("NetworkResourceRace %s 轮次=%d 阶段=%d 修订=%d"),
@@ -199,22 +201,24 @@ bool FGHClientResourceRace::RunTest(const FString&)
         const auto& Stock = Bag->GetSnapshot();
         if (Run->Stage == EStage::Land)
         {
+            if (!Pawn->GetPlayerState()) return false;
             if (Rev || Stock.bFreeTerrain) return Fail(TEXT("需要普通空服"));
             Pawn->Hands().EquipEntry(EEntry::Fill);
             if (Pawn->HeldItem() != EGHHeldItem::Shovel) return false;
+            LogLanding(*State, *Pawn);
             Run->Wood = Stock.Quantity(GH::Inventory::Wood);
             Run->Soil = Stock.Quantity(GH::Inventory::Soil);
             Run->Stage = EStage::Preview;
             return false;
         }
 
-        const auto Field = State->Home().Terrain();
-        const auto* Tree = Target(*Field);
+        const auto Field = State->Planet().Terrain();
+        const auto* Tree = Target(*Field, State->Planet().Radii().PreloadM);
         if (!Tree) return Fail(TEXT("缺失目标树"));
         const bool bTree = !Run->Round;
         if (Run->Stage == EStage::Preview)
         {
-            const FVector Root = HomeCenter + Tree->RootM * 100., Up = Tree->RootM.GetSafeNormal();
+            const FVector Root = State->Planet().Frame().ToWorld(Tree->RootM), Up = Tree->RootM.GetSafeNormal();
             if (FVector::Dist(Pawn->GetActorLocation(), Root) > 500.) return false;
             if (!TargetReady(*State, *Tree)) return false;
             const FVector Eye = bTree ? Pawn->GetActorLocation() + Up * 50. : Root + Up * 220.;
@@ -223,7 +227,7 @@ bool FGHClientResourceRace::RunTest(const FString&)
             Brush.Tune(World);
             FHitResult Hit;
             if (Pawn->TerrainTool().TraceBrush(Brush, Eye, Aim, Hit) != EBrushResult::Ready ||
-                (bTree ? State->Home().Scene()->TreeId(Hit.GetComponent()) != Tree->Id :
+                (bTree ? State->Planet().Scene()->TreeId(Hit.GetComponent()) != Tree->Id :
                     !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface"))))
                 return Fail(TEXT("未命中预期的树干或树下地表"));
             Run->Request = FGHTerrainRequest(*State, Brush, Eye, Aim, Hit.ImpactPoint);
@@ -270,13 +274,13 @@ bool FGHClientResourceRace::RunTest(const FString&)
         if (Rev != 2 || (bWon ? Soil <= 0 : Soil != 0) || !Cleared(*State, *Tree))
             return Fail(TEXT("挖掘入包或碰撞不符"));
         UE_LOG(LogTemp, Display, TEXT("NetworkResourceRace OK tree=%d wood=%d rev=%d samples=%d crc=%08x"),
-            Tree->Id, Wood, Rev, Field->GetChanges().Num(), Digest(*Field));
+            Tree->Id, Wood, Rev, Field->GetChanges().Num(), Checks::EditDigest(*Field));
         return true;
     }));
     return true;
 }
 
-// 已施工场景中新加入者直接检查落地前安装的快照，不能靠后续操作触发补发。
+// 重连后等待台地和角色订阅范围追平，不能靠后续施工触发补发。
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHClientResourceRestore, "GalaxyHaven.Network.ResourceRestore",
     EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
 
@@ -292,13 +296,13 @@ bool FGHClientResourceRestore::RunTest(const FString&)
         auto* PC = State ? State->GetWorld()->GetFirstPlayerController() : nullptr;
         auto* Pawn = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
         if (!Pawn || !Pawn->GetCharacterMovement()->IsMovingOnGround()) return false;
-        const auto Field = State->Home().Terrain();
-        const auto* Tree = Target(*Field);
-        const int32 Rev = State->Home().Revision();
+        const auto Field = State->Planet().Terrain();
+        const auto* Tree = Target(*Field, State->Planet().Radii().PreloadM);
+        const int32 Rev = State->Planet().Revision();
         if (Tree && !TargetReady(*State, *Tree)) return false;
         if (TestTrue(TEXT("重连已追平树木、挖掘与地表碰撞"), Tree && Rev == 2 && Cleared(*State, *Tree)))
             UE_LOG(LogTemp, Display, TEXT("NetworkResourceRestore OK tree=%d rev=%d samples=%d crc=%08x"),
-                Tree->Id, Rev, Field->GetChanges().Num(), Digest(*Field));
+                Tree->Id, Rev, Field->GetChanges().Num(), Checks::EditDigest(*Field));
         return true;
     }));
     return true;

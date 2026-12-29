@@ -85,7 +85,7 @@ namespace GH::Planet
     {
         // 每个共享顶点只提出一个候选。位置、存活、树形和排斥次序各用独立的键。
         const auto Directions = Climate.SurfaceGrid().directions();
-        const bool bForest = Config.TemplateId == TEXT("Forest");
+        const bool bForest = Config.bResourceForest;
         // 初林按球面面积分配树干碰撞预算，半径 300 米时达到同步上限。
         const int32 Limit = bForest ? FMath::RoundToInt32(MaxHomeTrees * FMath::Square(Field.Radius() / 300.)) : 768;
         const double Cover = Config.TreeCoverPercent * .01;

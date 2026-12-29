@@ -5,8 +5,6 @@
 #include "Building/GHBuildingDebris.h"
 #include "Building/GHBuildingSync.h"
 #include "Galaxy/GHGalaxyGameState.h"
-#include "Inventory/GHStorageChest.h"
-#include "Facility/GHFieldStation.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
 #include "PhysicsEngine/BodyInstance.h"
@@ -26,25 +24,17 @@ void AGHHomeScene::SyncContacts()
     for (auto* Rock : TActorRange<AGHFallenRock>(GetWorld())) Rock->Reconcile();
 }
 
-void AGHHomeScene::SyncFacilities()
-{
-    // 箱子、设施的 Actor 持有会话身份。仅切换本端交互和表现，不能借卸载触发 EndPlay。
-    for (auto* Chest : TActorRange<AGHStorageChest>(GetWorld())) Chest->SyncArea(*this);
-    for (auto* Station : TActorRange<AGHFieldStation>(GetWorld()))
-        Station->SetAreaActive(WantsCollision(Station->AreaBounds()));
-}
-
 bool AGHHomeScene::RestoreContacts(FChunkDemand& Restore) const
 {
-    const auto Field = State->Home().Terrain();
-    for (int32 I : State->Home().PendingRoots)
+    const auto Field = State->Planet().Terrain();
+    for (int32 I : State->Planet().PendingRoots)
         if (!Restore.RequireSphere(Field->Trees()[I].RootM, .5)) return false;
     for (const auto& Rock : Field->Rocks())
     {
-        const auto Pose = Rock->Pose.Get(FTransform(HomeCenter + FVector(Rock->Origin) * 100.));
-        if (!Restore.RequireWorld(Rock->WorldBounds(Pose), ContactMarginCm)) return false;
+        const auto Pose = Rock->Pose.Get(FTransform(State->Planet().Frame().ToWorld(FVector(Rock->Origin))));
+        if (!Restore.RequireWorld(State->Planet().Frame(), Rock->WorldBounds(Pose), ContactMarginCm)) return false;
     }
-    const auto& Buildings = State->Structures();
+    const auto& Buildings = State->Planet().Structures();
     for (const auto Key : Buildings.PendingReleaseChunks) Restore.Require(Key);
     TMap<int32, FTransform> Restored;
     for (const auto& Part : Buildings.Pieces())
@@ -54,10 +44,10 @@ bool AGHHomeScene::RestoreContacts(FChunkDemand& Restore) const
         if (Part.bRemoved) continue;
         if (const auto* Delta = Restored.Find(Part.GroupId))
         {
-            if (!Restore.RequireWorld(Part.StockBounds().TransformBy(Part.Pose() * (*Delta)), ContactMarginCm)) return false;
+            if (!Restore.RequireWorld(State->Planet().Frame(), Part.StockBounds().TransformBy(Part.Pose() * (*Delta)), ContactMarginCm)) return false;
         }
         else if (Part.Fixed() && Buildings.PendingFootings.Contains(Part.Id) &&
-            !Restore.RequireWorld(Part.WorldBounds(), 1.)) return false;
+            !Restore.RequireWorld(State->Planet().Frame(), Part.WorldBounds(), 1.)) return false;
     }
     return true;
 }
@@ -84,7 +74,7 @@ namespace
         const double Padding = Margin + FMath::Min(Angle, 2.) * Radius;
         const FBox Area = Bounds + Bounds.ShiftBy(Travel);
         const auto* Group = Cast<AGHBuildingDebris>(Body.GetOwner());
-        if (!Group || FChunkBox::FromWorld(Area, Padding)) return Require(Area, Padding);
+        if (!Group || FChunkBox::FromWorld(FrameFor(Body.GetWorld()), Area, Padding)) return Require(Area, Padding);
 
         // 极长组按成员检查。用弦线覆盖成员中心的轨迹，二阶导数上界给出最大弦偏差。
         if (Group->GetMembers().IsEmpty()) return false;
@@ -107,7 +97,7 @@ bool FContactMotion::PrepareStep(UPrimitiveComponent& Body, double Seconds)
 {
     if (!Held && (!Body.IsSimulatingPhysics() || !Body.IsAnyRigidBodyAwake())) return false;
     const auto* State = Body.GetWorld()->GetGameState<AGHGalaxyGameState>();
-    auto* Scene = State ? State->Home().Scene() : nullptr;
+    auto* Scene = State ? State->Planet().Scene() : nullptr;
     const bool bAuthority = Body.GetOwner()->HasAuthority();
     if (Held && !bAuthority)
     {
@@ -152,7 +142,7 @@ bool AGHHomeScene::TrackContact(const AActor& Actor, FChunkDemand* Demand)
     TSet<FChunkKey> Keys;
     const auto Require = [&](const FBox& Box, double Margin)
     {
-        const auto Range = FChunkBox::FromWorld(Box, Margin);
+        const auto Range = FChunkBox::FromWorld(State->Planet().Frame(), Box, Margin);
         if (!Range) return false;
         Range->Visit([&](FChunkKey Key)
         {

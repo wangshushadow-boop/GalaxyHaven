@@ -44,7 +44,7 @@ namespace GH::Building
     FReply SBlueprintPanel::SampleGroup(const FPiece& Base)
     {
         const auto* Scene = State();
-        if (!Scene || !Scene->Structures().IsReady() ||
+        if (!Scene || !Scene->Planet().Structures().IsReady() ||
             (Active() && !Quick()) || Held() || Session.Volume()) return FReply::Handled();
 
         FBlueprintDesign Design;

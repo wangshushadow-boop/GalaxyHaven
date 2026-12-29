@@ -57,7 +57,7 @@ namespace GH::Planet
                         Component->SetGenerateOverlapEvents(false);
                         Component->SetCollisionEnabled(ECollisionEnabled::NoCollision);
                         Component->SetCastShadow(false);
-                        Component->SetWorldLocation(HomeCenter);
+                        Component->SetWorldLocation(FrameFor(Owner.GetWorld()).CenterCm);
                         Component->SetStaticMesh(Prototype);
                         Component->SetCullDistances(3300, 4100);
                         Component->SetNumCustomDataFloats(3);

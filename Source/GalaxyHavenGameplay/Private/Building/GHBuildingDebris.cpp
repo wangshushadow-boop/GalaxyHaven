@@ -47,7 +47,7 @@ void AGHBuildingDebris::Prepare(const GH::Building::FPiece& Root, int32 Count, b
 {
     Release.GroupId = Root.Id;
     Release.MemberCount = Count;
-    Release.TerrainRevision = GetWorld()->GetGameState<AGHGalaxyGameState>()->Home().Revision();
+    Release.TerrainRevision = GetWorld()->GetGameState<AGHGalaxyGameState>()->Planet().Revision();
     Release.bFromFire = bFromFire;
     SetActorTransform(Root.Pose());
 }
@@ -55,7 +55,7 @@ void AGHBuildingDebris::Prepare(const GH::Building::FPiece& Root, int32 Count, b
 void AGHBuildingDebris::OnRep_Release()
 {
     auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    if (auto* Scene = State ? State->Home().Scene() : nullptr; Scene && Scene->IsReady())
+    if (auto* Scene = State ? State->Planet().Scene() : nullptr; Scene && Scene->IsReady())
         Reconcile(*Scene);
 }
 
@@ -83,10 +83,10 @@ void AGHBuildingDebris::Deactivate(AGHHomeScene& Scene)
 void AGHBuildingDebris::Reconcile(AGHHomeScene& Scene)
 {
     if (Release.MemberCount <= 0 || !Scene.State.IsValid()) return;
-    const auto& Structures = Scene.State->Structures();
+    const auto& Structures = Scene.State->Planet().Structures();
     // 刚体通道可以先于建筑或地形增量到达，等释放时的现场安装完毕。
     if (!bActive && (Structures.Revision() < Release.BuildRevision ||
-        Scene.State->Home().Revision() < Release.TerrainRevision)) return;
+        Scene.State->Planet().Revision() < Release.TerrainRevision)) return;
     const auto& Pieces = Structures.Pieces();
     const int32 GroupId = GetGroupId();
     const auto* Sync = HasAuthority() ? nullptr : GH::Planet::LocalSync(*GetWorld());
@@ -221,7 +221,7 @@ void AGHBuildingDebris::Tick(float DeltaSeconds)
         const double Speed = PendingSpeed;
         PendingSpeed = 0.;
         auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-        if (State && State->Structures().SplitDebris(*this, Speed, PendingPoint)) return;
+        if (State && State->Planet().Structures().SplitDebris(*this, Speed, PendingPoint)) return;
     }
     auto* Body = CastChecked<UPrimitiveComponent>(GetRootComponent());
     // 客户端按相同球形重力模拟，专服在睡眠和唤醒的切换帧立即同步根刚体。
@@ -236,14 +236,14 @@ void AGHBuildingDebris::Tick(float DeltaSeconds)
         }
     }
     if (!bAwake) return;
-    const FVector Down = (GH::Planet::HomeCenter - Body->GetCenterOfMass()).GetSafeNormal();
+    const FVector Down = GH::Planet::FrameFor(GetWorld()).GravityAt(Body->GetCenterOfMass());
     Body->AddForce(Down * FMath::Abs(GetWorld()->GetGravityZ()), NAME_None, true);
 }
 
 void AGHBuildingDebris::EndPlay(const EEndPlayReason::Type Reason)
 {
     auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    if (auto* Scene = State ? State->Home().Scene() : nullptr; Scene && Scene->FindDebris(GetGroupId()) == this)
+    if (auto* Scene = State ? State->Planet().Scene() : nullptr; Scene && Scene->FindDebris(GetGroupId()) == this)
         Scene->Debris.Remove(GetGroupId());
     bActive = false;
     Super::EndPlay(Reason);

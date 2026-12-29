@@ -16,6 +16,7 @@
 
 class AGHWildBeast;
 class AGHHomeScene;
+class UGHPlanetInstance;
 class AGHPlanetCharacter;
 
 namespace GH::AI
@@ -187,6 +188,8 @@ private:
     GH::AI::EStep RequestRoute(FStepContext& Frame, const GH::AI::FSurfaceGoal& Goal, double StrideCm);
     void ResolvePursuit(FStepContext& Frame, GH::AI::EWildOp Op, GH::AI::EStep Result);
 
+    // 种群绑定会话星球，场景可反复卸载。休眠记录不引用旧场景。
+    TWeakObjectPtr<UGHPlanetInstance> Habitat;
     TWeakObjectPtr<AGHHomeScene> Scene;
     FTimerHandle Timer;
     FRandomStream Random;

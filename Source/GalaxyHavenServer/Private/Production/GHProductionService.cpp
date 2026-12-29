@@ -80,7 +80,7 @@ EGHResult FGHProductionService::Execute(UGHPlayerSession& Session, const GH::Jou
 
     if (J.Mill) return R::Already;
     if (!GH::Production::CanStartOrder(J.Order.Stage)) return R::Busy;
-    if (Intent.Building != C.State.Structures().Revision()) return R::Stale;
+    if (Intent.Building != C.State.Planet().Structures().Revision()) return R::Stale;
     GH::Facility::FMillSite Site;
     const auto Status = GH::Facility::SelectMillSite(C.Player, C.State, Site);
     if (Status != R::Success) return Status;

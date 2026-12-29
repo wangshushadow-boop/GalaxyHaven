@@ -29,7 +29,7 @@ AGHGroundItem* AGHGroundItem::Drop(AGHPlanetCharacter& Character, FGHBagSlot Sta
     constexpr double Offset = 90., Lift = 16.;
     const FVector Probe = Up*195.;
     const auto* State = World->GetGameState<AGHGalaxyGameState>();
-    if (auto* Scene = State ? State->Home().Scene() : nullptr;
+    if (auto* Scene = State ? State->Planet().Scene() : nullptr;
         Scene && !Scene->EnsureMovement(Origin, Origin - Probe, Offset + Lift)) return nullptr;
     const FCollisionQueryParams Query(SCENE_QUERY_STAT(GroundItem),true,&Character);
     for (double Turn : {0.,60.,-60.,120.,-120.,180.})
@@ -53,7 +53,7 @@ bool AGHGroundItem::InReach(const AGHPlanetCharacter& Character) const
     const FVector Start = Character.GetActorLocation();
     if (FVector::DistSquared(Start,GetActorLocation()) > FMath::Square(GH::Debug::Read(GetWorld(),EGHParam::PickupReach))) return false;
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    if (auto* Scene = State ? State->Home().Scene() : nullptr;
+    if (auto* Scene = State ? State->Planet().Scene() : nullptr;
         Scene && !Scene->EnsureMovement(Start, GetActorLocation(), 1.)) return false;
     return !GetWorld()->LineTraceTestByChannel(Start,GetActorLocation(),ECC_Visibility,
         FCollisionQueryParams(SCENE_QUERY_STAT(PickUpItem),false,&Character));

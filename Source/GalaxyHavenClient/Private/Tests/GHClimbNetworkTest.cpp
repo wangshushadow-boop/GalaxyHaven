@@ -71,18 +71,19 @@ bool FGHClimbNetworkTest::RunTest(const FString&)
         const bool bDriver = Local->GetPlayerState()->GetPlayerId() < Other->GetPlayerState()->GetPlayerId();
         auto* Pawn = bDriver ? Local : Other;
         const auto* Move = Pawn->GetCharacterMovement();
-        const FVector Radial = Pawn->GetActorLocation()-GH::Planet::HomeCenter;
-        const FVector Up = Radial.GetSafeNormal();
+        const auto& Coordinates = State->Planet().Frame();
+        const double RadiusCm = FVector::Dist(Pawn->GetActorLocation(), Coordinates.CenterCm);
+        const FVector Up = Coordinates.UpAt(Pawn->GetActorLocation());
         const double Speed = Pawn->GetVelocity().Dot(Up);
         const bool bGround = Move->IsMovingOnGround();
         const bool bClimbing = Pawn->GetTraversal()==EGHTraversal::Climb;
-        const auto& Parts = State->Structures().Pieces();
+        const auto& Parts = State->Planet().Structures().Pieces();
         if (Run->Step==EStep::Ready)
         {
             // 观察者先蹲下报到，确保双方都能从静止落点开始采样。
             if (!bGround || !Local->GetCharacterMovement()->IsMovingOnGround() || (bDriver && !Other->bIsCrouched))
                 return false;
-            Run->Radius = Radial.Size();
+            Run->Radius = RadiusCm;
             Run->Climber = Pawn;
             Run->Visibility = Pawn->GetMesh()->VisibilityBasedAnimTickOption;
             Pawn->GetMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
@@ -95,7 +96,7 @@ bool FGHClimbNetworkTest::RunTest(const FString&)
             Run->Step = bDriver ? EStep::Hold : EStep::Land;
             return false;
         }
-        const double Height = Radial.Size()-Run->Radius;
+        const double Height = RadiusCm-Run->Radius;
         if (Run->Step<=EStep::Land)
         {
             Run->Jump = FMath::Max(Run->Jump,Height);

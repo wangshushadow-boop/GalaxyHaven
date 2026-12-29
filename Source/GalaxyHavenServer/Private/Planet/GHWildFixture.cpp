@@ -10,11 +10,11 @@
 // 成本和战斗夹具保留固定随机流及指定站位。仅玩家相对靶位允许进入预留区。
 bool UGHWildlife::PlaceFixture(int32 Index, const AGHPlanetCharacter* Near)
 {
-    using GH::Planet::HomeCenter;
     using GH::AI::Ground;
     using GH::AI::FSpawnPose;
     auto& World = *GetWorld();
     if (!IsCurrent(Scene.Get()) || !Herd.IsValidIndex(Index)) return false;
+    const auto& Coordinates = Habitat->Frame();
     const auto& Species = World.GetGameState<AGHGalaxyGameState>()->Catalogs().Monsters().WildMonsterIds;
     if (Herd[Index].Beast.IsValid() || Species.IsEmpty()) return false;
     const bool bInPack = Herd[Index].bInPack;
@@ -32,17 +32,17 @@ bool UGHWildlife::PlaceFixture(int32 Index, const AGHPlanetCharacter* Near)
             const double Offset = ((Attempt + 1) / 2) * (Attempt % 2 ? 11.25 : -11.25);
             const double Yaw = (Index == 0 ? -90. : 35.) + Offset;
             const FVector Forward = Near->GetActorForwardVector().RotateAngleAxis(Yaw, Near->GetActorUpVector());
-            Up = (Origin - HomeCenter + Forward * 750.).GetSafeNormal();
+            Up = Coordinates.UpAt(Origin + Forward * 750.);
         }
         else if (bArcheryTest)
         {
             // 从角色前方向两侧寻找约 21 米外的可见落点，保留实际地表、遮挡和飞行时间。
             const double Yaw = ((Attempt + 1) / 2) * (Attempt % 2 ? 11.25 : -11.25);
             const FVector Forward = Near->GetActorForwardVector().RotateAngleAxis(Yaw, Near->GetActorUpVector());
-            Up = (Origin - HomeCenter + Forward * 2150.).GetSafeNormal();
+            Up = Coordinates.UpAt(Origin + Forward * 2150.);
         }
         else if (bTarget)
-            Up = (Origin - HomeCenter - Near->GetActorRightVector() * 700.).GetSafeNormal();
+            Up = Coordinates.UpAt(Origin - Near->GetActorRightVector() * 700.);
         auto Result = ProbeSpawn(Up, FVector::ForwardVector, nullptr,
             bTarget ? ESpawnSite::Target : ESpawnSite::Fixture);
         if (!Result.IsType<FSpawnPose>()) continue;
@@ -64,9 +64,9 @@ bool UGHWildlife::PlaceFixture(int32 Index, const AGHPlanetCharacter* Near)
             bool Passable = true;
             for (int32 Offset = -640; Offset <= 200; Offset += 40)
             {
-                const FVector Along = (Point - HomeCenter + Tangent * Offset).GetSafeNormal();
+                const FVector Along = Coordinates.UpAt(Point + Tangent * Offset);
                 FVector Sample;
-                if (!Ground(World, Along, Radius + 2000., Radius - 1800., Sample) ||
+                if (!Ground(World, Coordinates, Along, Radius + 2000., Radius - 1800., Sample) ||
                     World.LineTraceTestByChannel(Start, Sample, ECC_Visibility, Query))
                 {
                     Passable = false;

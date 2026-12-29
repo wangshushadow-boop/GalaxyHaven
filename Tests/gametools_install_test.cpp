@@ -22,6 +22,7 @@
 #include <gametools/terrain/hydrology.hpp>
 #include <gametools/terrain/soil.hpp>
 #include <gametools/voxel/footprint.hpp>
+#include <gametools/voxel/demand.hpp>
 #include <cmath>
 #include <cstdio>
 #include <numbers>
@@ -138,6 +139,14 @@ int main()
         Snap.poses.front().origin != building::GridPoint{0, 3, 0})
     {
         std::fputs("generate_poses failed\n", stderr);
+        return 1;
+    }
+
+    const auto Bands = voxel::ChunkBands::make(24, 48, 72, 96);
+    if (!Bands || !Bands->observe(96 * 96) || Bands->observe(96 * 96)->subscribe(false) ||
+        !Bands->observe(96 * 96)->subscribe(true) || Bands->observe(97 * 97))
+    {
+        std::fputs("chunk subscription failed\n", stderr);
         return 1;
     }
 

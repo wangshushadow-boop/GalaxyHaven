@@ -57,7 +57,7 @@ namespace GH::Planet
     bool FHomeClimate::Build(uint32 Seed, double RadiusM, const FGHPlanetTemplateRow& Config,
         const FHomeLayout& Layout, TFunctionRef<double(FVector)> BaseHeight)
     {
-        Grid = Basin::SphereGrid::build(Config.TemplateId == TEXT("Forest") ? 6 : 4);
+        Grid = Basin::SphereGrid::build(Config.bResourceForest ? 6 : 4);
         if (!Grid) return false;
         Radius = RadiusM;
         Reaches.Reset();

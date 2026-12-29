@@ -78,7 +78,7 @@ GH::Building::EPlacement UGHConstructionComponent::CommitPlacement(const FGHBuil
         !Controller || Controller->GetPawn() != GetOwner())
         return EPlacement::Stale;
     // 用实际占位申请缺失块，远景相机和客户端自报坐标不能扩大订阅范围。
-    const auto& Pieces = State->Structures().Pieces();
+    const auto& Pieces = State->Planet().Structures().Pieces();
     FBox Area(ForceInit);
     for (const auto& Part : Plan.Added) Area += Part.WorldBounds();
     for (const auto& Part : Plan.Updated) Area += Part.WorldBounds();
@@ -97,7 +97,7 @@ GH::Building::EPlacement UGHConstructionComponent::CommitPlacement(const FGHBuil
         Area += Request.Drag.Eye;
     }
     if (Area.IsValid) Area = Area.ExpandBy(2.);
-    if (!State->Home().IsCurrentSite(Request.TerrainRevision, Request.Revision, Area)) return EPlacement::Stale;
+    if (!State->Planet().IsCurrentSite(Request.TerrainRevision, Request.Revision, Area)) return EPlacement::Stale;
     auto* Bag = Controller->FindComponentByClass<UGHInventoryComponent>();
     if (!Bag || Bag->GetSnapshot().Revision != Request.InventoryRevision) return EPlacement::Stale;
     const auto Pay = [&]()
@@ -108,7 +108,7 @@ GH::Building::EPlacement UGHConstructionComponent::CommitPlacement(const FGHBuil
     {
         const int32 Slot = Algo::BinarySearchBy(Pieces,Request.TargetId,&FPiece::Id);
         if (Slot == INDEX_NONE) return EPlacement::Stale;
-        const auto Status = State->Structures().Dismantle(Pieces[Slot], Pay);
+        const auto Status = State->Planet().Structures().Dismantle(Pieces[Slot], Pay);
         if (Status != EPlacement::Ready) return Status;
         PieceId = Request.TargetId;
         return EPlacement::Ready;
@@ -118,22 +118,22 @@ GH::Building::EPlacement UGHConstructionComponent::CommitPlacement(const FGHBuil
     const bool bTrim = Request.Action == EGHBuildAction::Shorten;
     if (bTrim && (Plan.Updated.Num() != 1 || Plan.Updated[0].Id != Request.TargetId)) return EPlacement::Invalid;
     const int32 First = bTrim || Plan.Added.IsEmpty() ? Request.TargetId : Plan.Added[0].Id;
-    const int32 Index = State->Structures().Pieces().Num();
+    const int32 Index = State->Planet().Structures().Pieces().Num();
     const int32 Added = Plan.Added.Num();
-    const auto Status = State->Structures().CommitConstruction(
+    const auto Status = State->Planet().Structures().CommitConstruction(
         {MoveTemp(Plan.Added), Plan.Updated, Plan.Kept, Plan.Retired, bTrim ? First : 0}, Pay);
     if (Status != EPlacement::Ready) return Status;
     PieceId = First;
     if (Request.Action == EGHBuildAction::Place && Request.Pattern == EGHBuildPattern::One)
     {
-        const auto& Part = State->Structures().Pieces()[Index];
+        const auto& Part = State->Planet().Structures().Pieces()[Index];
         UE_LOG(LogTemp, Display, TEXT("GalaxyHaven building committed id=%d floor=%d kind=%d rev=%d collision=%d"),
-            PieceId, Part.FloorId, int32(Part.Kind), State->Structures().Revision(), Part.Body.IsValid());
+            PieceId, Part.FloorId, int32(Part.Kind), State->Planet().Structures().Revision(), Part.Body.IsValid());
     }
     else
     {
         UE_LOG(LogTemp, Display, TEXT("GalaxyHaven construction pattern=%d added=%d kept=%d retired=%d rev=%d"),
-            int32(Request.Pattern), Added, Plan.Kept.Num(), Plan.Retired.Num(), State->Structures().Revision());
+            int32(Request.Pattern), Added, Plan.Kept.Num(), Plan.Retired.Num(), State->Planet().Structures().Revision());
     }
     return EPlacement::Ready;
 }
@@ -177,7 +177,7 @@ void UGHConstructionComponent::ServerQueryBuild_Implementation(int32 Operation)
         return;
     }
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    ClientBuildResult(Operation,0,State ? State->Structures().Revision() : 0,
+    ClientBuildResult(Operation,0,State ? State->Planet().Structures().Revision() : 0,
         uint8(GH::Building::EPlacement::Stale),true,EGHBuildAction::Place,0);
 }
 
@@ -203,7 +203,7 @@ void UGHConstructionComponent::ServerBuild_Implementation(const FGHBuildRequest&
     {
         // 已处理但回执已过期。按查询落空回应，不重放动作，也不占用新的操作号。
         Reply.Result = GH::Building::EPlacement::Stale;
-        Reply.Revision = State ? State->Structures().Revision() : 0;
+        Reply.Revision = State ? State->Planet().Structures().Revision() : 0;
         Reply.bReplay = true;
     }
     else if (Operation > 0 && LastProcessedBuild < MAX_int32 && Operation == LastProcessedBuild + 1)
@@ -217,7 +217,7 @@ void UGHConstructionComponent::ServerBuild_Implementation(const FGHBuildRequest&
             Controller->FindComponentByClass<UGHInventoryComponent>() : nullptr;
         GH::Building::Baseline::FSample Sample;
         if (Inventory) Sample.BeforeStock = GH::Building::Baseline::InventoryDigest(Inventory->GetSnapshot());
-        const int32 SceneCount = State ? State->Structures().Pieces().Num() : 0;
+        const int32 SceneCount = State ? State->Planet().Structures().Pieces().Num() : 0;
         const double Start = FPlatformTime::Seconds();
 #endif
         const auto* Sync = Controller ? Controller->FindComponentByClass<UGHBuildingSync>() : nullptr;
@@ -230,12 +230,12 @@ void UGHConstructionComponent::ServerBuild_Implementation(const FGHBuildRequest&
         const double Duration = FPlatformTime::Seconds()-Start;
         if (Inventory) Sample.AfterStock = GH::Building::Baseline::InventoryDigest(Inventory->GetSnapshot());
         Sample.Finish(TEXT("authority"),int32(Request.Action),int32(Request.Pattern),
-            State ? State->Structures().Revision() : 0,int32(Reply.Result),SceneCount,Duration);
+            State ? State->Planet().Structures().Revision() : 0,int32(Reply.Result),SceneCount,Duration);
         if (State && FParse::Param(FCommandLine::Get(), TEXT("GHTraceBuildSync")))
             UE_LOG(LogTemp, Display, TEXT("StockPerf authority rev=%d action=%d result=%d elapsed_ms=%.4f"),
-                State->Structures().Revision(),int32(Request.Action),int32(Reply.Result),1000.*Duration);
+                State->Planet().Structures().Revision(),int32(Request.Action),int32(Reply.Result),1000.*Duration);
 #endif
-        Reply.Revision = State ? State->Structures().Revision() : 0;
+        Reply.Revision = State ? State->Planet().Structures().Revision() : 0;
         if (Reply.Result == GH::Building::EPlacement::Ready && Reply.Action == EGHBuildAction::Block &&
             GH::Building::Block::IsShot(GH::Building::Block::ETool(Request.BlockTool))) Pawn.Hands().StartUse(Request.Hit);
         const bool bBatch = Request.IsBlueprintAction();

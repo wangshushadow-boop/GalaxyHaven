@@ -20,7 +20,7 @@ namespace GH::Planet
         Surface->ComponentTags.Add(TEXT("HomeSurface"));
         Surface->SetMobility(EComponentMobility::Static);
         Surface->SetCollisionObjectType(ECC_WorldStatic);
-        Surface->SetWorldLocation(HomeCenter);
+        Surface->SetWorldLocation(FrameFor(Owner.GetWorld()).CenterCm);
         Surface->SetTangentsType(EDynamicMeshComponentTangentsMode::NoTangents);
         Surface->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
         Surface->SetCollisionResponseToAllChannels(ECR_Block);

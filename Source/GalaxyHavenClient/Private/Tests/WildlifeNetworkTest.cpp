@@ -46,7 +46,7 @@ namespace GH::WildlifeTests
             if (!PC || !PC->GetPawn<AGHPlanetCharacter>() || World->GetNetMode() != NM_Client ||
                 World->GetTimeSeconds() < Next) return false;
             auto* State = World->GetGameState<AGHGalaxyGameState>();
-            auto* Scene = State ? State->Home().Scene() : nullptr;
+            auto* Scene = State ? State->Planet().Scene() : nullptr;
             if (!Scene || !Scene->IsReady()) return false;
             Next = World->GetTimeSeconds() + .4;
 
@@ -61,7 +61,7 @@ namespace GH::WildlifeTests
                 Current.Add(Id, FObserved{Beast, Beast->MonsterId(), Beast->Encounter()});
                 // 另一名玩家激活的实体可能在本端预取圈外。贴地检查只在本端申请测试范围。
                 const FVector P = Beast->GetActorLocation();
-                bGroundReady &= Scene->EnsureMovement(P, P - (P - Planet::HomeCenter).GetSafeNormal() * 120., 1.);
+                bGroundReady &= Scene->EnsureMovement(P, P + State->Planet().Frame().GravityAt(P) * 120., 1.);
                 const auto* Definition = Beast->Definition();
                 if (!Definition)
                 {
@@ -109,7 +109,7 @@ namespace GH::WildlifeTests
                     UE_LOG(LogTemp, Display, TEXT("Wildlife observed id=%d monster=%d generation=%d"),
                         Pair.Key, Pair.Value.MonsterId, Pair.Value.Generation);
                 const FVector P = Beast->GetActorLocation();
-                const FVector Up = (P - Planet::HomeCenter).GetSafeNormal();
+                const FVector Up = State->Planet().Frame().UpAt(P);
                 FHitResult Floor;
                 if (Up.Dot(Beast->GetActorUpVector()) < .9999 ||
                     !World->LineTraceSingleByObjectType(Floor, P, P - Up * 120., FCollisionObjectQueryParams(ECC_WorldStatic),

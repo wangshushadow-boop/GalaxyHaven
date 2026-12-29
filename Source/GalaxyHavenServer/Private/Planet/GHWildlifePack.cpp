@@ -8,8 +8,7 @@
 void UGHWildlife::CoordinatePack(double Now)
 {
     using namespace GH::AI;
-    const auto* Game = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    if (!Game || Herd.IsEmpty()) return;
+    if (!IsCurrent(Scene.Get()) || Herd.IsEmpty()) return;
 
     // 本场景只有显式放出的两只狼。预警中的成员仍保留在组内，不能接新指派。
     TArray<FPackMember, TInlineAllocator<2>> Members;
@@ -35,7 +34,7 @@ void UGHWildlife::CoordinatePack(double Now)
 
     const auto* Seen = Pack.Sighting();
     if (!Seen) return;
-    const int32 Terrain = Game->Home().Revision(), Buildings = Game->Structures().Revision();
+    const int32 Terrain = Habitat->Revision(), Buildings = Habitat->Structures().Revision();
     const bool bChanged = Terrain != PackTerrainRevision || Buildings != PackBuildingRevision;
     if (!bChanged && Now < NextAssignment) return;
     // 路线排队的个体先用本步预算。世界已改变时绝不继续使用未经复核的旧位置。
@@ -50,7 +49,7 @@ void UGHWildlife::CoordinatePack(double Now)
     NextAssignment = Now + .5;
 
     // 用固定领地确定进攻方向，避免每步随个体朝向旋转。只有已观测的位置可以参与计算。
-    const FVector Up = (Seen->LastSeenCm - GH::Planet::HomeCenter).GetSafeNormal();
+    const FVector Up = Habitat->Frame().UpAt(Seen->LastSeenCm);
     const FVector Front = FVector::VectorPlaneProject(Herd[0].Home - Seen->LastSeenCm, Up).GetSafeNormal();
     const double Range = GH::Debug::Read(GetWorld(), EGHParam::WildBite);
     const double Leash = GH::Debug::Read(GetWorld(), EGHParam::WildLeash);

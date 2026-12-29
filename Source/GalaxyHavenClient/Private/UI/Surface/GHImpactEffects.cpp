@@ -9,7 +9,6 @@
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Camera/GHCameraProjection.h"
 #include "Planet/GHPlanetCharacter.h"
-#include "Planet/GHHomeScene.h"
 #include "UI/GHUIDrawing.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Fonts/FontMeasure.h"
@@ -159,7 +158,9 @@ void SGHPlanetView::DrawImpacts(const FGHCameraProjection& Projection, const FGe
     constexpr float ChipLife = .38f;
     constexpr float BlastLife = 1.65f;
     const auto* State = World->GetGameState<AGHGalaxyGameState>();
-    const auto Blasts = State ? State->RecentBlasts() : TConstArrayView<AGHGalaxyGameState::FBlastCue>{};
+    if (!State) return;
+    const auto& Coordinates = State->Planet().Frame();
+    const auto Blasts = State->RecentBlasts();
     if (!Debug && Cues.IsEmpty() && Blades.IsEmpty() && (Marks.IsEmpty() || Now-Marks.Last().At>=ChipLife) &&
         (Blasts.IsEmpty() || Now-Blasts.Last().Time>=BlastLife)) return;
     TRACE_CPUPROFILER_EVENT_SCOPE(GHUI_ActiveImpacts);
@@ -234,7 +235,7 @@ void SGHPlanetView::DrawImpacts(const FGHCameraProjection& Projection, const FGe
         FVector2f Center;
         if (Age < 0.f || Age >= BlastLife || !Visible(Blast.Center,&Observer) ||
             !Projection.Project(Blast.Center,Center)) continue;
-        const FVector Up = (Blast.Center-GH::Planet::HomeCenter).GetSafeNormal();
+        const FVector Up = Coordinates.UpAt(Blast.Center);
         const float Scale = FMath::Min(3.f,float(Projection.PixelsPerDepth(Geo.GetLocalSize().X)/Projection.Depth(Blast.Center)));
         const float Size = FMath::Clamp(Blast.Radius,5.f,150.f);
         const float Fade = 1.f-Age/BlastLife;
@@ -368,7 +369,7 @@ void SGHPlanetView::DrawImpacts(const FGHCameraProjection& Projection, const FGe
         const float Scale = FMath::Clamp(720.f/float(FMath::Max(1.,FVector::Distance(Origin,Eye))),.35f,1.7f);
         const float T = Age/Life;
         const float Fade = 1.f-T;
-        const FVector Up = (Origin-GH::Planet::HomeCenter).GetSafeNormal();
+        const FVector Up = Coordinates.UpAt(Origin);
         FVector U,V;
         Mark.Normal.FindBestAxisVectors(U,V);
         const FColor Tint = Metal ? FColor(255,173,54) : Wood ? FColor(214,154,85) :

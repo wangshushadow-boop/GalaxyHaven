@@ -15,8 +15,8 @@ EGHResult FGHJourneyService::Decide(UGHPlayerSession& Session, const FGHJourneyR
     auto* Player = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
     UWorld* World = Session.GetWorld();
     const auto* State = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
-    if (!Session.IsBound() || !Player || Player->GetController() != PC || !State || !State->Home().Scene() ||
-        !State->Home().Scene()->IsReady() || !Player->HasAuthority() ||
+    if (!Session.IsBound() || !Player || Player->GetController() != PC || !State || !State->Planet().Scene() ||
+        !State->Planet().Scene()->IsReady() || !Player->HasAuthority() ||
         World->GetNetMode() != NM_DedicatedServer) return EGHResult::Invalid;
 
     const auto Kind = Route(Request.Action);

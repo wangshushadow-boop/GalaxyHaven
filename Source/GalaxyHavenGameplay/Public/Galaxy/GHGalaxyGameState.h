@@ -5,7 +5,7 @@
 #include "Galaxy/GHGalaxyChart.h"
 #include "Galaxy/GHWorldCatalogs.h"
 #include "Building/GHBuildingState.h"
-#include "Planet/GHHomeState.h"
+#include "Planet/GHPlanetInstance.h"
 #include "Debug/GHDebug.h"
 #include "Settings/GHRuleDefaults.h"
 #include "GHGalaxyGameState.generated.h"
@@ -21,8 +21,7 @@ public:
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     const FGHGalaxyChart& GetChart() const { return Chart; }
     const UGHWorldCatalogs& Catalogs() const { return *WorldCatalogs; }
-    UGHHomeState& Home() const { return *HomeState; }
-    UGHBuildingState& Structures() const { return *BuildingState; }
+    UGHPlanetInstance& Planet() const { return *ActivePlanet; }
 
     // 碎屑只作短时表现。真实缺口和脱落刚体仍由建筑增量同步。
     struct GALAXYHAVENGAMEPLAY_API FBlastCue
@@ -46,8 +45,7 @@ private:
     void OnRep_World();
 
     UPROPERTY() TObjectPtr<UGHWorldCatalogs> WorldCatalogs;
-    UPROPERTY() TObjectPtr<UGHHomeState> HomeState;
-    UPROPERTY() TObjectPtr<UGHBuildingState> BuildingState;
+    UPROPERTY() TObjectPtr<UGHPlanetInstance> ActivePlanet;
     UPROPERTY(ReplicatedUsing=OnRep_World) FGHGalaxyChart Chart;
     UPROPERTY(ReplicatedUsing=OnRep_World) FGHDebugSnapshot GameplayRules;
 

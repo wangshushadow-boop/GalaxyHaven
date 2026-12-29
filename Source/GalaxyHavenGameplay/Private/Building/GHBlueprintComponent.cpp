@@ -39,7 +39,7 @@ int32 UGHBlueprintComponent::UploadDesign(const FBlueprintDesign& Design, const 
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     FPersonalDesign Candidate;
     FBlueprintDesign Layout;
-    if (GetOwner()->HasAuthority() || !State || !State->Structures().IsReady() || Next == MAX_int32 ||
+    if (GetOwner()->HasAuthority() || !State || !State->Planet().Structures().IsReady() || Next == MAX_int32 ||
         !Design.FitsConstruction() || Ids.Num() > Construction::MaxPieces ||
         !EncodeBlueprint(Design,Candidate.Encoded,&Layout)) return 0;
     if (Next > Last) CancelUpload(Next);
@@ -56,7 +56,7 @@ int32 UGHBlueprintComponent::UploadDesign(const FBlueprintDesign& Design, const 
         Candidate.Layout = MakeShared<Blueprint::FLayout>(MoveTemp(Layout));
         Waiting = MoveTemp(Candidate);
     }
-    PendingRefit = {Ids,BaseId,State->Structures().Revision(),State->Home().Revision()};
+    PendingRefit = {Ids,BaseId,State->Planet().Structures().Revision(),State->Planet().Revision()};
     Key.Invalidate();
     ++Next;
     StartUpload();

@@ -7,7 +7,6 @@
 
 namespace
 {
-    using GH::Planet::HomeCenter;
     using GH::AI::ESpawnReject;
     using GH::AI::FSpawnPose;
     using GH::AI::FSpawnResult;
@@ -25,9 +24,9 @@ namespace
             FCollisionQueryParams(SCENE_QUERY_STAT(WildSpawn), true, Self), Responses);
     }
 
-    FRotator SpawnRotation(const FVector& Center, const FVector& Forward)
+    FRotator SpawnRotation(const GH::Planet::FPlanetFrame& Coordinates, const FSpawnPose& Pose)
     {
-        return FRotationMatrix::MakeFromZX((Center - HomeCenter).GetSafeNormal(), Forward).Rotator();
+        return FRotationMatrix::MakeFromZX(Coordinates.UpAt(Pose.CenterCm), Pose.Forward).Rotator();
     }
 }
 
@@ -36,16 +35,17 @@ FSpawnResult UGHWildlife::ProbeSurface(FVector Up, FVector Heading, ESpawnSite S
     auto& World = *GetWorld();
     if (!IsCurrent(Scene.Get()) || !Up.IsNormalized() || Heading.ContainsNaN())
         return SpawnRejected(ESpawnReject::Invalid);
-    const auto Field = World.GetGameState<AGHGalaxyGameState>()->Home().Terrain();
+    const auto& Coordinates = Habitat->Frame();
+    const auto Field = Habitat->Terrain();
     if (!Field) return SpawnRejected(ESpawnReject::Invalid);
     const double Floor = Radius + Field->SurfaceHeight(Up) * 100.;
     const double Top = (Field->OuterRadius() + 1.) * 100.;
-    if (!Scene->EnsureMovement(HomeCenter + Up * Top, HomeCenter + Up * (Floor - 200.),
+    if (!Scene->EnsureMovement(Coordinates.CenterCm + Up * Top, Coordinates.CenterCm + Up * (Floor - 200.),
         AGHWildBeast::BodyHeight + GH::AI::WildClearance)) return SpawnRejected(ESpawnReject::Pending);
     FVector Center;
-    if (!GH::AI::Ground(World, Up, Top, Floor - 200., Center))
+    if (!GH::AI::Ground(World, Coordinates, Up, Top, Floor - 200., Center))
         return SpawnRejected(ESpawnReject::Support);
-    const FVector FootM = (Center - HomeCenter - Up * AGHWildBeast::BodyHeight) / 100.;
+    const FVector FootM = Coordinates.ToLocal(Center - Up * AGHWildBeast::BodyHeight);
     if (Site != ESpawnSite::Target && Field->IsReserved(FootM)) return SpawnRejected(ESpawnReject::Reserved);
     if (Site == ESpawnSite::Natural)
     {
@@ -64,6 +64,7 @@ FSpawnResult UGHWildlife::ProbeSurface(FVector Up, FVector Heading, ESpawnSite S
 
 UGHWildlife::EHomeStatus UGHWildlife::InspectRest(const FRest& Rest) const
 {
+    if (!IsCurrent(Scene.Get()) || !Habitat->Terrain()) return EHomeStatus::Invalid;
     if (!Rest.Pose) return EHomeStatus::Rebind;
     const auto& Point = Rest.Pose->CenterCm;
     if (!Scene->EnsureMovement(Point, Point, AGHWildBeast::BodyHeight + GH::AI::WildClearance))
@@ -72,9 +73,7 @@ UGHWildlife::EHomeStatus UGHWildlife::InspectRest(const FRest& Rest) const
 
     // 施工埋住原位置时另找落脚点。临时占用只等待，不挪动休眠中的个体。
     auto& World = *GetWorld();
-    const auto Field = World.GetGameState<AGHGalaxyGameState>()->Home().Terrain();
-    if (!Field) return EHomeStatus::Invalid;
-    if (Field->IsSolid((Point - HomeCenter) * .01) ||
+    if (Habitat->IsSolidAt(Point) ||
         SpawnBlocked(World, Point, nullptr, GH::AI::FixedSurfaceResponses())) return EHomeStatus::Rebind;
     if (!Clear(Point, nullptr, 210.) || SpawnBlocked(World, Point, nullptr, FCollisionResponseParams::DefaultResponseParam))
         return EHomeStatus::Pending;
@@ -116,7 +115,7 @@ bool UGHWildlife::CommitBirth(int32 Index, int32 MonsterId, const FSpawnPose& Po
     const auto* Active = Scene.Get();
     const auto SlotOpen = [&] { return IsCurrent(Active) && Herd.IsValidIndex(Index) && !Herd[Index].Beast.IsValid(); };
     if (!SlotOpen()) return false;
-    const FTransform Transform(SpawnRotation(Pose.CenterCm, Pose.Forward), Pose.CenterCm);
+    const FTransform Transform(SpawnRotation(Habitat->Frame(), Pose), Pose.CenterCm);
     auto* Beast = GetWorld()->SpawnActorDeferred<AGHWildBeast>(AGHWildBeast::StaticClass(), Transform);
     if (!IsValid(Beast)) return false;
     if (!SlotOpen())
@@ -176,7 +175,7 @@ bool UGHWildlife::CommitRespawn(AGHWildBeast& Beast, const FSpawnPose& Pose, boo
             Beast.Phase() == EGHWildPhase::Down && !Beast.Health() && Beast.Encounter() == Generation &&
             Generation < MAX_int32 && Beast.Definition() && Beast.Definition()->Health > 0;
     };
-    if (!CanCommit() || !Beast.SetActorLocationAndRotation(Pose.CenterCm, SpawnRotation(Pose.CenterCm, Pose.Forward)) ||
+    if (!CanCommit() || !Beast.SetActorLocationAndRotation(Pose.CenterCm, SpawnRotation(Habitat->Frame(), Pose)) ||
         !CanCommit() || !Beast.GetActorLocation().Equals(Pose.CenterCm, .1)) return false;
     if (bRebind) Walker->Home = Pose.CenterCm;
     ++Beast.Generation;

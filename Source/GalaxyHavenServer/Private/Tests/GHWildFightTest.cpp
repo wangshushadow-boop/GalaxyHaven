@@ -358,7 +358,7 @@ bool FGHWildFightTest::RunTest(const FString&)
             const FVector BeforeDrift = Other->GetActorLocation();
             auto& Task = Probe.Navigation.Task.Emplace();
             const auto* Game = World->GetGameState<AGHGalaxyGameState>();
-            Task.Stamp = {AI->Scene, Game->Home().Revision(), Game->Structures().Revision(),
+            Task.Stamp = {AI->Scene, Game->Planet().Revision(), Game->Planet().Structures().Revision(),
                 Other, Other->Encounter(), ++Probe.Navigation.LastRequestId,
                 GH::AI::FPlayerRef{Player, Player->Actions().Life()}};
             Task.Anchor = {GH::AI::EWildGoal::Bite, Player->GetActorLocation(), GH::Debug::Read(World, EGHParam::WildBite)};

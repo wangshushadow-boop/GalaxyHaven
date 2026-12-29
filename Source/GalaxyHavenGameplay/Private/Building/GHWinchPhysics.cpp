@@ -34,7 +34,7 @@ namespace
 
         bool Resolve(const AGHGalaxyGameState& State, const FGHWinchPoint& Point)
         {
-            Part = WinchPart(State.Structures().Pieces(), Point.Id);
+            Part = WinchPart(State.Planet().Structures().Pieces(), Point.Id);
             // 建筑增量和角色复制可能乱序到达，先核对挂点处是否仍有材料。
             if (!Part || !HasWinchMaterial(*Part, Point)) return false;
             if (!Point.GroupId)
@@ -43,7 +43,7 @@ namespace
                 Position = Part->Pose().TransformPosition(Point.LocalPoint(Part->Spec));
                 return true;
             }
-            const auto* Scene = State.Home().Scene();
+            const auto* Scene = State.Planet().Scene();
             auto* Group = Scene ? Scene->FindDebris(Point.GroupId) : nullptr;
             if (!Group || !Group->IsActiveGroup() || Group->FromFire()) return false;
             for (const auto& Member : Group->GetMembers())
@@ -85,7 +85,7 @@ int32 UGHWinchComponent::GetPoints(FVector& A, FVector& B) const
     if (!Winch.A.Id) return 0;
     const auto* WorldState = GetWorld()->GetGameState<AGHGalaxyGameState>();
     FCableEnd First, Second;
-    if (!WorldState || !WorldState->Structures().IsReady() || !First.Resolve(*WorldState, Winch.A)) return 0;
+    if (!WorldState || !WorldState->Planet().Structures().IsReady() || !First.Resolve(*WorldState, Winch.A)) return 0;
     A = First.Position;
     if (!Second.Resolve(*WorldState, Winch.B)) return 1;
     B = Second.Position;
@@ -99,7 +99,7 @@ EPlacement UGHWinchComponent::Preview(FVector Eye, FVector Aim, FGHBuildRequest&
     if (Winch.B.Id) return EPlacement::Occupied;
     const auto* World = GetWorld();
     const auto* WorldState = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
-    if (!WorldState || !WorldState->Structures().IsReady() || !WorldState->Home().Terrain() || WorldState->Home().Revision() < 0)
+    if (!WorldState || !WorldState->Planet().Structures().IsReady() || !WorldState->Planet().Terrain() || WorldState->Planet().Revision() < 0)
         return EPlacement::Stale;
     FHitResult Hit;
     const auto* Pawn = CastChecked<AGHPlanetCharacter>(GetOwner());
@@ -111,18 +111,18 @@ EPlacement UGHWinchComponent::Preview(FVector Eye, FVector Aim, FGHBuildRequest&
         return MakeWinchPoint(Part, Pose.InverseTransformPosition(Hit.ImpactPoint),
             Pose.InverseTransformVectorNoScale(Hit.ImpactNormal), Anchor);
     };
-    const auto& Parts = WorldState->Structures().Pieces();
+    const auto& Parts = WorldState->Planet().Structures().Pieces();
     const FPiece* Target = nullptr;
     if (const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent()))
     {
         if (!Parts.IsValidIndex(Box->PieceIndex)) return EPlacement::Stale;
         Target = &Parts[Box->PieceIndex];
         if (!Target->Fixed() || !Target->Owns(Box) || !Capture(*Target, Target->Pose())) return EPlacement::Stale;
-        if (!Module::EnsurePart(WorldState->Home().Scene(), *Target)) return EPlacement::Pending;
+        if (!Module::EnsurePart(WorldState->Planet().Scene(), *Target)) return EPlacement::Pending;
     }
     else if (const auto* Group = Cast<AGHBuildingDebris>(Hit.GetActor()))
     {
-        if (!Group->IsActiveGroup() || WorldState->Home().Scene()->FindDebris(Group->GetGroupId()) != Group)
+        if (!Group->IsActiveGroup() || WorldState->Planet().Scene()->FindDebris(Group->GetGroupId()) != Group)
             return EPlacement::Stale;
         if (Group->FromFire()) return EPlacement::Blocked;
         // 同一碰撞组件可能包含多件构件，按每个成员的实际局部形状定位。
@@ -143,7 +143,7 @@ EPlacement UGHWinchComponent::Preview(FVector Eye, FVector Aim, FGHBuildRequest&
         FCableEnd First;
         if (!First.Resolve(*WorldState, Winch.A)) return EPlacement::Stale;
         if (FVector::DistSquared(First.Position, Hit.ImpactPoint) > FMath::Square(1800.)) return EPlacement::TooFar;
-        if (!WorldState->Home().Scene()->EnsureSight(First.Position, Hit.ImpactPoint, 1.)) return EPlacement::Pending;
+        if (!WorldState->Planet().Scene()->EnsureSight(First.Position, Hit.ImpactPoint, 1.)) return EPlacement::Pending;
     }
     Request.Action = EGHBuildAction::Winch;
     Request.Eye = Eye;
@@ -184,7 +184,7 @@ EPlacement UGHWinchComponent::Decide(const FGHBuildRequest& Request, int32& Piec
             !Actual.Hit.Equals(Request.Hit, Actual.GroupId ? 15. : 1.)) return EPlacement::Stale;
         if (!Winch.A.Id)
         {
-            auto& Model = GetWorld()->GetGameState<AGHGalaxyGameState>()->Structures();
+            auto& Model = GetWorld()->GetGameState<AGHGalaxyGameState>()->Planet().Structures();
             Model.OnPartsChanged.AddUObject(this, &ThisClass::RefreshAnchors);
             Winch.A = Point;
         }
@@ -195,7 +195,7 @@ EPlacement UGHWinchComponent::Decide(const FGHBuildRequest& Request, int32& Piec
             if (!First.Resolve(*WorldState, Winch.A)) return EPlacement::Stale;
             Winch.B = Point;
             CableLength = FVector::Dist(First.Position, Actual.Hit);
-            WorldState->Home().Scene()->bStepStructures = true;
+            WorldState->Planet().Scene()->bStepStructures = true;
         }
         PieceId = Point.Id;
     }
@@ -216,7 +216,7 @@ void UGHWinchComponent::Release(const TCHAR* Reason)
     if (!GetOwner()->HasAuthority() || !Winch.A.Id) return;
     UE_LOG(LogTemp, Display, TEXT("GalaxyHaven winch release player=%s reason=%s"), *GetOwner()->GetName(), Reason);
     if (auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>())
-        State->Structures().OnPartsChanged.RemoveAll(this);
+        State->Planet().Structures().OnPartsChanged.RemoveAll(this);
     Winch.A = {};
     Winch.B = {};
     Winch.bReeling = false;
@@ -239,7 +239,7 @@ void UGHWinchComponent::RefreshAnchors(const TArray<FPiece>& Parts, TConstArrayV
     if (A.Id == Winch.A.Id && B.Id == Winch.B.Id && A.GroupId == Winch.A.GroupId && B.GroupId == Winch.B.GroupId)
         return;
     // 火致脱落不能把原有挂点的拉力传给另一端，单挂点也同步解除。
-    const auto* Scene = GetWorld()->GetGameState<AGHGalaxyGameState>()->Home().Scene();
+    const auto* Scene = GetWorld()->GetGameState<AGHGalaxyGameState>()->Planet().Scene();
     for (int32 Id : {A.GroupId, B.GroupId})
         if (const auto* Group = Id && Scene ? Scene->FindDebris(Id) : nullptr; Group && Group->FromFire())
             return Release(TEXT("fire debris"));
@@ -261,7 +261,7 @@ bool UGHWinchComponent::Step(const AGHGalaxyGameState& WorldState, double Second
     }
 
     // 端点有效但沿途缺块时保留挂点，本步不收绳也不施力。
-    auto* Scene = WorldState.Home().Scene();
+    auto* Scene = WorldState.Planet().Scene();
     if ((A.Body && !A.Body->IsSimulatingPhysics()) || (B.Body && !B.Body->IsSimulatingPhysics()) ||
         !Scene || !Scene->EnsureSight(A.Position, B.Position, 1.)) return true;
 

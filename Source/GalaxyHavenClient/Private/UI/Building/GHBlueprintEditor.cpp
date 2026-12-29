@@ -34,12 +34,12 @@ namespace GH::Building
     void SBlueprintPanel::SelectBox(FVector2D A, FVector2D B)
     {
         const auto* Scene = State();
-        if (!Scene || !Scene->Structures().IsReady() || !HasBuilder()) return;
+        if (!Scene || !Scene->Planet().Structures().IsReady() || !HasBuilder()) return;
         const auto ScreenView = View->BuildCamera().Projection();
         if (!ScreenView) return;
         const FBox2D Area(A.ComponentMin(B),A.ComponentMax(B));
         TArray<FPiece> Picked;
-        for (const auto& Piece : Scene->Structures().Pieces())
+        for (const auto& Piece : Scene->Planet().Structures().Pieces())
         {
             if (!Piece.Active() || Piece.Kind != EPart::Module) continue;
             FVector2D Screen;

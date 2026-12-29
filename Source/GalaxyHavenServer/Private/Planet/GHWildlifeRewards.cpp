@@ -14,7 +14,7 @@ void UGHWildlife::OnDefeated(AGHWildBeast& Beast, AGHPlanetCharacter& Killer, do
     auto* Walker = FindWalker(Beast);
     if (!Walker) return;
     Walker->ResetPursuit();
+    if (!IsCurrent(Scene.Get())) return;
     const auto* Game = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    if (!Game || !Scene.IsValid() || Game->Home().Scene() != Scene.Get() || !Scene->IsReady()) return;
     FieldHunt.Defeated(Walker->Encounter, Beast, Killer, DefeatTime, Game->Catalogs());
 }

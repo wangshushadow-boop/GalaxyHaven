@@ -20,9 +20,7 @@ namespace GH::Building::Module
         bool InsideTerrain(const UWorld& World, FVector Center)
         {
             const auto* State = World.GetGameState<AGHGalaxyGameState>();
-            if (!State) return false;
-            const auto Terrain = State->Home().Terrain();
-            return Terrain && Terrain->IsSolid((Center - Planet::HomeCenter) * .01);
+            return State && State->Planet().IsSolidAt(Center);
         }
 
         // 单向投影以原材中心计，余料全部在中心一侧时支撑面可能落在负半轴。
@@ -76,11 +74,6 @@ namespace GH::Building::Module
         return FMath::RoundToInt(-SolidBounds(Part).Min.Z);
     }
 
-    FQuat GravityFrame(FVector Point)
-    {
-        return SurfaceFrame((Point-Planet::HomeCenter).GetSafeNormal(),FQuat::Identity);
-    }
-
     EPlacement Ground(const FHitResult& Hit, int32 Turns, FPiece& Part, FQuat Frame, FQuat Twist)
     {
         if (Part.Id <= 0 || !Part.BoxCount() || !ValidSpec(Part.Spec) || Turns < 0 || Turns >= 24 ||
@@ -88,7 +81,7 @@ namespace GH::Building::Module
             !Frame.IsNormalized() || !Twist.IsNormalized()) return EPlacement::Invalid;
         if (!Hit.bBlockingHit || Hit.bStartPenetrating || !Hit.GetComponent() ||
             !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface"))) return EPlacement::NeedFloor;
-        if (Hit.ImpactPoint.Equals(Planet::HomeCenter)) return EPlacement::Invalid;
+        if (Hit.ImpactPoint.Equals(Planet::FrameFor(Hit.GetComponent()->GetWorld()).CenterCm)) return EPlacement::Invalid;
         // 局部 Z 始终朝重力反方向。接触面确定落点与面内偏移，拖铺另行选面。
         Part.Floor = FTransform(Frame,Hit.ImpactPoint);
         Part.FloorId = Part.Id;

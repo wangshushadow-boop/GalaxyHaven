@@ -39,8 +39,8 @@ namespace GH::Building::NetworkChecks
     {
         TInlineComponentArray<UGHBuildingBox*> Boxes;
         TInlineComponentArray<UDynamicMeshComponent*> Models;
-        State.Home().Scene()->GetComponents(Boxes);
-        State.Home().Scene()->GetComponents(Models);
+        State.Planet().Scene()->GetComponents(Boxes);
+        State.Planet().Scene()->GetComponents(Models);
         int32 Fixed = 0, Batches = 0;
         TSet<int32> Occupied;
         TMap<const UDynamicMeshComponent*,int32> NextTriangle;
@@ -52,7 +52,7 @@ namespace GH::Building::NetworkChecks
             if (bBatch) ++Batches;
             NextTriangle.Add(M,0);
         }
-        const auto& Parts = State.Structures().Pieces();
+        const auto& Parts = State.Planet().Structures().Pieces();
         for (const auto& Part : Parts)
         {
             if (Part.Fixed())

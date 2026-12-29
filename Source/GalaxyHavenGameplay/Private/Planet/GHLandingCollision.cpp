@@ -30,16 +30,16 @@ namespace
 
 bool AGHHomeScene::LandingCollision(const TSet<FIntVector>& Keys, const TSet<int32>& Groups, uint32& CRC) const
 {
-    const auto& Structures = State->Structures();
+    const auto& Structures = State->Planet().Structures();
     const auto& Parts = Structures.Pieces();
-    const auto Field = State->Home().Terrain();
+    const auto Field = State->Planet().Terrain();
     const auto Trees = Field->Trees();
     // 两端的其他观察者、缓存和临时需求不同。只取指定区块命中的唯一槽位，按记录顺序核对。
     TSet<int32> TreeIndices, FixedIndices;
     for (const auto Key : Keys)
     {
         if (const auto* Slots = TreeSlots.Find(Key)) TreeIndices.Append(*Slots);
-        const auto Bounds = GH::Planet::FHomeTerrain::ChunkBounds(GH::Planet::HomeCenter, Key);
+        const auto Bounds = GH::Planet::FHomeTerrain::ChunkBounds(State->Planet().Frame().CenterCm, Key);
         GH::Building::FBuildingGrid::Visit(Structures.Grid(), Parts, Bounds, [&](const auto& Part)
         {
             if (Part.WorldBounds().Intersect(Bounds)) FixedIndices.Add(int32(&Part - Parts.GetData()));

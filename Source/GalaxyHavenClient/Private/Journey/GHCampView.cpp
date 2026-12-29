@@ -1,10 +1,11 @@
 #include "Journey/GHCampView.h"
-#include "Journey/GHJourney.h"
+#include "Facility/GHFieldStation.h"
 #include "Components/DynamicMeshComponent.h"
 #include "DynamicMesh/DynamicMeshAttributeSet.h"
 #include "Materials/MaterialInterface.h"
 
 #include "Debug/GHDebug.h"
+#include "Engine/World.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/RotatingMovementComponent.h"
 
@@ -112,12 +113,17 @@ void GH::Camp::DrawStation(AGHFieldStation& Station, bool bOperationOnly)
         Model->SetMesh(BuildStationPart(Station, false));
     }
     auto* Wheel = Station.FindComponentByTag<UDynamicMeshComponent>(TEXT("StationWheel"));
-    auto* Motor = Station.FindComponentByClass<URotatingMovementComponent>();
-    if (!Wheel)
+    if (!Wheel) Wheel = AddStationPart(Station, TEXT("StationWheel"));
+    // 安装面可晚于区域激活到达。复用已有组件，按最终的设施类型校正轮子。
+    const FVector Mount = Station.FloorId ? FVector(15,-11,90) : FVector(0,22,135);
+    if (!Wheel->GetRelativeLocation().Equals(Mount))
     {
-        Wheel = AddStationPart(Station, TEXT("StationWheel"));
-        Wheel->SetRelativeLocation(Station.FloorId ? FVector(15,-11,90) : FVector(0,22,135));
+        Wheel->SetRelativeLocation(Mount);
         Wheel->SetMesh(BuildStationPart(Station, true));
+    }
+    auto* Motor = Station.FindComponentByClass<URotatingMovementComponent>();
+    if (!Motor)
+    {
         Motor = NewObject<URotatingMovementComponent>(&Station);
         Motor->SetUpdatedComponent(Wheel);
         Motor->RegisterComponent();

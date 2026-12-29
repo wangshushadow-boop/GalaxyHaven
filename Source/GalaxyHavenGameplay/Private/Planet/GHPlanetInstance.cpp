@@ -1,4 +1,4 @@
-#include "Planet/GHHomeState.h"
+#include "Planet/GHPlanetInstance.h"
 #include "Building/GHHomeBuilding.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
@@ -7,34 +7,33 @@
 #include "Planet/GHChunkStreaming.h"
 #include "Planet/GHHomeGeometry.h"
 #include "Planet/GHHomeScene.h"
+#include "Planet/GHPlanetCatalog.h"
 
-void UGHHomeState::LogUpdate(const TCHAR* Operation, double Start, int32 Chunks, int32 Samples, int32 Trees) const
+void UGHPlanetInstance::LogUpdate(const TCHAR* Operation, double Start, int32 Chunks, int32 Samples, int32 Trees) const
 {
-    if (!LocalHome) return;
+    if (!ActiveNode) return;
     UE_LOG(LogTemp, Display, TEXT("GalaxyHaven planet perf update id=%s diameter_m=%d side=%s op=%s rev=%d chunks=%d samples=%d trees_removed=%d update_ms=%.3f"),
-        *LocalHome->Id, LocalHome->DiameterM, GetOwner()->HasAuthority() ? TEXT("server") : TEXT("client"),
+        *ActiveNode->Id, ActiveNode->DiameterM, GetOwner()->HasAuthority() ? TEXT("server") : TEXT("client"),
         Operation, Revision(), Chunks, Samples, Trees, (FPlatformTime::Seconds() - Start) * 1000.);
 }
 
-void UGHHomeState::Initialize(const FGHGalaxyChart& Chart, TSharedPtr<GH::Planet::FHomeTerrain> Field)
+void UGHPlanetInstance::Initialize(const FGHGalaxyChart& Chart, TSharedPtr<GH::Planet::FHomeTerrain> Field)
 {
     if (HomeTerrain || Chart.bFailed || Chart.Planets.IsEmpty()) return;
     const auto& G = Chart.Generation;
-    const bool bHome = G.PlanetId == TEXT("H1");
-    const auto* Node = Chart.Planets.FindByPredicate([&](const auto& P) { return P.Id == G.PlanetId; });
-    const int32 Previous = Chart.Planets.IndexOfByPredicate([](const auto& P) { return P.Id == TEXT("C"); });
+    const auto* Catalog = GetDefault<UGHPlanetCatalog>();
+    const auto* Definition = Catalog->Find(G.PlanetId);
+    const auto Node = Definition ? Chart.LandingNode(*Definition) : TOptional<FGHChartPlanet>();
     // 专服构建耗时已计入 select_ms，客户端独立校验并重建获选地形。
     const bool bAuthority = GetOwner()->HasAuthority();
     double FieldMs = 0.;
-    if (!bAuthority)
+    if (Node && !bAuthority)
     {
         const double FieldStart = FPlatformTime::Seconds();
         Field = GH::Planet::FHomeTerrain::Create(G);
         FieldMs = (FPlatformTime::Seconds() - FieldStart) * 1000.;
     }
-    if (!Field || Previous == INDEX_NONE ||
-        (bHome ? Node != nullptr || Chart.HomePosition.ContainsNaN() :
-            !Node || Node->DiameterM != G.DiameterM || Node->Position.ContainsNaN() || Node->Previous != Previous))
+    if (!Node || !Field)
     {
         Fail(NSLOCTEXT("GHPlanet", "Version", "星球生成参数不兼容，请更新客户端。"));
         return;
@@ -47,17 +46,8 @@ void UGHHomeState::Initialize(const FGHGalaxyChart& Chart, TSharedPtr<GH::Planet
             T.FreeDepthCm, T.SnapDepthCm, T.ContactSkinCm, T.SnapEnterCm, T.SnapExitCm);
     }
 #endif
-    if (bHome)
-    {
-        LocalHome.Emplace();
-        LocalHome->Id = G.PlanetId;
-        LocalHome->Name = TEXT("共享星球");
-        LocalHome->DiameterM = G.DiameterM;
-        LocalHome->Position = Chart.HomePosition;
-        LocalHome->Previous = Previous;
-        LocalHome->bHome = true;
-    }
-    else LocalHome = *Node;
+    ActiveNode = Node;
+    StreamingRadii = *Catalog->Policy(Definition->Streaming);
     HomeTerrain = MoveTemp(Field);
     UE_LOG(LogTemp, Display, TEXT("GalaxyHaven planet perf field id=%s diameter_m=%d seed=%u side=%s field_ms=%.3f"),
         *G.PlanetId, G.DiameterM, G.TerrainSeed, bAuthority ? TEXT("server") : TEXT("client"), FieldMs);
@@ -67,12 +57,12 @@ void UGHHomeState::Initialize(const FGHGalaxyChart& Chart, TSharedPtr<GH::Planet
     if (GetNetMode() == NM_Client) Open();
 }
 
-AGHHomeScene* UGHHomeState::Scene() const
+AGHHomeScene* UGHPlanetInstance::Scene() const
 {
     return HomeScene.Get();
 }
 
-AGHHomeScene* UGHHomeState::Open()
+AGHHomeScene* UGHPlanetInstance::Open()
 {
     if (!HomeTerrain || HomeScene.IsValid()) return Scene();
     FActorSpawnParameters Spawn;
@@ -87,13 +77,13 @@ AGHHomeScene* UGHHomeState::Open()
     return Scene();
 }
 
-void UGHHomeState::Close()
+void UGHPlanetInstance::Close()
 {
     if (!GetOwner()->HasAuthority() || !HomeScene.IsValid()) return;
     // 空服才卸载场景。重开时恢复残件姿态，不清空地形、构件和同步历史。
     for (auto It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
         if (auto* Player = It->Get(); Player && Player->GetNetConnection()) return;
-    auto& Buildings = CastChecked<AGHGalaxyGameState>(GetOwner())->Structures();
+    auto& Buildings = Structures();
     // 只保存已激活的刚体。即使后续施工安装失败也要保存，取消加载时没有实体可覆盖旧姿态。
     Buildings.CloseScene(*HomeScene);
     for (const auto& Rock : HomeScene->GetRocks())
@@ -104,14 +94,14 @@ void UGHHomeState::Close()
     HomeScene.Reset();
 }
 
-UGHBuildingState* UGHHomeState::EditableStructures() const
+UGHBuildingState* UGHPlanetInstance::EditableStructures() const
 {
     if (!GetOwner()->HasAuthority() || !HomeTerrain || !HomeScene.IsValid() || !HomeScene->IsReady()) return nullptr;
-    auto& Buildings = CastChecked<AGHGalaxyGameState>(GetOwner())->Structures();
+    auto& Buildings = Structures();
     return Buildings.IsReady() && Buildings.FootingsReady() && !Buildings.bCommitting ? &Buildings : nullptr;
 }
 
-TArray<FIntVector> UGHHomeState::CommitBrush(const GH::Planet::FBrushPlan& Plan, TFunctionRef<bool()> Charge, FText* Feedback)
+TArray<FIntVector> UGHPlanetInstance::CommitBrush(const GH::Planet::FBrushPlan& Plan, TFunctionRef<bool()> Charge, FText* Feedback)
 {
     auto* Buildings = EditableStructures();
     if (!Buildings || Buildings->Revision() == MAX_int32 || TerrainRevision == MAX_int32) return {};
@@ -127,15 +117,18 @@ TArray<FIntVector> UGHHomeState::CommitBrush(const GH::Planet::FBrushPlan& Plan,
         bool bReady = HomeScene->RequireEdit(Edit.Keys);
         bReady &= HomeScene->PrepareTrees(Edit.Samples, Roots);
         bReady &= Buildings->PrepareFootings(Edit.Samples);
-        for (const auto& Bounds : Edit.RockBoundsCm)
-            bReady &= HomeScene->EnsureArea(Bounds, GH::Planet::ContactMarginCm);
+        for (const auto& Rock : Edit.Rocks)
+        {
+            const FTransform Pose(Frame().ToWorld(FVector(Rock->Origin)));
+            bReady &= HomeScene->EnsureArea(Rock->WorldBounds(Pose), GH::Planet::ContactMarginCm);
+        }
         if (!bReady)
         {
             if (Feedback) *Feedback = GH::Building::PlacementMessage(GH::Building::EPlacement::Pending);
             return false;
         }
         Built = GH::Planet::BuildChunks(*HomeTerrain, Edit.Keys, &Edit.Samples);
-        if (!GH::Planet::ChunksComplete(Built) || !HomeScene->SpawnRocks(Edit.RockBoundsCm.Num(), Spawned)) return false;
+        if (!GH::Planet::ChunksComplete(Built) || !HomeScene->SpawnRocks(Edit.Rocks.Num(), Spawned)) return false;
         if (Charge()) return true;
         for (auto* Pending : Spawned) Pending->Destroy();
         return false;
@@ -151,7 +144,7 @@ TArray<FIntVector> UGHHomeState::CommitBrush(const GH::Planet::FBrushPlan& Plan,
         GroundHistory.Record(TerrainRevision, FBox(ForceInit));
         // 本笔已结算，安装失败的场景停止使用。保留权威记录供重开恢复，不激活暂存刚体。
         for (auto* Pending : Spawned) Pending->Destroy();
-        Buildings->RefreshFootings(GH::Planet::HomeCenter, Dirty, Points);
+        Buildings->RefreshFootings(Dirty, Points);
         return Dirty;
     }
     HomeScene->RefreshFloors();
@@ -163,13 +156,13 @@ TArray<FIntVector> UGHHomeState::CommitBrush(const GH::Planet::FBrushPlan& Plan,
     // 地表和落石都已提交。只在本次复核期间允许结构模块提交连锁脱落。
     {
         TGuardValue<bool> AllowFootings(Buildings->bCommitting, false);
-        Buildings->RefreshFootings(GH::Planet::HomeCenter, Dirty, Points);
+        Buildings->RefreshFootings(Dirty, Points);
     }
     LogUpdate(TEXT("brush"), Start, Dirty.Num(), Points.Num(), Uprooted.Num());
     return Dirty;
 }
 
-TArray<int32> UGHHomeState::FinishRoots(AGHHomeScene& Scene)
+TArray<int32> UGHPlanetInstance::FinishRoots(AGHHomeScene& Scene)
 {
     auto Uprooted = Scene.UnsupportedTrees(PendingRoots);
     RecordTrees(Uprooted);
@@ -177,7 +170,7 @@ TArray<int32> UGHHomeState::FinishRoots(AGHHomeScene& Scene)
     return Uprooted;
 }
 
-bool UGHHomeState::ChopTree(int32 TreeId, TFunctionRef<bool()> Charge)
+bool UGHPlanetInstance::ChopTree(int32 TreeId, TFunctionRef<bool()> Charge)
 {
     const double Start = FPlatformTime::Seconds();
     auto* Buildings = EditableStructures();
@@ -194,7 +187,7 @@ bool UGHHomeState::ChopTree(int32 TreeId, TFunctionRef<bool()> Charge)
     return true;
 }
 
-bool UGHHomeState::ChipRock(AGHFallenRock& Rock, FVector Point, double Radius)
+bool UGHPlanetInstance::ChipRock(AGHFallenRock& Rock, FVector Point, double Radius)
 {
     auto* Buildings = EditableStructures();
     if (!Buildings || TerrainRevision == MAX_int32 || !Rock.HasAuthority() || Point.ContainsNaN()) return false;
@@ -221,7 +214,7 @@ bool UGHHomeState::ChipRock(AGHFallenRock& Rock, FVector Point, double Radius)
     const FBox Bounds = Rock.GetComponentsBoundingBox();
     GroundHistory.Record(TerrainRevision, Bounds);
     // 即使没有格点改动，原岩块覆盖的区域也需要重新核对刚体。
-    if (const auto Range = GH::Planet::FChunkBox::FromWorld(Bounds))
+    if (const auto Range = GH::Planet::FChunkBox::FromWorld(Frame(), Bounds))
         Range->Visit([this](FIntVector Key) { GroundChunks.FindOrAdd(Key).Revision = TerrainRevision; });
     HomeScene->ReleaseRocks(Spawned);
     Rock.Destroy();

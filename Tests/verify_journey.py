@@ -194,7 +194,7 @@ def server_flags(case, automation, server_tests, build_traffic):
     if case == "BuildingServer":
         flags.append("-GHFireFloor=1")
     if case == "HomeReopen":
-        flags.extend(["-GHKeepReopenedHome", "-GHBuildPageSize=2",
+        flags.extend(["-GHKeepReopenedHome", "-GHBuildPageSize=1",
                       f"-ExecCmds={automation} ^GalaxyHaven.Server.HomeScene$"])
     if case in ("FieldPack", "Hotbar", "PlayerSettings"):
         flags.append("-GHFullBag")
@@ -282,9 +282,9 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
             args.extend(["-trace=cpu,frame,bookmark,slate", f"-tracefile={session / name}.utrace"])
         if case in ("DebugDisabled", "DebugInspect", "DebugLocal", "DebugPlacement"):
             args.append("-LogCmds=LogNetTraffic Log")
-        if case in BUILDING or case == "BuildingServer":
+        if case in BUILDING or case in ("BuildingServer", "HomeReopen", "Terrain"):
             args.append("-GHTraceBuildSync")
-            if baseline:
+            if baseline and (case in BUILDING or case == "BuildingServer"):
                 args.append("-GHBuildBaseline")
         if case == "HitFeedback" and os.environ.get("GH_HIT_SOAK") == "1":
             args.append("-GHHitSoak")

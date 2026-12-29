@@ -49,11 +49,11 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
     const auto* State = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
     const auto View = PlanetView();
     if (!View || !View->Camera.OnSurface() || !View->Hotbar || !Pawn || !Pawn->GetPlayerState() || !Bag ||
-        !Bag->GetSnapshot().Revision || !State || !State->Structures().IsReady() ||
+        !Bag->GetSnapshot().Revision || !State || !State->Planet().Structures().IsReady() ||
         !Pawn->GetCharacterMovement()->IsMovingOnGround()) return false;
     const auto& Stock = Bag->GetSnapshot();
-    const auto& Parts = State->Structures().Pieces();
-    const auto Rev = State->Structures().Revision();
+    const auto& Parts = State->Planet().Structures().Pieces();
+    const auto Rev = State->Planet().Structures().Revision();
     const bool bHouse = Case == TEXT("StockHouse");
     const bool bGUI = Case == TEXT("UnifiedGUI");
     const bool bBar = Case == TEXT("Hotbar");

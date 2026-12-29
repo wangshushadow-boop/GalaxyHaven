@@ -30,7 +30,7 @@ bool FBrushInput::CanSubmit(const AGHPlanetCharacter& Pawn) const
     if (!Mode || uint8(*Mode) != Target.Tool) return false;
     if (*Mode == ETool::Dig && (!Due() || Target.MovingTarget.IsStale())) return false;
     const auto* State = Pawn.GetWorld()->GetGameState<AGHGalaxyGameState>();
-    return State && Target.CoverageGeneration && Target.CoverageGeneration == State->Home().LocalCoverage();
+    return State && Target.CoverageGeneration && Target.CoverageGeneration == State->Planet().LocalCoverage();
 }
 
 void FBrushInput::Submitted(const UWorld& World)
@@ -77,13 +77,13 @@ void FBrushInput::Preview(AGHPlanetCharacter& Pawn, FVector Eye, FVector Aim,
     auto Settings = Brushes[uint8(Tool)];
     Settings.Tune(Pawn.GetWorld());
     const auto* State = Pawn.GetWorld()->GetGameState<AGHGalaxyGameState>();
-    if (!State || !State->Home().LocalCoverage() || !State->Structures().IsReady() || Settings.Revision < 0)
+    if (!State || !State->Planet().LocalCoverage() || !State->Planet().Structures().IsReady() || Settings.Revision < 0)
     {
         BrushHint = INVTEXT("正在同步施工现场");
         return;
     }
     FHitResult Hit;
-    const auto Terrain = State->Home().Terrain();
+    const auto Terrain = State->Planet().Terrain();
     const EBrushResult Result = Trace(Pawn, Eye, Aim, Settings, *Terrain, Hit);
     // 开孔后射线可能穿过墙面。保持本笔所属的建筑，移回相邻构件仍可继续。
     if (bDrillHeld && SubmittedCut.Id && Hit.GetComponent() && !Cast<UGHBuildingBox>(Hit.GetComponent()) &&
@@ -94,7 +94,7 @@ void FBrushInput::Preview(AGHPlanetCharacter& Pawn, FVector Eye, FVector Aim,
         const FGHTerrainRequest Request(*State, Settings, Eye, Aim, Hit.ImpactPoint);
         const bool bSurface = Hit.GetComponent() && Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface"));
         if (bSurface) Settings.FitSurface(Hit,Aim);
-        const uint8 Resource = bSurface ? Terrain->SurfaceMaterial((Hit.ImpactPoint-HomeCenter)/100.,Hit.ImpactNormal)
+        const uint8 Resource = bSurface ? Terrain->SurfaceMaterial(State->Planet().Frame().ToLocal(Hit.ImpactPoint), Hit.ImpactNormal)
                                         : uint8(GH::Inventory::ResourceCount);
         BrushHit = FBrushTarget{Request, Position, Settings, bSurface, Resource};
     }
@@ -112,7 +112,7 @@ void FBrushInput::Preview(AGHPlanetCharacter& Pawn, FVector Eye, FVector Aim,
     case EBrushResult::Ready: break;
     }
     if (!BrushHit) { bCanBrush = false; return; }
-    if (auto* Scene = State->Home().Scene(); Scene && !BrushHit->bTerrain && Hit.GetComponent())
+    if (auto* Scene = State->Planet().Scene(); Scene && !BrushHit->bTerrain && Hit.GetComponent())
         BrushHit->TreeId = Scene->TreeId(Hit.GetComponent());
     const bool bTree = BrushHit->TreeId != INDEX_NONE;
     if (!BrushHit->bTerrain && !bTree)
@@ -135,9 +135,9 @@ void FBrushInput::Preview(AGHPlanetCharacter& Pawn, FVector Eye, FVector Aim,
             BrushHit->MovingTarget = Group;
         }
         else if (const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent());
-            Box && State->Structures().Pieces().IsValidIndex(Box->PieceIndex))
+            Box && State->Planet().Structures().Pieces().IsValidIndex(Box->PieceIndex))
         {
-            const auto& Part = State->Structures().Pieces()[Box->PieceIndex];
+            const auto& Part = State->Planet().Structures().Pieces()[Box->PieceIndex];
             if (!Part.Fixed() || !Part.Owns(Box)) { bCanBrush = false; return; }
             BrushHit->TargetPiece = Part.Id;
         }
@@ -156,7 +156,7 @@ void FBrushInput::Preview(AGHPlanetCharacter& Pawn, FVector Eye, FVector Aim,
             return;
         }
         using GH::Building::EPlacement;
-        const auto Status = State->Structures().CheckOpening(BrushHit->Cut,
+        const auto Status = State->Planet().Structures().CheckOpening(BrushHit->Cut,
             BrushHit->MovingTarget.IsValid() ? BrushHit->TargetPiece : 0);
         if (Status != EPlacement::Ready)
         {

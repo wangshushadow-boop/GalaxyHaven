@@ -8,7 +8,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Misc/AutomationTest.h"
-#include "Planet/GHHomeScene.h"
+#include "Planet/GHPlanetFrame.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Tests/AutomationCommon.h"
 
@@ -63,7 +63,7 @@ namespace GH::DebugSprint
             auto* Driver = bWriter ? Pawn : Peer;
             auto* Store = Service->Tuning();
             const double Now = World->GetTimeSeconds();
-            const auto Up = (Driver->GetActorLocation() - Planet::HomeCenter).GetSafeNormal();
+            const auto Up = Planet::FrameFor(World).UpAt(Driver->GetActorLocation());
             const double Speed = FVector::VectorPlaneProject(Driver->GetVelocity(), Up).Size();
             const auto Revision = Store->Revision(EGHParam::Sprint);
             float Progress = 0.f;

@@ -25,17 +25,16 @@ namespace GH::Planet
         Wanted.Reset();
     }
 
-    void FOrbitDetail::Focus(const FHomeTerrain& Field, const TOptional<FVector>& EyeCm)
+    void FOrbitDetail::Focus(const FHomeTerrain& Field, const TOptional<FVector>& EyeM)
     {
         // 近看矿洞的默认高度为 44 米。高度和覆盖范围都留出退场余量。
         constexpr double EnterM = 54., ExitM = 72., DetailM = 36., KeepM = 48.;
         TOptional<FVector> Next;
-        if (EyeCm && !EyeCm->ContainsNaN())
+        if (EyeM && !EyeM->ContainsNaN())
         {
-            const FVector Eye = (*EyeCm - HomeCenter) * .01;
-            const FVector Up = Eye.GetSafeNormal();
+            const FVector Up = EyeM->GetSafeNormal();
             const double Surface = Field.Radius() + Field.SurfaceHeight(Up);
-            if (!Up.IsZero() && Eye.Size() - Surface <= (CenterM ? ExitM : EnterM))
+            if (!Up.IsZero() && EyeM->Size() - Surface <= (CenterM ? ExitM : EnterM))
                 Next = Up * Surface;
         }
         if (!Next)
@@ -86,7 +85,7 @@ namespace GH::Planet
     void FOrbitDetail::Update(AGHHomeScene& Scene, const FHomeTerrain& Field, UMaterialInterface* Material,
         const TSet<FChunkKey>& Installed, const TOptional<FVector>& EyeCm)
     {
-        Focus(Field, EyeCm);
+        Focus(Field, EyeCm ? TOptional<FVector>(FrameFor(Scene.GetWorld()).ToLocal(*EyeCm)) : TOptional<FVector>{});
         if (Work.IsValid())
         {
             if (!Work.IsReady()) return;

@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Misc/TVariant.h"
+#include "Planet/GHPlanetFrame.h"
 
 class UWorld;
 struct FCollisionResponseParams;
@@ -24,6 +25,7 @@ namespace GH::AI
         double LeashCm;
         double ClearanceCm = WildClearance;
         FWildCostStep* Cost = nullptr;
+        Planet::FPlanetFrame Coordinates = Planet::FrameFor(&World);
     };
 
     enum class ESurfaceUse : uint8 { Plan, Walk, Push };
@@ -42,11 +44,9 @@ namespace GH::AI
     };
     using FTraceResult = TVariant<FSurfaceSegment, FTraceFailure>;
 
-    bool Ground(UWorld& World, const FVector& Up, double Start, double End, FVector& Point, double MinUp = .88);
+    bool Ground(UWorld& World, const Planet::FPlanetFrame& Coordinates, const FVector& Up,
+        double Start, double End, FVector& Point, double MinUp = .88);
     const FCollisionResponseParams& FixedSurfaceResponses();
-
-    // 同一径向的位移为零，目标径向与当前切面无交点时返回空值。
-    TOptional<FVector> SurfaceDelta(const FVector& From, const FVector& TargetUp);
 
     FTraceResult TraceSegment(const FTraversalContext& Context, const FVector& From, const FVector& Forward,
         double TravelCm, ESurfaceUse Use);

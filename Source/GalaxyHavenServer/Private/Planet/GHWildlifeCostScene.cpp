@@ -15,7 +15,6 @@
 
 namespace GH::WildCost
 {
-    using Planet::HomeCenter;
     constexpr int32 RouteSteps = 32;
     constexpr int32 NearCapacity = 63; // 最大种群留一只远景个体
     // 同一领域共享版本号。用发现距离定位整个野兽参数域，避免维护另一张参数表。
@@ -57,19 +56,20 @@ namespace GH::WildCost
     static bool FindCourse(UWorld& World, double Radius, int32 Seed, FVector Landing,
         TArray<FTransform>& Route, TArray<FVector>& Starts, FTransform& Frame)
     {
+        const auto Coordinates = Planet::FrameFor(&World);
         FRandomStream Sites(Seed);
         const double Capsule = GetDefault<AGHPlanetCharacter>()->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
         for (int32 Attempt = 0; Attempt < 128; ++Attempt)
         {
             const FVector Up = Sites.VRand();
             FVector Center;
-            if (!AI::Ground(World, Up, Radius + 2000., Radius - 1800., Center) ||
+            if (!AI::Ground(World, Coordinates, Up, Radius + 2000., Radius - 1800., Center) ||
                 FVector::DistSquared(Center, Landing) < FMath::Square(1800.)) continue;
             Frame = FTransform(FRotationMatrix::MakeFromZ(Up).ToQuat(), Center);
             const FVector Axis = Frame.GetUnitAxis(EAxis::X);
             const auto Probe = [&](FVector Offset, FVector& Point)
             {
-                return AI::Ground(World, (Center - HomeCenter + Offset).GetSafeNormal(),
+                return AI::Ground(World, Coordinates, Coordinates.UpAt(Center + Offset),
                     Radius + 2000., Radius - 1800., Point);
             };
 
@@ -79,7 +79,7 @@ namespace GH::WildCost
                 const FVector Out = Axis.RotateAngleAxis(360. * I / RouteSteps, Up);
                 FVector Point;
                 if (!Probe(Out * 420., Point)) break;
-                const FVector Normal = (Point - HomeCenter).GetSafeNormal();
+                const FVector Normal = Coordinates.UpAt(Point);
                 const auto Rotation = FRotationMatrix::MakeFromZX(Normal, FVector::CrossProduct(Up, Out)).ToQuat();
                 Route.Emplace(Rotation, Point + Normal * (Capsule + 12. - AGHWildBeast::BodyHeight));
             }
@@ -185,7 +185,7 @@ bool UGHWildlife::PrepareCostScene(TArray<AGHPlanetCharacter*, TInlineAllocator<
             if (I < NearCount)
             {
                 const FVector Start = Starts[I];
-                const FVector Up = (Start - GH::Planet::HomeCenter).GetSafeNormal();
+                const FVector Up = Game->Planet().Frame().UpAt(Start);
                 const bool bMoved = Beast->SetActorLocationAndRotation(Start,
                     FRotationMatrix::MakeFromZX(Up, Center - Start).ToQuat());
                 if (!Current()) return false;

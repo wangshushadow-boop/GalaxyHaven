@@ -9,8 +9,6 @@
 
 namespace GH::AI
 {
-    using GH::Planet::HomeCenter;
-
     EPathReject CheckPathOwner(const FPathStamp& Stamp, const UWorld* World)
     {
         const auto* Beast = Stamp.Beast.Get();
@@ -35,9 +33,9 @@ namespace GH::AI
         if (!Scene || !Scene->IsReady()) return EPathReject::Scene;
         auto* World = Scene->GetWorld();
         const auto* Game = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
-        if (!Game || Game->Home().Scene() != Scene) return EPathReject::Scene;
-        if (Game->Home().Revision() != Stamp.TerrainRevision) return EPathReject::Terrain;
-        if (!Game->Structures().IsReady() || Game->Structures().Revision() != Stamp.BuildingRevision)
+        if (!Game || Game->Planet().Scene() != Scene) return EPathReject::Scene;
+        if (Game->Planet().Revision() != Stamp.TerrainRevision) return EPathReject::Terrain;
+        if (!Game->Planet().Structures().IsReady() || Game->Planet().Structures().Revision() != Stamp.BuildingRevision)
             return EPathReject::Building;
         if (!Stamp.RequestId) return EPathReject::Request;
         return CheckPathOwner(Stamp, World);
@@ -69,9 +67,8 @@ namespace GH::AI
             TArray<FNode> Nodes;
             TArray<FEdge, TInlineAllocator<8>> Edges;
 
-            FSurfaceGraph(const FVector& Start, const FSurfaceGoal& Goal) : RangeCm(Goal.Range())
+            FSurfaceGraph(const FVector& Start, const FSurfaceGoal& Goal, const FVector& Up) : RangeCm(Goal.Range())
             {
-                const FVector Up = (Start - HomeCenter).GetSafeNormal();
                 Forward = FVector::VectorPlaneProject(Goal.CenterCm - Start, Up).GetSafeNormal();
                 if (Forward.IsNearlyZero()) Up.FindBestAxisVectors(Forward, Right);
                 else Right = FVector::CrossProduct(Up, Forward);
@@ -102,7 +99,7 @@ namespace GH::AI
                 static const FIntPoint Directions[] = {{1,0}, {1,1}, {1,-1}, {0,1}, {0,-1}, {-1,1}, {-1,-1}, {-1,0}};
                 Edges.Reset();
                 const FNode From = Nodes[Ref]; // 添加邻点时 Nodes 可能扩容
-                const FVector Origin = Nodes[StartRef].Point - HomeCenter;
+                const FVector Origin = Nodes[StartRef].Point;
                 for (const auto Offset : Directions)
                 {
                     const FIntPoint Cell = From.Cell + Offset;
@@ -112,8 +109,8 @@ namespace GH::AI
                         const auto* Node = Pool.Find(*Known);
                         if (Node && Node->IsClosed()) continue;
                     }
-                    const FVector Ray = Origin + (Forward * Cell.X + Right * Cell.Y) * CellCm;
-                    const auto Delta = SurfaceDelta(From.Point, Ray.GetSafeNormal());
+                    const FVector Target = Origin + (Forward * Cell.X + Right * Cell.Y) * CellCm;
+                    const auto Delta = Context.Coordinates.TangentDelta(From.Point, Target);
                     if (!Delta) continue;
                     const double Distance = Delta->Size();
                     if (Distance <= UE_KINDA_SMALL_NUMBER || Distance > MaxEdgeCm) continue;
@@ -170,7 +167,7 @@ namespace GH::AI
                 Result.Status = EPathStatus::Found;
                 return;
             }
-            FSurfaceGraph Graph(Query.StartCm, Goal);
+            FSurfaceGraph Graph(Query.StartCm, Goal, Context.Coordinates.UpAt(Query.StartCm));
             FSurfaceAStar Search(Graph);
             auto& Start = Search.NodePool.Add(StartRef);
             Start.TraversalCost = 0.;
@@ -201,7 +198,7 @@ namespace GH::AI
                 }
                 ++Result.Expanded;
                 const bool bReached = Ref != StartRef && Goal.Reached(From, Beast, Context.Cost);
-                if (bReached || Goal.ForEachFinish(From, Limit, [&](const FVector& Direction, double Distance)
+                if (bReached || Goal.ForEachFinish(Context, From, Limit, [&](const FVector& Direction, double Distance)
                 {
                     const auto Trace = TraceSegment(Context, From, Direction, Distance, ESurfaceUse::Plan);
                     const auto* Segment = Trace.TryGet<FSurfaceSegment>();
@@ -222,22 +219,23 @@ namespace GH::AI
 
     static void SolveSurfacePath(const FPathQuery& Query, FWildCostStep* Cost, FPathResult& Result)
     {
+        const FTraversalContext Context{*Query.Stamp.Scene->GetWorld(), Query.HomeCm, Query.LeashCm,
+            Query.ClearanceCm, Cost};
+        const auto& Center = Context.Coordinates.CenterCm;
         auto Goal = Query.Goal;
         if (Query.StartCm.ContainsNaN() || Query.HomeCm.ContainsNaN() || Goal.CenterCm.ContainsNaN() ||
-            Query.StartCm.Equals(HomeCenter) || Query.HomeCm.Equals(HomeCenter) ||
-            (Goal.Type != EWildGoal::Home && Goal.CenterCm.Equals(HomeCenter)) ||
+            Query.StartCm.Equals(Center) || Query.HomeCm.Equals(Center) ||
+            (Goal.Type != EWildGoal::Home && Goal.CenterCm.Equals(Center)) ||
             !FMath::IsFinite(Query.LeashCm) || Query.LeashCm <= 0. ||
             !FMath::IsFinite(Query.ClearanceCm) || Query.ClearanceCm <= 0.)
         {
             Result.Reject = EPathReject::Goal;
             return;
         }
-        const FTraversalContext Context{*Query.Stamp.Scene->GetWorld(), Query.HomeCm, Query.LeashCm,
-            Query.ClearanceCm, Cost};
         switch (Goal.Type)
         {
         case EWildGoal::Point:
-            if (!PrepareArea(Goal.ProjectionBounds(), Result)) return;
+            if (!PrepareArea(Goal.ProjectionBounds(Context), Result)) return;
             if (!Goal.ProjectPoint(Context))
             {
                 Result.Status = EPathStatus::NoPath;

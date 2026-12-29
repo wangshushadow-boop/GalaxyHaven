@@ -9,26 +9,27 @@
 AGHStorageChest::AGHStorageChest()
 {
     bReplicates = true;
+    Presence = CreateDefaultSubobject<UGHRegionPresence>(TEXT("Presence"));
     auto* Body = CreateDefaultSubobject<UBoxComponent>(TEXT("Chest"));
     Body->InitBoxExtent(FVector(30,50,31));
     Body->SetCollisionProfileName(TEXT("BlockAllDynamic"));
+    Body->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     SetRootComponent(Body);
 }
 
 void AGHStorageChest::BeginPlay()
 {
     Super::BeginPlay();
-    const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    if (auto* Scene = State ? State->Home().Scene() : nullptr) SyncArea(*Scene);
+    Presence->Watch(GetRootComponent()->Bounds.GetBox(),
+        UGHRegionPresence::FChanged::CreateUObject(this, &ThisClass::OnRegionChanged));
 }
 
-void AGHStorageChest::SyncArea(AGHHomeScene& Scene)
+void AGHStorageChest::OnRegionChanged(EGHRegionState State)
 {
     auto* Body = CastChecked<UBoxComponent>(GetRootComponent());
-    const bool bActive = Scene.WantsCollision(Body->Bounds.GetBox());
-    if (bActive == Body->IsCollisionEnabled()) return;
-    Body->SetCollisionEnabled(bActive ? ECollisionEnabled::QueryAndPhysics : ECollisionEnabled::NoCollision);
-    Scene.OnChestChanged.Broadcast(this);
+    Body->SetCollisionEnabled(State == EGHRegionState::Deactivated ?
+        ECollisionEnabled::NoCollision : ECollisionEnabled::QueryAndPhysics);
+    Display.ExecuteIfBound(*this);
 }
 
 AGHStorageChest* AGHStorageChest::Build(AGHPlanetCharacter& Builder)
@@ -41,8 +42,8 @@ AGHStorageChest* AGHStorageChest::Build(AGHPlanetCharacter& Builder)
     constexpr double Reach = 260., Lift = 30.;
     const FVector Half(31,51,32);
     const auto* State = World->GetGameState<AGHGalaxyGameState>();
-    if (auto* Scene = State ? State->Home().Scene() : nullptr;
-        Scene && !Scene->EnsureArea(FBox::BuildAABB(Origin, FVector(Reach)), Lift + Half.Size())) return nullptr;
+    if (auto* Scene = State ? State->Planet().Scene() : nullptr;
+        !Scene || !Scene->IsReady() || !Scene->EnsureArea(FBox::BuildAABB(Origin, FVector(Reach)), Lift + Half.Size())) return nullptr;
     const FCollisionQueryParams Query(SCENE_QUERY_STAT(ChestPlacement),true,&Builder);
     // 从正前方开始检查附近空位，沿球面重力方向落地，不能隔墙放置。
     for (double Turn : {0.,45.,-45.,90.,-90.,135.,-135.,180.})
@@ -70,12 +71,12 @@ AGHStorageChest* AGHStorageChest::Build(AGHPlanetCharacter& Builder)
 
 bool AGHStorageChest::InReach(const AGHPlanetCharacter& Character) const
 {
-    if (!GetOwner() || GetOwner() != Character.GetController()) return false;
+    if (Character.GetWorld() != GetWorld() || !GetOwner() || GetOwner() != Character.GetController()) return false;
     const FVector Start = Character.GetActorLocation();
     if (FVector::DistSquared(Start,GetActorLocation()) > FMath::Square(GH::Debug::Read(GetWorld(),EGHParam::ChestReach))) return false;
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    if (auto* Scene = State ? State->Home().Scene() : nullptr;
-        Scene && !Scene->EnsureMovement(Start, GetActorLocation(), 1.)) return false;
+    if (auto* Scene = State ? State->Planet().Scene() : nullptr;
+        !Scene || !Scene->IsReady() || !Scene->EnsureMovement(Start, GetActorLocation(), 1.)) return false;
     if (!GetRootComponent()->IsCollisionEnabled()) return false;
     FCollisionQueryParams Query(SCENE_QUERY_STAT(ChestAccess),false,&Character);
     Query.AddIgnoredActor(this);

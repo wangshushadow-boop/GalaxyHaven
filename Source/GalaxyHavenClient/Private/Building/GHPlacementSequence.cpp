@@ -11,7 +11,7 @@ using namespace GH::Building;
 bool FPlacementSequence::InCoverage(const AGHPlanetCharacter& Pawn, const FGHBuildRequest& Request)
 {
     const auto* State = Pawn.GetWorld()->GetGameState<AGHGalaxyGameState>();
-    return State && Request.CoverageGeneration && Request.CoverageGeneration == State->Home().LocalCoverage();
+    return State && Request.CoverageGeneration && Request.CoverageGeneration == State->Planet().LocalCoverage();
 }
 
 int32 FPlacementSequence::Submit(AGHPlanetCharacter& Pawn, const FGHBuildRequest& Request)
@@ -28,7 +28,7 @@ void FPlacementSequence::Update(AGHPlanetCharacter& Pawn, APlayerController* Pla
     if (!Pending()) return;
     const auto* State = Pawn.GetWorld()->GetGameState<AGHGalaxyGameState>();
     const auto* Bag = Player ? Player->FindComponentByClass<UGHInventoryComponent>() : nullptr;
-    const int32 SceneRevision = State && State->Structures().IsReady() ? State->Structures().Revision() : INDEX_NONE;
+    const int32 SceneRevision = State && State->Planet().Structures().IsReady() ? State->Planet().Structures().Revision() : INDEX_NONE;
     const int32 InventoryRevision = Bag ? Bag->GetSnapshot().Revision : INDEX_NONE;
     const auto* Current = Player && Player->GetPawn() == &Pawn ? &Pawn : nullptr;
     auto& Component = Pawn.Construction();

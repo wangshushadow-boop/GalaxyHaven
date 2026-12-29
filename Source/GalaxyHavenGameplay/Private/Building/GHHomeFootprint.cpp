@@ -10,11 +10,12 @@ namespace GH::Building
     bool CheckHomeFootprint(const UWorld& World, FVector SiteM)
     {
         if (SiteM.ContainsNaN() || SiteM.IsNearlyZero()) return false;
-        const FVector Center = Planet::HomeCenter + SiteM * 100.;
+        const auto Coordinates = Planet::FrameFor(&World);
+        const FVector Center = Coordinates.ToWorld(SiteM);
         // 地图验收沿用固定采样方向，不随玩家建造的朝向基准改变。
-        const auto SiteFrame = [](FVector Point)
+        const auto SiteFrame = [&](FVector Point)
         {
-            const auto Radial = (Point-Planet::HomeCenter).GetSafeNormal();
+            const auto Radial = Coordinates.UpAt(Point);
             return FRotationMatrix::MakeFromZX(Radial,
                 FMath::Abs(Radial.Z) < .99 ? FVector::UpVector : FVector::ForwardVector).ToQuat();
         };

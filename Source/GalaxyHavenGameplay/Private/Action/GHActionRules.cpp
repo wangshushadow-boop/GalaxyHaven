@@ -2,7 +2,7 @@
 #include "Abilities/GHSkillCatalog.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
-#include "Planet/GHHomeScene.h"
+#include "Planet/GHPlanetFrame.h"
 #include "Planet/GHPlanetCharacter.h"
 
 GH::Melee::EStage FGHChargeTiming::Stage(int64 Age) const
@@ -394,7 +394,7 @@ FGHActionFrame UGHActions::NextMelee(const FMeleeRelease& Shot) const
     }
     if (Frame.bSword && Shot.Move == EGHMotion::Heavy)
         Frame.ComboOpenMs = FMath::Max(Frame.EndMs,Frame.EvadeFromMs);
-    Frame.StrikeUp = (Pawn.GetActorLocation() - GH::Planet::HomeCenter).GetSafeNormal();
+    Frame.StrikeUp = GH::Planet::FrameFor(Pawn.GetWorld()).UpAt(Pawn.GetActorLocation());
     Frame.StrikeDirection = GH::Melee::Facing(Pawn, Frame.StrikeUp);
     return Frame;
 }

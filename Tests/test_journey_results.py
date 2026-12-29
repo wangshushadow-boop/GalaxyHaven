@@ -55,8 +55,8 @@ class JourneyResultsTest(unittest.TestCase):
     def test_terrain_requires_six_edits_and_matching_collisions(self):
         edits = "".join(f"LogTemp: Display: GalaxyHaven terrain committed player={player} tool={tool}\n"
                         for player in ("A", "B") for tool in (0, 0, 1))
-        result = ("terrain applied seq=1 samples=12 total=12 rev=3 rocks=0\n"
-                  "terrain applied seq=4 samples=5 total=40 rev=6 rocks=0\n"
+        result = ("region applied seq=1 total=12 rev=3 rocks=0\n"
+                  "region applied seq=4 total=40 rev=6 rocks=0\n"
                   "NetworkTerrain both players collision OK samples=40 crc=abcd rocks=0\n")
         self.write("Server", edits)
         self.write("Client1", result)
@@ -69,11 +69,12 @@ class JourneyResultsTest(unittest.TestCase):
         self.write("Server", edits + edits)
         self.assertFalse(self.check("Terrain"))
 
-    def test_reopen_requires_an_inflight_edit_and_identical_rocks(self):
-        state = "rev=3 terrain=12 samples=802 surface=ab12 rocks=1"
+    def test_reopen_requires_inflight_edit_and_identical_terrain_rocks_damage(self):
+        self.assertIn("-GHBuildPageSize=1", server_flags("HomeReopen", "Automation RunTests", None, False))
+        state = "rev=4 terrain=12 samples=802 surface=ab12cdef rocks=1 damage=7 edits=1234abcd"
         self.write("Server", "ServerReopen final " + state)
-        page = "LogTemp: Display: GalaxyHaven terrain applied seq=1 rev=11 rocks=1\n"
-        final = "LogTemp: Display: GalaxyHaven terrain applied seq=2 rev=12 rocks=1\n"
+        page = "LogTemp: Display: GalaxyHaven region applied seq=1 total=741 rev=11 rocks=1\n"
+        final = "LogTemp: Display: GalaxyHaven region applied seq=2 total=802 rev=12 rocks=1\n"
         first = final + "NetworkHomeReopen OK player=1 peer=2 " + state
         second = final + "NetworkHomeReopen OK player=2 peer=1 " + state
         self.write("Client1", first)
@@ -81,7 +82,13 @@ class JourneyResultsTest(unittest.TestCase):
         self.assertFalse(self.check("HomeReopen"))
         self.write("Client1", page + first)
         self.assertTrue(self.check("HomeReopen"))
-        self.write("Client2", second + "0")
+        for invalid in (second + "0", second.replace("edits=1234abcd", "edits=1234abce"),
+                        second.replace("damage=7", "damage=6"), second.replace("rocks=1", "rocks=2")):
+            self.write("Client2", invalid)
+            self.assertFalse(self.check("HomeReopen"))
+        self.write("Server", "ServerReopen final " + state.replace("damage=7", "damage=0"))
+        self.write("Client1", page + first.replace("damage=7", "damage=0"))
+        self.write("Client2", second.replace("damage=7", "damage=0"))
         self.assertFalse(self.check("HomeReopen"))
 
     def test_work_order_is_personal_and_finishes_once(self):

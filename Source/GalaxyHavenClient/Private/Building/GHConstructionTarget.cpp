@@ -121,9 +121,9 @@ void FConstructionTarget::PreviewStock(const FGHBuildRequest& Input, FGHBuildReq
     {
         Focus.Track({Intent.Drag.Eye,Intent.Drag.Aim,Plan.Snap.Get(Actual.Hit),FMath::Abs(Actual.SnapEnds.Y),Actual.SnapEnds.Y});
     }
-    Result = Tool.CheckTarget(Actual, Result, State->Structures().Revision(), State->Home().Revision());
+    Result = Tool.CheckTarget(Actual, Result, State->Planet().Structures().Revision(), State->Planet().Revision());
     const bool bReady = Result == EPlacement::Ready;
-    DrawStock(Intent, Actual, Plan, State->Structures().Pieces(), bReady);
+    DrawStock(Intent, Actual, Plan, State->Planet().Structures().Pieces(), bReady);
     const bool bTrim = Actual.Action == EGHBuildAction::Shorten && !Plan.Updated.IsEmpty();
     const bool bRejected = !bReady && (Tool.Draft().Anchor || !Plan.Added.IsEmpty() ||
         !Plan.Updated.IsEmpty() || !Plan.Retired.IsEmpty());

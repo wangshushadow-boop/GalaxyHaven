@@ -3,6 +3,7 @@
 #include "Planet/GHHomeScene.h"
 #include "Debug/GHDebug.h"
 #include "Engine/HitResult.h"
+#include "Components/PrimitiveComponent.h"
 #include "Engine/World.h"
 #include "Misc/Crc.h"
 #include <gametools/terrain/field.hpp>
@@ -96,7 +97,9 @@ namespace GH::Planet
     void FTerrainBrush::FitSurface(const FHitResult& Hit, FVector Aim)
     {
         if (Tool != ETool::Dig) return;
-        const FVector Up = (Hit.ImpactPoint - HomeCenter).GetSafeNormal();
+        const auto* Body = Hit.GetComponent();
+        if (!Body) return;
+        const FVector Up = FrameFor(Body->GetWorld()).UpAt(Hit.ImpactPoint);
         if (Hit.ImpactNormal.Dot(Up) >= .6 || Aim.Dot(Hit.ImpactNormal) > -.45) return;
         const double Radius = RadiusCm();
         Tool = ETool::Tunnel;
@@ -186,11 +189,9 @@ namespace GH::Planet
         FChunkEdit Edit;
         Edit.Samples = Plan.Samples;
         // 断裂可以超出笔刷范围。脱落格点最后覆盖，构网和提交共用这份结果。
+        Edit.Rocks = Parts;
         for (const auto& Part : Parts)
-        {
-            Edit.RockBoundsCm.Add(Part->WorldBounds(FTransform(HomeCenter + FVector(Part->Origin) * 100.)));
             for (const auto& Cell : Part->Cells) Edit.Samples.Add(Cell, .5f);
-        }
         Edit.Keys = AffectedChunks(Edit.Samples);
         if (!Prepare(Edit)) return {};
 

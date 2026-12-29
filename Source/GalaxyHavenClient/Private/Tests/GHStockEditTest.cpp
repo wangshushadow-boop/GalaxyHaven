@@ -37,14 +37,14 @@ bool FGHStockEditTest::RunTest(const FString&)
         auto* PC = World ? World->GetFirstPlayerController() : nullptr;
         auto* Pawn = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
         const auto* Bag = PC ? PC->FindComponentByClass<UGHInventoryComponent>() : nullptr;
-        const int32 Rev = State ? State->Structures().Revision() : INDEX_NONE;
+        const int32 Rev = State ? State->Planet().Structures().Revision() : INDEX_NONE;
         const auto Fail = [&](const TCHAR* Msg,int32 Code=0)
         {
             AddError(FString::Printf(TEXT("StockEdit %s rev=%d seen=%d code=%d"),Msg,Rev,Run->Seen,Code));
             return true;
         };
         if (FPlatformTime::Seconds()-Run->Start>80.) return Fail(TEXT("超时"));
-        if (!State || !State->Structures().IsReady() || !State->Home().Scene() || !State->Home().Scene()->IsReady() ||
+        if (!State || !State->Planet().Structures().IsReady() || !State->Planet().Scene() || !State->Planet().Scene()->IsReady() ||
             !Pawn || !Pawn->GetPlayerState() || World->GetNetMode()!=NM_Client ||
             !Bag || !Bag->GetSnapshot().Revision || !Pawn->GetCharacterMovement()->IsMovingOnGround()) return false;
         AGHPlanetCharacter* Peer = nullptr;
@@ -54,7 +54,7 @@ bool FGHStockEditTest::RunTest(const FString&)
         const int32 Player = Pawn->GetPlayerState()->GetPlayerId();
         const bool Writer = Player<Peer->GetPlayerState()->GetPlayerId();
         const auto& Stock = Bag->GetSnapshot();
-        const auto& Parts = State->Structures().Pieces();
+        const auto& Parts = State->Planet().Structures().Pieces();
         if (Rev<0 || Rev>3 || Rev>Run->Seen+1) return Fail(TEXT("漏版本或重复成交"));
         if (Run->Seen<0) Run->Before = Stock;
         if (Writer && Run->Operation)

@@ -255,7 +255,7 @@ FGHDebugReply UGHDebugTuning::Apply(const FGHDebugBatch& Batch, bool bLocal, boo
         if (!State) return Reject(TEXT("Invalid"), TEXT("尚未取得建筑状态，无法复核"));
         TOptional<GH::Building::FLoadRules> Rules;
         if (bLoadChanged) Rules.Emplace(Candidate[uint16(P::CapacityScale)]);
-        auto Error = State->Structures().CheckRules(Rules, Dirty.Contains(P::WoodMaxHP), Dirty.Contains(P::StoneMaxHP));
+        auto Error = State->Planet().Structures().CheckRules(Rules, Dirty.Contains(P::WoodMaxHP), Dirty.Contains(P::StoneMaxHP));
         if (!Error.IsEmpty()) return Reject(TEXT("Invalid"), MoveTemp(Error));
     }
     if (!Dirty.IsEmpty() && Reply.Revision == MAX_int32)

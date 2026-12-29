@@ -12,7 +12,7 @@
 
 AGHHomeScene* UGHBuildingState::ActiveScene() const
 {
-    return CastChecked<AGHGalaxyGameState>(GetOwner())->Home().Scene();
+    return CastChecked<AGHGalaxyGameState>(GetOwner())->Planet().Scene();
 }
 
 double UGHBuildingState::BlastRadius() const
@@ -68,7 +68,7 @@ bool UGHBuildingState::SyncActiveBuildings(AGHHomeScene& Scene, TConstArrayView<
     TSet<int32> Candidates;
     for (const auto Key : ChangedKeys)
     {
-        const FBox Region = GH::Planet::FHomeTerrain::ChunkBounds(GH::Planet::HomeCenter, Key);
+        const FBox Region = GH::Planet::FHomeTerrain::ChunkBounds(Scene.State->Planet().Frame().CenterCm, Key);
         GH::Building::FBuildingGrid::Visit(Grid(), HomePieces, Region, [&](const auto& Part)
         {
             if (Part.WorldBounds().Intersect(Region)) Candidates.Add(int32(&Part - HomePieces.GetData()));

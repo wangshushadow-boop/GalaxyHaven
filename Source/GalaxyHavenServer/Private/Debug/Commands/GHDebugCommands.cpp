@@ -33,7 +33,7 @@ namespace
         using namespace GH::Building;
         const auto* State = Pawn.GetWorld()->GetGameState<AGHGalaxyGameState>();
         if (!State || !Pawn.Actions().Allows(EGHMotion::Tool)) return Result(TEXT("Busy"),TEXT("当前无法拆除"));
-        const auto& Pieces = State->Structures().Pieces();
+        const auto& Pieces = State->Planet().Structures().Pieces();
         const int32 Index = Pieces.IndexOfByPredicate([Id](const FPiece& Piece){return Piece.Id == Id && Piece.Fixed();});
         if (Index == INDEX_NONE || Pieces[Index].Kind != EPart::Module)
             return Result(TEXT("TargetGone"),TEXT("找不到已固定的方材"));

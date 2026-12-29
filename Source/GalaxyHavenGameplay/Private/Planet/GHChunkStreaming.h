@@ -1,6 +1,8 @@
 #pragma once
 
 #include "Planet/GHHomeTerrain.h"
+#include "Planet/GHPlanetCatalog.h"
+#include <gametools/voxel/demand.hpp>
 
 class AActor;
 class UGHBuildingSync;
@@ -21,35 +23,26 @@ namespace GH::Planet
         return A.Z < B.Z;
     }
 
-    struct FChunkRadii
-    {
-        double CoreM, ActiveM, PreloadM, CacheM;
-    };
-    inline constexpr FChunkRadii HomeRadii{24., 48., 72., 96.};
-    inline constexpr FChunkRadii ForestRadii{48., 96., 144., 192.};
-
     // 按优先级排列。取到 Active 为安装集，到 Preload 为准备集，到 Cache 为保留集。
-    enum class EChunkTier : uint8 { Required, Core, Active, Preload, Cache };
+    using EChunkTier = gametools::voxel::ChunkTier;
     struct FChunkRequest
     {
         FChunkKey Key;
-        EChunkTier Tier;
-        double DistanceSquaredM;
-        bool bAhead;
+        gametools::voxel::ChunkPriority Priority;
     };
 
     // 每次从当前需求源重新合并。单次范围查询失败时不写入部分结果。
     class FChunkDemand
     {
     public:
-        [[nodiscard]] bool AddObserver(FVector WorldCm, FChunkRadii Radii);
+        [[nodiscard]] bool AddObserver(FVector LocalM, const FGHStreamingRadii& Radii);
         void Append(const FChunkDemand& Other)
         {
             for (const auto& Pair : Other.Requests) Merge(Pair.Value);
         }
         [[nodiscard]] bool RequireSphere(FVector CenterM, double RadiusM);
-        [[nodiscard]] bool RequireWorld(const FBox& BoundsCm, double MarginCm);
-        void Require(FChunkKey Key) { Merge({Key, EChunkTier::Required, 0., false}); }
+        [[nodiscard]] bool RequireWorld(const FPlanetFrame& Frame, const FBox& BoundsCm, double MarginCm);
+        void Require(FChunkKey Key) { Merge({Key, {EChunkTier::Required, 0., false}}); }
         [[nodiscard]] bool AddBox(const FBox& BoundsM, double MarginM, bool bPrediction = false);
         bool Contains(FChunkKey Key) const { return Requests.Contains(Key); }
         void Subscribe(const TSet<FChunkKey>& Previous, TSet<FChunkKey>& Keys) const;
@@ -57,7 +50,7 @@ namespace GH::Planet
         TArray<FChunkKey> Keys(EChunkTier Through) const;
 
     private:
-        bool AddSphere(FVector CenterM, double RadiusM, const FChunkRadii* Radii);
+        bool AddSphere(FVector CenterM, double RadiusM, const gametools::voxel::ChunkBands* Bands);
         void Merge(FChunkRequest Request);
         TMap<FChunkKey, FChunkRequest> Requests;
     };
