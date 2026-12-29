@@ -8,13 +8,12 @@ namespace GH::Building::Module::Solid
 {
     // 完整方材为一个六面体，钻孔后只计算互不重叠的剩余盒。
     using FOutline = TArray<FVector,TInlineAllocator<8>>;
-    using FFace = gametools::math::ConvexFace<FVector,FOutline>;
     using FObb = gametools::math::Obb<FVector,FOutline>;
     struct FCell
     {
         FObb Box;
-        // 对应局部 -X、+X、-Y、+Y、-Z、+Z。零表示位于原材内部，贴合时按切面处理。
-        std::array<int32,6> Sides{};
+        // 按局部 -X、+X、-Y、+Y、-Z、+Z 标记原材外表面，其余按切面处理。
+        std::array<bool,6> OuterFaces{};
     };
 
     FCell Cell(const FBox& Stock, const FBox& Region, const FTransform* Into = nullptr);

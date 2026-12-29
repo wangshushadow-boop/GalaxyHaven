@@ -79,6 +79,9 @@ public:
     void SetSprinting(bool bSprint);
     void RequestClimbJump(bool bEnable);
     virtual void CheckJumpInput(float DeltaTime) override;
+    virtual void OnJumped_Implementation() override;
+    virtual void ResetJumpState() override;
+    float AirJumpAge() const;
     void SetDebugSprint(float Value);
     float DebugSprint() const { return SprintOverride; }
     void SetAiming(bool bAim);
@@ -90,7 +93,7 @@ public:
     bool GetBackRoll(float Phase, float& Yaw, float& Progress) const;
     enum class ESiteTrace { Tool, Terrain, Construction, Shot };
     GH::Planet::EBrushResult TraceSite(FVector Eye, FVector Aim, FHitResult& Hit,
-        ESiteTrace Mode = ESiteTrace::Tool, int32* SnapEnd = nullptr,
+        ESiteTrace Mode = ESiteTrace::Tool, int32* SnapTarget = nullptr,
         const GH::Planet::FDrillStroke* Stroke = nullptr) const;
     void ShowToolFeedback(bool bSuccess, const FText& Message, double Duration);
     FText GetToolFeedback() const;
@@ -147,6 +150,8 @@ private:
     TObjectPtr<UGHEquipmentComponent> Equipment;
     UPROPERTY() TObjectPtr<UGHRangedComponent> RangedWeapons;
     friend class UGHPlanetMovement;
+    UPROPERTY(Replicated)
+    double AirJumpStarted = -1.;
     UPROPERTY(ReplicatedUsing=OnRep_DebugSprint)
     float SprintOverride = 0.f;
     UFUNCTION()

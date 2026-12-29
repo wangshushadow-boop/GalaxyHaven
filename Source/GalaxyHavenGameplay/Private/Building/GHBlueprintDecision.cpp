@@ -9,6 +9,7 @@
 #include "Building/GHConstruction.h"
 #include "Building/GHDragPlane.h"
 #include "Building/GHStockSelection.h"
+#include "Building/GHStockSolid.h"
 #include "Building/GHAssemblyRefit.h"
 #include "Building/GHModuleGround.h"
 #include "Building/GHRigidPlacement.h"
@@ -88,33 +89,9 @@ void UGHBlueprintComponent::Accept(int32 Serial,const TArray<uint8>& Bytes)
     ClientRegistered(Serial,uint8(EPlacement::Ready),Key);
 }
 
-namespace
-{
-    // 整组复制以外接尺寸作步幅。选区只算位置，不拥有另一套放置或扣款逻辑。
-    EPlacement PlanOffsets(TConstArrayView<FPiece> Fitted,const FPiece& Anchor,const FHitResult& Hit,
-        FGHBuildRequest& R,Construction::FDragPlane& Plane,const FBuildArea& Area,FBox& Centers)
-    {
-        if (R.Drag == FGHDragRay{}) return EPlacement::Ready;
-        if (!R.Drag.Valid() || R.Pattern==EGHBuildPattern::One || R.Pattern==EGHBuildPattern::Span) return EPlacement::Invalid;
-        FBox Bounds(ForceInit);
-        int32 Boxes = 0;
-        for (const auto& P : Fitted)
-        {
-            Boxes += P.BoxCount();
-            const auto Center = P.Pose().GetLocation();
-            Centers += Center;
-            Bounds += Module::SolidBounds(P).ShiftBy(Center);
-        }
-        // 组合按重力坐标系的外接尺寸计步，选面和方材共用同一套投影。
-        const auto Normal = Anchor.Floor.InverseTransformVectorNoScale(Hit.ImpactNormal).GetAbs();
-        const int32 Axis = Normal.Z>Normal.X && Normal.Z>Normal.Y ? 2 : Normal.X>Normal.Y ? 0 : 1;
-        return Plane.Plan(R,Anchor.Floor,Bounds.GetSize(),Axis,Area,{Construction::MaxPieces,Boxes});
-    }
-}
-
 EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bool bMirror,
     FConstructionPlan& Out,FGHBuildRequest& R,FGHDragRay Drag,FGHGrip Grip,
-    FQuat Twist,EGHBuildPattern Pattern,int32 Layers,int32 PreviousEnd,FGHStockPayment* Payment,const FQuat* Heading) const
+    FQuat Twist,EGHBuildPattern Pattern,int32 Layers,int32 PreviousTarget,FGHStockPayment* Payment,const FQuat* Heading) const
 {
     Out = {};
     R = {};
@@ -124,7 +101,8 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     if (!Pawn || !Bag || !State || !State->Planet().Structures().IsReady() || !Key.IsValid() || Designs.IsEmpty())
         return EPlacement::Stale;
-    Blueprint::FPlacement Current(*Designs.Last().Layout);
+    auto& Layout = *Designs.Last().Layout;
+    Blueprint::FPlacement Current(Layout);
     R.Grip = Grip;
 #if WITH_DEV_AUTOMATION_TESTS
     Baseline::FPreview BaselinePreview{{},EGHBuildAction::Blueprint,Pattern,Out,R,State->Planet().Structures().Pieces().Num()};
@@ -162,8 +140,8 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
 
     FHitResult Hit;
     // 接点由射线校验，展开后的构件由 PlanBlueprint 检查范围、碰撞和支撑。
-    R.SnapEnds.X = PreviousEnd;
-    const auto Ray = Pawn->Construction().TracePlacement(Eye,Aim,Hit,R.SnapEnds.X);
+    R.SnapTargets.X = PreviousTarget;
+    const auto Ray = Pawn->Construction().TracePlacement(Eye,Aim,Hit,R.SnapTargets.X);
     if (Ray!=EPlacement::Ready && (!Hit.bBlockingHit || PC->HasAuthority())) return Ray;
     R.Eye=Eye;
     R.Aim=Aim;
@@ -208,8 +186,13 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
     const auto& Match = Chosen.Match;
     Anchor.Floor = Chosen.Floor;
     Current.Shift = FVector::ZeroVector;
+    FBox Centers(ForceInit);
     for (auto& Part : Fitted)
-        if (!Module::SetCenter(Part,FVector(Part.LocalCm)+Part.SubCm+Chosen.Offset)) return EPlacement::Limit;
+    {
+        const FVector Center = FVector(Part.LocalCm)+Part.SubCm+Chosen.Offset;
+        if (!Module::SetCenter(Part,Center)) return EPlacement::Limit;
+        if (bDrag && Anchor.Id) Centers += Center;
+    }
     R.ExpectedFloor = Anchor.Floor.GetLocation();
     R.LocalCm = Fitted[0].LocalCm;
     Out.SetGrip(Match,R);
@@ -221,8 +204,18 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
         for (const auto& P : Fitted) Out.Skipped.Add_GetRef(P).Floor = Floor;
     };
     Construction::FDragPlane Plane;
-    FBox Centers(ForceInit);
-    PlacementResult = Ray==EPlacement::Ready ? PlanOffsets(Fitted,Anchor,Hit,R,Plane,Area,Centers) : Ray;
+    PlacementResult = Ray;
+    if (bDrag && Ray == EPlacement::Ready)
+    {
+        if (!R.Drag.Valid() || Pattern == EGHBuildPattern::One || Pattern == EGHBuildPattern::Span)
+            PlacementResult = EPlacement::Invalid;
+        else
+        {
+            const auto Normal = Anchor.Floor.InverseTransformVectorNoScale(Hit.ImpactNormal);
+            const int32 Axis = FMath::Abs(Module::Solid::PrimarySide(Normal))-1;
+            PlacementResult = Plane.Plan(R,Anchor.Floor,Layout.DragSize,Axis,Area,{Construction::MaxPieces,Layout.BoxCount});
+        }
+    }
     Out.Drag = Plane.Drag;
     if (PlacementResult!=EPlacement::Ready)
     {
@@ -327,7 +320,7 @@ EPlacement UGHBlueprintComponent::Decide(const FGHBuildRequest& Request,int32& P
     FGHBuildRequest Actual;
     FGHStockPayment Payment;
     const auto Result=Preview(Request.Eye,Request.Aim,Request.Turns,Request.bMirror,Plan,Actual,Request.Drag,
-        Request.Grip,Request.Twist,Request.Pattern,Request.Layers,Request.SnapEnds.X,&Payment);
+        Request.Grip,Request.Twist,Request.Pattern,Request.Layers,Request.SnapTargets.X,&Payment);
     if (Result!=EPlacement::Ready) return Result;
     if (!Actual.Hit.Equals(Request.Hit,1.) || !Actual.ExpectedFloor.Equals(Request.ExpectedFloor,1.))
         return EPlacement::Stale;

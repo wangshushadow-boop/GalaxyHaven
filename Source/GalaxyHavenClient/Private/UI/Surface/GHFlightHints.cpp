@@ -177,7 +177,7 @@ FText SGHPlanetView::BuildFeedback() const
         return Tip;
     if (Tip.IsEmpty()) return Feedback;
     if (Modes.Action() == EGHBuildAction::Winch || Modes.Action() == EGHBuildAction::StrikeJoint ||
-        Modes.Action() == EGHBuildAction::Shorten || Modes.Action() == EGHBuildAction::Dismantle || IsShooting())
+        Modes.Action() == EGHBuildAction::Shorten || Modes.Action() == EGHBuildAction::Dismantle || UsingBlockGun())
         return FText::Format(LOCTEXT("ToolNotice","{0}   ·   {1}"), Feedback, Tip);
     if (Modes.Action() == EGHBuildAction::Blast && Construction.Shown())
         return FText::Format(LOCTEXT("RemovalNotice","{0}   ·   {1}"), Feedback, Tip);

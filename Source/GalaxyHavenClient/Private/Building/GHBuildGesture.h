@@ -4,6 +4,16 @@
 
 namespace GH::Building
 {
+    // 一次按住 G 期间固定接面和起始抓点，保留未吸附的位置以便继续拖出吸附区。
+    struct FGripDrag
+    {
+        explicit FGripDrag(const FGripFrame& Start) : Frame(Start), Raw(Start.Local) {}
+        FGripFrame Frame;
+        FVector Raw;
+        TOptional<double> Locked[3];
+        FVector Move(FVector Eye, FVector ScreenDelta);
+    };
+
     // 单件与组合共用玩家选定的姿态，视角只决定首次按 R 时优先翻向哪边。
     class FBuildAlignment
     {
@@ -13,11 +23,11 @@ namespace GH::Building
         bool Expanded() const { return bShowTools; }
         bool HasGrip() const { return Grip.bManual; }
         bool CanGrip() const { return Frame.IsSet() && Pattern != EGHBuildPattern::Span; }
-        FVector GetGripPoint() const { return Frame->Point; }
+        const TOptional<FGripFrame>& GripFrame() const { return Frame; }
         void ObserveGrip(const TOptional<FGripFrame>& Next);
         const FQuat* Heading() const { return Reference ? &Reference.GetValue() : nullptr; }
         void SetHeading(FQuat Floor) { Reference = Floor; }
-        void AdjustGrip(FVector WorldDelta);
+        void AdjustGrip(FGripDrag& Drag, FVector Eye, FVector ScreenDelta);
         void ResetGrip() { Grip = {}; }
         bool Mirrored() const { return bMirror; }
         double TiltDegrees() const;

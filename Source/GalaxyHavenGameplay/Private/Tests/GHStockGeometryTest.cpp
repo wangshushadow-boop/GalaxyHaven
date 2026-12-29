@@ -2,6 +2,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Building/GHBuildBaseline.h"
+#include "Building/GHBuildPreview.h"
 #include "Building/GHBuildValidation.h"
 #include "Building/GHConstructionInternal.h"
 #include "Inventory/GHInventoryComponent.h"
@@ -154,6 +155,25 @@ bool FGHStockGeometryTest::RunTest(const FString&)
     Invalid.StartCm = -1.;
     TestFalse(TEXT("截短起点超出毛坯时拒绝"),Module::ValidSpec(Invalid));
 
+    {
+        const FVector Half(10.,10.,100.);
+        const auto EdgeX = ProjectStockEdge(FVector(210.,15.,35.),-FVector::ForwardVector,Half,6.);
+        const auto EdgeY = ProjectStockEdge(FVector(-15.,-210.,-35.),FVector::RightVector,Half,6.);
+        TestTrue(TEXT("擦过两种长边时保留沿边位置"),EdgeX && EdgeY &&
+            EdgeX->Point.Equals(FVector(10.,10.,35.)) && EdgeY->Point.Equals(FVector(-10.,-10.,-35.)));
+        const auto Tip = ProjectStockEdge(FVector(-15.,3.,300.),-FVector::UpVector,Half,6.);
+        TestTrue(TEXT("移出端面仍保留左右方向和沿棱坐标"),Tip && Tip->Point.Equals(FVector(-10.,3.,100.)));
+        const FStockEdge Near{FVector::ZeroVector,100.,25.,2};
+        TestTrue(TEXT("较近面优先，同深度比较准星距离与编号"),
+            Near.Before({FVector::ZeroVector,110.,1.,1}) && !Near.Before({FVector::ZeroVector,100.,1.,1}) &&
+            Near.Before({FVector::ZeroVector,100.,25.,3}));
+        TestFalse(TEXT("背对构件时不吸附"),ProjectStockEdge(
+            FVector(-15.,3.,300.),FVector::UpVector,Half,6.).IsSet());
+        TestFalse(TEXT("超出侧边吸附范围时放开"),ProjectStockEdge(
+            FVector(210.,17.,35.),-FVector::ForwardVector,Half,6.).IsSet());
+        TestFalse(TEXT("关闭吸附后不补射侧边"),ProjectStockEdge(
+            FVector(210.,11.,35.),-FVector::ForwardVector,Half,0.).IsSet());
+    }
     const FVector A = FVector::ZeroVector;
     const FVector B(200.,0.,200.);
     const FVector Up = FVector::UpVector;
@@ -244,12 +264,17 @@ bool FGHStockGeometryTest::RunTest(const FString&)
     TestTrue(TEXT("20% 搭接仍合法"),Meets(Base,Side));
     Module::FContactGroups Patches;
     Module::ContactGroups(Base,Side,Patches);
-    TestTrue(TEXT("格点不重复增加面积"),Patches.Num() == 1 && Patches[0].Num() == 1 &&
+    TestTrue(TEXT("按实际搭接长度计算面积"),Patches.Num() == 1 && Patches[0].Num() == 1 &&
         !Patches[0][0].bBroken && Patches[0][0].Area == 400.);
-    for (FVector Center : {FVector(20.,20.,0.),FVector(20.,20.,100.),FVector(20.,0.,10.)})
+    Module::SetCenter(Side,FVector(20.,0.,10.));
+    Module::ContactGroups(Base,Side,Patches);
+    TestTrue(TEXT("错开半格时按九十厘米搭接计算面积与形心"),
+        Patches.Num() == 1 && Patches[0].Num() == 1 && Patches[0][0].Area == 1800. &&
+        Patches[0][0].Center.Equals(FVector(10.,0.,5.)) && Meets(Side,Base));
+    for (FVector Center : {FVector(20.,20.,0.),FVector(20.,20.,100.),FVector(20.01,0.,10.)})
     {
         Module::SetCenter(Side,Center);
-        TestFalse(TEXT("共边、共角与格距不符"),Meets(Base,Side));
+        TestFalse(TEXT("共边、共角或留缝没有有效接面"),Meets(Base,Side));
     }
     Module::SetCenter(Side,FVector(19.99,0.,0.));
     int32 Problem = 0;
@@ -333,6 +358,15 @@ bool FGHStockSupportTest::RunTest(const FString&)
     Long.HostId = 1;
     int32 Problem = 0;
     TestTrue(TEXT("正常承重"),Validation::CheckBatch({Anchor},{Long},{},Problem) == EPlacement::Ready && !Problem);
+    auto Partial = Long;
+    Partial.LocalCm.X = 10;
+    TestTrue(TEXT("半个端面的接触面积足以承重"),
+        Validation::CheckBatch({Anchor},{Partial},FLoadRules(1.),Problem) == EPlacement::Ready && !Problem);
+    Module::SetCenter(Partial,FVector(19.5,0.,220.));
+    TestTrue(TEXT("只剩十平方厘米时仍有接面，但承载力不足，试算不写入断边"),
+        Anchor.Supports(Partial) &&
+        Validation::CheckBatch({Anchor},{Partial},FLoadRules(1.),Problem) == EPlacement::Overload &&
+        Problem > 0 && Partial.BrokenSupports.IsEmpty() && Anchor.Contacts);
     TestTrue(TEXT("新增方材过载拒绝并指出问题件"),Validation::CheckBatch({Anchor},{Long},FLoadRules(.02),Problem) ==
         EPlacement::Overload && Problem > 0);
     TArray<FPiece> Pending{Anchor,Long};

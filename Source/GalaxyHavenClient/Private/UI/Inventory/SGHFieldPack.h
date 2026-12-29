@@ -40,6 +40,7 @@ namespace GH::Pack
 
         void Open(EPage Page = EPage::Resume);
         const FBagDrag& DragState() const { return Drag; }
+        bool CanContinueDrag();
         void MovePointer(FVector2D Position, bool bOverBar = false);
         FReply Finish(FVector2D Position);
         void ResetDrag();

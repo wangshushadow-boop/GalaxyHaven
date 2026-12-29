@@ -21,9 +21,9 @@ void FBuildFocus::Track(const FTarget& Next)
 
 void FBuildFocus::Update(const FGHBuildRequest& Request, EPlacement& Result)
 {
-    if (!Pinned()) return Track({Request.Eye,Request.Aim,Request.Hit,Request.TargetId,Request.SnapEnds.X});
+    if (!Pinned()) return Track({Request.Eye,Request.Aim,Request.Hit,Request.TargetId});
     // 锁定后若其他玩家拆掉宿主或改动地形，不能沿旧射线把材料装到后面的物体上。
     if (Result == EPlacement::Ready && (!Current || Current->TargetId != Request.TargetId ||
-        Current->SnapEnd != Request.SnapEnds.X || (!Request.TargetId && !Current->Point.Equals(Request.Hit,1.))))
+        !Current->Point.Equals(Request.Hit,1.)))
         Result = EPlacement::Stale;
 }

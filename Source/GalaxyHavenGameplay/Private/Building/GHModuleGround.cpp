@@ -223,11 +223,16 @@ namespace GH::Building::Module
         const auto Offset = FVector(Pivot.LocalCm)+Pivot.SubCm-FromAxes(Held[Seat->member].pose.center);
         GroundSeats(Surface.GroundBase,Pivot,&Hit,Grip.Bias,Seats.Count,[&](FVector Point, FGHSeatBias Bias)
         {
-            const FGripFrame Match{Point,Hit.ImpactNormal,Surface.Floor*Rotation,
+            FGripFrame Match{Point,Hit.ImpactNormal,Surface.Floor*Rotation,
                 FromAxes(Seat->grip.point),FromAxes(Seat->grip.half),Bias};
+            if (Surface.GroundBase) Match.SetSupport(*Surface.GroundBase);
             Seats.Items.Add({FTransform(Surface.Floor,Point-Shift),Offset,Match});
         });
-        return Seats.Items.IsEmpty() ? EPlacement::Invalid : EPlacement::Ready;
+        if (Seats.Items.IsEmpty()) return EPlacement::Invalid;
+        const auto& First = Seats.Items[0];
+        const auto PivotCenter = First.Floor.TransformPosition(Offset+FromAxes(Held[Seat->member].pose.center));
+        AlignNearby(Seats,0,PivotCenter+Shift);
+        return EPlacement::Ready;
     }
 
     static bool GroundChanged(const FPiece& Part, const Planet::FPlanetFrame& Frame, const TSet<FIntVector>& Points)

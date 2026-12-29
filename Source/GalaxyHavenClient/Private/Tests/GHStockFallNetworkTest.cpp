@@ -280,7 +280,8 @@ static bool RunStockFall(FAutomationTestBase& Test, bool bFire)
                 return false;
             }
             auto& Ranged = Pawn->Ranged();
-            const FVector Direction = (Parts[0].Pose().GetLocation()-Ranged.ShotOrigin()).GetSafeNormal();
+            const FVector Point = Parts[0].Pose().GetLocation();
+            const FVector Direction = Ranged.ShotDirection(Point);
             if (!Run->bDrawing)
             {
                 if (!Ranged.BeginBow(Direction)) return Fail(TEXT("未能朝支点拉弓"));
@@ -290,7 +291,7 @@ static bool RunStockFall(FAutomationTestBase& Test, bool bFire)
             Ranged.AimBow(Direction);
             if (!Ranged.DrawingBow()) return Fail(TEXT("拉弓意外中断"));
             if (Ranged.BowCharge()<1.f) return false;
-            Ranged.ReleaseBow(Direction);
+            Ranged.ReleaseBowAt(Point);
             Run->bReleased = true;
             return false;
         }

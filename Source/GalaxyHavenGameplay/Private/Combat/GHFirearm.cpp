@@ -49,7 +49,7 @@ bool UGHRangedComponent::Reloading() const
         GetWorld()->GetTimeSeconds() - LocalStart < GunDuration();
 }
 
-void UGHRangedComponent::UseFirearm(FVector Direction, bool bReload)
+void UGHRangedComponent::UseFirearm(FVector TargetPoint, bool bReload)
 {
     const auto& Pawn = Character();
     const uint8 Entry = Pawn.Hands().HeldEntry();
@@ -61,14 +61,15 @@ void UGHRangedComponent::UseFirearm(FVector Direction, bool bReload)
     const auto* Bag = Inventory();
     if (!Bag) return;
     const auto Action = ReadMagazine(Gun,Bag->Ammunition()).use(bReload);
-    if (Action == MagazineAction::Blocked || (Action == MagazineAction::Fire && !Direction.IsNormalized())) return;
+    if (Action == MagazineAction::Blocked || (Action == MagazineAction::Fire && !ShotDirection(TargetPoint).IsNormalized())) return;
     bReload = Action == MagazineAction::Reload;
+    if (bReload) TargetPoint = FVector::ZeroVector;
     // 本机只预测动作，弹匣和伤害等待服务端回执。
-    StartFirearm(*Gun,Direction,bReload);
-    ServerFirearm(Entry,Pawn.Actions().Life(),++GunRequest,bReload,Direction);
+    StartFirearm(*Gun,TargetPoint,bReload);
+    ServerFirearm(Entry,Pawn.Actions().Life(),++GunRequest,bReload,TargetPoint);
 }
 
-FVector UGHRangedComponent::StartFirearm(const GH::Pack::FRangedProfile& Gun, FVector Direction, bool bReload)
+void UGHRangedComponent::StartFirearm(const GH::Pack::FRangedProfile& Gun, FVector TargetPoint, bool bReload)
 {
     auto& Hands = Character().Hands();
     Firearm.Entry = Hands.HeldEntry();
@@ -76,12 +77,10 @@ FVector UGHRangedComponent::StartFirearm(const GH::Pack::FRangedProfile& Gun, FV
     Firearm.Started = float(LocalStart);
     Firearm.bReload = bReload;
     Firearm.Duration = float(GH::Debug::Read(GetWorld(), bReload ? Gun.ReloadMs : Gun.IntervalMs) * .001);
-    const FVector Origin = ShotOrigin(&Gun);
-    Firearm.Target = Origin + Direction*1000.;
+    Firearm.Target = TargetPoint;
     Hands.InterruptGesture();
     if (!bReload) NextFire = LocalStart + GunDuration();
     if (GetOwner()->HasAuthority()) GetOwner()->ForceNetUpdate();
-    return Origin;
 }
 
 UGHInventoryComponent* UGHRangedComponent::ValidateFirearm(uint8 Entry, int32 Life) const
@@ -95,7 +94,7 @@ UGHInventoryComponent* UGHRangedComponent::ValidateFirearm(uint8 Entry, int32 Li
 }
 
 void UGHRangedComponent::ServerFirearm_Implementation(uint8 Entry, int32 Life, uint32 Request,
-    bool bReload, FVector_NetQuantizeNormal Direction)
+    bool bReload, FVector_NetQuantize10 TargetPoint)
 {
     // 开火与装填共用可靠通道。拒绝过的请求也不能等冷却结束后再次执行。
     if (Request<=GunRequest || Request>uint32(MAX_int32)) return;
@@ -113,17 +112,18 @@ void UGHRangedComponent::ServerFirearm_Implementation(uint8 Entry, int32 Life, u
     auto Magazine = ReadMagazine(Gun,Bag->Ammunition());
     // 客户端已将空匣按键转成装填。服务端只执行与请求一致的动作。
     const auto Requested = bReload ? MagazineAction::Reload : MagazineAction::Fire;
-    if (Magazine.use(bReload) != Requested || (!bReload && !AllowsShot(Direction,Gun)))
-        return ClientRejectFirearm(Request);
-
+    if (Magazine.use(bReload) != Requested) return ClientRejectFirearm(Request);
     if (bReload) return StartReload(*Gun,Entry,Life);
-    const FVector Ray = Direction.GetSafeNormal();
+    // 客户端只指定瞄准点。射向、有效射程和沿途首个命中由专服从当前枪口复核。
+    const FVector Ray = ShotDirection(TargetPoint);
+    if (!AllowsShot(Ray,Gun)) return ClientRejectFirearm(Request);
+    const FVector Origin = ShotOrigin(Gun);
     const double Range = GH::Debug::Read(GetWorld(), Gun->RangeCm);
     const double Radius = GH::Debug::Read(GetWorld(), Gun->RadiusCm);
-    if (!GH::Archery::EnsureShot(*GetWorld(), ShotOrigin(Gun), Ray, Range, Radius) ||
+    if (!GH::Archery::EnsureShot(*GetWorld(), Origin, Ray, Range, Radius) ||
         !Bag->CommitMagazine(GunIndex(Entry),Magazine.spent))
         return ClientRejectFirearm(Request);
-    const FVector Origin = StartFirearm(*Gun,Ray,false);
+    StartFirearm(*Gun,TargetPoint,false);
     const int32 ShotId = ++GunShots;
     QueueAutoReload(Magazine);
     const FGHArrowSource Source(Pawn);
@@ -183,7 +183,7 @@ void UGHRangedComponent::AutoReload(uint8 Entry, int32 Life)
 
 void UGHRangedComponent::StartReload(const GH::Pack::FRangedProfile& Gun, uint8 Entry, int32 Life)
 {
-    StartFirearm(Gun,GetOwner()->GetActorForwardVector(),true);
+    StartFirearm(Gun,FVector::ZeroVector,true);
     const auto Callback = FTimerDelegate::CreateUObject(this,&UGHRangedComponent::FinishReload,Entry,Life);
     GetWorld()->GetTimerManager().SetTimer(ReloadTimer,Callback,GunDuration(),false);
 }

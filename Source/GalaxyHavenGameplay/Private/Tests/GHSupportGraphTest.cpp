@@ -54,8 +54,8 @@ bool FGHStockStructureTest::RunTest(const FString&)
         Validation::CheckBatch(Legs,{Gap},{},Problem) == EPlacement::NeedSupport);
     auto Offset = Beam;
     Offset.LocalCm.X = 0;
-    TestTrue(TEXT("仅共面且没有共同格心时不能借用原接点"),
-        Validation::CheckBatch(Legs,{Offset},{},Problem) == EPlacement::NeedSupport && Problem == Beam.Id);
+    TestTrue(TEXT("横梁错开半格，三个柱顶仍全幅承重"),
+        Validation::CheckBatch(Legs,{Offset},{},Problem) == EPlacement::Ready && !Problem);
     TestTrue(TEXT("三处合法接头可稳定承重"),
         Validation::CheckBatch(Legs,{Beam},{},Problem) == EPlacement::Ready && !Problem);
     TestTrue(TEXT("整批登记后可引用后续支柱"),

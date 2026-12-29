@@ -12,11 +12,10 @@ namespace GH::Building
         {
             FVector Eye, Aim, Point;
             int32 TargetId;
-            int32 SnapEnd;
         };
 
         const TOptional<FTarget>& Target() const { return Current; }
-        int32 SnapEnd() const { return Current ? Current->SnapEnd : 0; }
+        int32 SnapTarget() const { return Current ? Current->TargetId : 0; }
         bool Pinned() const { return bPinned; }
         void Reset() { Unlock(); Current.Reset(); }
         void ClearUnpinned() { if (!Pinned()) Current.Reset(); }

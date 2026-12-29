@@ -53,21 +53,7 @@ namespace GH::Building::Module
         return true;
     }
 
-    static bool ContactPoint(const FGHPartSpec& A, const FGHPartSpec& B,
-        const Solid::FFace& X, int32 SideX, const Solid::FFace& Y, int32 SideY, const FTransform& IntoA)
-    {
-        const auto Left = Solid::Anchors(A,SideX), Right = Solid::Anchors(B,SideY);
-        if (!Left || !Right) return false;
-        for (int32 I=0; I<Left->count; ++I)
-        {
-            const auto P = FromAxes(Left->at(I));
-            if (!X.contains_projection(P,ContactToleranceCm) || !Y.contains_projection(P,ContactToleranceCm)) continue;
-            const auto Q = FromAxes(Right->nearest(IntoA.InverseTransformPosition(P).Z));
-            if (P.Equals(IntoA.TransformPosition(Q),ContactToleranceCm)) return true;
-        }
-        return false;
-    }
-
+    // 格心只用于放置吸附。接头按实际接触面积和形心传力，仅共边或共点时不计入。
     static bool MakePatch(Solid::FOutline&& Polygon, FVector Normal, const FTransform& IntoFloor,
         FContactPatch& Out)
     {
@@ -151,7 +137,6 @@ namespace GH::Building::Module
         }
         TArray<FStockOverlap,TInlineAllocator<1>> Overlaps;
         FContactPatches CutJoint;
-        TArray<bool,TInlineAllocator<2>> HasPoint;
         const auto TestCells = [&](const Solid::FCell& Left, const Solid::FCell& Right)
         {
             if (Left.Box.penetrates(Right.Box,ContactToleranceCm,Solid::MinAxisSquared))
@@ -172,7 +157,7 @@ namespace GH::Building::Module
                 if (Polygon.IsEmpty()) continue;
                 FContactPatch Face;
                 if (!MakePatch(MoveTemp(Polygon),First.normal,IntoFloor,Face)) continue;
-                if (!Left.Sides[L] || !Right.Sides[R])
+                if (!Left.OuterFaces[L] || !Right.OuterFaces[R])
                 {
                     // 余盒不重叠。内部拼缝若有正面积贴合，另一侧必然穿插，最终由统一穿插截面取代。
                     CutJoint.Add(MoveTemp(Face));
@@ -190,19 +175,11 @@ namespace GH::Building::Module
                     if (Group == INDEX_NONE) Group = I;
                     else
                     {
-                        HasPoint[Group] |= HasPoint[I];
-                        HasPoint.RemoveAt(I);
                         Out[Group].Append(MoveTemp(Out[I]));
                         Out.RemoveAt(I--,1,EAllowShrinking::No);
                     }
                 }
-                if (Group == INDEX_NONE)
-                {
-                    Group = Out.AddDefaulted();
-                    HasPoint.Add(false);
-                }
-                HasPoint[Group] = HasPoint[Group] ||
-                    ContactPoint(A.Spec,B.Spec,X,Left.Sides[L],Y,Right.Sides[R],IntoA);
+                if (Group == INDEX_NONE) Group = Out.AddDefaulted();
                 Out[Group].Add(MoveTemp(Face));
             }
         };
@@ -218,8 +195,6 @@ namespace GH::Building::Module
             OverlapContact(Overlaps,IntoA,IntoFloor,bReverse,Out);
             return;
         }
-        for (int32 I = HasPoint.Num()-1; I >= 0; --I)
-            if (!HasPoint[I]) Out.RemoveAt(I,1,EAllowShrinking::No);
         // 洞壁位于双方原材交体内，与穿插一样按一对构件记断边，保留每片实际接触的面积和力臂。
         if (!CutJoint.IsEmpty())
         {

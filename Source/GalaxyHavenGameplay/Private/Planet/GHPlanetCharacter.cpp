@@ -65,6 +65,31 @@ void AGHPlanetCharacter::CheckJumpInput(float DeltaTime)
     Super::CheckJumpInput(DeltaTime);
 }
 
+void AGHPlanetCharacter::OnJumped_Implementation()
+{
+    Super::OnJumped_Implementation();
+    // 仅记录实际起跳，客户端重放已预测的移动步时不重新计时。
+    if (JumpCurrentCount == 2 && !bClientUpdating)
+        AirJumpStarted = GetWorld()->GetTimeSeconds();
+}
+
+void AGHPlanetCharacter::ResetJumpState()
+{
+    Super::ResetJumpState();
+    if (!JumpCurrentCount && GetLocalRole() != ROLE_SimulatedProxy) AirJumpStarted = -1.;
+}
+
+float AGHPlanetCharacter::AirJumpAge() const
+{
+    if (AirJumpStarted < 0. || !GetCharacterMovement()->IsFalling()) return -1.f;
+    const auto* World = GetWorld();
+    const auto* Game = World->GetGameState();
+    // 操作者立即使用预测时间，旁观者按专服时间定位动作相位。
+    const double Now = GetLocalRole() == ROLE_SimulatedProxy && Game ?
+        Game->GetServerWorldTimeSeconds() : World->GetTimeSeconds();
+    return float(Now - AirJumpStarted);
+}
+
 void AGHPlanetCharacter::SetDebugSprint(float Value)
 {
     if (Value == SprintOverride || !HasAuthority() || !GH::Debug::Enabled()) return;
@@ -248,6 +273,7 @@ void AGHPlanetCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME(AGHPlanetCharacter, Traversal);
+    DOREPLIFETIME_CONDITION(AGHPlanetCharacter, AirJumpStarted, COND_SimulatedOnly);
     DOREPLIFETIME(AGHPlanetCharacter, SprintOverride);
 }
 
@@ -340,7 +366,7 @@ static bool EnsureDistantSight(AGHHomeScene& Scene, const UGHPlanetInstance& Ins
 }
 
 GH::Planet::EBrushResult AGHPlanetCharacter::TraceSite(FVector Eye, FVector Aim, FHitResult& Hit,
-    ESiteTrace Mode, int32* SnapEnd, const GH::Planet::FDrillStroke* Stroke) const
+    ESiteTrace Mode, int32* SnapTarget, const GH::Planet::FDrillStroke* Stroke) const
 {
     using namespace GH::Planet;
     const bool bTerrain = Mode == ESiteTrace::Terrain;
@@ -389,16 +415,14 @@ GH::Planet::EBrushResult AGHPlanetCharacter::TraceSite(FVector Eye, FVector Aim,
     bool bHit = World->LineTraceSingleByChannel(Hit, Eye, Eye + Aim * RayLength, ECC_Visibility, Query);
     // 钻穿后允许在刚才切开的空区继续移动。投影和真实命中共用后面的距离、加载和遮挡校验。
     if (bTerrain && Stroke && Stroke->Project(Eye,Aim,RayLength,Hit)) bHit = true;
-    // 擦过墙顶时，先选端头，避免为端头后方的整段空射线申请区块。
-    if (bConstruction && SnapEnd && GH::Building::TrySnapStockEnd(
-        *State,Eye,Aim,bHit ? double(Hit.Distance) : RayLength,Query,Area,*SnapEnd,Hit))
+    // 擦过端头或侧边时先复核吸附点，避免为构件后方的整段空射线申请区块。
+    if (bConstruction && SnapTarget && GH::Building::TrySnapStockSurface(
+        *State,Eye,Aim,bHit ? double(Hit.Distance) : RayLength,Query,Area,*SnapTarget,Hit))
     {
         bHit = true;
-        const FVector Tip = Hit.ImpactPoint;
-        if (!Area.Contains(Tip) || !Area.Contains(Hit.Location)) return EBrushResult::TooFar;
-        // 三条线共用起点。按终点最大轴差扩展各段包围盒，一次覆盖准星、补射实际命中点和端心。
-        const FVector Projected = Eye + Aim * (Tip - Eye).Dot(Aim);
-        Margin = FMath::Max3(Margin, (Projected - Tip).GetAbsMax() + 1., (Hit.Location - Tip).GetAbsMax() + 1.);
+        // 覆盖准星和补射之间的区域。
+        const FVector Offset = Hit.ImpactPoint-Eye;
+        Margin = FMath::Max(Margin,(Offset-Aim*Offset.Dot(Aim)).GetAbsMax()+1.);
     }
     // 未命中或仅命中越界红框时，最多预留到合法施工球的出口。
     FVector Limit = Hit.ImpactPoint;

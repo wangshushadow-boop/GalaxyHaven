@@ -38,8 +38,8 @@ namespace GH::Building::Module::Solid
         if (Result.Box.empty()) return Result;
         for (int32 Axis = 0; Axis < 3; ++Axis)
         {
-            if (Box.Min[Axis]-Stock.Min[Axis] <= Epsilon) Result.Sides[2*Axis] = -(Axis+1);
-            if (Stock.Max[Axis]-Box.Max[Axis] <= Epsilon) Result.Sides[2*Axis+1] = Axis+1;
+            Result.OuterFaces[2*Axis] = Box.Min[Axis]-Stock.Min[Axis] <= Epsilon;
+            Result.OuterFaces[2*Axis+1] = Stock.Max[Axis]-Box.Max[Axis] <= Epsilon;
         }
         if (Into)
             Result.Box.transform([&](const FVector& P){ return Into->TransformPosition(P); },

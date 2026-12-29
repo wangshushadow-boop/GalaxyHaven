@@ -191,7 +191,7 @@ namespace GH::FirearmTest
                 }
                 else if (!Mouse(EKeys::LeftMouseButton,true) || !Mouse(EKeys::LeftMouseButton,false))
                     return Fail(TEXT("开火输入失败"));
-                Ranged.UseFirearm(Local->GetActorForwardVector()); // 冷却期间重复输入不能再扣弹
+                Ranged.UseFirearm(Beast->GetActorLocation()); // 冷却期间重复输入不能再扣弹
                 Step = EStep::Fired;
                 Wait = Now+.95;
                 break;
@@ -204,7 +204,7 @@ namespace GH::FirearmTest
                 {
                     // 越过冷却后直接重发原编号，绕过本机节流，由专服识别重复请求。
                     Ranged.ServerFirearm(Hands.HeldEntry(),Local->Actions().Life(),Ranged.GunRequest,false,
-                        (Beast->GetActorLocation()-Ranged.ShotOrigin()).GetSafeNormal());
+                        Beast->GetActorLocation());
                     if (!Mouse(EKeys::RightMouseButton,true)) return Fail(TEXT("腰射后举枪失败"));
                     Wait = Now+.6;
                 }
@@ -230,7 +230,7 @@ namespace GH::FirearmTest
                     break;
                 }
                 if (!Tap(EKeys::R) || !Ranged.Reloading()) return Fail(TEXT("换弹未开始"));
-                Ranged.UseFirearm(Local->GetActorForwardVector());
+                Ranged.UseFirearm(Ranged.ShotOrigin()+Local->GetActorForwardVector()*1000.);
                 if (Index == 0)
                 {
                     Wait = Now+Ranged.GunDuration()+.4;
@@ -260,7 +260,7 @@ namespace GH::FirearmTest
                 }
                 else if (Ammo.Rounds>0)
                 {
-                    Ranged.UseFirearm(Local->GetActorUpVector());
+                    Ranged.UseFirearm(Ranged.ShotOrigin()+Local->GetActorUpVector()*1000.);
                     Wait = Now+Ranged.GunDuration()+.1;
                 }
                 break;

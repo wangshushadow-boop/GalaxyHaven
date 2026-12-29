@@ -71,7 +71,7 @@ namespace GH::Building
         // 拖动期间只锁定基准，确认时才核对终点、层数与分区摘要。
         static bool SameAnchor(const FGHBuildRequest& A, const FGHBuildRequest& B)
         {
-            return SameTarget(A,B) && A.Action == B.Action && A.Grip == B.Grip && A.SnapEnds == B.SnapEnds &&
+            return SameTarget(A,B) && A.Action == B.Action && A.Grip == B.Grip && A.SnapTargets == B.SnapTargets &&
                 A.Twist.Equals(B.Twist,1.e-6) && A.Turns == B.Turns &&
                 A.HostId == B.HostId && A.LinkId == B.LinkId && A.SupportDigest == B.SupportDigest &&
                 A.LocalCm == B.LocalCm && A.ExpectedFloor.Equals(B.ExpectedFloor,1.);

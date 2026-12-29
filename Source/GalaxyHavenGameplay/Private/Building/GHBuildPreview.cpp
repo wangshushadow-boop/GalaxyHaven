@@ -40,118 +40,93 @@ namespace GH::Building
 }
 
 GH::Building::EPlacement UGHConstructionComponent::TracePlacement(FVector Eye, FVector Aim, FHitResult& Hit,
-    int32& SnapEnd) const
+    int32& SnapTarget) const
 {
     return GH::Building::PlacementFromTrace(Character().TraceSite(Eye,Aim,Hit,
-        AGHPlanetCharacter::ESiteTrace::Construction,&SnapEnd));
+        AGHPlanetCharacter::ESiteTrace::Construction,&SnapTarget));
 }
 
-bool GH::Building::TrySnapStockEnd(const AGHGalaxyGameState& State, FVector Eye, FVector Aim, double Length,
-    const FCollisionQueryParams& Query, const FBuildArea& Area, int32& SnapEnd, FHitResult& Hit)
+TOptional<GH::Building::FStockEdge> GH::Building::ProjectStockEdge(FVector Eye, FVector Aim, FVector Half, double Radius)
 {
-    const int32 Previous = SnapEnd;
-    SnapEnd = 0;
-    if (Length <= 0. || !State.Planet().Structures().IsReady()) return false;
-    const auto* World = State.GetWorld();
-    const auto& Parts = State.Planet().Structures().Pieces();
-    const auto Settings = Tuning(*World);
-    // 两米处沿用配置半径，远处按视角放大，最多四倍，避免远景吸附横跨整栋建筑。
-    const gametools::building::SnapWindow Window{Settings.SnapEnterCm,Settings.SnapExitCm,200.,4.};
-    const double Radius = Window.radius(Length,Previous != 0);
-    if (Radius <= 0. || Parts.IsEmpty()) return false;
-    const auto HostOf = [&](const UPrimitiveComponent* Component) -> const FPiece*
+    // 端面和侧面共用矩形投影，深度与距离都按实际边缘点计算。
+    const gametools::building::SnapWindow Window{Radius,Radius,1.,1.};
+    TOptional<FStockEdge> Best;
+    for (int32 Axis = 0; Axis < 3; ++Axis)
     {
-        const auto* Box = Cast<UGHBuildingBox>(Component);
-        if (!Box || !Parts.IsValidIndex(Box->PieceIndex)) return nullptr;
-        const auto& Host = Parts[Box->PieceIndex];
-        return Host.Kind == EPart::Module && Host.Fixed() && Host.Owns(Box) ? &Host : nullptr;
-    };
-
-    const auto Select = [&](const FPiece& Host, const FTransform& Pose, int32 Sign, const FHitResult* Probe)
-    {
-        const auto& Surface = Probe ? *Probe : Hit;
-        const FVector Normal = Pose.GetUnitAxis(EAxis::Z)*Sign;
-        const double Facing = Normal.Dot(Surface.ImpactNormal);
-        const bool bCap = Facing > 1.-1.e-6;
-        const double Half = Host.Extent().Z;
-        const double Gap = Half-Sign*Pose.InverseTransformPosition(Surface.ImpactPoint).Z;
-        if (bCap)
-        {
-            if (Gap > Module::ContactToleranceCm) return false;
-        }
-        else
-        {
-            // 侧面越过末格中心后才能切到端头。回退时保留缓冲，始终能选回末格。
-            if (Gap > Module::PitchCm || FMath::Abs(Facing) > 1.e-6) return false;
-            const auto Grid = Module::SideGrid(Host.Spec);
-            const double Last = Half-(Sign > 0 ? Grid.Y : -Grid.X);
-            if (!Window.at_edge(Gap,Last,Previous == Sign*Host.Id)) return false;
-        }
-        const FVector Tip(0.,0.,Sign*Half);
-        const FVector Center = Pose.TransformPosition(Tip);
-        if (!Host.ContainsLocal(Tip) || !Area.Contains(Center) || !Area.Contains(Surface.Location)) return false;
-        // 上下接长的内部接缝不能抢走侧面焦点。只查端心外侧所在的小范围。
-        const FVector Beyond = Center+Normal*(2.*Module::ContactToleranceCm);
-        if (FBuildingGrid::OccupiedAt(State.Planet().Structures().Grid(),Parts,Beyond,Host.Id)) return false;
-        // 直接命中端面时保留面内坐标，横梁仍可沿端面滑动。只有越棱和补射才取端心。
-        if (Probe || !bCap)
-        {
-            if (Probe) Hit = *Probe;
-            Hit.ImpactPoint = Center;
-            Hit.ImpactNormal = Normal;
-        }
-        SnapEnd = Sign*Host.Id;
-        return true;
-    };
-    const auto* Direct = HostOf(Hit.GetComponent());
-    if (Direct)
-    {
-        const auto Pose = Direct->Pose();
-        const int32 Sign = Pose.InverseTransformPosition(Hit.ImpactPoint).Z > 0. ? 1 : -1;
-        if (Select(*Direct,Pose,Sign,nullptr)) return true;
-        if (!Previous || Previous == Direct->Id || Previous == -Direct->Id) return false;
+        if (FMath::Abs(Eye[Axis]) <= Half[Axis] || Eye[Axis]*Aim[Axis] >= 0.) continue;
+        const auto Flip = [Axis](FVector P) { if (Axis != 2) Swap(P[Axis],P.Z); return P; };
+        const auto Edge = gametools::building::project_end(Axes(Flip(Eye)),Axes(Flip(Aim)),Axes(Flip(Half)),
+            Eye[Axis] > 0. ? 1 : -1,Window,false);
+        if (!Edge) continue;
+        const auto Point = Flip(FromAxes(Edge->point));
+        const auto Delta = Point-Eye;
+        const double Depth = Delta.Dot(Aim);
+        const FStockEdge Pick{Point,Depth,(Delta-Aim*Depth).SizeSquared()};
+        if (Depth > 0. && Pick.GapSquared <= Radius*Radius && (!Best || Pick.Before(*Best))) Best = Pick;
     }
+    return Best;
+}
 
-    // 只在施工球所占的深度范围内查端头，投影和首击仍从真实眼位计算。
+bool GH::Building::TrySnapStockSurface(const AGHGalaxyGameState& State, FVector Eye, FVector Aim, double Length,
+    const FCollisionQueryParams& Query, const FBuildArea& Area, int32& SnapTarget, FHitResult& Hit)
+{
+    const int32 Previous = SnapTarget;
+    SnapTarget = 0;
+    const auto& Structures = State.Planet().Structures();
+    if (Length <= 0. || !Structures.IsReady()) return false;
+    const auto& Parts = Structures.Pieces();
+    const auto HostId = [&](const UGHBuildingBox* Box)
+    {
+        if (!Box || !Parts.IsValidIndex(Box->PieceIndex)) return 0;
+        const auto& P = Parts[Box->PieceIndex];
+        return P.Kind == EPart::Module && P.Fixed() && P.Owns(Box) ? P.Id : 0;
+    };
+
+    // 直接命中保留真实面和面内坐标，不能被旧目标或相邻端头抢走。
+    SnapTarget = HostId(Cast<UGHBuildingBox>(Hit.GetComponent()));
+    if (SnapTarget || Parts.IsEmpty()) return false;
+    const auto* World = State.GetWorld();
+    const auto Settings = Tuning(*World);
+    const double Enter = FMath::Min(Settings.SnapEnterCm,Module::EdgeSnapCm);
+    if (Enter <= 0.) return false;
+    const double Exit = FMath::Clamp(Settings.SnapExitCm,Enter,Enter*1.5);
+    const double Radius = Previous > 0 ? Exit : Enter;
     const double Along = (Area.Center-Eye).Dot(Aim);
-    const double Start = FMath::Max(0.,Along-Area.RadiusCm-Module::PitchCm);
-    const double Stop = FMath::Min(Length,Along+Area.RadiusCm+Module::PitchCm);
+    const double Start = FMath::Max(0.,Along-Area.RadiusCm-Radius);
+    const double Stop = FMath::Min(Length,Along+Area.RadiusCm+Radius);
     if (Stop <= Start) return false;
     TArray<FOverlapResult> Nearby;
     World->OverlapMultiByObjectType(Nearby,Eye+Aim*((Start+Stop)*.5),FRotationMatrix::MakeFromZ(Aim).ToQuat(),
         FCollisionObjectQueryParams(ECC_WorldDynamic),FCollisionShape::MakeBox(FVector(Radius,Radius,(Stop-Start)*.5)));
-    double Best = DBL_MAX, Depth = DBL_MAX;
+
+    // 同一深度优先贴近准星的实体，再按编号打破平局。旧目标只在小范围内有保留余量。
+    TOptional<FStockEdge> Best;
     for (const auto& Match : Nearby)
     {
-        const auto* Host = HostOf(Match.GetComponent());
-        if (!Host) continue;
-        const auto Pose = Host->Pose();
-        const auto LocalEye = Pose.InverseTransformPosition(Eye);
-        const auto LocalAim = Pose.InverseTransformVectorNoScale(Aim);
-        const auto Half = Host->Extent();
-        for (const int32 Sign : {-1,1})
-        {
-            const bool bHeld = Previous == Sign*Host->Id;
-            // 越过前墙后即使射线打到后墙，前墙端头仍可保留到退出阈值。同排直接命中优先。
-            if (Direct && !bHeld) continue;
-            const auto End = gametools::building::project_end(Axes(LocalEye),Axes(LocalAim),Axes(Half),
-                Sign,Window,bHeld);
-            if (!End || End->depth > Length-(Direct ? Module::PitchCm : 0.) || End->score > Best) continue;
-            if (End->score == Best && (End->depth > Depth ||
-                (End->depth == Depth && Host->Id >= FMath::Abs(SnapEnd)))) continue;
-            // 仰视时朝近棱内侧补射，避免射向端心先打到杆身。仍须首先命中同一实体。
-            constexpr double Edge = Module::HalfWidth-.1;
-            const FVector Near = Sign*LocalEye.Z < Half.Z ? LocalEye : FromAxes(End->point);
-            const FVector Probe(FMath::Clamp(Near.X,-Edge,Edge),FMath::Clamp(Near.Y,-Edge,Edge),
-                Sign*(Half.Z-FMath::Min(.1,Half.Z*.5)));
-            FHitResult Verified;
-            if (!World->LineTraceSingleByChannel(Verified,Eye,Pose.TransformPosition(Probe),ECC_Visibility,Query) ||
-                HostOf(Verified.GetComponent()) != Host || !Select(*Host,Pose,Sign,&Verified)) continue;
-            Best = End->score;
-            Depth = End->depth;
-        }
+        const auto* Box = Cast<UGHBuildingBox>(Match.GetComponent());
+        const int32 Id = HostId(Box);
+        if (!Id) continue;
+        const bool bHeld = Id == Previous;
+        const double Limit = bHeld ? Exit : Enter;
+        const auto& Pose = Box->GetComponentTransform();
+        const auto Half = Box->GetUnscaledBoxExtent();
+        auto Edge = ProjectStockEdge(Pose.InverseTransformPosition(Eye),
+            Pose.InverseTransformVectorNoScale(Aim),Half,Limit);
+        if (!Edge || Edge->Depth > Length) continue;
+        Edge->Id = Id;
+        if (bHeld) Edge->Depth -= Exit-Enter;
+        if (Best && !Edge->Before(*Best)) continue;
+        // 只向实体内收一毫米，复核首击和施工范围。钻孔、遮挡以及前景地形都不能穿透。
+        const FVector Inset = Half-FVector(FMath::Min(.1,Half.GetMin()*.5));
+        const auto Probe = Pose.TransformPosition(Edge->Point.BoundToBox(-Inset,Inset));
+        FHitResult Verified;
+        if (!World->LineTraceSingleByChannel(Verified,Eye,Probe,ECC_Visibility,Query) ||
+            Verified.GetComponent() != Box || !Area.Contains(Verified.ImpactPoint)) continue;
+        Hit = Verified;
+        SnapTarget = Id;
+        Best = Edge;
     }
-    return SnapEnd != 0;
+    return SnapTarget != 0;
 }
 
 GH::Building::EPlacement UGHConstructionComponent::PreviewDismantle(FVector Eye, FVector Aim,

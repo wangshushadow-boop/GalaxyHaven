@@ -12,44 +12,46 @@
 bool SGHPlanetView::CanAttackWithPointer() const
 {
     if (!Camera.OnSurface() || !bNetworkPlayer || Modes.Building() || !Walker.IsValid() || !Player.IsValid()) return false;
-    const auto Item = Walker->HeldItem();
-    return GH::Planet::IsRanged(Item) || (IsMouseLook() && GH::Planet::CanMelee(Item));
+    return HasAimWeapon() || (IsMouseLook() && GH::Planet::CanMelee(Walker->HeldItem()));
 }
 
-FReply SGHPlanetView::BeginAttack(const FPointerEvent& Mouse)
+void SGHPlanetView::BeginAttack()
 {
-    if (!IsMouseLook())
-    {
-        LastPoint = Mouse.GetScreenSpacePosition();
-        if (!IsWorldPoint(LastPoint)) return FReply::Handled();
-    }
     if (Melee.PendingRelease()) UpdateMelee();
     if (Melee.HasRequest() || Walker->Health() <= 0 || Walker->GetTraversal() != EGHTraversal::None)
-        return FReply::Handled();
+        return;
+    // 试射枪由建筑射线采样世界点，随构件编号提交 Request.Hit，专服再复核遮挡和版本。
+    if (Walker->HeldItem() == EGHHeldItem::BlockGun)
+    {
+        if (Walker->Actions().Allows(EGHMotion::Tool)) ApplyTool(AimPoint());
+        return;
+    }
     if (Walker->HeldItem() == EGHHeldItem::Firearm)
     {
-        Walker->Ranged().UseFirearm(BowAim());
-        return FReply::Handled();
+        if (const auto Point = RangedAimPoint()) Walker->Ranged().UseFirearm(*Point);
+        return;
     }
     if (Walker->HeldItem() == EGHHeldItem::Bow)
     {
-        if (Bow.Held() || Bow.Pending()) return FReply::Handled();
+        if (Bow.Held() || Bow.Pending()) return;
         auto& Ranged = Walker->Ranged();
         if (Ranged.BowCooldown() > 0.)
             Bow.Queue({Walker->Actions().Life(),Walker->Mount().SeatRevision(),IsMouseLook(),{}});
-        else if (Ranged.BeginBow(BowAim()))
+        else
+        {
+            const auto Point = RangedAimPoint();
+            if (!Point || !Ranged.BeginBow(Ranged.ShotDirection(*Point))) return;
             BowSound(EBowSound::Draw);
-        else return FReply::Handled();
+        }
         Bow.Press();
-        // 自由光标拉弓只捕获松键和拖动，保持镜头不动。
-        return IsMouseLook() ? FReply::Handled() : CapturePress();
+        return;
     }
     if (Melee.IsHeld() || GuardLife || !Walker->IsLocallyControlled() || Walker->Mount().IsMounted())
-        return FReply::Handled();
+        return;
     // 右键已松开就能立刻按剑击，不能等松防回包才开始计时。练习格挡仍需走完。
     const auto Frame = Walker->Actions().View().Frame;
     if (Frame.Motion == EGHMotion::Guard && (!Frame.bSword || Frame.WeaponEntry != Walker->Hands().HeldEntry()))
-        return FReply::Handled();
+        return;
     MeleeNoticeUntil = 0.;
     auto* Journal = Player->FindComponentByClass<UGHJourney>();
     // 剑击由专服在挥剑时找目标，只有空手在按下时绑定一只兽。
@@ -65,26 +67,21 @@ FReply SGHPlanetView::BeginAttack(const FPointerEvent& Mouse)
             Target = nullptr;
     }
     Melee.Press([Journal, Target] { return Journal ? Journal->Send(EGHAction::Charge, 0, Target) : 0; });
-    return FReply::Handled();
 }
 
-FReply SGHPlanetView::EndAttack(const FPointerEvent& Mouse)
+void SGHPlanetView::EndAttack(bool bValidAim)
 {
     if (Bow.Held())
     {
-        const bool bLook = IsMouseLook();
-        if (!bLook) LastPoint = Mouse.GetScreenSpacePosition();
-        if (HasAimWeapon() && HasMouseCapture() && (bLook || IsWorldPoint(LastPoint)))
-        {
-            const FVector Direction = BowAim();
-            Bow.Release(Direction);
-            if (!Bow.Pending()) ReleaseArrow(Direction);
-        }
-        else CancelBowInput();
-        return FinishToolPress(Construction.Draft().Frozen.IsSet());
+        if (!bValidAim || Walker->HeldItem() != EGHHeldItem::Bow) return CancelBowInput();
+        const auto Point = RangedAimPoint();
+        if (!Point) return CancelBowInput();
+        Bow.Release(*Point);
+        if (!Bow.Pending()) ReleaseArrow(*Point);
+        return;
     }
 
-    Melee.Release();
+    if (!Melee.Release()) return;
     // 等同批 Ctrl、滑铲和疾步输入到齐，在发包前处理松键。只等 Slate 的绘制更新会在低帧时多蓄一帧。
     if (Melee.PendingRelease() && !ReleaseTick.IsValid())
     {
@@ -97,14 +94,13 @@ FReply SGHPlanetView::EndAttack(const FPointerEvent& Mouse)
                 if (Melee.PendingRelease()) UpdateMelee();
             });
     }
-    return FReply::Handled();
 }
 
 FReply SGHPlanetView::ReloadWeapon()
 {
     if (GH::Planet::IsRanged(Walker->HeldItem()))
         Walker->Ranged().Reload();
-    else if (IsShooting())
+    else if (UsingBlockGun())
     {
         BlockGun.SwitchMode();
         ClearBuildPreview();
@@ -119,9 +115,10 @@ void SGHPlanetView::UpdateCombatInput()
     UpdateCombatFocus();
     if (bAiming && (!IsMouseLook() || !HasAimWeapon())) SetAim(false);
     if (Melee.HasRequest()) UpdateMelee();
-    BowTarget.Reset();
+    RangedTarget.Reset();
     bOutsideBowSeat = false;
-    if (Bow.Held() && (!HasAimWeapon() || (!Bow.Pending() && !Walker->Ranged().DrawingBow()) || !HasMouseCapture()))
+    if (Bow.Held() && (!HasAimWeapon() || Walker->HeldItem() != EGHHeldItem::Bow ||
+        (!Bow.Pending() && !Walker->Ranged().DrawingBow()) || !HasMouseCapture()))
         CancelBowInput();
     if (Bow.Pending()) UpdateQueuedBow();
 }
@@ -130,18 +127,22 @@ void SGHPlanetView::UpdateAimFeedback(float DeltaSeconds)
 {
     // 相机更新后只采样一次，瞄准同步、准星和目标标签共享结果。按下和松开仍即时采样。
     const auto HeldItem = Walker->HeldItem();
-    if (GH::Planet::IsRanged(HeldItem) && ((IsMouseLook() && !Modes.Building()) || HasFreeAimPoint()))
+    auto& Ranged = Walker->Ranged();
+    if (GH::Planet::IsRanged(HeldItem) && HasRangedAimPoint())
     {
         AGHBeast* Target = nullptr;
-        FVector Point = FVector::ZeroVector;
-        const FVector Direction = BowAim(&Target, &Point);
+        const auto Point = RangedAimPoint(&Target);
+        const FVector Direction = Point ? Ranged.ShotDirection(*Point) : FVector::ZeroVector;
         const auto& Seat = Walker->Mount();
-        bOutsideBowSeat = Seat.IsMounted() && !Seat.AllowsBow(Direction);
-        if (!bOutsideBowSeat) BowTarget = Target;
+        bOutsideBowSeat = HeldItem == EGHHeldItem::Bow && Seat.IsMounted() && !Seat.AllowsBow(Direction);
+        if (!bOutsideBowSeat) RangedTarget = Target;
         if (HeldItem == EGHHeldItem::Firearm)
-            Walker->Ranged().AimFirearm(bAiming ? Direction : FVector::ZeroVector);
-        else Walker->Ranged().PreviewBow(Direction, float(Camera.AimWeight()), Point);
-        if (Bow.Held()) Walker->Ranged().AimBow(Direction);
+            Ranged.AimFirearm(bAiming ? Direction : FVector::ZeroVector);
+        else if (!Bow.Pending() || !Bow.Pending()->Request)
+        {
+            Ranged.PreviewBow(Point, float(Camera.AimWeight()));
+            if (Bow.Held()) Ranged.AimBow(Direction);
+        }
     }
     RangedFlash = FMath::Max(0.f, RangedFlash - DeltaSeconds);
     if (auto* FX = Walker->GetWorld()->GetSubsystem<UGHImpactRouter>())
@@ -167,6 +168,11 @@ bool SGHPlanetView::HasAimWeapon() const
     return GH::Planet::IsRanged(Item) || Item == EGHHeldItem::BlockGun;
 }
 
+bool SGHPlanetView::UsingBlockGun() const
+{
+    return !Modes.BagOpen() && HasAimWeapon() && Walker->HeldItem() == EGHHeldItem::BlockGun;
+}
+
 void SGHPlanetView::SetAim(bool bEnable)
 {
     bAiming = bEnable && HasAimWeapon();
@@ -176,7 +182,7 @@ void SGHPlanetView::SetAim(bool bEnable)
         Walker->SetAiming(bAiming || bGuardConfirmed || LockedTarget.IsValid());
         if (!bAiming)
         {
-            Walker->Ranged().PreviewBow(FVector::ZeroVector, 0.f);
+            Walker->Ranged().PreviewBow({}, 0.f);
             Walker->Ranged().AimFirearm(FVector::ZeroVector);
         }
     }
@@ -189,11 +195,11 @@ void SGHPlanetView::CancelAttacks(GH::Planet::EInputLoss Reason)
     if (Input.CancelMelee(Reason)) CancelMelee();
 }
 
-FVector SGHPlanetView::BowAim(AGHBeast** OutHit, FVector* OutPoint) const
+TOptional<FVector> SGHPlanetView::RangedAimPoint(AGHBeast** OutHit) const
 {
     FVector Eye, Aim;
-    if (!Walker.IsValid() || !Player.IsValid() || !AimRay(AimPoint(), Eye, Aim)) return FVector::ZeroVector;
-    return Walker->Ranged().SightDirection(Eye, Aim, OutHit, OutPoint);
+    if (!Walker.IsValid() || !Player.IsValid() || !AimRay(AimPoint(), Eye, Aim)) return {};
+    return Walker->Ranged().ResolveSightPoint(Eye, Aim, OutHit);
 }
 
 void SGHPlanetView::CancelBowInput()
@@ -202,20 +208,21 @@ void SGHPlanetView::CancelBowInput()
     if (Walker.IsValid()) Walker->Ranged().CancelBow();
 }
 
-void SGHPlanetView::ReleaseArrow(FVector Direction)
+void SGHPlanetView::ReleaseArrow(FVector TargetPoint)
 {
     auto& Ranged = Walker->Ranged();
     if (!Ranged.DrawingBow()) return;
     if (Ranged.BowDrawWait() > 0.)
     {
         // 已松手的点射仍要完成本次起拉，不能套用到换装后新开的弓上。
-        Ranged.AimBow(Direction);
+        Ranged.PreviewBow(TargetPoint, float(Camera.AimWeight()));
+        Ranged.AimBow(Ranged.ShotDirection(TargetPoint));
         if (!Ranged.DrawingBow()) return;
         Bow.Queue({Walker->Actions().Life(),Walker->Mount().SeatRevision(),UsesLookCamera(),
-            Direction,Ranged.BowRequest()});
+            TargetPoint,Ranged.BowRequest()});
         return;
     }
-    Ranged.ReleaseBow(Direction);
+    Ranged.ReleaseBowAt(TargetPoint);
     if (Ranged.BowCooldown() > 0.) BowSound(EBowSound::Release);
 }
 
@@ -235,17 +242,23 @@ void SGHPlanetView::UpdateQueuedBow()
             Bow.Take();
             return;
         }
-        if (Ranged.BowDrawWait() > 0.) return;
+        if (Ranged.BowDrawWait() > 0.)
+        {
+            // 点射已松手。弓上搭的箭也要从移动后的握点朝向原世界点。
+            Ranged.PreviewBow(Shot.ReleasedPoint, float(Camera.AimWeight()));
+            Ranged.AimBow(Ranged.ShotDirection(*Shot.ReleasedPoint));
+            return;
+        }
         ReleaseArrow(*Bow.Take());
         return;
     }
     if (Ranged.BowCooldown() > 0.) return;
-    const auto ReleasedAim = Bow.Take();
-    // 点射沿用松手时的方向，仍按住则从冷却结束时起算拉弓时间。
-    const FVector Direction = ReleasedAim ? *ReleasedAim : BowAim();
-    if (!Ranged.BeginBow(Direction)) return CancelBowInput();
+    const auto ReleasedPoint = Bow.Take();
+    // 仍按住时才重新取准星，已经松手的下一箭沿用松手时的世界点。
+    const auto Point = ReleasedPoint ? ReleasedPoint : RangedAimPoint();
+    if (!Point || !Ranged.BeginBow(Ranged.ShotDirection(*Point))) return CancelBowInput();
     BowSound(EBowSound::Draw);
-    if (ReleasedAim) ReleaseArrow(Direction);
+    if (ReleasedPoint) ReleaseArrow(*ReleasedPoint);
 }
 
 void SGHPlanetView::CancelMelee()

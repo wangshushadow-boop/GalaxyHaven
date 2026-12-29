@@ -43,6 +43,7 @@ namespace GH::Planet
         double LastForward = -1.;
         uint64 SlideInputFrame = MAX_uint64;
         bool bClimbJumpQueued = false;
+        bool bRollHeld = false;
 
         bool Sprinting() const
         {
@@ -157,25 +158,26 @@ namespace GH::Planet
         {
             int32 Life, Seat;
             bool bLook;
-            TOptional<FVector> ReleasedAim;
+            // 松手后只保留世界坐标，移动和后续转镜不改变这次选点。
+            TOptional<FVector> ReleasedPoint;
             int32 Request = 0;
         };
 
         bool Held() const { return bHeld; }
-        bool ReleasedFreeArrow() const { return Queued && !Queued->bLook && Queued->ReleasedAim; }
+        bool ReleasedFreeArrow() const { return Queued && !Queued->bLook && Queued->ReleasedPoint; }
         const TOptional<FShot>& Pending() const { return Queued; }
         void Press() { bHeld = true; }
         void Queue(FShot Shot) { Queued = Shot; }
-        void Release(FVector Aim)
+        void Release(FVector Point)
         {
             bHeld = false;
-            if (Queued) Queued->ReleasedAim = Aim;
+            if (Queued) Queued->ReleasedPoint = Point;
         }
         TOptional<FVector> Take()
         {
-            const auto Aim = Queued->ReleasedAim;
+            const auto Point = Queued->ReleasedPoint;
             Queued.Reset();
-            return Aim;
+            return Point;
         }
         void Reset() { *this = {}; }
     private:

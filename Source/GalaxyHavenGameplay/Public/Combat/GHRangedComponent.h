@@ -49,7 +49,7 @@ struct FGHFirearmPose
     UPROPERTY() bool bReload = false;
     UPROPERTY() float Started = -1.f;
     UPROPERTY() float Duration = 0.f;
-    UPROPERTY() FVector_NetQuantize Target = FVector::ZeroVector;
+    UPROPERTY() FVector_NetQuantize10 Target = FVector::ZeroVector;
     UPROPERTY() FVector_NetQuantizeNormal Sight = FVector::ZeroVector;
 };
 
@@ -63,7 +63,7 @@ public:
     bool GetUse(float& Phase, FVector& Target) const;
 
     void Reload();
-    void UseFirearm(FVector Direction, bool bReload = false);
+    void UseFirearm(FVector TargetPoint, bool bReload = false);
     DECLARE_MULTICAST_DELEGATE_ThreeParams(FOnSurfaceHit, AGHPlanetCharacter&, FVector, FVector);
     static FOnSurfaceHit SurfaceHit;
     FGHMagazineView MagazineView() const;
@@ -73,21 +73,23 @@ public:
 
     bool BeginBow(FVector Direction);
     void AimBow(FVector Direction);
-    void ReleaseBow(FVector Direction);
+    void ReleaseBowAt(FVector TargetPoint);
     void CancelBow(EGHBowBlock Block = EGHBowBlock::None);
     bool DrawingBow() const { return Bow.Request > 0; }
     float BowCharge() const;
     FVector BowDirection() const { return Bow.Direction; }
-    // 右键尚未拉弦时的本地举弓，不启动射击、扣箭或发送方向包。
-    void PreviewBow(FVector Direction, float Weight, FVector Point = FVector::ZeroVector)
+    // 握点与逻辑出箭点不同，共用一个世界点，各自计算朝向。
+    void PreviewBow(TOptional<FVector> Point, float Weight)
     {
-        Sight = Direction;
-        SightWeight = Weight;
         SightPoint = Point;
+        SightWeight = Point ? Weight : 0.f;
     }
-    const FVector* BowSightPoint() const { return Sight.IsNearlyZero() ? nullptr : &SightPoint; }
+    const FVector* BowSightPoint() const { return SightPoint.GetPtrOrNull(); }
     float BowSightWeight() const { return SightWeight; }
-    FVector BowPoseDirection() const { return SightWeight > 0 && !DrawingBow() ? Sight : FVector(Bow.Direction); }
+    FVector BowPoseDirection() const
+    {
+        return SightWeight > 0 && !DrawingBow() ? ShotDirection(*SightPoint) : FVector(Bow.Direction);
+    }
     int32 BowShots() const { return Shots; }
     int32 BowRequest() const { return Bow.Request; }
     void SetArrowAvailability(bool bHasArrow);
@@ -98,10 +100,12 @@ public:
     FText BowNotice() const;
     void NotifyBow(const FText& Message);
     FVector ShotOrigin() const;
-    FVector SightDirection(FVector Eye, FVector Aim, AGHBeast** OutHit = nullptr, FVector* OutPoint = nullptr) const;
+    // 按准星选定世界点。起拉与举枪只同步姿态方向，真正发射时从当前出射点重新计算。
+    TOptional<FVector> ResolveSightPoint(FVector Eye, FVector Aim, AGHBeast** OutHit = nullptr) const;
+    FVector ShotDirection(FVector TargetPoint) const;
     // 释放与取消共用同一可靠通道，重复或过期编号不再生效。
     UFUNCTION(Server, Reliable)
-    void ServerEndBow(int32 Request, bool bShoot, FVector_NetQuantizeNormal Direction);
+    void ServerEndBow(int32 Request, bool bShoot, FVector_NetQuantize10 TargetPoint);
     UFUNCTION(Server, Reliable)
     void ServerMakeArrows(int32 ExpectedRevision);
 
@@ -141,10 +145,11 @@ private:
     uint16 AimSample = 0;
     double NextAim = 0, NextShot = 0, ReleasedAt = -1.;
     FVector SentDirection = FVector::ZeroVector;
-    FVector Sight = FVector::ZeroVector;
-    FVector SightPoint = FVector::ZeroVector;
+    TOptional<FVector> SightPoint;
     float SightWeight = 0.f;
     FTimerHandle DrawWatch;
+    TOptional<FVector> PendingBowTarget;
+    void FinishBowShot(int32 Request);
     void CheckDraw();
     EGHBowBlock DrawBlock(FVector Direction) const;
     void StartDraw(int32 Request, FVector Direction);
@@ -167,7 +172,7 @@ private:
     float GunDuration() const { return Firearm.Duration; }
     gametools::combat::Magazine ReadMagazine(const GH::Pack::FRangedProfile* Gun, const FGHAmmunition& Ammo) const;
     UGHInventoryComponent* ValidateFirearm(uint8 Entry, int32 Life) const;
-    FVector StartFirearm(const GH::Pack::FRangedProfile& Gun, FVector Direction, bool bReload);
+    void StartFirearm(const GH::Pack::FRangedProfile& Gun, FVector TargetPoint, bool bReload);
     void QueueAutoReload(const gametools::combat::Magazine& Magazine);
     void AutoReload(uint8 Entry, int32 Life);
     void StartReload(const GH::Pack::FRangedProfile& Gun, uint8 Entry, int32 Life);
@@ -175,7 +180,7 @@ private:
     UFUNCTION(Client, Reliable)
     void ClientAutoReload(uint8 Entry, int32 Life, float Started, float Duration);
     UFUNCTION(Server, Reliable)
-    void ServerFirearm(uint8 Entry, int32 Life, uint32 Request, bool bReload, FVector_NetQuantizeNormal Direction);
+    void ServerFirearm(uint8 Entry, int32 Life, uint32 Request, bool bReload, FVector_NetQuantize10 TargetPoint);
     UFUNCTION(NetMulticast, Unreliable)
     void MulticastSurfaceHit(AActor* Moving, FVector_NetQuantize10 Point, FVector_NetQuantizeNormal Normal);
     UFUNCTION(Client, Reliable)

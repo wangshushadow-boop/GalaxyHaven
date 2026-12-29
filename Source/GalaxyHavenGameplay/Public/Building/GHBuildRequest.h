@@ -87,10 +87,9 @@ struct FGHBuildRequest
     UPROPERTY()
     FGHDragRay Drag;
 
-    // 两条射线各自吸附的端头。绝对值为构件编号，正负对应局部 ±Z，零为未吸附。
-    // 只允许在退出半径内保留同一端，专服重新计算投影、首击与合法性。
+    // 起点与跨距终点的吸附构件编号，零为未吸附。仅用于退出缓冲，专服复核实际命中。
     UPROPERTY()
-    FIntPoint SnapEnds = FIntPoint::ZeroValue;
+    FIntPoint SnapTargets = FIntPoint::ZeroValue;
 
     UPROPERTY()
     FVector Hit = FVector::ZeroVector;

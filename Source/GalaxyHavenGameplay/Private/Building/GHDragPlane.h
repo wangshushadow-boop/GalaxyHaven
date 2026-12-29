@@ -12,15 +12,22 @@ namespace GH::Building::Construction
     {
         TOptional<FDragFrame> Drag;
 
-        EPlacement Plan(FGHBuildRequest& Request, const FTransform& Frame, FVector Size, int32 ContactAxis,
+        EPlacement Plan(FGHBuildRequest& Request, const FTransform& Floor, FVector Size, int32 NormalAxis,
             const FBuildArea& Area, gametools::building::PatternLimits Limits)
         {
             if (Size.GetMin() <= 0.) return EPlacement::Miss;
+            if (NormalAxis < 0 || NormalAxis > 2) return EPlacement::Invalid;
+            // 方材和组合都在旋转前的局部空间计步。地脚只提供世界朝向和接面主轴。
+            Rotation = Module::PlacementRotation(Request.Turns,Request.Twist.GetNormalized());
+            const FQuat Frame = Floor.GetRotation()*Rotation;
+            FVector Normal = FVector::ZeroVector;
+            Normal[NormalAxis] = 1.;
+            const auto Local = Rotation.UnrotateVector(Normal).GetAbs();
+            const int32 ContactAxis = Local.Z >= FMath::Max(Local.X,Local.Y) ? 2 : (Local.X > Local.Y ? 0 : 1);
             using namespace gametools::building;
             const auto LocalRay = [&](FVector Eye, FVector Aim)
             {
-                return DragRay{Axes(Frame.InverseTransformVectorNoScale(Eye-Request.Hit)),
-                    Axes(Frame.InverseTransformVectorNoScale(Aim))};
+                return DragRay{Axes(Frame.UnrotateVector(Eye-Request.Hit)),Axes(Frame.UnrotateVector(Aim))};
             };
             const double StartLimit = Area.TraceLengthCm(Request.Eye);
             const double EndLimit = Area.TraceLengthCm(Request.Drag.Eye);
@@ -43,8 +50,8 @@ namespace GH::Building::Construction
             {
                 FVector Axis = FVector::ZeroVector;
                 Axis[Projected.locked_axis] = 1.;
-                Drag = FDragFrame{Request.Hit + Frame.TransformVectorNoScale(FromAxes(Start.focus()) + FromAxes(Delta)),
-                    Frame.TransformVectorNoScale(Axis),Request.Pattern == EGHBuildPattern::Line};
+                Drag = FDragFrame{Request.Hit + Frame.RotateVector(FromAxes(Start.focus()) + FromAxes(Delta)),
+                    Frame.RotateVector(Axis),Request.Pattern == EGHBuildPattern::Line};
             }
 
             U = W == 0 ? 1 : 0;
@@ -63,6 +70,7 @@ namespace GH::Building::Construction
 
         int32 Num() const { return Grid.count; }
 
+        // 返回地脚坐标中的位移，预览、拒绝框和实际放置共用。
         FVector Offset(int32 Index) const
         {
             if (Index == 0) return FVector::ZeroVector;
@@ -71,12 +79,13 @@ namespace GH::Building::Construction
             Result[U] = Cell[0] * Step[U];
             Result[V] = Cell[1] * Step[V];
             Result[W] = Cell[2] * Step[W];
-            return Result;
+            return Rotation.RotateVector(Result);
         }
 
     private:
         // 单次放置就是只有原点的阵列，无需预先生成所有偏移。
         gametools::building::PatternPlan Grid{0,0,1};
+        FQuat Rotation = FQuat::Identity;
         int32 U = 0, V = 1, W = 2;
         FVector Step = FVector::ZeroVector;
     };

@@ -867,7 +867,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampShortcut()
                         if (const auto* Skill = GH::Skills::Resolve(Walker->GetWorld(), GH::Skills::DefaultDash))
                             Hint += TEXT("    L  ") + Skill->Label;
                     }
-                    else if (BowTarget.Get() == Beast) Hint += TEXT("    已瞄准");
+                    else if (RangedTarget.Get() == Beast) Hint += TEXT("    已瞄准");
                     const TCHAR* Tell = Beast->Phase() == EGHBeastPhase::Windup ?
                         (Riding ? TEXT("    即将反击！") : TEXT("    即将反击！按 Ctrl 翻滚")) :
                         Beast->Phase() == EGHBeastPhase::Down ? TEXT("    已倒地") : TEXT("");

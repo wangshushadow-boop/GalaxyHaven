@@ -23,7 +23,7 @@ FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
     if ((Key == EKeys::LeftAlt || Key == EKeys::RightAlt) && UsingBuildView() && !Event.IsRepeat())
     {
         // 复位结束当前手势，随后松键不再触发轻按。
-        BuildAdjustment.Reset();
+        EndBuildAdjustment();
         if (Modes.Placing() && !Construction.Draft().Stroke && !Construction.Draft().Frozen)
         {
             Construction.Alignment.ResetRotation();
@@ -106,35 +106,56 @@ FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
     }
     if (Key == EKeys::LeftControl || Key == EKeys::RightControl)
     {
-        if (Modes.Building()) return FReply::Handled();
-        if (!Event.IsRepeat() && !Construction.Draft().Stroke && (!PointerInput.IsPressed() || Bow.Held()) && Walker->GetTraversal() == EGHTraversal::None &&
-            Walker->GetCharacterMovement()->IsMovingOnGround() && !Walker->bIsCrouched)
+        if (!Event.IsRepeat() && !Modes.Building() && !Modes.BagOpen())
         {
-            if (Melee.HasRequest() && Walker->RollCooldown() > 0.f)
-                NotifyMelee(INVTEXT("翻滚冷却中，仍可松手出招"));
-            else
-            {
-                SetAim(false);
-                Walker->Actions().Input(EGHMotion::Roll);
-                if (Melee.HasRequest() && !Walker->HasPendingRoll() && !Walker->Actions().View().bHasBuffer)
-                    NotifyMelee(INVTEXT("当前动作尚不能翻滚"));
-            }
+            // 组合修饰键可能在松开时才派发一次轻按，此时没有持续按压。
+            Walk.bRollHeld = InputBindings.IsDown(Key);
+            TryRoll(true);
         }
         return FReply::Handled();
     }
     return FReply::Unhandled();
 }
 
+void SGHPlanetView::TryRoll(bool bPressed)
+{
+    if (Modes.Building() || Modes.BagOpen() || BlueprintControlsInput() || Walker->Mount().IsMounted() ||
+        Walker->Health() <= 0)
+    {
+        Walk.bRollHeld = false;
+        return;
+    }
+    if (Walker->HasPendingRoll() || Walker->GetTraversal() != EGHTraversal::None ||
+        !Walker->GetCharacterMovement()->IsMovingOnGround() || Walker->bIsCrouched ||
+        Construction.Draft().Stroke || (PointerInput.IsPressed() && !Bow.Held())) return;
+    const bool bCooling = Walker->RollCooldown() > 0.f;
+    if (bCooling && Melee.HasRequest())
+    {
+        if (bPressed) NotifyMelee(INVTEXT("翻滚冷却中，仍可松手出招"));
+        return;
+    }
+    // 续滚只在能起步时提交，不反复刷新轻按缓存，松手后不会额外多滚一次。
+    if (!bPressed && (bCooling || !Walker->Actions().Allows(EGHMotion::Roll))) return;
+    SetAim(false);
+    Walker->Actions().Input(EGHMotion::Roll);
+    if (bPressed && Melee.HasRequest() && !Walker->HasPendingRoll() && !Walker->Actions().View().bHasBuffer)
+        NotifyMelee(INVTEXT("当前动作尚不能翻滚"));
+}
+
 FReply SGHPlanetView::KeyUp(FKey Key)
 {
+    if (Key == EKeys::LeftControl || Key == EKeys::RightControl)
+    {
+        Walk.bRollHeld = false;
+        return FReply::Handled();
+    }
     if (IsBuildAdjusting(Key))
     {
-        const bool bTap = FPlatformTime::Seconds() <= BuildAdjustment->TapUntil;
-        BuildAdjustment.Reset();
-        if (auto* Target = AlignmentTarget(); bTap && Target)
+        const bool bCycle = Key == EKeys::R && FPlatformTime::Seconds() <= BuildAdjustment->TapUntil;
+        EndBuildAdjustment();
+        if (auto* Target = AlignmentTarget(); bCycle && Target)
         {
-            if (Key == EKeys::G) Target->ResetGrip();
-            else Target->CyclePose(Preferences->On(GH::Options::EId::Reverse));
+            Target->CyclePose(Preferences->On(GH::Options::EId::Reverse));
             RefreshAlignment();
         }
         return FReply::Handled();

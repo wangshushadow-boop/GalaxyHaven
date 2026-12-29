@@ -29,7 +29,7 @@ bool SGHPlanetView::AimRay(FVector2D Position, FVector& Eye, FVector& Aim) const
 
 void SGHPlanetView::ApplyTool(FVector2D Position)
 {
-    const bool bShot = IsShooting();
+    const bool bShot = UsingBlockGun();
     if (!Modes.Building() && !bShot)
     {
         // 同一光标处沿用玩家已看到的材料和建筑版本。
@@ -53,7 +53,7 @@ void SGHPlanetView::AimBrush(FVector2D Position, FGHBuildRequest* Start, bool bP
     using namespace GH::Planet;
     BrushInput.Clear();
     BrushHint = FText::GetEmpty();
-    const bool bShot = IsShooting();
+    const bool bShot = UsingBlockGun();
     ON_SCOPE_EXIT { UpdateBrushMaterial(); };
     if (!Player.IsValid() || !Walker.IsValid() || (PointerInput.IsDragging() && !Construction.Draft().Stroke && !HasTerrainTool())) return ClearBuildPreview();
     // 拖出的泥土只改变当前射线的用途，不能改掉背包下面的工具选择。

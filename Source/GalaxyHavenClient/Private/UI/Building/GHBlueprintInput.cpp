@@ -231,7 +231,7 @@ namespace GH::Building
         const auto& Locked = Session.Locked();
         const bool bVolume = Session.Volume().IsSet();
         auto Intent = Session.Intent(Component.Handle(),Eye,Direction);
-        if (!Locked && !bVolume) Intent.SnapEnds.X = Focus->SnapEnd();
+        if (!Locked && !bVolume) Intent.SnapTargets.X = Focus->SnapTarget();
         if (Preview.Reuse(Probe == EProbe::Tick && Session.Shown().IsSet(),*Walker.Get(),Intent,
             bVolume || Locked,Session.RefitId())) return;
 

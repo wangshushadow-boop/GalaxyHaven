@@ -14,6 +14,7 @@ namespace GH::Building::Module
 
     inline constexpr int32 PitchCm = 20;
     inline constexpr double HalfWidth = .5 * PitchCm;
+    inline constexpr double EdgeSnapCm = PitchCm*.3;
     // 只用于判定实体吻合，不控制吸附范围或库存报价。
     inline constexpr double ContactToleranceCm = .001;
 

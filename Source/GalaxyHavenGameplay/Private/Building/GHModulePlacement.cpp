@@ -13,6 +13,24 @@
 #include "Components/PrimitiveComponent.h"
 #include <algorithm>
 
+void GH::Building::FGripFrame::SetSupport(const FPiece& Host)
+{
+    const auto Pose = Host.Pose();
+    const auto Bounds = Host.SolidBoundsIn(FTransform::Identity);
+    const auto IntoHost = Pose.GetRotation().Inverse()*Rotation;
+    const auto Offset = Pose.InverseTransformPosition(Point)-Bounds.GetCenter();
+    for (int32 Axis=0; Axis<3; ++Axis)
+    {
+        FVector Unit = FVector::ZeroVector;
+        Unit[Axis] = 1.;
+        const int32 Side = Module::Solid::FaceOf(IntoHost.RotateVector(Unit));
+        if (!Side) continue;
+        const int32 I = FMath::Abs(Side)-1;
+        Seat[Axis] = Side > 0 ? Offset[I] : -Offset[I];
+        SupportHalf[Axis] = Bounds.GetExtent()[I];
+    }
+}
+
 FVector GH::Building::FGripFrame::Slide(FVector Start, FVector WorldDelta) const
 {
     return FromAxes(gametools::building::slide_grip({Axes(Start),Axes(Half)},
@@ -81,6 +99,67 @@ namespace GH::Building::Module
         return First;
     }
 
+    // 只对齐整组的首个落点。拖建从同一落点按原尺寸展开，不逐件吸向现场。
+    void FRigidPlacement::AlignNearby(FPlacementSeats& Seats, int32 HostId, FVector GripPoint) const
+    {
+        if (Grip.bManual || Scene.IsEmpty()) return;
+        auto Pick = Seats.Items[0];
+        auto& Frame = Pick.Match;
+        const int32 Side = Solid::FaceOf(Frame.Rotation.UnrotateVector(Frame.Normal));
+        if (!Side) return;
+        const int32 Depth = FMath::Abs(Side)-1;
+        const FVector Half = Frame.Half;
+        const FTransform Space(Frame.Rotation,GripPoint-Frame.Rotation.RotateVector(Frame.Local*Half));
+        const auto Region = FBox(-Half,Half).ExpandBy(EdgeSnapCm).TransformBy(Space);
+        FVector Shift = FVector::ZeroVector;
+        double Best = DBL_MAX, BestEnd = DBL_MAX;
+        FBuildingGrid::Visit(Grid,Scene,Region,[&](const FPiece& P)
+        {
+            if (P.Id == HostId) return;
+            const auto Local = P.Pose().GetRelativeTransform(Space);
+            // 仅平行边可作为基准，斜件的包围盒外沿不是真实接面。
+            if (!Solid::FaceOf(Local.GetUnitAxis(EAxis::X)) || !Solid::FaceOf(Local.GetUnitAxis(EAxis::Y))) return;
+            for (int32 I = 0; I < P.BoxCount(); ++I)
+            {
+                const FBox Box = P.LocalBox(I).TransformBy(Local);
+                const auto Gap = Box.GetCenter().GetAbs()-Box.GetExtent()-Half;
+                if (Gap[Depth] >= -ContactToleranceCm) continue;
+                for (int32 Axis : {(Depth+1)%3,(Depth+2)%3})
+                {
+                    const int32 Along = 3-Depth-Axis;
+                    const double Distance = FMath::Abs(Gap[Axis]);
+                    if (Distance > EdgeSnapCm || Distance > Best || Gap[Along] >= -ContactToleranceCm) continue;
+                    // 先消除相邻面的小缝或轻微重叠，再沿同一邻件找齐端头或高度。
+                    const double Low = Box.Min[Along]+Half[Along], High = Box.Max[Along]-Half[Along];
+                    const double Flush = FMath::Abs(Low) <= FMath::Abs(High) ? Low : High;
+                    const double End = FMath::Abs(Flush);
+                    if (Distance == Best && End >= BestEnd) continue;
+                    Best = Distance;
+                    BestEnd = End;
+                    Shift[Axis] = FMath::Sign(Box.GetCenter()[Axis])*Gap[Axis];
+                    Shift[Along] = End <= EdgeSnapCm ? Flush : 0.;
+                }
+            }
+        });
+        if (Shift.IsNearlyZero(ContactToleranceCm)) return;
+        const auto Delta = Frame.Rotation.RotateVector(Shift);
+        if (HostId)
+        {
+            Frame.Local -= Shift/Half;
+            if (Frame.Local.GetAbsMax() > 1.+UE_DOUBLE_SMALL_NUMBER) return;
+            Pick.Offset += Pick.Floor.InverseTransformVectorNoScale(Delta);
+        }
+        else
+        {
+            Pick.Floor.AddToTranslation(Delta);
+            Frame.Point += Delta;
+            Frame.Seat += Shift;
+        }
+        // 原位仍可参与占位与支撑复核，拖建按同样的候选序号恢复。
+        if (Seats.Items.Num() == Seats.Count) Seats.Items.Pop(EAllowShrinking::No);
+        Seats.Items.Insert(MoveTemp(Pick),0);
+    }
+
     EPlacement FRigidPlacement::OnFace(const FPiece& Host, FVector Point, FVector Normal, FPlacementSeats& Seats) const
     {
         if (Point.ContainsNaN() || !Normal.IsNormalized() || Held.empty()) return EPlacement::Invalid;
@@ -124,8 +203,9 @@ namespace GH::Building::Module
             }
         }
         std::array<gametools::building::FaceMatch,FGHGrip::MaxSeats> Matches;
+        const double Snap = Grip.bManual ? FGripFrame::SnapCm : HalfWidth*1.25;
         const auto Count = gametools::building::face_matches(Held,Face,
-            {PitchCm,HalfWidth*1.25,ContactToleranceCm,UE_DOUBLE_SMALL_NUMBER,Solid::Epsilon,
+            {PitchCm,Snap,ContactToleranceCm,UE_DOUBLE_SMALL_NUMBER,Solid::Epsilon,
                 ReadRotation(Rotation),RequestedGrip()},std::span(Matches).first(Seats.Count));
         if (!Count) return EPlacement::NeedSupport;
         for (size_t I=0; I<Count; ++I)
@@ -133,13 +213,16 @@ namespace GH::Building::Module
             const auto& Pick = Matches[I];
             FGripFrame Match{Frame.TransformPosition(FromAxes(Pick.seat)),Normal,Host.Floor.GetRotation()*Rotation,
                 FromAxes(Pick.grip.point),FromAxes(Pick.grip.half)};
-            if (!Grip.bManual && Row->count > 1)
+            // 再次按住 G 时仍从同一个宿主接点起步，包括自动避让到相邻格的情况。
+            if (Row->count > 1)
             {
                 const int32 Steps = Row->nearest_index(Pick.seat[2])-Row->nearest_index(Hit.Z);
                 if (Steps) Match.Bias = {Host.Id,int8(Side),int8(Steps)};
             }
+            if (Pick.anchor) Match.Anchor = FromAxes(*Pick.anchor);
             Seats.Items.Add({Host.Floor,FromAxes(Pick.offset),Match});
         }
+        AlignNearby(Seats,Host.Id,Seats.Items[0].Match.Point);
         return EPlacement::Ready;
     }
 

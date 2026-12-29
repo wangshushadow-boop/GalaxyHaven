@@ -716,7 +716,19 @@ bool FGHHomeSceneTest::RunTest(const FString&)
         bool bRestored = false;
     };
     auto Visit = MakeShared<FVisit>();
-    const auto RunVisit = [this, State, Visit](bool bMissingBag)
+    // 无连接的测试控制器不会收到客户端回执。首次进入和重开后都要确认当前玩家的落地区订阅。
+    const auto ConfirmLanding = [this](AGHHomeScene& Home, AGHInventoryPlayerController& Player)
+    {
+        auto* Subscription = Player.FindComponentByClass<UGHBuildingSync>();
+        const auto Focus = Home.LandingCenter(Player);
+        if (!TestTrue(TEXT("测试控制器持有落地区订阅"), Subscription && Focus &&
+            Home.SetLandingRegion(Player, 1, *Focus) &&
+            Home.NetworkRange(Player, {}, {}, Subscription->Active.Keys,
+                Subscription->Active.Groups, Subscription->Active.Rocks))) return false;
+        Subscription->bReady = true;
+        return true;
+    };
+    const auto RunVisit = [this, State, Visit, ConfirmLanding](bool bMissingBag)
     {
         auto* Scene = State->Planet().Open();
         if (!TestNotNull(TEXT("进入家园"), Scene)) return true;
@@ -775,14 +787,7 @@ bool FGHHomeSceneTest::RunTest(const FString&)
             else TestNotNull(TEXT("角色具有独立库存"), Bag);
             if (!Bag) return true;
             TestTrue(TEXT("控制权只交接一次"), Player->GetPawn() == Walker && Scene->Land(*Player) == Walker);
-            // 无连接的测试控制器不会收到客户端回执，按实际落地区建立已确认的订阅。
-            auto* Subscription = Player->FindComponentByClass<UGHBuildingSync>();
-            const auto Focus = Scene->LandingCenter(*Player);
-            if (!TestTrue(TEXT("测试控制器持有落地区订阅"), Subscription && Focus &&
-                Scene->SetLandingRegion(*Player, 1, *Focus) &&
-                Scene->NetworkRange(*Player, {}, {}, Subscription->Active.Keys,
-                    Subscription->Active.Groups, Subscription->Active.Rocks))) return true;
-            Subscription->bReady = true;
+            if (!ConfirmLanding(*Scene, *Player)) return true;
             if (!GH::Building::VerifyMaterialExchange(*this,*Bag)) return true;
             const FVector Up = Walker->GetActorUpVector();
             const FVector Eye = Walker->GetActorLocation() + Up * 45;
@@ -1021,7 +1026,7 @@ bool FGHHomeSceneTest::RunTest(const FString&)
         return true;
     }));
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([RunVisit] { return RunVisit(false); }));
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, Visit, Restore]
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, Visit, Restore, ConfirmLanding]
     {
         if (!State->Planet().Scene())
         {
@@ -1055,7 +1060,7 @@ bool FGHHomeSceneTest::RunTest(const FString&)
                 if (TestNotNull(TEXT("重开后新玩家可以降落"), Walker))
                 {
                     auto* Bag = Visitor->FindComponentByClass<UGHInventoryComponent>();
-                    if (TestNotNull(TEXT("重开后玩家库存存在"),Bag))
+                    if (TestNotNull(TEXT("重开后玩家库存存在"),Bag) && ConfirmLanding(*Reopened, *Visitor))
                         TestTrue(TEXT("服务端方材线面体建造"),GH::Building::VerifyStockBatch(*this,*State,*Walker,*Bag,
                             [&](const GH::Building::FPiece& Target,TFunctionRef<bool()> Charge)
                             { return State->Planet().Structures().Dismantle(Target,Charge) == GH::Building::EPlacement::Ready; }));

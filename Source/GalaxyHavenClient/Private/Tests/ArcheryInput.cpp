@@ -88,12 +88,12 @@ namespace GH::ArcheryInput
         const auto* Camera = Cast<ACameraActor>(PC.GetViewTarget());
         const APawn* Pawn = PC.GetPawn();
         if (!Camera || !Pawn) return false;
-        // 长弓准星高于视口中心。按松弦使用的屏幕位置反投影，远处目标才不会从箭下穿过。
+        // 用远程武器的实际准星位置反投影，避免误用视口中心。
         int32 Width, Height;
         PC.GetViewportSize(Width, Height);
         FVector Eye, Ray;
         if (Width <= 0 || Height <= 0 ||
-            !PC.DeprojectScreenPositionToWorld(Width * .5f, Height * SGHPlanetView::BowReticleY, Eye, Ray))
+            !PC.DeprojectScreenPositionToWorld(Width * .5f, Height * SGHPlanetView::RangedReticleY, Eye, Ray))
             return false;
         const FVector Offset = Target-Eye;
         if (Offset.Dot(Ray)>0. && Offset.Cross(Ray).Size() <= ToleranceCm) return true;

@@ -25,6 +25,8 @@ namespace GH::Animation
             bool bLoop;
         } Entries[] = {
 #include "Animation/GHAnimMap.inl"
+            {TEXT("WalkForward"),TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Walk/MF_Unarmed_Walk_Fwd"),-1.f,0.f,0.f,true,true},
+            {TEXT("JogForward"),TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Jog/MF_Unarmed_Jog_Fwd"),-1.f,0.f,0.f,true,true},
             {TEXT("RifleReady"),TEXT("/Game/Characters/Mannequins/Anims/Firearms/GH_Rifle_Ready"),-1.f,0.f,0.f,false,true},
             {TEXT("RifleAim"),TEXT("/Game/Characters/Mannequins/Anims/Firearms/GH_Rifle_Aim"),-1.f,0.f,0.f,false,true},
             {TEXT("RifleFire"),TEXT("/Game/Characters/Mannequins/Anims/Firearms/GH_Rifle_Fire"),-1.f,0.f,0.f,false,false},
@@ -232,6 +234,33 @@ namespace GH::Animation
         return Position <= .05 && Degrees <= .2;
     }
 #endif
+
+    void FAnimLibrary::BlendForwardGait(USkeletalMeshComponent& Mesh, TArray<FTransform>& Pose,
+        double Stride, double Run, double Weight)
+    {
+        // 先混走步再混跑步，给原有的待机或侧移保留 1-Weight 的权重。
+        const double Jog = Run*Weight;
+        if (Run < 1. && !Blend(Mesh,Pose,TEXT("WalkForward"),float(Stride/2.),
+            float((Weight-Jog)/(1.-Jog)),1.f,FQuat::Identity,EClipMode::FullBody)) return;
+        if (Jog > 0. && !Blend(Mesh,Pose,TEXT("JogForward"),float(Stride/3.),
+            float(Jog),1.f,FQuat::Identity,EClipMode::FullBody)) return;
+
+        // 原片跑姿较低，绕腰部适当收直并保留摆肩，不改变脚下的接触点。
+        const int32 Head = Mesh.GetBoneIndex(TEXT("head"));
+        if (Head <= 0) return;
+        const int32 Hip = Mesh.GetSkeletalMeshAsset()->GetRefSkeleton().GetParentIndex(Spine);
+        const FVector Axis = Pose[Head].GetLocation()-Pose[Hip].GetLocation();
+        const FVector Pivot = Pose[Spine].GetLocation();
+        const double Pitch = FMath::Atan2(Axis.Y,Axis.Z)-FMath::DegreesToRadians(5.+6.*Run);
+        const FQuat Tilt = FQuat(FVector::ForwardVector,.85*Pitch*Weight) *
+            FQuat(FVector::RightVector,-.65*Weight*FMath::Atan2(Axis.X,Axis.Z));
+        for (int32 I = Spine; I < Pose.Num(); ++I)
+        {
+            if (!Upper[I]) continue;
+            Pose[I].SetLocation(Pivot + Tilt.RotateVector(Pose[I].GetLocation()-Pivot));
+            Pose[I].SetRotation(Tilt * Pose[I].GetRotation());
+        }
+    }
 
     bool FAnimLibrary::Blend(USkeletalMeshComponent& Mesh, TArray<FTransform>& Pose, FName Clip,
         float Phase, float Weight, float Legs, const FQuat& Aim, EClipMode Mode)

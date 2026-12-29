@@ -59,7 +59,7 @@ void SGHPlanetView::Tick(const FGeometry& Geometry, double, float DeltaSeconds)
     if (EntryDrag().Pressed())
     {
         const auto Pack = PackWidget.Pin();
-        if (!Pack || !Pack->DragValid() || !Walker.IsValid()) AbortEntryDrag();
+        if (!Pack || !Pack->CanContinueDrag() || !Walker.IsValid()) AbortEntryDrag();
     }
     if (Hotbar && Camera.OnSurface())
         Hotbar->Refresh(ActiveEntry(), Modes.Placing() ? Construction.Part() : FGHPartSpec{});
@@ -80,7 +80,7 @@ void SGHPlanetView::UpdateWalking(float DeltaSeconds)
         Walker->HeldItem() != EGHHeldItem::Drill || Walker->GetTraversal() != EGHTraversal::None))
         BrushInput.Release();
     const bool bHoldingBrush = PointerInput.IsPressed() && !BrushInput.Held() && !UsingBuildView() && !PointerInput.IsDragging() && BrushInput.Target().IsSet();
-    if (BuildAdjustment && !Camera.Controls.IsOrbiting() && !AlignmentTarget()) BuildAdjustment.Reset();
+    if (BuildAdjustment && !Camera.Controls.IsOrbiting() && !AlignmentTarget()) EndBuildAdjustment();
     if (UsingBuildView() && (BuildFocus.Pinned() || Construction.Draft().Anchor || Construction.Draft().Frozen))
     {
         const auto Area = Walker->Construction().GetBuildArea();
@@ -95,6 +95,7 @@ void SGHPlanetView::UpdateWalking(float DeltaSeconds)
 
     if (Menu->Active()) return;
     if (Blueprints) Blueprints->Update(Walker);
+    if (Walk.bRollHeld) TryRoll(false);
     if (Modes.CampOpen() || (BlueprintControlsInput() && !Blueprints->Aiming())) return;
     if (!Modes.BagOpen() && FPlatformTime::Seconds() >= NextPickupScan) RefreshPickup();
     // 背包只接管指针。移动与相机继续更新，场景操作仅允许主动拖出的物品预览。

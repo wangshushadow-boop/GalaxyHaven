@@ -2,6 +2,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Building/GHStockSolid.h"
+#include "Inventory/GHStock.h"
 #include "Misc/AutomationTest.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHStockFitTest,"GalaxyHaven.Building.StockFit",
@@ -39,9 +40,31 @@ bool FGHStockFitTest::RunTest(const FString&)
     FGHGrip Grip;
     Grip.bManual = true;
     Grip.Local.Z = -1.;
-    TestTrue(TEXT("手调到首端只搭一格"),Fit(8,Grip) == EPlacement::Ready && Child.LocalCm.X == 90);
+    TestTrue(TEXT("手调到首端搭接半格"),Fit(8,Grip) == EPlacement::Ready && Child.LocalCm.X == 100);
     Grip.Local.Z = 1.;
-    TestTrue(TEXT("换到尾端时仍落在同一支座"),Fit(8,Grip) == EPlacement::Ready && Child.LocalCm.X == -90);
+    TestTrue(TEXT("换到尾端时仍落在同一支座"),Fit(8,Grip) == EPlacement::Ready && Child.LocalCm.X == -100);
+    for (uint8 Material = 1; Material <= GH::Stock::MaterialCount; ++Material)
+    {
+        Host.Spec.Material = Material;
+        TestTrue(TEXT("偶数格单件在柱顶精确居中"),Fit(8) == EPlacement::Ready &&
+            FMath::IsNearlyZero(Child.LocalCm.X+Child.SubCm.X,1.e-6));
+        auto Neighbor = Child;
+        Neighbor.Id = 3;
+        Neighbor.LocalCm += FIntVector(-3,24,0);
+        TestTrue(TEXT("单件与邻件消缝并对齐端头"),
+            Module::Fit(Host,Host.Pose().TransformPosition(FVector(0,0,100)),Host.Pose().GetUnitAxis(EAxis::Z),
+                8,Child,{},FQuat::Identity,nullptr,{Host,Neighbor}) == EPlacement::Ready &&
+            Child.LocalCm.X == -3 && Child.LocalCm.Y == 4 && Module::ContactFace(Neighbor,Child));
+        Grip.Local.Z = -.735;
+        TestTrue(TEXT("不同材质靠近格心时统一轻吸附"),
+            Fit(8,Grip) == EPlacement::Ready && Host.Supports(Child) &&
+            FMath::IsNearlyEqual(Child.LocalCm.X+Child.SubCm.X,70.,1.e-6));
+        Grip.Local.Z = -.76;
+        TestTrue(TEXT("超过吸附范围保留真实位置，按实际接面支撑"),
+            Fit(8,Grip) == EPlacement::Ready && Host.Supports(Child) &&
+            FMath::IsNearlyEqual(Child.LocalCm.X+Child.SubCm.X,76.,1.e-6));
+    }
+    Host.Spec.Material = 1;
     Grip.Local.Z = -.7;
     TestTrue(TEXT("精调到第二格仍合法"),Fit(8,Grip) == EPlacement::Ready && Child.LocalCm.X == 70);
     Grip.Local.Z = 1.01;

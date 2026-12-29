@@ -8,8 +8,15 @@ namespace GH::Building::Blueprint
     FLayout::FLayout(FBlueprintDesign&& Source) : Design(MoveTemp(Source))
     {
         Bytes = sizeof(*this) + Design.Parts.GetAllocatedSize() + Design.Groups.GetAllocatedSize();
+        // 按原稿合并实际余盒。整组镜像只翻转局部 Y，放置朝向也不改变局部步幅。
+        FBox Bounds(ForceInit);
         for (const auto& P : Design.Parts)
+        {
             Bytes += P.ExtraSupports.GetAllocatedSize()+P.Drill.GetAllocatedSize();
+            Bounds += P.SolidBoundsIn(P.Pose());
+            BoxCount += P.BoxCount();
+        }
+        DragSize = Bounds.GetSize();
         for (const auto& G : Design.Groups) Bytes += G.Members.GetAllocatedSize();
 #if WITH_DEV_AUTOMATION_TESTS
         if (FPlatformMisc::GetEnvironmentVariable(TEXT("GH_NO_BLUEPRINT_CACHE")) == TEXT("1")) return;

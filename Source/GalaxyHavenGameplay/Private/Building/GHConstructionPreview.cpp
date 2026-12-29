@@ -44,18 +44,10 @@ namespace GH::Building::Construction
     EPlacement Repeat(const AGHPlanetCharacter& Pawn, const TArray<FPiece>& Parts, const FPiece& Origin,
         const FGHInventorySnapshot& Bag, FGHBuildRequest& R, FConstructionPlan& Plan)
     {
-        const auto Frame = Module::Orientation(Origin);
-        // 方材按自身三根轴计步，接面主轴仅作为无拖动和方向不明确时的默认值。
         const int32 NormalAxis = Origin.GuideAxis == INDEX_NONE ? 2 : Origin.GuideAxis;
-        if (NormalAxis < 0 || NormalAxis > 2) return EPlacement::Invalid;
-        FVector N = FVector::ZeroVector;
-        N[NormalAxis] = 1.;
-        const auto LocalNormal = Frame.UnrotateVector(N).GetAbs();
-        const int32 Axis = LocalNormal.Z >= FMath::Max(LocalNormal.X,LocalNormal.Y) ? 2 :
-            (LocalNormal.X > LocalNormal.Y ? 0 : 1);
         const auto Area = Pawn.Construction().GetBuildArea();
         FDragPlane Plane;
-        const auto Projection = Plane.Plan(R,Origin.Pose(),Origin.StockBounds().GetSize(),Axis,Area,{MaxPieces,1,MaxSide});
+        const auto Projection = Plane.Plan(R,Origin.Floor,Origin.StockBounds().GetSize(),NormalAxis,Area,{MaxPieces,1,MaxSide});
         Plan.Drag = Plane.Drag;
         if (Projection != EPlacement::Ready) return Projection;
         if (Origin.Id > MAX_int32 - Plane.Num()) return EPlacement::Limit;
@@ -64,7 +56,7 @@ namespace GH::Building::Construction
         EPlacement Failure = EPlacement::NoChange;
         for (int32 I = 0; I < Plane.Num(); ++I)
         {
-            const FVector Offset = Frame.RotateVector(Plane.Offset(I));
+            const FVector Offset = Plane.Offset(I);
             auto Part = Origin;
             if (Plan.Shortage)
             {
@@ -221,12 +213,12 @@ namespace GH::Building::Construction
 }
 
 EPlacement UGHConstructionComponent::PreviewSpanPoint(FVector Eye, FVector Aim, FGHBuildRequest& Anchor,
-    int32 PreviousEnd) const
+    int32 PreviousTarget) const
 {
     Anchor = {};
     FHitResult Hit;
-    Anchor.SnapEnds.X = PreviousEnd;
-    const auto Ray = TracePlacement(Eye,Aim,Hit,Anchor.SnapEnds.X);
+    Anchor.SnapTargets.X = PreviousTarget;
+    const auto Ray = TracePlacement(Eye,Aim,Hit,Anchor.SnapTargets.X);
     if (Ray == EPlacement::Pending) return Ray;
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     if (!State || !Hit.bBlockingHit || !Hit.GetComponent()) return EPlacement::Miss;
@@ -348,8 +340,8 @@ EPlacement UGHConstructionComponent::PreviewStock(const FGHBuildRequest& Intent,
     }
 
     FHitResult Hit;
-    R.SnapEnds.X = Intent.SnapEnds.X;
-    const auto Ray = TracePlacement(Intent.Eye,Intent.Aim,Hit,R.SnapEnds.X);
+    R.SnapTargets.X = Intent.SnapTargets.X;
+    const auto Ray = TracePlacement(Intent.Eye,Intent.Aim,Hit,R.SnapTargets.X);
     // 相机命中但超距时，客户端仍计算红框。服务端直接拒绝。
     if (Ray != EPlacement::Ready && (!Hit.bBlockingHit || Pawn.HasAuthority() || bSpan)) return Ray;
     auto Status = Ray;
@@ -373,8 +365,8 @@ EPlacement UGHConstructionComponent::PreviewStock(const FGHBuildRequest& Intent,
     if (bSpan)
     {
         FHitResult End;
-        R.SnapEnds.Y = Intent.SnapEnds.Y;
-        Status = TracePlacement(R.Drag.Eye,R.Drag.Aim,End,R.SnapEnds.Y);
+        R.SnapTargets.Y = Intent.SnapTargets.Y;
+        Status = TracePlacement(R.Drag.Eye,R.Drag.Aim,End,R.SnapTargets.Y);
         if (Status != EPlacement::Ready) return Status;
         const auto Area = GetBuildArea();
         Status = Construction::Span(Parts,Bag,R,Hit,End,Plan,State->Planet().Structures().Grid(),&Area);

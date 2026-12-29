@@ -53,7 +53,7 @@ const GH::Pack::FRangedProfile* UGHRangedComponent::RangedProfile() const
 
 FVector UGHRangedComponent::ShotOrigin() const
 {
-    return ShotOrigin(RangedProfile());
+    return ShotOrigin(DrawingBow() ? nullptr : RangedProfile());
 }
 
 FVector UGHRangedComponent::ShotOrigin(const GH::Pack::FRangedProfile* Profile) const
@@ -62,16 +62,18 @@ FVector UGHRangedComponent::ShotOrigin(const GH::Pack::FRangedProfile* Profile) 
     return GetOwner()->GetActorLocation()+GetOwner()->GetActorUpVector()*Height;
 }
 
-FVector UGHRangedComponent::SightDirection(FVector Eye, FVector Aim, AGHBeast** OutHit, FVector* OutPoint) const
+FVector UGHRangedComponent::ShotDirection(FVector TargetPoint) const
 {
+    if (TargetPoint.ContainsNaN()) return FVector::ZeroVector;
+    return (TargetPoint - ShotOrigin()).GetSafeNormal();
+}
+
+TOptional<FVector> UGHRangedComponent::ResolveSightPoint(FVector Eye, FVector Aim, AGHBeast** OutHit) const
+{
+    if (OutHit) *OutHit = nullptr;
     const auto& Pawn = Character();
     const auto* Profile = RangedProfile();
-    if (!Profile)
-    {
-        if (OutHit) *OutHit = nullptr;
-        if (OutPoint) *OutPoint = Eye;
-        return FVector::ZeroVector;
-    }
+    if (!Profile || Eye.ContainsNaN() || Aim.ContainsNaN() || !Aim.IsNormalized()) return {};
     const FVector Origin = ShotOrigin(Profile);
     const double Range = DrawingBow() ? BowRules.Range : GH::Debug::Read(GetWorld(),Profile->RangeCm);
     const double Radius = DrawingBow() ? BowRules.Radius : GH::Debug::Read(GetWorld(),Profile->RadiusCm);
@@ -81,10 +83,10 @@ FVector UGHRangedComponent::SightDirection(FVector Eye, FVector Aim, AGHBeast** 
     // 保留准星射线上的入点，瞄到边缘也不吸附到兽心。再从发射点复查近身遮挡。
     GH::Archery::Trace(Pawn,Start,Aim,Range,Radius,Distance);
     const FVector Point = Start + Aim*Distance;
-    if (OutPoint) *OutPoint = Point;
-    const FVector Direction = (Point-Origin).GetSafeNormal(UE_SMALL_NUMBER,Aim);
+    const FVector Direction = (Point-Origin).GetSafeNormal();
+    if (!Direction.IsNormalized()) return {};
     if (OutHit) *OutHit = GH::Archery::Trace(Pawn,Origin,Direction,Range,Radius,Distance);
-    return Direction;
+    return Point;
 }
 
 bool UGHRangedComponent::AllowsShot(FVector Direction, const GH::Pack::FRangedProfile* Profile) const
@@ -102,7 +104,7 @@ bool UGHRangedComponent::AllowsShot(FVector Direction, const GH::Pack::FRangedPr
 void UGHRangedComponent::Reload()
 {
     const auto Item = Character().HeldItem();
-    if (Item == EGHHeldItem::Firearm) return UseFirearm(FVector::ForwardVector, true);
+    if (Item == EGHHeldItem::Firearm) return UseFirearm(FVector::ZeroVector, true);
     if (Item != EGHHeldItem::Bow || !Character().IsLocallyControlled()) return;
     if (DrawingBow()) return NotifyBow(INVTEXT("拉弓时无法制箭"));
     if (const auto* Bag = Inventory()) ServerMakeArrows(Bag->GetSnapshot().Revision);
@@ -118,6 +120,7 @@ void UGHRangedComponent::StopUse()
 {
     if (!GH::Planet::IsRanged(Character().HeldItem())) return;
     CancelBow();
+    PreviewBow({},0.f);
     ReleasedAt = -1.;
     LocalStart = -1.;
     // 旁观者只停止本地播放。保留服务器的完整姿态，后续增量可能只更新了起始时间。

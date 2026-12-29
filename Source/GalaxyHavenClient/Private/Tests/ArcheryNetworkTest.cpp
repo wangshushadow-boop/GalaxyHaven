@@ -117,7 +117,7 @@ namespace GH::ArcheryTests
             if (Ranged.DrawingBow() || Peer.Ranged().DrawingBow() || Local.Mount().IsMounted() || Peer.Mount().IsMounted())
                 return false;
             if (!bObserved) return Fail(TEXT("没有在两端同时看到骑射蓄力"));
-            Ranged.ServerEndBow(Request,true,Local.GetActorForwardVector());
+            Ranged.ServerEndBow(Request,true,Ranged.ShotOrigin()+Local.GetActorForwardVector()*1000.);
             if (Step == EStep::Mounted)
             {
                 if (Local.Health() <= 0 || Peer.Health() <= 0) return Fail(TEXT("强制下车误伤"));
@@ -190,7 +190,7 @@ namespace GH::ArcheryTests
                 return bDriver && Send(*Session,EGHAction::Hunt,EStep::Summon);
             }
             if (!IsValid(Beast)) return false;
-            const auto Aim = [&]{ return (Beast->GetActorLocation()-Ranged.ShotOrigin()).GetSafeNormal(); };
+            const auto Aim = [&]{ return Ranged.ShotDirection(Beast->GetActorLocation()); };
             if (!bDriver)
             {
                 if (Bag->ArrowCount()!=30 || Bag->GetSnapshot().Quantity(Inventory::Wood)!=Wood)
@@ -224,7 +224,7 @@ namespace GH::ArcheryTests
                 if (!Ranged.DrawingBow() || !LegsUnchanged(*Local)) return Fail(TEXT("移动中持弓姿态错误"));
                 Local->Hands().EquipEntry(GH::Pack::EEntry::Sword);
                 if (Ranged.DrawingBow()) return Fail(TEXT("换装未取消拉弓"));
-                Ranged.ServerEndBow(Request,true,Aim());
+                Ranged.ServerEndBow(Request,true,Beast->GetActorLocation());
                 Local->Hands().EquipEntry(GH::Pack::EEntry::Bow);
                 Local->Crouch();
                 Step = EStep::Crouch;
@@ -253,8 +253,7 @@ namespace GH::ArcheryTests
                 if (!LegsUnchanged(*Local)) return Fail(TEXT("上身覆盖下身姿态"));
                 const bool Riding = Step == EStep::Fire;
                 Request = Ranged.BowRequest();
-                const FVector Direction = Aim();
-                Ranged.ReleaseBow(Direction);
+                Ranged.ReleaseBowAt(Beast->GetActorLocation());
                 float Phase;
                 FVector Target;
                 if (!Ranged.GetUse(Phase,Target) || Ranged.ArrowReady())
@@ -267,7 +266,7 @@ namespace GH::ArcheryTests
                 if (Local->bIsCrouched || !Ranged.ArrowReady() || Ranged.BowShots()!=1 ||
                     Bag->ArrowCount()!=29 || Beast->Health()!=80) return false;
                 // 等正常释放已命中并回写弹药，再重发旧请求，防止重发掩盖松手链路故障。
-                Ranged.ServerEndBow(Request,true,Ranged.BowDirection());
+                Ranged.ServerEndBow(Request,true,Beast->GetActorLocation());
                 if (!Ranged.BeginBow(Aim())) return Fail(TEXT("步射后未恢复"));
                 Request = Ranged.BowRequest();
                 Wait = Now + .35;
@@ -278,14 +277,14 @@ namespace GH::ArcheryTests
                 return Send(*Session,EGHAction::Mount,EStep::Mounted);
             case EStep::Mounted:
                 if (!Seat.IsMounted() || Ranged.DrawingBow()) return false;
-                Ranged.ServerEndBow(Request,true,Aim());
+                Ranged.ServerEndBow(Request,true,Beast->GetActorLocation());
                 Facing = Local->GetActorForwardVector();
                 Local->Hands().EquipEntry(GH::Pack::EEntry::Sword);
                 if (Local->HeldItem()!=EGHHeldItem::Bow || Ranged.BeginBow(-Facing) ||
                     Ranged.BeginBow(Local->GetActorUpVector())) return Fail(TEXT("座位武器或角度限制失效"));
                 if (!Ranged.BeginBow(Facing)) return Fail(TEXT("骑乘正向无法开弓"));
                 // 直接发送越界松弦，绕过本机检查，等待真实的服务端拒绝回收预测。
-                Ranged.ServerEndBow(Ranged.BowRequest(),true,-Facing);
+                Ranged.ServerEndBow(Ranged.BowRequest(),true,Ranged.ShotOrigin()-Facing*1000.);
                 Step = EStep::Reject;
                 return false;
             case EStep::Reject:
@@ -296,7 +295,7 @@ namespace GH::ArcheryTests
                 return false;
             case EStep::Impact:
                 if (Ranged.BowShots()!=2 || Bag->ArrowCount()!=28 || Beast->Health()!=40 || !Ranged.ArrowReady()) return false;
-                Ranged.ServerEndBow(Request,true,Ranged.BowDirection());
+                Ranged.ServerEndBow(Request,true,Beast->GetActorLocation());
                 UE_LOG(LogTemp,Display,TEXT("Archery hit arrows=%d shots=%d hp=%d"),Bag->ArrowCount(),Ranged.BowShots(),Beast->Health());
                 if (!Ranged.BeginBow(Facing)) return Fail(TEXT("转向前无法开弓"));
                 Request = Ranged.BowRequest();
@@ -313,7 +312,7 @@ namespace GH::ArcheryTests
                 if (Seat.AllowsBow(Facing) || Ranged.DrawingBow()) return false;
                 Key(EKeys::S,false);
                 bMoving = false;
-                Ranged.ServerEndBow(Request,true,Facing);
+                Ranged.ServerEndBow(Request,true,Ranged.ShotOrigin()+Facing*1000.);
                 return Send(*Session,EGHAction::Dismount,EStep::Refill);
             case EStep::Refill:
             {
@@ -346,7 +345,7 @@ namespace GH::ArcheryTests
                     return false;
                 }
                 if (!bObserved || !Local->Actions().Allows(EGHMotion::Equip)) return false;
-                Ranged.ServerEndBow(Request,true,Facing);
+                Ranged.ServerEndBow(Request,true,Ranged.ShotOrigin()+Facing*1000.);
                 Local->Hands().EquipEntry(GH::Pack::EEntry::Sword);
                 if (Bag->ArrowCount()!=30 || Ranged.BowShots()!=2 || Beast->Health()!=40 ||
                     Bag->GetSnapshot().Quantity(Inventory::Wood)!=Wood-1 || Bag->GetSnapshot().Revision != BeforeRefill+1)

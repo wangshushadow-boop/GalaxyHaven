@@ -70,7 +70,7 @@ void SGHPlanetView::DrawWildlife(const FGHCameraProjection& Projection, const FG
     {
         TRACE_CPUPROFILER_EVENT_SCOPE(GHUI_WildlifeSelection);
         Selected = Locked ? Cast<AGHWildBeast>(Locked) :
-            bRanged ? Cast<AGHWildBeast>(BowTarget.Get()) : AGHWildBeast::Nearest(*Walker.Get());
+            bRanged ? Cast<AGHWildBeast>(RangedTarget.Get()) : AGHWildBeast::Nearest(*Walker.Get());
     }
     constexpr double LabelHeightCm = 135.;
     // 只标记 Q 锁定的目标。野怪的双箭头紧贴血条下沿，训练兽没有血条，直接指向头顶。

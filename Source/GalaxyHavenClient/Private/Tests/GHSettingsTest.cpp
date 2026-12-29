@@ -1,6 +1,7 @@
 #include "Settings/GHPlayerSettings.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Building/GHBuildGesture.h"
 #include "UI/Inventory/GHHotbar.h"
 #include "UI/Settings/SGHSettingsMenu.h"
 #include "Widgets/Layout/SScrollBox.h"
@@ -26,6 +27,29 @@ bool FGHSettingsTest::RunTest(const FString&)
 {
     using namespace GH::Options;
     using namespace GH::SlateTests;
+    {
+        // 从上方斜看平板，鼠标水平移动时应沿接面横移，靠近支座边缘时贴齐。
+        GH::Building::FGripFrame Frame{FVector::ZeroVector,FVector::UpVector,FQuat::Identity,
+            FVector::ZeroVector,FVector(50,100,10)};
+        Frame.SupportHalf = FVector(10,10,10);
+        const FVector Eye(0,-500,500);
+        GH::Building::FGripDrag Drag(Frame);
+        const auto Along = [&](double Cm) { return Drag.Move(Eye,FVector(-Cm,0,0)).X*50.; };
+        TestTrue(TEXT("接近齐边位置吸附"),FMath::IsNearlyEqual(Along(39.),40.,1.e-6));
+        TestTrue(TEXT("小幅退回仍保留吸附"),FMath::IsNearlyEqual(Along(-2.),40.,1.e-6));
+        TestTrue(TEXT("越过退出距离后恢复连续移动"),FMath::IsNearlyEqual(Along(-2.),35.,1.e-6));
+        TestTrue(TEXT("接近中心线时居中"),FMath::IsNearlyZero(Along(-34.),1.e-6));
+        TestTrue(TEXT("斜视下投回接面，不改变法向位置"),
+            Drag.Move(Eye,FVector(0,5,5)).Equals(FVector(0,-.1,0),1.e-6));
+        Frame.Anchor = FVector(.2,.1,-1.);
+        GH::Building::FGripDrag Mounted(Frame);
+        const auto Slide = [&](double Cm) { return Mounted.Move(Eye,FVector(-Cm,0,0)).X*50.; };
+        TestTrue(TEXT("贴面优先吸附接头，几何中心不是接头时不停在中心"),
+            FMath::IsNearlyEqual(Slide(1.),1.,1.e-6));
+        TestTrue(TEXT("靠近接头四厘米吸附"),FMath::IsNearlyEqual(Slide(6.),10.,1.e-6));
+        TestTrue(TEXT("回拖五厘米仍锁定接头"),FMath::IsNearlyEqual(Slide(-2.),10.,1.e-6));
+        TestTrue(TEXT("超过六厘米解除锁定"),FMath::IsNearlyEqual(Slide(-2.),3.,1.e-6));
+    }
     FGHCameraControls Controls;
     TestTrue(TEXT("环视以 Slate 捕获为准"), Controls.IsLook(true) && !Controls.IsLook(false));
     Controls.Orbit();
@@ -354,11 +378,17 @@ bool FGHSettingsTest::RunTest(const FString&)
             SendWalkKey(EKeys::G,true);
             View->OnMouseMove(View->GetCachedGeometry(),FPointerEvent(FSlateApplication::CursorPointerIndex,
                 Origin-FVector2D(0,48),Origin,{},EKeys::Invalid,0,{}));
-            SendWalkKey(EKeys::G,false);
             FGHBuildRequest Request;
             Alignment.ApplyTo(Request,{});
-            TestTrue(TEXT("向上拖动木方，锁定下方抓点且姿态不变"),Request.Grip.bManual && Request.Grip.Local.Z<0. &&
+            TestTrue(TEXT("按住 G 向上拖动木方，下方抓点跟随且姿态不变"),Request.Grip.bManual && Request.Grip.Local.Z<0. &&
                 Request.Twist.IsIdentity() && View->AimPoint().Equals(Origin));
+            const TOptional<FGHBuildRequest> StartWithGrip(Request);
+            SendWalkKey(EKeys::G,false);
+            Alignment.ApplyTo(Request,{});
+            TestTrue(TEXT("松开 G 不用移动鼠标就恢复自动吸附"),Request.Grip == FGHGrip{} &&
+                !View->IsBuildAdjusting(EKeys::G) && !View->BuildFocus.Pinned());
+            Alignment.ApplyTo(Request,StartWithGrip);
+            TestTrue(TEXT("已经起按的施工保留当时的手动抓点"),Request.Grip == StartWithGrip->Grip);
             const auto Scroll = [&](float Delta, bool bFine = false)
             {
                 const FModifierKeysState Mods(bFine,false,false,false,false,false,false,false,false);
@@ -383,7 +413,7 @@ bool FGHSettingsTest::RunTest(const FString&)
             Tap(EKeys::R);
             Tap(EKeys::RightAlt);
             Alignment.ApplyTo(Request,{});
-            TestTrue(TEXT("复位朝向保留手动抓点"),Request.Twist.IsIdentity() && Request.Grip.bManual && Request.Grip.Local.Z<0.);
+            TestTrue(TEXT("复位朝向仍为自动抓取"),Request.Twist.IsIdentity() && Request.Grip == FGHGrip{});
             const int32 GripAlt = Settings->Conflict(FInputChord(EKeys::G)) + 1;
             const auto GripChord = [&](FKey Modifier, const FModifierKeysState& Mods)
             {
@@ -412,7 +442,7 @@ bool FGHSettingsTest::RunTest(const FString&)
                 TestFalse(TEXT("调角微调不切换快跑"),View->Walk.bSprintLocked);
             }
             Settings->Reset(EId::SprintToggle);
-            TestTrue(TEXT("轻按恢复自动抓取，保留规格且未施工"),!Alignment.HasGrip() &&
+            TestTrue(TEXT("组合键松开后恢复自动抓取，保留规格且未施工"),!Alignment.HasGrip() &&
                 View->Construction.Part() == Stock.Spec && !View->Placements.Pending());
             SendWalkKey(EKeys::R,true);
             Scroll(1.f);

@@ -122,20 +122,23 @@ void UGHActions::Input(EGHMotion Move)
         (Move != M::Dash && Move != M::Roll)) return;
     const int64 Time = Now();
     const auto Result = GH::Actions::Check(*Pawn,Visible(),Time,Move,true);
-    if (Result.accepted())
+    // 移动组件只消费一次翻滚请求。冷却未结束时，沿用闪避缓存等到可起步。
+    const float Cooldown = Move == M::Roll ? Pawn->RollCooldown() : 0.f;
+    if (Result.accepted() && Cooldown <= 0.f)
     {
         ClearBuffer();
         Dispatch(Move);
         return;
     }
-    if (Result.status != Status::Buffered || Current() == M::Charge) return;
+    if ((!Result.accepted() && Result.status != Status::Buffered) || Current() == M::Charge) return;
+    const int64 WindowMs = int64(GH::Debug::Read(GetWorld(), EGHParam::BufferMs));
+    if (Cooldown * 1000.f >= WindowMs) return;
     const int64 Local = FMath::FloorToInt64(GetWorld()->GetTimeSeconds()*1000.);
     const auto PriorityId = Move == M::Roll ? EGHParam::EvadePriority : EGHParam::DashPriority;
     const int32 Priority = int32(GH::Debug::Read(GetWorld(), PriorityId));
     Slot Slots[1]{};
     Slots[0].pending = {uint32(Buffered.Move), Buffered.Priority, Buffered.ExpiresMs};
     if (!FindActionCommands(*Pawn)) return;
-    const int64 WindowMs = int64(GH::Debug::Read(GetWorld(), EGHParam::BufferMs));
     if (offer(Slots, 0, {uint32(Move), Priority, Local + WindowMs}, Local) != Status::Success) return;
     Buffered = {Move, Priority, Slots[0].pending.expires_ms};
     RefreshTickEnabled();
@@ -154,6 +157,7 @@ void UGHActions::TickBuffer()
         ClearBuffer();
         return;
     }
+    if (Buffered.Move == EGHMotion::Roll && Pawn.RollCooldown() > 0.f) return;
     if (PredictionId || !Allows(Buffered.Move)) return;
     const auto Intent = Buffered.Move;
     ClearBuffer();

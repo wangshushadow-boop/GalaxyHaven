@@ -67,6 +67,26 @@ namespace GH::SlateTests
         return true;
     }
 
+    // 只路由按下和移动，不更新 Slate 的全局按键表，模拟左键已抬起、背包却没收到松键。
+    inline bool SimulateMissedRelease(FName Tag, FVector2D Target)
+    {
+        auto& Slate = FSlateApplication::Get();
+        const auto Tile = FindWidget(Slate.GetGameViewport().ToSharedRef(),Tag);
+        if (!Tile || Target.IsZero()) return false;
+        const auto Window = Slate.FindWidgetWindow(Tile.ToSharedRef());
+        if (!Window) return false;
+        const auto& Geo = Tile->GetCachedGeometry();
+        const FVector2D Start = Geo.LocalToAbsolute(Geo.GetLocalSize()*.5f);
+        auto From = Slate.LocateWindowUnderMouse(Start,{Window.ToSharedRef()});
+        if (!From.ContainsWidget(Tile.Get())) return false;
+        auto To = Slate.LocateWindowUnderMouse(Target,{Window.ToSharedRef()});
+        const auto Left = EKeys::LeftMouseButton;
+        const uint32 Cursor = FSlateApplication::CursorPointerIndex;
+        Slate.RoutePointerDownEvent(From,FPointerEvent(Cursor,Start,Start,{Left},Left,0,FModifierKeysState()));
+        Slate.RoutePointerMoveEvent(To,FPointerEvent(Cursor,Target,Start,{Left},EKeys::Invalid,0,FModifierKeysState()),false);
+        return true;
+    }
+
     // 右键打开物品菜单，下一帧命中网格更新后再点主操作。调用方保持在当前步骤直到完成。
     inline bool UsePackItem(FName Tag)
     {

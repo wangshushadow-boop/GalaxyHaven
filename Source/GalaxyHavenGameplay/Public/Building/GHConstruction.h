@@ -43,7 +43,14 @@ namespace GH::Building
         FQuat Rotation;
         FVector Local, Half;
         FGHSeatBias Bias{};
+        // 沿待放件各轴记录宿主接点相对面心的位置与半长。零半长表示该轴没有平行边。
+        FVector Seat = FVector::ZeroVector;
+        FVector SupportHalf = FVector::ZeroVector;
+        // 手调时用于轻吸附，不参与承重判定。
+        TOptional<FVector> Anchor{};
+        static constexpr double SnapCm = Module::PitchCm*.2;
 
+        void SetSupport(const FPiece& Host);
         GALAXYHAVENGAMEPLAY_API FVector Slide(FVector Start, FVector WorldDelta) const;
     };
 

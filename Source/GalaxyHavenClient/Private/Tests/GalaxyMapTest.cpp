@@ -373,6 +373,9 @@ bool FGHTraversalTest::RunTest(const FString&)
         double Start = FPlatformTime::Seconds(), Next = 0;
         int32 Step = 0;
         bool bCrouch = false, bSlide = false, bRoll = false;
+        bool bRolling = false;
+        int32 RollCount = 0;
+        double RollStart = 0.;
         FVector Before = FVector::ZeroVector;
     };
     auto Run = MakeShared<FRun>();
@@ -403,11 +406,21 @@ bool FGHTraversalTest::RunTest(const FString&)
         Run->bCrouch |= Pawn->bIsCrouched && Pawn->GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight() < 70;
         Run->bSlide |= Action == EGHTraversal::Slide && Pawn->bIsCrouched && Pawn->GetVelocity().Size() > 400;
         Run->bRoll |= Action == EGHTraversal::Roll && Pawn->GetVelocity().Size() > 400;
+        if (Action == EGHTraversal::Roll && !Run->bRolling)
+        {
+            ++Run->RollCount;
+            if (Run->RollCount > 4) return Fail(TEXT("松键后额外翻滚"));
+            if (bDriver && Run->RollCount > 1 && Now-Run->RollStart < .80)
+                return Fail(TEXT("连续翻滚绕过了冷却"));
+            Run->RollStart = Now;
+        }
+        Run->bRolling = Action == EGHTraversal::Roll;
         if (!bDriver)
         {
-            if (!Run->bCrouch || !Run->bSlide || !Run->bRoll || Action != EGHTraversal::None) return false;
+            if (!Run->bCrouch || !Run->bSlide || !Run->bRoll || Action != EGHTraversal::None ||
+                Run->RollCount != 4 || Now-Run->RollStart < 1.05) return false;
             TestTrue(TEXT("对端恢复站立"), !Pawn->bIsCrouched);
-            UE_LOG(LogTemp,Display,TEXT("NetworkTraversal remote OK"));
+            UE_LOG(LogTemp,Display,TEXT("NetworkTraversal remote OK rolls=%d"),Run->RollCount);
             return true;
         }
         if (Now < Run->Next) return false;
@@ -575,9 +588,9 @@ bool FGHTraversalTest::RunTest(const FString&)
                 FVector::Dist(View->Camera.Actor()->GetActorLocation(),Local->GetActorLocation()) > 280)
                 return Fail(TEXT("右键未进入过肩瞄准"));
             FVector Eye, Ray;
-            if (!View->LocalPointer(Point).Equals(FVector2f(Geo.GetLocalSize() * .5f), .5f) ||
-                !View->AimRay(Point, Eye, Ray) || Ray.Dot(PC->PlayerCameraManager->GetCameraRotation().Vector()) < .99999)
-                return Fail(TEXT("锁定准星未对准视口中心"));
+            if (!View->LocalPointer(Point).Equals(FVector2f(Geo.GetLocalSize()) * FVector2f(.5f, SGHPlanetView::RangedReticleY), .5f) ||
+                !View->AimRay(Point, Eye, Ray) || Ray.Dot(PC->PlayerCameraManager->GetCameraRotation().RotateVector(FVector::UpVector)) <= 0.)
+                return Fail(TEXT("试射枪未沿远程准星瞄准"));
             {
                 const auto Visible = View->Camera.Projection();
                 const FVector WorldPoint = Eye + Ray * 1000.;
@@ -667,10 +680,33 @@ bool FGHTraversalTest::RunTest(const FString&)
             if (!Run->bRoll || FVector::Dist(Run->Before,Local->GetActorLocation()) < 170)
                 return Fail(TEXT("翻滚位移不足"));
             Tap(EKeys::LeftControl);
+            if (Local->RollCooldown() > .22f && Local->Actions().View().bHasBuffer)
+                return Fail(TEXT("过早轻按不应保留到下一轮"));
             Wait = .14;
             break;
-        default:
+        case 14:
             if (Action != EGHTraversal::None) return Fail(TEXT("翻滚冷却期间再次发动"));
+            if (Local->RollCooldown() > .13f) return false;
+            Tap(EKeys::LeftControl);
+            if (!Local->Actions().View().bHasBuffer || Local->HasPendingRoll())
+                return Fail(TEXT("冷却末段轻按未进入闪避缓存"));
+            Wait = 0.;
+            break;
+        case 15:
+            if (Run->RollCount < 2) return false;
+            if (Local->Actions().View().bHasBuffer) return Fail(TEXT("翻滚后缓存未消费"));
+            // 在第二次翻滚中按住，只发一次按下事件，检查后续两次自动续滚。
+            SendWalkKey(EKeys::LeftControl,true);
+            Wait = 0.;
+            break;
+        case 16:
+            if (Run->RollCount < 4) return false;
+            SendWalkKey(EKeys::LeftControl,false);
+            Wait = 1.25;
+            break;
+        default:
+            if (Action != EGHTraversal::None || Local->HasPendingRoll() || Local->Actions().View().bHasBuffer)
+                return Fail(TEXT("松键后翻滚意图残留"));
             // 临时切镜后，下一帧和退出场景都不能夺回视角。
             PC->SetViewTarget(Other);
             const auto External = FRotator(13.,42.,0.);
@@ -699,7 +735,8 @@ bool FGHTraversalTest::RunTest(const FString&)
             if (PC->GetViewTarget() != Other || PC->bAutoManageActiveCameraTarget != bAutoManage ||
                 PC->PlayerCameraManager->bClientSimulatingViewTarget != bClientView)
                 return Fail(TEXT("退出时覆盖了外部镜头或未恢复 UE 视角设置"));
-            UE_LOG(LogTemp,Display,TEXT("NetworkTraversal local OK roll=%.1f"),FVector::Dist(Run->Before,Local->GetActorLocation()));
+            UE_LOG(LogTemp,Display,TEXT("NetworkTraversal local OK rolls=%d roll=%.1f"),Run->RollCount,
+                FVector::Dist(Run->Before,Local->GetActorLocation()));
             return true;
         }
         Run->Next = Now + Wait;
@@ -1030,8 +1067,8 @@ bool FGHArrivalTest::RunTest(const FString&)
             return false;
         if (!TestNotNull(TEXT("单机启动后直接控制地表角色"), Walker)) return true;
         const auto* Mesh = Walker->GetMesh();
-        TestTrue(TEXT("使用 Quinn 和第三人称动画蓝图"), Mesh->GetSkeletalMeshAsset() &&
-            Mesh->GetSkeletalMeshAsset()->GetName() == TEXT("SKM_Quinn_Simple") &&
+        TestTrue(TEXT("使用 A6 和第三人称动画蓝图"), Mesh->GetSkeletalMeshAsset() &&
+            Mesh->GetSkeletalMeshAsset()->GetName() == TEXT("SKM_A6") &&
             Mesh->GetAnimInstance() && Mesh->GetAnimInstance()->GetClass()->GetName() == TEXT("ABP_Unarmed_C"));
         const auto View = PlanetView();
         TestTrue(TEXT("无需点击即可输入"), View && View->HasKeyboardFocus());
@@ -1873,6 +1910,7 @@ bool FGHPackActionsTest::RunTest(const FString&)
             return Reply.IsEventHandled();
         };
         const auto Key = [](FKey K){SendWalkKey(K,true); SendWalkKey(K,false);};
+        const FName Rifle(*FString::Printf(TEXT("PackEntry%d"),int32(EEntry::Rifle)));
         switch (Run->Step)
         {
         case 0:
@@ -2053,6 +2091,47 @@ bool FGHPackActionsTest::RunTest(const FString&)
             TestFalse(TEXT("已读的失败回执不会重复消费"),Bag->ConsumeDropFailure(EGHDropSource::Bag) ||
                 Bag->ConsumeDropFailure(EGHDropSource::Stock));
             TestTrue(TEXT("过期丢下请求不改变库存"),Layout.Version == Run->OriginalVersion && Stock.Revision == Run->OriginalRevision);
+            Key(EKeys::Tab);
+            break;
+        case 36:
+            if (!TestTrue(TEXT("步枪拖到手持格，漏派松键前仍捕获鼠标"),
+                SimulateMissedRelease(Rifle,Center("BagHand")) && View->HasMouseCapture() &&
+                View->EntryDrag().Moved() && View->EntryDrag().Item == EEntry::Rifle)) return true;
+            break;
+        case 37:
+        {
+            if (!TestTrue(TEXT("漏派松键后自动取消，不误换枪或改变库存"),View->Modes.BagOpen() &&
+                !View->EntryDrag().Active() && !View->HasMouseCapture() && Pawn->HeldItem()==EGHHeldItem::Sword &&
+                Layout.Version == Run->OriginalVersion && Stock.Revision == Run->OriginalRevision)) return true;
+            if (!TestTrue(TEXT("恢复后可双击装备步枪再收起"),DoubleClickItem(Rifle) &&
+                Pawn->Hands().HeldEntry()==uint8(EEntry::Rifle) && DoubleClickItem(Rifle) &&
+                Pawn->HeldItem()==EGHHeldItem::Empty)) return true;
+            // 经过完整输入分派更新按键表，验证跨帧按住不会误取消。
+            const auto P = Center(Rifle);
+            const auto Left = EKeys::LeftMouseButton;
+            Slate.ProcessMouseButtonDownEvent(nullptr,FPointerEvent(FSlateApplication::CursorPointerIndex,
+                P,P,{Left},Left,0,FModifierKeysState()));
+            break;
+        }
+        case 38:
+        {
+            const bool Held = View->HasMouseCapture() && View->EntryDrag().Pressed() && View->EntryDrag().Item == EEntry::Rifle;
+            const auto P = Center("BagHand");
+            Slate.ProcessMouseButtonUpEvent(FPointerEvent(FSlateApplication::CursorPointerIndex,
+                P,P,{},EKeys::LeftMouseButton,0,FModifierKeysState()));
+            if (!TestTrue(TEXT("跨帧正常松键装备步枪并释放捕获"),Held && !View->HasMouseCapture() &&
+                !View->EntryDrag().Active() && Pawn->Hands().HeldEntry()==uint8(EEntry::Rifle))) return true;
+            if (!TestTrue(TEXT("能继续切到材料页"),ClickButton("BagTab1"))) return true;
+            break;
+        }
+        case 39:
+            if (!TestTrue(TEXT("Shift 单击拆分木材"),Gesture("PackResource0",FVector2D::ZeroVector,true))) return true;
+            break;
+        case 40:
+            TestTrue(TEXT("正常拆堆松手后仍可搬运"),View->EntryDrag().Carrying() && !View->HasMouseCapture());
+            Key(EKeys::Escape);
+            TestTrue(TEXT("取消搬运后库存不变"),!View->EntryDrag().Active() && View->Modes.BagOpen() &&
+                Layout.Version == Run->OriginalVersion && Stock.Revision == Run->OriginalRevision);
             return true;
         }
         Run->Next = Now+.24;
@@ -2343,7 +2422,7 @@ bool FGHBrushTargetTest::RunTest(const FString&)
         else if (Run->Step == 15)
         {
             if (!EquipAndClosePack("PackGun")) return false;
-            if (!TestTrue(TEXT("装备试射枪"),View->IsShooting() && HasModel())) return true;
+            if (!TestTrue(TEXT("装备试射枪"),View->UsingBlockGun() && HasModel())) return true;
         }
         else if (Run->Step == 16)
         {

@@ -66,7 +66,7 @@ FReply SGHPlanetView::UseEntry(GH::Pack::EEntry Entry, bool bKeepBagOpen, TOptio
     SetBuildAction({});
     if (bKeepBagOpen || (Modes.BagOpen() && !bUseSoil))
         return FReply::Handled().ReleaseMouseCapture();
-    return CloseForTool(bLook || Hand == EGHHeldItem::Sword || GH::Planet::IsRanged(Hand));
+    return CloseForTool(bLook || Hand == EGHHeldItem::Sword || HasAimWeapon());
 }
 
 void SGHPlanetView::ClearSelection()
@@ -82,11 +82,6 @@ GH::Pack::EEntry SGHPlanetView::HeldEntry() const
     using GH::Pack::EEntry;
     if (!Walker.IsValid()) return EEntry::Empty;
     return EEntry(Walker->Hands().HeldEntry());
-}
-
-bool SGHPlanetView::IsShooting() const
-{
-    return !BlueprintControlsInput() && !Modes.BagOpen() && !Modes.Building() && HeldEntry() == GH::Pack::EEntry::Gun;
 }
 
 GH::Pack::EEntry SGHPlanetView::ActiveEntry() const

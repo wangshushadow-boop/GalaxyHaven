@@ -4,6 +4,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Tests/AutomationCommon.h"
+#include "UI/Inventory/SGHFieldPack.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHHotbarTest, "GalaxyHaven.Network.Hotbar",
     EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
@@ -69,6 +70,21 @@ bool FGHHotbarTest::RunTest(const FString&)
         if (HasAnyErrors()) return true;
         const auto Root = FSlateApplication::Get().GetGameViewport().ToSharedRef();
         TestFalse(TEXT("星图背包独占页面"), FindWidget(Root,"SGHGalaxyCanvas").IsValid());
+        const auto Pack = StaticCastSharedPtr<SFieldPack>(FindWidget(Root,"GH::Pack::SFieldPack"));
+        const auto Hand = FindWidget(Root,"BagHand");
+        if (!TestTrue(TEXT("星图背包有手持格"),Pack && Hand)) return true;
+        const auto& Geo = Hand->GetCachedGeometry();
+        TestTrue(TEXT("星图背包自行捕获拖拽"),SimulateMissedRelease("PackBow",Geo.LocalToAbsolute(Geo.GetLocalSize()*.5f)) &&
+            Pack->HasMouseCapture() && Pack->DragState().Moved());
+        return true;
+    }));
+    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(.25f));
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this]
+    {
+        if (HasAnyErrors()) return true;
+        const auto Root = FSlateApplication::Get().GetGameViewport().ToSharedRef();
+        const auto Pack = StaticCastSharedPtr<SFieldPack>(FindWidget(Root,"GH::Pack::SFieldPack"));
+        TestTrue(TEXT("星图漏派松键后释放捕获并取消拖拽"),Pack && !Pack->HasMouseCapture() && !Pack->DragState().Active());
         SendWalkKey(EKeys::Escape,true);
         SendWalkKey(EKeys::Escape,false);
         const auto Button = FindWidget(Root,"ToggleBag");

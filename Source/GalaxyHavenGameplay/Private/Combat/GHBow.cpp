@@ -210,7 +210,7 @@ void UGHRangedComponent::AimBow(FVector Direction)
 void UGHRangedComponent::ServerAimBow_Implementation(int32 Request, uint16 Sample, FVector_NetQuantizeNormal Direction)
 {
     const double Now = GetWorld()->GetTimeSeconds();
-    if (!DrawingBow() || Request!=Bow.Request || Sample <= AimSample || Now < NextAim) return;
+    if (!DrawingBow() || Request!=Bow.Request || PendingBowTarget || Sample <= AimSample || Now < NextAim) return;
     NextAim = Now+BowRules.AimPeriod*.75;
     AimSample = Sample;
     if (const auto Block = DrawBlock(Direction); Block != EGHBowBlock::None) return CancelBow(Block);
@@ -236,18 +236,21 @@ void UGHRangedComponent::CancelBow(EGHBowBlock Block)
     Bow.Request = 0;
     if (Pawn.HasAuthority())
     {
+        PendingBowTarget.Reset();
         GetWorld()->GetTimerManager().ClearTimer(DrawWatch);
         Pawn.ForceNetUpdate();
         if (Pawn.GetController()) ClientRejectBow(Request,Block);
     }
-    else ServerEndBow(Request,false,FVector::ForwardVector);
+    else ServerEndBow(Request,false,FVector::ZeroVector);
 }
 
-void UGHRangedComponent::ReleaseBow(FVector Direction)
+void UGHRangedComponent::ReleaseBowAt(FVector TargetPoint)
 {
     if (!DrawingBow() || GetNetMode()!=NM_Client || !Character().IsLocallyControlled()) return;
+    const FVector Direction = ShotDirection(TargetPoint);
     if (const auto Block = DrawBlock(Direction); Block != EGHBowBlock::None) return CancelBow(Block);
     NoticeUntil = 0.;
+    SightPoint = TargetPoint;
     Bow.Strength = BowCharge();
     Bow.Direction = Direction;
     ReleasedAt = GH::Archery::InputTime(*GetOwner());
@@ -256,7 +259,7 @@ void UGHRangedComponent::ReleaseBow(FVector Direction)
     const int32 Request = Bow.Request;
     UE_LOG(LogGHArchery,Verbose,TEXT("release id=%d ready=%.3f"),Request,NextShot);
     Bow.Request = 0;
-    ServerEndBow(Request,true,Direction);
+    ServerEndBow(Request,true,TargetPoint);
 }
 
 bool UGHRangedComponent::Shoot(FVector Direction)
@@ -301,21 +304,31 @@ bool UGHRangedComponent::Shoot(FVector Direction)
     return true;
 }
 
-void UGHRangedComponent::ServerEndBow_Implementation(int32 Request, bool bShoot, FVector_NetQuantizeNormal Direction)
+void UGHRangedComponent::ServerEndBow_Implementation(int32 Request, bool bShoot, FVector_NetQuantize10 TargetPoint)
 {
     if (!DrawingBow() || Request!=Bow.Request) return;
-    GetWorld()->GetTimerManager().ClearTimer(DrawWatch);
     if (!bShoot) return CancelBow();
+    // 首次松弦锁定世界点，等待起拉期间的重复请求和迟到的姿态包不能改变落点。
+    if (PendingBowTarget) return;
+    GetWorld()->GetTimerManager().ClearTimer(DrawWatch);
+    PendingBowTarget = FVector(TargetPoint);
+    FinishBowShot(Request);
+}
+
+void UGHRangedComponent::FinishBowShot(int32 Request)
+{
+    if (!DrawingBow() || Request!=Bow.Request || !PendingBowTarget) return;
+    // 等待期间角色可能移动或转向。发射前用最新出箭点重算射向并复核射界。
+    const FVector Direction = ShotDirection(*PendingBowTarget);
     if (const auto Block = DrawBlock(Direction); Block != EGHBowBlock::None) return CancelBow(Block);
-    // 起拉从上一箭冷却结束后计时。两条消息同帧到达也必须完成起拉，再复核状态和扣箭。
     if (const double Wait = BowDrawWait(); Wait > 0.)
     {
-        const auto Fire = FTimerDelegate::CreateUObject(this,&UGHRangedComponent::ServerEndBow_Implementation,
-            Request,true,Direction);
+        const auto Fire = FTimerDelegate::CreateUObject(this,&UGHRangedComponent::FinishBowShot,Request);
         GetWorld()->GetTimerManager().SetTimer(DrawWatch,Fire,float(Wait),false);
         return;
     }
-    if (!Shoot(Direction.GetSafeNormal())) return CancelBow(EGHBowBlock::Busy);
+    if (!Shoot(Direction)) return CancelBow(EGHBowBlock::Busy);
+    PendingBowTarget.Reset();
     Bow.Request = 0;
     GetOwner()->ForceNetUpdate();
 }

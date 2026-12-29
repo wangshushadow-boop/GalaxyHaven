@@ -44,7 +44,7 @@ void FConstructionTarget::AimPart(EGHBuildAction Action, FVector Eye, FVector Ai
         Request.Spec = Tool.Part();
         Request.bAutoStock = Tool.Part().Shape == EGHShape::None;
         Tool.Alignment.ApplyTo(Request, Tool.Draft().Stroke);
-        if (!Tool.Draft().Stroke) Request.SnapEnds.X = Focus.SnapEnd();
+        if (!Tool.Draft().Stroke) Request.SnapTargets.X = Focus.SnapTarget();
         if (Tool.Alignment.Mode() == EGHBuildPattern::Span)
         {
             Request.Pattern = EGHBuildPattern::Span;
@@ -58,12 +58,12 @@ void FConstructionTarget::AimPart(EGHBuildAction Action, FVector Eye, FVector Ai
                 Tool.ClearPreview();
                 Buildings.HidePreview();
                 FGHBuildRequest Point;
-                const auto Result = Pawn.Construction().PreviewSpanPoint(Eye,Aim,Point,Request.SnapEnds.X);
+                const auto Result = Pawn.Construction().PreviewSpanPoint(Eye,Aim,Point,Request.SnapTargets.X);
                 const bool bValid = Result == EPlacement::Ready;
                 BrushHint = bValid || Result == EPlacement::Miss ?
                     BuildText::Label(TEXT("单击第一个接点"),TEXT("Pick first connection")) : BuildText::Reason(Result);
                 if (Result == EPlacement::Miss || Result == EPlacement::Pending) return Clear();
-                Focus.Track({Eye,Aim,Point.Hit,Point.TargetId,Point.SnapEnds.X});
+                Focus.Track({Eye,Aim,Point.Hit,Point.TargetId});
                 Buildings.PreviewHint = BrushHint;
                 if (bValid && Settings.On(GH::Options::EId::Guides)) Buildings.Outlines.MarkSnap(Point.Hit,Camera);
                 else Buildings.Outlines.MarkPoint(Point.Hit,bValid ? FLinearColor::White : FLinearColor::Red);
@@ -71,7 +71,7 @@ void FConstructionTarget::AimPart(EGHBuildAction Action, FVector Eye, FVector Ai
                 return Buildings.ShowPreview(Buildings.Outlines,true);
             }
             // 第一个接点已锁定。整段沿用选中它时的吸附模式，避免起点在复算时移动。
-            Request.SnapEnds = FIntPoint(Tool.Draft().Anchor->SnapEnds.X,Focus.SnapEnd());
+            Request.SnapTargets = FIntPoint(Tool.Draft().Anchor->SnapTargets.X,Focus.SnapTarget());
             Request.Eye = Tool.Draft().Anchor->Eye;
             Request.Aim = Tool.Draft().Anchor->Aim;
             Request.Drag = {Eye,Aim};
@@ -119,7 +119,7 @@ void FConstructionTarget::PreviewStock(const FGHBuildRequest& Input, FGHBuildReq
     if (!bSpan) Focus.Update(Actual,Result);
     else if (Tool.Draft().Anchor && !Tool.Draft().Frozen)
     {
-        Focus.Track({Intent.Drag.Eye,Intent.Drag.Aim,Plan.Snap.Get(Actual.Hit),FMath::Abs(Actual.SnapEnds.Y),Actual.SnapEnds.Y});
+        Focus.Track({Intent.Drag.Eye,Intent.Drag.Aim,Plan.Snap.Get(Actual.Hit),Actual.SnapTargets.Y});
     }
     Result = Tool.CheckTarget(Actual, Result, State->Planet().Structures().Revision(), State->Planet().Revision());
     const bool bReady = Result == EPlacement::Ready;
@@ -182,7 +182,7 @@ void FConstructionTarget::DrawStock(const FGHBuildRequest& Intent, const FGHBuil
         if (!bReady && Plan.Skipped.IsEmpty() && Plan.Added.IsEmpty())
         {
             FGHBuildRequest End;
-            const auto Result = Pawn.Construction().PreviewSpanPoint(Intent.Drag.Eye,Intent.Drag.Aim,End,Intent.SnapEnds.Y);
+            const auto Result = Pawn.Construction().PreviewSpanPoint(Intent.Drag.Eye,Intent.Drag.Aim,End,Intent.SnapTargets.Y);
             if (Result != EPlacement::Miss && Result != EPlacement::Pending)
                 Buildings.Outlines.MarkRejectedSpan(Tool.Draft().Anchor->Hit,End.Hit);
         }
@@ -268,7 +268,7 @@ bool FConstructionTarget::PickSpan(FVector Eye, FVector Direction)
     if (!Tool.Draft().Anchor)
     {
         FGHBuildRequest Point;
-        if (Pawn.Construction().PreviewSpanPoint(Eye,Direction,Point,Focus.SnapEnd()) != EPlacement::Ready)
+        if (Pawn.Construction().PreviewSpanPoint(Eye,Direction,Point,Focus.SnapTarget()) != EPlacement::Ready)
             return false;
         Tool.StartSpan(Point);
         Focus.Reset();

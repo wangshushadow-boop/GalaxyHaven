@@ -55,7 +55,7 @@ namespace GH::Options
                 {EKeys::LeftMouseButton,TEXT("使用 / 攻击 / 放置"),TEXT("Use / attack / place")},
                 {EKeys::RightMouseButton,TEXT("瞄准 / 防御 / 建造环视"),TEXT("Aim / guard / look around while building")},
                 {EKeys::R,TEXT("切换姿态 / 工具模式"),TEXT("Cycle pose / tool mode")},
-                {EKeys::G,TEXT("按住调整抓取点 / 轻按恢复自动"),TEXT("Hold to adjust grip / tap for auto")},
+                {EKeys::G,TEXT("按住调整抓取点 / 松开恢复自动吸附"),TEXT("Hold to adjust grip / release for auto snap")},
                 {EKeys::LeftAlt,TEXT("复位朝向"),TEXT("Reset orientation"),EKeys::RightAlt},
                 {EKeys::T,TEXT("绞盘"),TEXT("Winch")},
                 {EKeys::Y,TEXT("敲击接头"),TEXT("Strike joint")},

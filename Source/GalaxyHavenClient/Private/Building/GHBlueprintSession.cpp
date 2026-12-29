@@ -171,7 +171,7 @@ namespace GH::Building
         FBuildFocus& Focus, bool bSourceCurrent, FConstructionPlan& Plan, FGHBuildRequest& Request) const
     {
         auto Result = Component.Preview(Input.Eye,Input.Aim,Input.Turns,Input.bMirror,Plan,Request,Input.Drag,
-            Input.Grip,Input.Twist,Input.Pattern,Input.Layers,Input.SnapEnds.X,nullptr,
+            Input.Grip,Input.Twist,Input.Pattern,Input.Layers,Input.SnapTargets.X,nullptr,
             Anchor || Footprint ? nullptr : Alignment.Heading());
         if (!RefitBase) Focus.Update(Request,Result);
         else if (!bSourceCurrent) return EPlacement::Stale;

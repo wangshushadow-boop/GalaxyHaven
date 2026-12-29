@@ -84,9 +84,9 @@ namespace GH::Building
                         if (!Preferences->On(Options::EId::Hints)) return FText::GetEmpty();
                         if (View->IsBuildAdjusting(EKeys::G))
                             return Alignment.CanGrip() ?
-                                BuildText::Label(TEXT("移动鼠标调整抓取点    松开锁定    轻按恢复自动"),
-                                    TEXT("Move mouse to adjust grip    Release to lock    Tap for auto")) :
-                                BuildText::Label(TEXT("请先瞄准放置位置    轻按恢复自动"),TEXT("Aim at a placement first    Tap for auto"));
+                                BuildText::Label(TEXT("沿接面微调    按住时可放置    松开恢复自动吸附"),
+                                    TEXT("Slide to adjust    Place while held    Release for auto snap")) :
+                                BuildText::Label(TEXT("请先瞄准放置位置"),TEXT("Aim at a placement first"));
                         if (View->IsBuildAdjusting(EKeys::R))
                             return BuildText::Label(TEXT("滚轮或鼠标左右 调角 15°    Shift 微调 1°"),
                                 TEXT("Wheel or move left/right to tilt 15°    Shift for 1°"));
@@ -99,8 +99,7 @@ namespace GH::Building
                             TEXT("{0} Place/drag   {1} Look   Wheel Zoom   {2} Pose/hold to tilt   {3} {4}   {5} Sample   Esc Cancel")),
                             Preferences->Label(EKeys::LeftMouseButton),Preferences->Label(EKeys::RightMouseButton),
                             Preferences->Label(EKeys::R),Preferences->Label(EKeys::G),
-                            Alignment.HasGrip() ? BuildText::Label(TEXT("恢复自动"),TEXT("Auto grip")) :
-                                BuildText::Label(TEXT("按住调抓取点"),TEXT("Hold to grip")),Preferences->Label(EKeys::MiddleMouseButton));
+                            BuildText::Label(TEXT("按住调抓取点"),TEXT("Hold to grip")),Preferences->Label(EKeys::MiddleMouseButton));
                     })
                 ]
                 + SHorizontalBox::Slot().AutoWidth()

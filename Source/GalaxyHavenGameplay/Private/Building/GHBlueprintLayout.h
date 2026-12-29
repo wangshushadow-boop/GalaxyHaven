@@ -21,6 +21,8 @@ namespace GH::Building::Blueprint
     {
         explicit FLayout(FBlueprintDesign&& Source);
         const FBlueprintDesign Design;
+        FVector DragSize;
+        int32 BoxCount = 0;
         std::optional<Assembly::Rules::AssemblyIndex> Groups;
         struct FMember { FTransform Pose; FVector Half; };
         TArray<FMember> Members;

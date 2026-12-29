@@ -101,8 +101,23 @@ bool SGHPlanetView::HandleAlignmentKey(const FKeyEvent& Event)
         if (Key == EKeys::R && Event.IsShiftDown()) InputBindings.ConsumeShift();
         BuildFocus.PinTarget();
         BuildAdjustment = FBuildAdjustment{Key, AimPoint(), FPlatformTime::Seconds() + .3, Target->TiltDegrees()};
+        if (Key == EKeys::G && Target->CanGrip()) BuildAdjustment->GripDrag.Emplace(*Target->GripFrame());
     }
     return true;
+}
+
+void SGHPlanetView::EndBuildAdjustment()
+{
+    const bool bGrip = IsBuildAdjusting(EKeys::G);
+    BuildAdjustment.Reset();
+    if (!bGrip) return;
+    // 环视、失焦或切换工具时可能已取不到原调整目标。临时抓点只在手势期间有效。
+    Construction.Alignment.ResetGrip();
+    if (Blueprints) Blueprints->ResetGrip();
+    // 已起按的拖建用起点请求里的抓点完成本次施工。
+    if (HoldingStroke()) return;
+    BuildFocus.Unlock();
+    RefreshAlignment();
 }
 
 void SGHPlanetView::MoveBuildAdjustment(FVector2D Delta, bool bFine, double Wheel)
@@ -115,12 +130,12 @@ void SGHPlanetView::MoveBuildAdjustment(FVector2D Delta, bool bFine, double Whee
     {
         if (FPlatformTime::Seconds() <= Gesture.TapUntil && Gesture.Travel.SizeSquared() < 9.) return;
         Gesture.TapUntil = 0.;
-        if (!Target->CanGrip()) return;
-        // 在抓取点深度把鼠标位移换算成构件位移，接触约束由单件与组合共用的对齐逻辑处理。
-        const auto Shift = Camera.Projection().WorldDelta(Target->GetGripPoint(),Gesture.Travel);
+        if (!Gesture.GripDrag) return;
+        const auto View = Camera.Projection();
+        const auto Shift = View.WorldDelta(Gesture.GripDrag->Frame.Point,Gesture.Travel);
         Gesture.Travel = FVector2D::ZeroVector;
         if (Shift.IsZero()) return;
-        Target->AdjustGrip(Shift);
+        Target->AdjustGrip(*Gesture.GripDrag,View.Eye,Shift);
     }
     else
     {

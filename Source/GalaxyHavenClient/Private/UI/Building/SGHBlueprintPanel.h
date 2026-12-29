@@ -64,6 +64,7 @@ namespace GH::Building
         FReply Equip(const Pack::FBinding& Choice = {});
         FReply SampleGroup(const FPiece& Base);
         FBuildAlignment* AlignmentTarget();
+        void ResetGrip() { Session.Alignment.ResetGrip(); }
         void RefreshAlignment() { NextUpdate = 0; }
 
     private:

@@ -160,7 +160,7 @@ void SGHPlanetView::ResetPointerInput()
 {
     PointerInput.Reset();
     Camera.InterruptInput();
-    BuildAdjustment.Reset();
+    EndBuildAdjustment();
     BrushInput.Release();
     if (Blueprints) Blueprints->CancelPress();
     SetSwordGuard(false);
@@ -177,7 +177,7 @@ FReply SGHPlanetView::MouseLook(bool bEnable, bool bSwitchMode)
     if (bSwitchMode) InterruptInput(EInputLoss::SwitchMode);
     else
     {
-        if (!bEnable || Modes.Building() || (Bow.Held() && PointerInput.IsPressed()))
+        if (!bEnable || Modes.Building() || (IsAttackHeld() && PointerInput.IsPressed()))
         {
             if (LockedEncounter) SetCombatTarget(nullptr);
             CancelAttacks(EInputLoss::SwitchMode);
@@ -201,6 +201,12 @@ void SGHPlanetView::InterruptInput(EInputLoss Reason)
     }
     if (Reason == EInputLoss::OpenBag)
     {
+        Walk.bRollHeld = false;
+        if (Walker.IsValid())
+        {
+            Walker->RequestRoll(false);
+            Walker->Actions().ClearBuffer();
+        }
         Construction.ResetIntent();
         InputBindings.ReleasePointer([this](FKey Key) { KeyUp(Key); });
     }

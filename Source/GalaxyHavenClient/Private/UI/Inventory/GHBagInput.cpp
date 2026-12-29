@@ -6,6 +6,7 @@
 #include "UI/SGHMovableWindow.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Framework/Application/SlateApplication.h"
+#include "Framework/Application/SlateUser.h"
 #include "GameFramework/PlayerController.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
@@ -62,6 +63,13 @@ namespace GH::Pack
         return Owner ? Owner.ToSharedRef() : AsShared();
     }
 
+    bool SFieldPack::CanContinueDrag()
+    {
+        // 松键可能被其他控件消费。没有收到落点时只取消，不能按当前光标位置提交操作。
+        return DragValid() && InputTarget()->HasMouseCapture() &&
+            FSlateApplication::Get().GetPressedMouseButtons().Contains(EKeys::LeftMouseButton);
+    }
+
     EEntry SFieldPack::Held() const
     {
         auto* PC = Bag.IsValid() ? Cast<APlayerController>(Bag->GetOwner()) : nullptr;
@@ -100,6 +108,13 @@ namespace GH::Pack
 
     void SFieldPack::Tick(const FGeometry&, double, float)
     {
+        // 星图由背包自己捕获。拆堆后随光标搬运不要求继续按住左键。
+        if (Drag.Pressed() && !Surface.IsValid() && !CanContinueDrag())
+        {
+            ResetDrag();
+            if (HasMouseCapture())
+                FSlateApplication::Get().GetCursorUser()->ReleaseCapture(FSlateApplication::CursorPointerIndex);
+        }
         if (Version != LayoutVersion(Layout()))
         {
             // 地表拥有鼠标捕获和场景预览，等它先取消本次拖拽，再更新格位。

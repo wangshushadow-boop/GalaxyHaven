@@ -595,35 +595,31 @@ void SGHPlanetView::DrawInstruments(const FGeometry& Geo, FSlateWindowElementLis
         const FVector2f A(LocalPointer(PointerInput.PressPoint)), B(LocalPointer(LastPoint));
         Stroke({A,FVector2f(B.X,A.Y),B,FVector2f(A.X,B.Y),A},Cyan,1.5f);
     }
-    // 仅在收到服务端的试射成功回执后，短暂点亮准星四角。
-    if (BlockGun.Flash() > 0 && IsShooting())
-    {
-        const FVector2f Aim(LocalPointer(AimPoint()));
-        const float Alpha = BlockGun.Flash();
-        for (const FVector2f D : {FVector2f(1,1), FVector2f(-1,1), FVector2f(-1,-1), FVector2f(1,-1)})
-            Stroke({Aim+D*5,Aim+D*(13.f - 3.f*Alpha)}, Gold.CopyWithNewOpacity(Alpha), 2.5f);
-    }
     const bool bRanged = HasAimWeapon();
-    if (!BrushInput.Target() && IsMouseLook() && (bRanged || HasTerrainTool()))
+    const bool bReticle = IsMouseLook() && (bRanged || (HasTerrainTool() && !BrushInput.Target()));
+    // 命中回执与发射共用瞄准点。自由光标下保留指针，只短暂绘制命中提示。
+    const bool bBlockShot = UsingBlockGun();
+    const float Flash = bBlockShot ? BlockGun.Flash() : RangedFlash > 0 ? RangedFlash/RangedFlashDuration : 0.f;
+    if (Flash > 0 && HasRangedAimPoint())
     {
         const FVector2f Aim(LocalPointer(AimPoint()));
-        // 目标高亮是准星预览，白色斜角来自服务端确认的远程命中。
-        if (RangedFlash > 0 && GH::Planet::IsRanged(Walker->HeldItem()))
-        {
-            const float Alpha = RangedFlash/RangedFlashDuration;
-            for (const FVector2f D : {FVector2f(1,1),FVector2f(1,-1),FVector2f(-1,1),FVector2f(-1,-1)})
-                Stroke({Aim+D*4,Aim+D*10},FLinearColor::White.CopyWithNewOpacity(Alpha),2.f);
-        }
+        const auto Color = (bBlockShot ? Gold : FLinearColor::White).CopyWithNewOpacity(Flash);
+        for (const FVector2f D : {FVector2f(1,1),FVector2f(1,-1),FVector2f(-1,1),FVector2f(-1,-1)})
+            Stroke({Aim+D*4,Aim+D*10},Color,2.f);
+    }
+    if (bReticle)
+    {
+        const FVector2f Aim(LocalPointer(AimPoint()));
         const int32 Style = int32(Preferences->Get(HUDOption::Reticle));
         const float Scale = Preferences->Get(HUDOption::Size);
         const int32 Color = int32(Preferences->Get(HUDOption::Tint));
-        const auto Tint = bOutsideBowSeat ? Alert : BowTarget.IsValid() ? Gold : Color ? GH::Options::Swatch(Color) :
+        const auto Tint = bOutsideBowSeat ? Alert : RangedTarget.IsValid() ? Gold : Color ? GH::Options::Swatch(Color) :
             bRanged ? FLinearColor::White : Light;
         // 中心留空隙观察落点，举枪时等比例收拢，深色衬边保证亮背景上的对比度。
         const float Spread = GH::Planet::GunRecoil(*Walker).Spread * (1.f-.35f*float(Camera.AimWeight()));
         const float Gap = Scale*(bRanged ? FMath::Lerp(7.f,4.5f,float(Camera.AimWeight()))+Spread : 4.f);
         const float End = Gap + Scale*(bRanged ? 6.f : 5.f);
-        const auto Accent = bRanged && !Color && !bOutsideBowSeat && !BowTarget.IsValid() ? Cyan : Tint;
+        const auto Accent = bRanged && !Color && !bOutsideBowSeat && !RangedTarget.IsValid() ? Cyan : Tint;
         if (Style==2 || (Style==1 && Spread>.1f))
         {
             auto Circle = GH::UI::RingPoints(Aim, Gap + Scale*2.f, 32);

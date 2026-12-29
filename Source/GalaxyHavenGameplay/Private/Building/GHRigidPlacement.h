@@ -99,5 +99,8 @@ namespace GH::Building::Module
         EPlacement OnFace(const FPiece& Host, FVector Point, FVector Normal, FPlacementSeats& Seats) const;
         EPlacement OnGround(const FPlacementSurface& Surface, const FHitResult& Hit, TConstArrayView<FPiece> Parts, int32 Turns,
             FPiece& Pivot, FPlacementSeats& Seats) const;
+
+    private:
+        void AlignNearby(FPlacementSeats& Seats, int32 HostId, FVector GripPoint) const;
     };
 }

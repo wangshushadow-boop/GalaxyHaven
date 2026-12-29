@@ -42,7 +42,7 @@ public:
     void Construct(const FArguments& Args, APlayerController* Controller, const FGHChartPlanet& Home,
         const TSharedRef<GH::Pack::FPackMemory>& Memory, const TSharedRef<GH::Pack::FHotbar>& Bindings);
     virtual ~SGHPlanetView() override;
-    static constexpr float BowReticleY = .45f;
+    static constexpr float RangedReticleY = .45f;
     bool IsMouseLook() const
     {
         return Camera.OnSurface() && !Modes.PanelOpen() && !bBuildCapture &&
@@ -112,8 +112,9 @@ private:
     FReply KeyDown(const FKeyEvent& Event);
     FReply KeyUp(FKey Key);
     bool CanAttackWithPointer() const;
-    FReply BeginAttack(const FPointerEvent& Mouse);
-    FReply EndAttack(const FPointerEvent& Mouse);
+    bool IsAttackHeld() const { return Bow.Held() || Melee.IsHeld(); }
+    void BeginAttack();
+    void EndAttack(bool bValidAim);
     FReply ReloadWeapon();
     void CancelAttacks(GH::Planet::EInputLoss Reason);
     FReply CapturePress();
@@ -193,11 +194,13 @@ private:
         int32 TurnDegrees = 0;
         FVector2D Travel = FVector2D::ZeroVector;
         double Wheel = 0.;
+        TOptional<GH::Building::FGripDrag> GripDrag{};
     };
     TOptional<FBuildAdjustment> BuildAdjustment;
     bool UsingBuildView() const;
     GH::Building::FBuildAlignment* AlignmentTarget();
     bool HandleAlignmentKey(const FKeyEvent& Event);
+    void EndBuildAdjustment();
     void MoveBuildAdjustment(FVector2D Delta, bool bFine, double Wheel = 0.);
     void DrawBuildAngle(const FGeometry& Geo, FSlateWindowElementList& Out, int32 Layer) const;
     void RefreshAlignment();
@@ -222,10 +225,8 @@ private:
     double MeleeNoticeUntil = 0.;
     GH::Planet::FBowInput Bow;
     void UpdateQueuedBow();
-    void ReleaseArrow(FVector Direction);
-    TWeakObjectPtr<AGHBeast> BowTarget;
+    void ReleaseArrow(FVector TargetPoint);
     bool bOutsideBowSeat = false;
-    FVector BowAim(AGHBeast** OutHit = nullptr, FVector* OutPoint = nullptr) const;
     void CancelBowInput();
     enum class EBowSound { Draw, Release, Hit };
     void BowSound(EBowSound Cue) const;
@@ -238,8 +239,11 @@ private:
     bool UsesLookCamera() const { return Modes.BagOpen() ? Camera.Controls.ResumeLook() : IsMouseLook(); }
     bool bAiming = false;
     bool HasAimWeapon() const;
+    bool UsingBlockGun() const;
+    TWeakObjectPtr<AGHBeast> RangedTarget;
+    TOptional<FVector> RangedAimPoint(AGHBeast** OutHit = nullptr) const;
     bool IsWorldPoint(FVector2D Position) const;
-    bool HasFreeAimPoint() const;
+    bool HasRangedAimPoint() const;
     void SetAim(bool bEnable);
     void ResetPointerInput();
     FReply SetViewCapture(bool bEnable);
@@ -257,6 +261,7 @@ private:
     void UpdateFollowCamera(double DeltaSeconds = 0);
     void UpdateWalking(float DeltaSeconds);
     void ApplyWalkInput();
+    void TryRoll(bool bPressed);
     void StopWalkInput();
     void InterruptInput(GH::Planet::EInputLoss Reason);
     void AimBrush(FVector2D Position, FGHBuildRequest* Start = nullptr, bool bPassive = false);
@@ -268,7 +273,7 @@ private:
     FReply ControlWinch(EGHBuildAction Action);
     bool IsDestructive() const
     {
-        return IsShooting() || Modes.Action() == EGHBuildAction::Dismantle;
+        return UsingBlockGun() || Modes.Action() == EGHBuildAction::Dismantle;
     }
     FReply NextJoint();
     GH::Building::FBlockGun BlockGun;
@@ -292,7 +297,6 @@ private:
     void ClearBrush();
     void UpdateBrushMaterial();
     void SubmitBrush();
-    bool IsShooting() const;
     FGHCameraProjection DragView;
     uint64 DragViewFrame = MAX_uint64;
     FText BrushHint;

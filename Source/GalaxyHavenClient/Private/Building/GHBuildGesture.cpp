@@ -101,12 +101,68 @@ namespace GH::Building
         if (!Reference || Reference->GetAxisZ().Dot(Floor.GetAxisZ()) < 0.) Reference = Floor;
     }
 
-    void FBuildAlignment::AdjustGrip(FVector WorldDelta)
+    FVector FGripDrag::Move(FVector Eye, FVector ScreenDelta)
     {
-        if (!CanGrip()) return;
-        // 只在首次拖动时读取实际接点。随后累积未取整的意图，小幅移动也能跨过一格。
-        if (!HasGrip()) Grip.Bias = Frame->Bias;
-        Grip.Local = Frame->Slide(HasGrip() ? Grip.Local : Frame->Local,WorldDelta);
+        // 在固定接面上反投影屏幕位移。接近平视时逐渐抑制深度修正，避免掠射角放大手抖。
+        const FVector View = (Frame.Point-Eye).GetSafeNormal();
+        const double Facing = View.Dot(Frame.Normal);
+        const double Scale = ScreenDelta.Dot(Frame.Normal)*Facing/FMath::Max(Facing*Facing,.04);
+        Raw = Frame.Slide(Raw,ScreenDelta-View*Scale);
+        FVector Result = Raw;
+        const FVector Normal = Frame.Rotation.UnrotateVector(Frame.Normal);
+        const auto Abs = Normal.GetAbs();
+        const int32 Depth = Abs.Z >= FMath::Max(Abs.X,Abs.Y) ? 2 : (Abs.X > Abs.Y ? 0 : 1);
+        for (int32 I=0; I<3; ++I)
+        {
+            if (I == Depth) continue;
+            const double Half = Frame.Half[I];
+            const double Position = Raw[I]*Half;
+            // 进入和离开使用不同距离。只吸附输出，原始鼠标位移不会被吸附消耗。
+            const double Radius = Frame.Anchor ? FGripFrame::SnapCm : FMath::Min(2.,Half*.2);
+            auto& Stop = Locked[I];
+            const double Release = Frame.Anchor ? Radius*1.5 : 2.*Radius;
+            if (Stop && FMath::Abs(Position-*Stop) > Release) Stop.Reset();
+            if (!Stop)
+            {
+                const auto TrySnap = [&](double Value)
+                {
+                    if (FMath::Abs(Value) > Half+Module::ContactToleranceCm) return;
+                    const double Distance = FMath::Abs(Value-Position);
+                    if (Distance <= Radius && (!Stop || Distance < FMath::Abs(*Stop-Position)))
+                        Stop = FMath::Clamp(Value,-Half,Half);
+                };
+                // 贴方材时沿用放置求解给出的接点，地表微调则参考邻件与自身边界。
+                if (Frame.Anchor) TrySnap((*Frame.Anchor)[I]*Half);
+                else
+                {
+                    if (Frame.SupportHalf[I] > 0.)
+                    {
+                        const double Flush = Half-Frame.SupportHalf[I];
+                        TrySnap(Frame.Seat[I]);
+                        TrySnap(Frame.Seat[I]+Flush);
+                        TrySnap(Frame.Seat[I]-Flush);
+                        TrySnap(Frame.Seat[I]+Half+Frame.SupportHalf[I]);
+                        TrySnap(Frame.Seat[I]-Half-Frame.SupportHalf[I]);
+                    }
+                    TrySnap(0.);
+                    TrySnap(-Half);
+                    TrySnap(Half);
+                }
+            }
+            if (Stop) Result[I] = *Stop/Half;
+        }
+        // 斜面上用主轴补偿吸附偏移，避免沿法线推离接面。
+        const double Lift = ((Result-Raw)*Frame.Half).Dot(Normal);
+        Result[Depth] = FMath::Clamp(Raw[Depth]-Lift/(Normal[Depth]*Frame.Half[Depth]),-1.,1.);
+        return Result;
+    }
+
+    void FBuildAlignment::AdjustGrip(FGripDrag& Drag, FVector Eye, FVector ScreenDelta)
+    {
+        // 只刷新最近接点，拖动基准和未吸附的位置保持不变。
+        if (Frame && Drag.Frame.Anchor) Drag.Frame.Anchor = Frame->Anchor;
+        Grip.Bias = Drag.Frame.Bias;
+        Grip.Local = Drag.Move(Eye,ScreenDelta);
         Grip.bManual = true;
     }
 
@@ -117,7 +173,7 @@ namespace GH::Building
 
     void FBuildAlignment::ApplyTo(FGHBuildRequest& Input, const TOptional<FGHBuildRequest>& Base) const
     {
-        if (Base) Input.SnapEnds = Base->SnapEnds;
+        if (Base) Input.SnapTargets = Base->SnapTargets;
         if (Pattern == EGHBuildPattern::Span) return;
         Input.Grip = Base ? Base->Grip : Grip;
         Input.Twist = Base ? Base->Twist : Visible();

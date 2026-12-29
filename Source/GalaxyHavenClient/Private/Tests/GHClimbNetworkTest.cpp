@@ -4,6 +4,7 @@
 #include "Animation/GHPoseTypes.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "EngineUtils.h"
@@ -12,6 +13,7 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "Tests/AutomationCommon.h"
+#include "Tests/GHPoseReady.h"
 #include "Tests/GHSlateTest.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHClimbNetworkTest, "GalaxyHaven.Network.Climb",
@@ -31,6 +33,10 @@ bool FGHClimbNetworkTest::RunTest(const FString&)
         TWeakObjectPtr<AGHPlanetCharacter> Climber;
         EVisibilityBasedAnimTickOption Visibility{};
         bool bPose = false;
+        bool bFirst = false, bForward = false, bUnexpected = false;
+        bool bInverted = false, bOpen = false;
+        FVector StepOrigin = FVector::ZeroVector;
+        float LastPhase = 0.f;
 
         ~FRun()
         {
@@ -39,8 +45,47 @@ bool FGHClimbNetworkTest::RunTest(const FString&)
 
         void Observe(const AActor& Actor, const GH::Animation::FPoseInput&, const GH::Animation::FPoseTrace& Trace)
         {
-            if (&Actor == Climber.Get() && Trace.Plan.Base == GH::Animation::EBase::Climb &&
-                Trace.Clip == TEXT("ProceduralClimb")) bPose = true;
+            if (&Actor != Climber.Get()) return;
+            if (Trace.Plan.Base == GH::Animation::EBase::Climb && Trace.Clip == TEXT("ProceduralClimb")) bPose = true;
+            const auto* Ring = Actor.FindComponentByTag<UStaticMeshComponent>(TEXT("AirStep"));
+            if (Trace.Clip != TEXT("ProceduralAirJump"))
+            {
+                if (Ring && Ring->IsVisible()) bUnexpected = true;
+                return;
+            }
+            // 到达顶点后仍会淡出，拒绝第三跳时不能再从头播放。
+            if (Step < EStep::Apex || Step > EStep::Land || Jump < 80. || Trace.Phase + .1f < LastPhase)
+                bUnexpected = true;
+            LastPhase = Trace.Phase;
+            // 姿态回调发生在缓冲区交换前，直接检查最终姿态和世界空间的踏空点。
+            auto* Mesh = Climber->GetMesh();
+            const auto& Bones = Mesh->GetEditableComponentSpaceTransforms();
+            const auto Point = [&](FName Bone){ return Bones[Mesh->GetBoneIndex(Bone)].GetLocation(); };
+            const auto Hip = Point(TEXT("pelvis"));
+            const auto Head = Point(TEXT("head")) - Hip;
+            if (!bForward && Trace.Phase < .36f && Head.Y > 22. && Ring && Ring->IsVisible())
+            {
+                bForward = true;
+                StepOrigin = Ring->GetComponentLocation();
+                const auto LocalStep = Mesh->GetComponentTransform().InverseTransformPosition(StepOrigin);
+                if (LocalStep.Z >= 0. || LocalStep.Size2D() > 10. || Ring->GetUpVector().Dot(Mesh->GetUpVector()) < .99 ||
+                    Ring->GetCollisionEnabled() != ECollisionEnabled::NoCollision) bUnexpected = true;
+                GH::PoseTests::CaptureFrame(TEXT("AirJump"));
+            }
+            if (bForward && !bInverted && Head.Z < -35. && Trace.Phase > .33f &&
+                (Point(TEXT("foot_r"))-Hip).Size() < 36. && (Point(TEXT("foot_l"))-Hip).Size() < 36.)
+            {
+                if (!Ring || !Ring->IsVisible() || !StepOrigin.Equals(Ring->GetComponentLocation(),.1)) bUnexpected = true;
+                bInverted = true;
+                GH::PoseTests::CaptureFrame(TEXT("AirFlip"));
+            }
+            if (bInverted && !bOpen && Trace.Phase > .84f && Head.Z > 45. &&
+                Point(TEXT("foot_r")).Z < Hip.Z-54.)
+            {
+                if (Ring && Ring->IsVisible()) bUnexpected = true;
+                bOpen = true;
+                GH::PoseTests::CaptureFrame(TEXT("AirOpen"));
+            }
         }
     };
     const auto Run = MakeShared<FRun>();
@@ -57,6 +102,7 @@ bool FGHClimbNetworkTest::RunTest(const FString&)
             return true;
         };
         if (Now-Run->Start > 40.) return Fail(TEXT("双端动作超时"));
+        if (Run->bUnexpected) return Fail(TEXT("二段跳阶段或踏空光环位置异常"));
         auto* World = GEngine->GameViewport->GetWorld();
         auto* State = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
         auto* PC = World ? World->GetFirstPlayerController() : nullptr;
@@ -100,6 +146,12 @@ bool FGHClimbNetworkTest::RunTest(const FString&)
         if (Run->Step<=EStep::Land)
         {
             Run->Jump = FMath::Max(Run->Jump,Height);
+            // 两端都在第一跳完成首次截图，避免截图初始化阻塞二段跳的采样。
+            if (!Run->bFirst && Height > 45.)
+            {
+                Run->bFirst = true;
+                GH::PoseTests::CaptureFrame(TEXT("FirstJump"));
+            }
             if (bClimbing || Run->Jump>265.) return Fail(TEXT("空地额外起跳或攀爬"));
         }
         if (Run->Step>EStep::Climb && (Parts.IsEmpty() || !Parts[0].Active())) return Fail(TEXT("柱体未同步"));
@@ -133,6 +185,10 @@ bool FGHClimbNetworkTest::RunTest(const FString&)
         {
             if (bDriver && (Pawn->JumpCurrentCount>2 || Speed>150.)) return Fail(TEXT("允许空中第三跳"));
             if (!bGround || Run->Jump<160.) return false;
+            if (!Run->bForward) return Fail(TEXT("未看到二段跳前翻和光环"));
+            if (!Run->bInverted || !Run->bOpen) return Fail(TEXT("未看到收身翻转和展身"));
+            if (Pawn->AirJumpAge() >= 0.f) return Fail(TEXT("落地未退出二段跳"));
+            UE_LOG(LogTemp,Display,TEXT("AirJump %s ring, tuck, flip, open OK"),bDriver ? TEXT("local") : TEXT("remote"));
             if (!bDriver)
             {
                 Run->Step = EStep::Climb;

@@ -1,3 +1,9 @@
+Nilo AI (NiloJoe) — Free - Anime Boy Adventurer (Rigged)
+https://sketchfab.com/3d-models/free-anime-boy-adventurer-rigged-095312209794427dad1cd17822a79017
+CC BY 4.0
+https://creativecommons.org/licenses/by/4.0/
+Content/Characters/A6 中的角色源自该模型。已调整比例与参考姿势，重做 Quinn 蒙皮并转换材质和贴图。
+
 Quaternius — Universal Animation Library 2 (Standard)
 Sword_Regular_Combo, Sword_Heavy_Combo
 https://quaternius.itch.io/universal-animation-library-2

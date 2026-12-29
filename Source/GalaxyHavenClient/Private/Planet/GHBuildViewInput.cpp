@@ -38,6 +38,6 @@ bool SGHPlanetView::PlacementRay(FVector2D Position, FVector& Eye, FVector& Aim,
 void SGHPlanetView::ResetBuildView()
 {
     Construction.LastPoint.Reset();
-    BuildAdjustment.Reset();
+    EndBuildAdjustment();
     BuildFocus.Reset();
 }

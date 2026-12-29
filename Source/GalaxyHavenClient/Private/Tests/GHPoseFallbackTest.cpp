@@ -35,17 +35,31 @@ bool FGHPoseFallbackTest::RunTest(const FString&)
         auto* PC = World ? World->GetFirstPlayerController() : nullptr;
         auto* Pawn = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
         if (!Pawn || World->GetNetMode() != NM_Client || !Pawn->GetCharacterMovement()->IsMovingOnGround()) return false;
-        bool bPeer = false;
+        const USkeletalMesh* PeerMesh = nullptr;
         for (const auto* Other : TActorRange<AGHPlanetCharacter>(World))
-            if (Other->GetLocalRole() == ROLE_SimulatedProxy && Other->GetPlayerState()) bPeer = true;
-        if (!bPeer) return false;
+            if (Other->GetLocalRole() == ROLE_SimulatedProxy && Other->GetPlayerState())
+                PeerMesh = Other->GetMesh()->GetSkeletalMeshAsset();
+        if (!PeerMesh) return false;
         auto& Mesh = *Pawn->GetMesh();
         const auto* Asset = Mesh.GetSkeletalMeshAsset();
         const auto& Original = Mesh.GetComponentSpaceTransforms();
         if (!Asset || !Mesh.GetAnimInstance() || Asset->GetRefSkeleton().GetNum() != Original.Num()) return false;
         const int32 Hand = Mesh.GetBoneIndex(TEXT("hand_r"));
         const int32 Foot = Mesh.GetBoneIndex(TEXT("foot_l"));
-        if (!TestTrue(TEXT("双端加载 Quinn"), Hand > 0 && Foot > 0)) return true;
+        const auto* Quinn = LoadObject<USkeletalMesh>(nullptr,
+            TEXT("/Game/Characters/Mannequins/Meshes/SKM_Quinn_Simple.SKM_Quinn_Simple"));
+        if (!TestTrue(TEXT("本地与远端共用 A6 和 Quinn 骨架"), Asset == PeerMesh &&
+            Asset->GetName() == TEXT("SKM_A6") && Quinn && Asset->GetSkeleton() == Quinn->GetSkeleton() &&
+            Hand > 0 && Foot > 0)) return true;
+        const auto& A = Asset->GetRefSkeleton();
+        const auto& B = Quinn->GetRefSkeleton();
+        if (!TestEqual(TEXT("A6 与 Quinn 骨骼数量相同"), A.GetRawBoneNum(), B.GetRawBoneNum())) return true;
+        for (int32 I = 0; I < A.GetRawBoneNum(); ++I)
+        {
+            if (!TestTrue(FString::Printf(TEXT("A6 骨骼层级和参考姿势 %s"), *B.GetBoneName(I).ToString()),
+                A.GetBoneName(I) == B.GetBoneName(I) && A.GetParentIndex(I) == B.GetParentIndex(I) &&
+                A.GetRawRefBonePose()[I].Equals(B.GetRawRefBonePose()[I]))) return true;
+        }
 
         // 只改本次采样副本，不写角色、不改资源文件。另一端从启动起就不加载任何可选片。
         FAnimLibrary Library;

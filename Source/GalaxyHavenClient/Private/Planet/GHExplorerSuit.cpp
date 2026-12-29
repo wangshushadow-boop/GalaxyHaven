@@ -2,6 +2,7 @@
 #include "Planet/GHGunRecoil.h"
 #include "Planet/GHWorkPose.h"
 #include "Animation/GHPoseProfile.h"
+#include "Animation/GHAirJumpPose.h"
 #include "Animation/GHAnimLibrary.h"
 #include "Animation/GHCombatPose.h"
 #include "Animation/GHLimb.h"
@@ -134,12 +135,49 @@ namespace GH::Planet
         {
             GH::Animation::FAnimLibrary Library;
             GH::Animation::FCombatPose Combat;
+            GH::Animation::FAirJumpPose AirJump;
             FWorkPose Work;
             FToolPose Tool;
             FSwordContact SwordContact;
 
             float Raise = 0.f;
             int32 StowedEntry = INDEX_NONE;
+            double Stride = 0., GaitWeight = 0.;
+
+            void ApplyForwardGait(USkeletalMeshComponent& Body, TArray<FTransform>& Pose,
+                const AGHPlanetCharacter& Pawn, const Animation::FPoseInput& Input)
+            {
+                const auto* Movement = Pawn.GetCharacterMovement();
+                bool bGround = Movement->IsMovingOnGround();
+                if (Pawn.GetLocalRole() == ROLE_SimulatedProxy)
+                {
+                    // 远端在球面上外推时会短暂离地，以专服同步的移动模式决定是否结束步态。
+                    TEnumAsByte<EMovementMode> Mode, GroundMode;
+                    uint8 CustomMode;
+                    Movement->UnpackNetworkMovementMode(Pawn.GetReplicatedMovementMode(),Mode,CustomMode,GroundMode);
+                    bGround = Mode == MOVE_Walking || Mode == MOVE_NavWalking;
+                }
+                if (Input.Base != Animation::EBase::Travel || Pawn.bIsCrouched || !bGround)
+                {
+                    Stride = GaitWeight = 0.;
+                    return;
+                }
+                // Quinn 网格沿 +Y 前进。用角色切平面上的速度，避免走向世界 Z 时混入待机。
+                const FVector Local = Body.GetComponentQuat().UnrotateVector(Pawn.GetVelocity());
+                const double Speed = Local.Size2D();
+                const double Forward = Speed > 5. ? FMath::SmoothStep(.75,.98,Local.Y/Speed) : 0.;
+                const double Target = Forward * FMath::SmoothStep(5.,230.,Speed);
+                GaitWeight = FMath::FInterpConstantTo(GaitWeight,Target,double(Input.Delta),10.);
+                if (GaitWeight <= 0.)
+                {
+                    Stride = 0.;
+                    return;
+                }
+                // 原片分别含两轮走步和三轮跑步，每轮前进约 225 和 350 厘米。切换速度时保持同脚着地。
+                const double Run = FMath::SmoothStep(300.,600.,Speed);
+                Stride = FMath::Fmod(Stride + Speed*Input.Delta/FMath::Lerp(225.,350.,Run),6.);
+                Library.BlendForwardGait(Body,Pose,Stride,Run,GaitWeight);
+            }
 
             void ApplyGun(USkeletalMeshComponent& Body, TArray<FTransform>& Pose, const AGHPlanetCharacter& Pawn,
                 const Animation::FPoseInput& Input, Animation::FPoseTrace& Trace)
@@ -225,6 +263,7 @@ namespace GH::Planet
                 const auto Plan = Resolve(Input);
                 FPoseTrace Trace;
                 Trace.Plan = Plan;
+                ApplyForwardGait(Body,Pose,*Pawn,Input);
                 // 攀爬临时隐藏手持模型，保留装备系统独立控制的可见性和穿戴件。
                 const int32 Stow = Plan.Base == EBase::Climb ? Hands.HeldEntry() : INDEX_NONE;
                 if (StowedEntry != Stow)
@@ -249,7 +288,7 @@ namespace GH::Planet
                 {
                     if (!GH::Mount::ApplyPose(Body,Pose)) Trace.Reason = TEXT("MountSkeleton");
                 }
-                else if (Plan.Base == EBase::Travel || Plan.Base == EBase::Slide)
+                else if ((Plan.Base == EBase::Travel && !Pawn->GetCharacterMovement()->IsFalling()) || Plan.Base == EBase::Slide)
                     AdjustTravelPose(Body,Pose);
                 Work.Apply(Body,Pose,Input,Plan,Library,Trace);
                 if (Plan.Base == EBase::Roll && Trace.Clip.IsNone()) AdjustTravelPose(Body,Pose);
@@ -267,6 +306,9 @@ namespace GH::Planet
                     Trace.ReactionClip = NAME_None;
                 // 受击和挥剑均已求值，剑光也要跟随最终修正后的刃口。
                 SwordContact.Apply(Body,Pose,Input,Plan);
+                // 最后整体翻转，让已求值的握点、装备和身体保持一致。
+                AirJump.Apply(Body,Pose,Plan.Base == EBase::Travel ? Pawn->AirJumpAge() : -1.f,
+                    Plan.Upper == EUpper::Free && Input.Item == EGHHeldItem::Empty,Trace);
                 if (Input.Item == EGHHeldItem::Sword) Tool.TraceBlade(Body,Pose,Input,Trace);
                 if (GH::Debug::Enabled() && Input.Item==EGHHeldItem::Empty && Input.Action.Frame.BeginMs>0 &&
                     (Input.Action.Frame.Motion==EGHMotion::Strike || Input.Action.Frame.Motion==EGHMotion::Heavy))
@@ -287,18 +329,19 @@ namespace GH::Planet
     bool FExplorerSuit::Dress(ACharacter& Character)
     {
         if (Character.GetMesh()->GetSkeletalMeshAsset()) return true;
-        auto* Quinn = LoadObject<USkeletalMesh>(nullptr,
-            TEXT("/Game/Characters/Mannequins/Meshes/SKM_Quinn_Simple.SKM_Quinn_Simple"));
+        auto* Adventurer = LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/Characters/A6/SKM_A6.SKM_A6"));
         auto* Anim = LoadClass<UAnimInstance>(nullptr,
             TEXT("/Game/Characters/Mannequins/Anims/Unarmed/ABP_Unarmed.ABP_Unarmed_C"));
-        if (!Quinn || !Anim) return false;
+        if (!Adventurer || !Anim) return false;
         auto* Mesh = Character.GetMesh();
         Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
         Mesh->SetRelativeLocationAndRotation(FVector(0,0,-Character.GetCapsuleComponent()->GetScaledCapsuleHalfHeight()),
             FRotator(0,-90,0));
-        Mesh->SetSkeletalMeshAsset(Quinn);
+        Mesh->SetSkeletalMeshAsset(Adventurer);
         Mesh->SetAnimInstanceClass(Anim);
-        CastChecked<UGHCharacterMesh>(Mesh)->AdjustPose.BindLambda([Rig = MakeShared<FCharacterPose>()]
+        auto Rig = MakeShared<FCharacterPose>();
+        Rig->AirJump.Prepare(Character);
+        CastChecked<UGHCharacterMesh>(Mesh)->AdjustPose.BindLambda([Rig]
             (USkeletalMeshComponent& Body, TArray<FTransform>& Pose)
         {
             Rig->Apply(Body,Pose);

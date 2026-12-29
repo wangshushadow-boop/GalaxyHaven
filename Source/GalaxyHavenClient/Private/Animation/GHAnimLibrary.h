@@ -30,6 +30,8 @@ namespace GH::Animation
             float Phase, float Weight, float Legs, const FQuat& Aim = FQuat::Identity,
             EClipMode Mode = EClipMode::Local);
         void Disable(FName Clip) { Clips.Remove(Clip); }
+        void BlendForwardGait(USkeletalMeshComponent& Mesh, TArray<FTransform>& Pose,
+            double Stride, double Run, double Weight);
 
     private:
         void Prepare(USkeletalMeshComponent& Mesh);

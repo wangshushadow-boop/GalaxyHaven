@@ -122,9 +122,13 @@ python Tests/verify_journey.py DebugDisabled DebugInspect --max-fps 60
 
 自动化验收时，让两个图形客户端连接同一个空服，同时在两个客户端运行 `Automation RunTests GalaxyHaven.Network.Planet`。测试通过游戏输入驱动两名角色折返和跳跃，检查第三人称相机、本地与远端角色的速度、位移、起跳、落地、重力和直立方向。测试根据对端实际快跑时间延长往返采样，最多 16 段。给其中一个客户端加 `-GHDelayPlanetInput`，可在角色就绪后延迟 8 秒再开始输入，检查先启动的玩家是否仍能被完整观测。
 
-第三人称操作使用种子 2026 的新空服，两个图形客户端同时执行 `Automation RunTests GalaxyHaven.Network.Traversal`。编号较小的玩家测试右键瞄准、侧移、Tab、蹲伏、滑铲、翻滚与冷却，另一端观察姿态和速度。两端分别输出 `NetworkTraversal local OK` 与 `NetworkTraversal remote OK`。
+第三人称操作使用种子 2026 的新空服，两个图形客户端同时执行 `Automation RunTests GalaxyHaven.Network.Traversal`。编号较小的玩家测试右键瞄准、侧移、Tab、蹲伏、滑铲和翻滚。两端检查单次翻滚、冷却末段轻按接一次、长按再滚两次以及松开后不再续滚，分别输出 `NetworkTraversal local OK` 与 `NetworkTraversal remote OK`。
 
-运行 `python Tests/verify_journey.py Climb --quick --max-fps 60` 检查空中动作。两端观察同一名玩家长按起跳、二段跳、尝试第三跳并落地。玩家随后竖起四米方材，朝柱子移动并自动攀爬，停在半空后蹬墙跳离，再次攀爬时向上跳爬并越过柱顶。
+运行 `python Tests/verify_journey.py Gait --quick --max-fps 60` 检查落地后首次前进、切换快跑和停步。站立前进时，客户端按角色所在球面的切向速度混合 Quinn 走跑动作，按移动距离推进左右脚相位。测试采样双脚前后间距、身体侧倾和肩线偏转，设置环境变量 `GH_POSE_FRAMES=1` 可保留步态截图。
+
+运行 `python Tests/verify_journey.py Climb --quick --max-fps 60` 检查空中动作。两端观察同一名玩家长按起跳、二段跳、尝试第三跳并落地，检查光环位置、收身前空翻和展身。设置环境变量 `GH_POSE_FRAMES=1` 可保留起跳、前倾、翻转和展身截图。玩家随后竖起四米方材，朝柱子移动并自动攀爬，停在半空后蹬墙跳离，再次攀爬时向上跳爬并越过柱顶。
+
+二段跳使用 A6 的 Quinn 骨骼，在客户端按起跳时间播放。光环沿当地切平面扩散，留在空中起跳点，不参与碰撞。修改[光环材质脚本](Scripts/create_air_step_material.py)后，使用下文地表材质的 UE PythonScript 命令替换脚本路径，生成 `Content/Characters/A6/M_AirStep.uasset`。
 
 在种子 2026 的全新会话中，让两名玩家保持初始位置，在两个客户端同时运行 `Automation RunTests GalaxyHaven.Network.Terrain`。测试通过 Shift + 滚轮设置 2.5 米半径，按服务端修订交替挖掘和填土，检查六处碰撞，再按 I 打开背包，建造箱子并在附近按 E 存取新采集的材料。对照两份客户端日志中的 `NetworkTerrain both players collision OK`，采样点数量和含回填材料的 CRC 应一致。平地允许没有落石，复制数量须与专服记录一致。`NetworkInventory` 记录各自实际采集和转移的数量。与移动测试分开启动，避免测试场地和角色位置相互影响。
 
@@ -275,13 +279,13 @@ python Scripts/workspace.py run multiplayer --planet A1 --seed 2026 --diameter 5
 | 操作 | 效果 |
 | --- | --- |
 | WASD 或方向键 | 相对镜头在球面上移动，角色朝行进方向转身 |
-| Shift / 空格 | 按住 Shift 快跑。按空格跳跃，空中松开再按可二段跳，落地恢复 |
+| Shift / 空格 | 按住 Shift 快跑。按空格跳跃，空中松开再按可二段跳。脚下出现一圈金色光环，角色收身前空翻一周后展开。落地恢复跳跃次数 |
 | 朝墙移动 | 贴近陡峭地形或固定构件时自动攀爬，持续前进可越过无遮挡的顶沿。松开方向停在墙上，往外移动松手下落 |
 | 攀爬时按空格 | 朝墙移动时向上跳爬，松开方向或往外推时蹬墙跳离 |
 | 移动鼠标 | 水平自由环视，俯仰限在向下 78° 至向上 70°，保持当地上方朝上 |
 | 右键 | 近景持弓、枪械或试射枪时，默认按住进入过肩瞄准，可在设置中改为点击切换。持剑时按住防御。自由光标下手持地形工具或建造时，按住转动镜头，松开恢复光标。拖建中也能转镜 |
 | 左键 | 使用手持物。环视时空手轻击三连，持剑连续短按接轻击、连续长按松开接重击，各四刀。持枪或长弓时可向光标处射击 |
-| Ctrl | 站立着地时沿移动方向翻滚，无方向输入时向镜头前方翻滚。建造时禁用翻滚 |
+| Ctrl | 站立着地时轻按翻滚一次，按住则每次冷却结束后继续翻滚，松开停止续滚。每次起步取当前移动方向，无方向输入时向镜头前方翻滚。建造时禁用翻滚 |
 | C | 站立与蹲伏切换。冲刺达到速度后按 C 滑铲，结束保持蹲姿。蹲下时按空格尝试站起 |
 | 滚轮 | 调整镜头距离。建造预览中按住 R 再滚动可调角度 |
 | Shift + 滚轮 | 手持地形工具时，向上扩大半径、向下缩小，默认每档 0.5 米。填土铲和钻机分别记忆，钻机挖掘和开凿共用同一档 |
@@ -305,7 +309,7 @@ python Scripts/workspace.py run multiplayer --planet A1 --seed 2026 --diameter 5
 
 运行 `python Scripts/workspace.py build editor` 后，用 `python Tests/verify_journey.py --quick --max-fps 60 Traversal UnifiedGUI ArcheryInput PlacementInput Terrain PlayerSettings DebugLocal` 检查相机。覆盖球面朝向、方形视口全景、仰视拉远碰撞、远景回切瞄准、外部切镜、拖建转镜、取点及视野设置。
 
-[角色外观](Source/GalaxyHavenClient/Private/Planet/GHExplorerSuit.cpp)使用 UE 第三人称模板的 Quinn 和 ABP_Unarmed。构建编辑器或游戏时，`Scripts/workspace.py` 从本地 UE 的 `Templates/TemplateResources/High/Characters` 准备角色资源。生成的 `Content/Characters/Mannequins` 不提交 Git。新工作树先执行 `python Scripts/workspace.py build editor`。
+[角色外观](Source/GalaxyHavenClient/Private/Planet/GHExplorerSuit.cpp)使用 [A6 绿衣旅人](Content/Characters/A6)（Nilo AI，[署名和改动说明](ThirdPartyNotices.txt)）。网格按 Quinn Simple 的骨骼层级和参考姿势重新蒙皮，沿用 `SK_Mannequin`、`ABP_Unarmed` 和现有装备握点。腰包和短剑属于外观网格。构建编辑器或游戏时，`Scripts/workspace.py` 从本地 UE 的 `Templates/TemplateResources/High/Characters` 准备模板骨架和动画。生成的 `Content/Characters/Mannequins` 不提交 Git。新工作树先执行 `python Scripts/workspace.py build editor`。
 
 ### 玩家设置
 
@@ -597,6 +601,8 @@ Skill_3091,3091,On,Dash,轻步,7,4091,4092,200,1200,低消耗短距离位移
 | 打断与缓存 | 翻滚、滑铲、疾步可立即打断蓄力，普攻 180 毫秒后、重击 360 毫秒后可打断。客户端缓存闪避输入，专服可缓存一次提前松开的轻击或重击，从可出招时刻起 220 毫秒到期。执行前重新检查动作和目标，等待时间不增加蓄力 |
 | 机械独轮车 | 在营地 7.5 米内、未绑定绞盘时，空手或按座位许可持弓上车，速度上限 10.5 米/秒。上下车都检查脚下支撑和碰撞。骑乘时可在允许的扇区内[射箭](#长剑和弓箭)，禁止近战、起跳、蹲伏、翻滚、使用工具和采集 |
 
+**连续翻滚**　翻滚与滑铲仍共享 0.9 秒起动间隔。冷却结束前可轻按一次预存翻滚，缓存时长沿用 `Melee.BufferMs`（默认 220 毫秒）。长按续滚时不反复写入缓存。开背包、切换模式或失焦会停止续滚。若 Ctrl 还用于自定义组合键，单按仍在松开时判定，可用未参与组合键的备用键长按。
+
 **近战操作**　按 **K** 装备骑士长剑。每次松手出一刀，连续轻点左键接轻击，连续长按并松开接重击。两套剑招各四刀，轻重切换时从新招的第一刀开始。接重击须在上一刀出手后重新按下，并在接招窗口内出手。蓄力超过窗口会从第一刀开始。空手仍为轻击三连。空手按下时没有目标，本次只挥空。长剑按挥击范围检查接触，每刀对同一只怪物至多命中一次。提前轻点只保留最早的一次，满 200 毫秒改为长按，清掉待出手的轻点。提前松开重击可以排队，能续招时等上一刀开放续招，否则等上一击结束。翻滚优先于疾步，疾步优先于松键。疾步被拒或翻滚仍在冷却时保留原按压。换装、打开背包或失焦取消按压后须重新按下左键。K 只负责装备长剑。
 
 **手感调试**　以 `--debug-window` 启动联机调试，按 F10，搜 `Melee.`。普攻伤害、时长、缓存、连段与闪避窗口、蓄力分档和攻击力按本次按下的快照结算。预览同时显示首击、中段、末击的伤害、可接招区间和蓄力曲线。`Movement.ChargeScale` 控制移速上限。`Melee.NoticeMs` 控制本机提示时长，`Audio.SwingVolume`、`Audio.ContactVolume` 和 `Audio.GuardVolume` 分别控制挥击、命中和格挡音量。
@@ -811,7 +817,8 @@ Item_129,129,练习头盔,Helmet,-,-,-,true,练习同槽换装
 
 - 在「全部」页左键拖到空格移动，拖到其他物品上交换位置，拖到相同材料上合堆。整理会合并材料并按类型排列。分类页内的整堆换位只改变该页的显示顺序，合堆、拆分和穿戴仍会更新实际库存。
 - 按住 **Shift** 取半堆或 **Ctrl** 取一份，拖到目标格，或者单击取出后再点目标格。滚轮微调数量，右键或 **Esc** 取消。拆出的部分不会触发场景放置。
-- 单击选择，双击使用，右键打开[操作菜单](Source/GalaxyHavenClient/Private/UI/Inventory/GHBagPopup.cpp)。工具可拖到手持栏，穿戴件可拖到对应部位。按 **X** 收起工具。
+- 单击选择，双击使用，右键打开[操作菜单](Source/GalaxyHavenClient/Private/UI/Inventory/GHBagPopup.cpp)。在地表把武器或工具拖到角色旁的手持栏即可装备，关包后使用，按 **X** 收起。穿戴件可拖到对应部位。
+- 普通拖放在松开左键时结束。若背包漏收松键或失去鼠标捕获，本次拖放自动取消，物品留在原位。用 **Shift** 或 **Ctrl** 单击拆出的材料仍可跟随光标，直到放下或取消。
 - 在右键菜单选「丢下」会在附近生成包裹，靠近后按 **F** 捡回。其他玩家也可拾取，背包不能重复拥有同一件工具或穿戴件。已穿戴或手持的物品要先卸下。「废弃」仅接受材料，确认后永久删除所选数量。
 - 在地表背包「全部」或「工具」页右键「私人箱子」，选「建造箱子」，消耗 2 份木材，在身旁空地建造一个空箱。每个玩家有一个箱子，站在自己箱子 3 米以内且无遮挡时按 **E** 存取。服务端检查归属、距离和库存版本。
 - 运行 `python Tests/verify_journey.py Hotbar` 验证两名玩家独立设置快捷格。
