@@ -250,8 +250,8 @@ bool FGHOrderLossTest::RunTest(const FString&)
     if (!TestTrue(TEXT("还能移走一堆时允许临时占用一种退料容量"),
         Inventory->ApplyMaterials(Delta, Current.Revision, Error) && Current.ChangesLeft() == 1)) return false;
     TestTrue(TEXT("调参也占用库存版本，只有能直接整单退款的新限额可用"),
-        !GH::Debug::ValidateLimits(Current, J.Order, Current.WoodLimit + 1, Current.MaterialLimit).IsEmpty() &&
-        GH::Debug::ValidateLimits(Current, J.Order, Current.WoodLimit, Current.MaterialLimit + 1).IsEmpty());
+        !GH::Debug::ValidateLimits(Current, J, Current.WoodLimit + 1, Current.MaterialLimit).IsEmpty() &&
+        GH::Debug::ValidateLimits(Current, J, Current.WoodLimit, Current.MaterialLimit + 1).IsEmpty());
     const auto Blocked = Current;
     Inventory->ServerSort(Current.Layout.Version);
     auto Extra = Current;

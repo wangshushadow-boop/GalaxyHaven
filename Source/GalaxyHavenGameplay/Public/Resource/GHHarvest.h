@@ -5,6 +5,7 @@
 class AActor;
 class UGHInventoryComponent;
 struct FGHInventorySnapshot;
+struct FGHInventoryReservation;
 
 namespace GH::Resource
 {
@@ -23,7 +24,7 @@ namespace GH::Resource
     };
 
     GALAXYHAVENGAMEPLAY_API EGHResult PlanHarvest(bool bWood, int32 Remaining, FGHInventorySnapshot& Bag,
-        FHarvestPlan& Out, const UWorld* World);
+        FHarvestPlan& Out, const UWorld* World, const FGHInventoryReservation& Pending);
 
     // 地形的最终扣料回调复用此入口；世界提交完成后才发布通知。
     GALAXYHAVENGAMEPLAY_API bool DepositHarvest(UGHInventoryComponent& Bag, int32 Previous,

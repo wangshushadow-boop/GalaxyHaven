@@ -518,36 +518,47 @@ namespace GH::DebugTests
                         if (Phase==4)
                         {
                             if (Bag->ChestCost()!=1) return Fail(TEXT("箱子没有采用一份木材的新报价"));
+                            if (!SlateTests::PlanetView()) return false;
+                            SlateTests::SendWalkKey(EKeys::I,true);
+                            SlateTests::SendWalkKey(EKeys::I,false);
                             Bag->ServerBuildChest(Stock.Revision,3);
                             ++Phase;
                             return false;
                         }
-                        if (Phase==5)
+                        if (Phase==5 || Phase==7)
                         {
-                            if (Bag->GetTransferFeedback().IsEmpty() || !SlateTests::PlanetView()) return false;
+                            const auto Stale = Interaction::Failure(Interaction::EVerb::OpenChest, EGHResult::Stale);
+                            if (!SlateTests::BagNotice().EqualTo(Stale)) return false;
                             if (Bag->HasChest() || Wood!=1) return Fail(TEXT("过期报价不应建箱或扣料"));
-                            SlateTests::SendWalkKey(EKeys::I,true);
-                            SlateTests::SendWalkKey(EKeys::I,false);
                             ++Phase;
                             return false;
                         }
                         if (Phase==6)
                         {
-                            if (!SlateTests::UsePackItem(TEXT("PackChest"))) return false;
-                            ++Phase;
-                            return false;
-                        }
-                        if (Phase==7)
-                        {
-                            if (!Bag->HasChest() || Wood) return false;
-                            Bag->ServerBuildChest(Stock.Revision, Bag->ChestCost());
+                            // 提示消失后再收到相同拒绝，也必须在背包页重新显示。
+                            if (!SlateTests::BagNotice().IsEmpty()) return false;
+                            Bag->ServerBuildChest(Stock.Revision,3);
                             ++Phase;
                             return false;
                         }
                         if (Phase==8)
                         {
+                            if (!SlateTests::UsePackItem(TEXT("PackChest"))) return false;
+                            ++Phase;
+                            return false;
+                        }
+                        if (Phase==9)
+                        {
+                            if (!Bag->HasChest() || Wood ||
+                                !SlateTests::BagNotice().EqualTo(INVTEXT("箱子已建好，靠近后按 E 打开"))) return false;
+                            Bag->ServerBuildChest(Stock.Revision, Bag->ChestCost());
+                            ++Phase;
+                            return false;
+                        }
+                        if (Phase==10)
+                        {
                             const auto Already = Interaction::Failure(Interaction::EVerb::OpenChest, EGHResult::Already);
-                            if (!Bag->GetTransferFeedback().EqualTo(Already)) return false;
+                            if (!SlateTests::BagNotice().EqualTo(Already)) return false;
                             if (!Bag->HasChest() || Wood) return Fail(TEXT("重复建箱改变了库存或箱子归属"));
                             Request = Service->Submit({{P::ChestCost,3}});
                             ++Phase;

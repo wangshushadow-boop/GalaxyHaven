@@ -463,7 +463,7 @@ StockHouse 检查普通开局两人各自在工作台加工并接力拖建。Sto
 
 [营地面板](Source/GalaxyHavenClient/Private/UI/Journey/GHCampPanel.cpp)和专服共用[方材加工报价](Source/GalaxyHavenGameplay/Private/Inventory/GHStock.cpp)，按原料和对应规格的剩余仓位计算最大根数。`--all-items` 开局建材仓已满，先消耗该规格方材才能继续加工。[专服提交前](Source/GalaxyHavenServer/Private/Players/GHPlayerTransactions.cpp)复核报价和库存版本，再按当前库存重算用料。
 
-拾取、开箱和工坊使用[相同的交互查询](Source/GalaxyHavenGameplay/Public/Interaction/GHInteraction.h)。按键或点击时重新选择可用目标，专服复核距离、遮挡、权限和当前状态。目标消失时拒绝原请求，不会自动拾取另一件物品。重复建箱会提示已有私人箱子，不重复扣料。
+拾取、开箱和工坊使用[相同的交互查询](Source/GalaxyHavenGameplay/Public/Interaction/GHInteraction.h)。按键或点击时重新选择可用目标，专服复核距离、遮挡、权限和当前状态。目标消失时拒绝原请求，不会自动拾取另一件物品。建箱结果直接显示在发起操作的背包页。重复建造不扣料。若拾取或取箱后无法再领取工单成品或退料，界面会提前提示，拾取时优先选择其他可用包裹。
 
 [营地请求处理](Source/GalaxyHavenGameplay/Private/Journey/GHJourney.cpp)按连接缓存最近 32 次操作结果，重放原请求不会再次扣料。采集点、设施与训练兽状态公开，钱包、工单和个人奖励只发给本人。重复请求、对同一工单再次领取、超出回执窗口分别检查。当前不含跨进程存档、旅途切服、购星、玩家市场或离线生产。
 
@@ -552,6 +552,8 @@ python Scripts/workspace.py data --check
 #### 增加采集委托
 
 按[采集样例](Tests/GameData/GatherQuest/Quests.csv)配置 `Gather`，将 `MonsterId` 设为 0，`Material` 填可采集的材料键。营地采木、采矿、地表挖掘和伐木按入包实得量记账。拾取、取箱、交易和制作都不增加进度。切换角色或同服重连保留进度，交单只发奖励，材料仍归玩家。
+
+接单时检查剩余日志、库存和格位操作次数，按每次只采到一份预留，批量采集成功后释放多余次数。接单失败不占用委托栏。临近次数上限时，营地对已预留的目标材料按能入包且不影响工单交付的数量采集，点位只扣实得量。
 
 专服开发参数 `-GHGatherQuest` 追加测试委托 5291，采集 5 份金属后交单获得 75 星币。默认关闭。运行 `python Tests/verify_journey.py --quick GatherQuest GatherOff` 分别验证启用后的结算和关闭后的采矿、出售与存箱。
 

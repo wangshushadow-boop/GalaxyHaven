@@ -102,6 +102,8 @@ namespace GH::Pack
         EEntry Held() const;
         int32 HeldSlot() const;
         FText Notice() const;
+        void OnChestResult(EGHResult Result);
+        void OnTransferResult(uint8 Item, int32 Moved, EGHResult Result);
 
         TWeakObjectPtr<UGHInventoryComponent> Bag;
         TWeakObjectPtr<UGHPlayerSettings> Preferences;

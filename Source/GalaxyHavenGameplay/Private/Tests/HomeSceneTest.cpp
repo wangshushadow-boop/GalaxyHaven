@@ -38,6 +38,55 @@ namespace GH::Building
 {
     using FTestDismantle = TFunctionRef<bool(const FPiece&,TFunctionRef<bool()>)>;
 
+    static bool VerifyReservedDelivery(FAutomationTestBase& Test, UGHInventoryComponent& Bag, AGHGroundItem& Parcel)
+    {
+        using namespace GH::Inventory;
+        // 使用独立快照，保持实际玩家的版本与地上物不变。
+        auto* Chest = Bag.GetWorld()->SpawnActor<AGHStorageChest>(Parcel.GetActorLocation(), Parcel.GetActorRotation());
+        if (!Test.TestNotNull(TEXT("临时私人箱"), Chest)) return false;
+        Chest->SetActorEnableCollision(false);
+        auto* Probe = NewObject<UGHInventoryComponent>(Bag.GetOwner());
+        Probe->SetIsReplicated(false);
+        Probe->RegisterComponent();
+        ON_SCOPE_EXIT { Probe->DestroyComponent(); Chest->Destroy(); };
+        FGHPlayerInventory Saved;
+        Saved.Snapshot = Bag.GetSnapshot();
+        Saved.Snapshot.Revision = LastRegularVersion - 1;
+        Saved.Snapshot.Chest[Stone] = 2;
+        Saved.Storage = Chest;
+        Probe->RestorePlayer(MoveTemp(Saved));
+
+        TArray<int32> Delivery;
+        Delivery.Init(0, MaterialCount());
+        Delivery[Stone] = 2;
+        Probe->Reservations.BindLambda([&Delivery]
+        {
+            FGHInventoryReservation Pending;
+            Pending.Delivery = Delivery;
+            return Pending;
+        });
+        FGHChestPreview View;
+        if (!Test.TestTrue(TEXT("占用最后一次腾格机会时，取箱和拾取预览与提交一致"),
+            Probe->ChestOption(&View).Available() && !View.Withdraw[Stone] &&
+            View.Blocked[false][Stone] == EGHResult::DeliveryBlocked &&
+            Probe->PickupOption().Status() == EGHResult::DeliveryBlocked &&
+            Probe->PickUp(&Parcel) == EGHResult::DeliveryBlocked && Parcel.Contents.Count == 2 &&
+            Probe->GetSnapshot().Revision == LastRegularVersion - 1)) return false;
+        const auto* Pawn = CastChecked<APlayerController>(Bag.GetOwner())->GetPawn();
+        const FVector Pos = Parcel.GetActorLocation();
+        auto* Further = Bag.GetWorld()->SpawnActor<AGHGroundItem>(
+            Pos + (Pos - Pawn->GetActorLocation()).GetSafeNormal(), Parcel.GetActorRotation());
+        if (!Test.TestNotNull(TEXT("略远的可拾取包裹"), Further)) return false;
+        ON_SCOPE_EXIT { Further->Destroy(); };
+        Further->Contents = FGHBagSlot(GH::Pack::MaterialEntries()[Metal], 1, Bag.GetSnapshot().Layout.NextInstance);
+        if (!Test.TestTrue(TEXT("不可收取的近处原石不会遮住更远的金属"),
+            Probe->PickupOption().Selected<AGHGroundItem>() == Further)) return false;
+        Probe->Reservations.Unbind();
+        return Test.TestTrue(TEXT("解除交付预留后重新开放取箱和近处拾取"),
+            Probe->ChestOption(&View).Available() && View.Withdraw[Stone] > 0 &&
+            Probe->PickupOption().Selected<AGHGroundItem>() == &Parcel);
+    }
+
     static bool VerifyMaterialExchange(FAutomationTestBase& Test, UGHInventoryComponent& Bag)
     {
         using namespace GH::Inventory;
@@ -87,6 +136,7 @@ namespace GH::Building
         if (!Test.TestTrue(TEXT("只丢中间堆，两侧数量和实例不变"), Layout.Slots == Expected &&
             Stock.Quantity(Stone) == Limit-2 && Stock.Revision == Revision+1 && Layout.Version == Version+1 &&
             Parcel && Parcel->Contents.Count == 2 && Parcel->Contents.InstanceId == StackId)) return false;
+        if (!VerifyReservedDelivery(Test, Bag, *Parcel)) return false;
         const FVector Origin = Parcel->GetActorLocation();
         Parcel->SetActorLocation(Origin + FVector(0.,0.,100000.));
         if (!Test.TestTrue(TEXT("提示后包裹移远，执行重新检查距离"), Bag.PickUp(Parcel) == EGHResult::TooFar &&

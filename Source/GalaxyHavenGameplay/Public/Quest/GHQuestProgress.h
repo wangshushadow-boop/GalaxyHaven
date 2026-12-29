@@ -30,11 +30,17 @@ struct GALAXYHAVENGAMEPLAY_API FGHQuestProgress
         return Stage == EGHQuest::Active && Id > 0 && Kind == Source && Monster > 0 && MonsterId == Monster;
     }
 
-    // 每次有效采集至少推进一份，多份合并时会释放多余的预留。交单还需一次写入。
+    // 按每次只获得一份预留库存和格位写入，多份合并时释放多余预留。
+    int32 RemainingGather() const
+    {
+        return Kind == EGHQuestKind::Gather && Stage == EGHQuest::Active ? Target - Progress : 0;
+    }
+
+    // 交单只需再写一次日志。
     int64 ReservedRevisions() const
     {
         return Kind == EGHQuestKind::Gather && (Stage == EGHQuest::Active || Stage == EGHQuest::Ready)
-            ? int64(Target) - Progress + 1 : 0;
+            ? int64(RemainingGather()) + 1 : 0;
     }
 
     void RecordClaim()

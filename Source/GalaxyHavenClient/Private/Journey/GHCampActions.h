@@ -37,6 +37,7 @@ namespace GH::Camp
         int32 Version;
         int64 Quote = 0;
 
+        EGHResult CheckAcceptance() const;
         bool Enabled(FWorkPreview* Preview = nullptr) const;
         void Submit() const;
     };

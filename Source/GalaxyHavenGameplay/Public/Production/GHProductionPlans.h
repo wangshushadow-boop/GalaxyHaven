@@ -4,6 +4,7 @@
 #include "Shared/GHAction.h"
 
 struct FGHInventorySnapshot;
+struct FGHInventoryReservation;
 struct FGHOffer;
 
 namespace GH::Production
@@ -22,6 +23,6 @@ namespace GH::Production
 
     // 调整容量和工厂失稳时只认开工快照。
     GALAXYHAVENGAMEPLAY_API bool OrderFits(const FGHProductionOrder& Order, int32 Item, int32 Limit);
-    GALAXYHAVENGAMEPLAY_API bool CanDeliver(const FGHProductionOrder& Order, const FGHInventorySnapshot& Bag);
+    GALAXYHAVENGAMEPLAY_API FGHInventoryReservation DeliveryFor(const FGHProductionOrder& Order);
     GALAXYHAVENGAMEPLAY_API EGHOrder FinishOrder(EGHOrder Stage, bool bFacilityAvailable);
 }

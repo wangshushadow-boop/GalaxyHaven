@@ -27,13 +27,13 @@ struct FGHInventoryPlacement
         const int64 Items = int64(Next.Revision) - Revision, Slots = int64(Next.Layout.Version) - Layout;
         if (Items < 0 || Items > 1 || Slots < 0 || Slots > 1 || !(Items || Slots)) return R::Invalid;
         if (Next.ChangesLeft() < 0) return R::InventoryLimit;
-        if (auto Result = Bag.CheckDelivery(Next); Result != EChange::Success) return InventoryResult(Result);
+        if (auto Result = Bag.PendingGrants().Check(Next); Result != EChange::Success) return InventoryResult(Result);
 
         auto* Pending = Pawn.GetWorld()->SpawnActorDeferred<T>(T::StaticClass(), Pose, nullptr, nullptr,
             ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
         if (!IsValid(Pending)) return R::Blocked;
         // 生成钩子可能更新库存或切换角色。过期时取消预留，不进入 BeginPlay。
-        const auto Status = Current() ? InventoryResult(Bag.CheckDelivery(Next)) : R::Stale;
+        const auto Status = Current() ? InventoryResult(Bag.PendingGrants().Check(Next)) : R::Stale;
         if (Status != R::Success)
         {
             Pending->Destroy();

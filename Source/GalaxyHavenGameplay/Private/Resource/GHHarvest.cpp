@@ -25,7 +25,7 @@ namespace GH::Resource
             Error = INVTEXT("无法记录本次采集，资源未消耗");
             return false;
         }
-        return Bag.ApplyMaterials(Gains, Previous, Error);
+        return Bag.ApplyMaterials(Gains, Previous, Error, EGrant::Gather);
     }
 
     void FHarvestReceipt::Publish(AActor& Player, int32 Previous, const FAmounts& Gains)
@@ -37,11 +37,14 @@ namespace GH::Resource
         Confirmed.Broadcast(FHarvestReceipt{Player, Bag->GetSnapshot().Revision, Gains});
     }
 
-    EGHResult PlanHarvest(bool bWood, int32 Remaining, FGHInventorySnapshot& Bag, FHarvestPlan& Out, const UWorld* World)
+    EGHResult PlanHarvest(bool bWood, int32 Remaining, FGHInventorySnapshot& Bag, FHarvestPlan& Out,
+        const UWorld* World, const FGHInventoryReservation& Pending)
     {
         const EResource Item = bWood ? Wood : Metal;
-        const int32 Requested = int32(Debug::Read(World, bWood ? P::WoodYield : P::MetalYield));
-        const auto Plan = gametools::resource::plan_harvest(Remaining, Requested, 1, Bag.Limit(Item) - Bag.Quantity(Item));
+        const int32 Space = Bag.Limit(Item) - Bag.Quantity(Item);
+        int32 Requested = int32(Debug::Read(World, bWood ? P::WoodYield : P::MetalYield));
+        if (Remaining > 0) Requested = Pending.GatherLimit(Bag, Item, FMath::Min(Requested, Remaining), Space);
+        const auto Plan = gametools::resource::plan_harvest(Remaining, Requested, 1, Space);
         if (Plan.status == gametools::resource::HarvestStatus::Depleted) return EGHResult::Depleted;
         if (Plan.status != gametools::resource::HarvestStatus::Success) return EGHResult::NoRoom;
         FAmounts Changes{};

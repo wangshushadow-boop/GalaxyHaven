@@ -1,26 +1,25 @@
 #include "Players/GHPlayerTransactions.h"
 #include "Players/GHProgressPlans.h"
 #include "Inventory/GHInventoryComponent.h"
-#include "Quest/GHQuestPlans.h"
 
 EGHResult GH::Quests::HandleQuest(UGHPlayerSession& Session, const GH::Journey::Server::FContext& C)
 {
     const auto Check = Players::CheckTransaction(C, nullptr, true);
     if (Check != EGHResult::Success) return Check;
-    auto Quest = C.Journal.Quest;
+    FGHQuestProgress Quest;
     auto Wallet = C.Journal.Wallet;
-    const auto* Offer = C.Selection.Quest;
-    int32 Revision = 0;
-    if (Offer && Offer->Kind == EGHQuestKind::Gather)
+    if (C.Intent.Action == EGHAction::Accept)
     {
         const auto* Bag = Session.GetOwner()->FindComponentByClass<UGHInventoryComponent>();
-        if (!Bag) return EGHResult::Invalid;
-        Revision = Bag->GetSnapshot().Revision;
+        const auto Result = Players::PlanAcceptance(C.Journal, C.Selection.Quest, Bag ? &Bag->GetSnapshot() : nullptr, &Quest);
+        if (Result != EGHResult::Success) return Result;
     }
-    const auto Result = C.Intent.Action == EGHAction::Accept
-        ? AcceptQuest(Quest, Offer, Revision) : Players::TurnIn(Quest, Wallet);
-    if (Result != EGHResult::Success) return Result;
-    if (!C.Journal.CanAdvance(C.Intent.Action, &Quest)) return EGHResult::JournalLimit;
+    else
+    {
+        Quest = C.Journal.Quest;
+        const auto Result = Players::TurnIn(Quest, Wallet);
+        if (Result != EGHResult::Success) return Result;
+    }
     Session.CommitQuest(MoveTemp(Quest), Wallet);
     return EGHResult::Success;
 }

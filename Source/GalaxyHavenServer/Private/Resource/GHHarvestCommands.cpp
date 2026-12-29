@@ -1,4 +1,5 @@
 #include "Players/GHPlayerTransactions.h"
+#include "Players/GHInventoryReservations.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Resource/GHHarvest.h"
 
@@ -10,7 +11,8 @@ EGHResult GH::Resource::Gather(UGHPlayerSession& Session, const GH::Journey::Ser
     return Players::WithInventory(Session, C, true, [&](FGHInventorySnapshot& Bag)
     {
         if (C.Intent.Resource != Camp->Revision || Camp->Revision == MAX_int32) return EGHResult::Stale;
-        const auto Result = PlanHarvest(bWood, bWood ? Camp->Wood : Camp->Metal, Bag, Plan, Session.GetWorld());
+        const auto Result = PlanHarvest(bWood, bWood ? Camp->Wood : Camp->Metal, Bag, Plan, Session.GetWorld(),
+            Players::PendingGrants(C.Journal));
         if (Result != EGHResult::Success) return Result;
         return FHarvestReceipt::CanCommit(*Session.GetOwner(), C.Intent.Inventory, Plan.Gains)
             ? EGHResult::Success : EGHResult::JournalLimit;

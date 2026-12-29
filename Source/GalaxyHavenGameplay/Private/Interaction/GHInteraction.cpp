@@ -69,7 +69,7 @@ namespace GH::Interaction
         case R::NoRoom: return INVTEXT("请先整理背包或腾出空间");
         case R::DeliveryBlocked: return INVTEXT("请先移出材料，为工单成品或退料留出空间");
         case R::JournalLimit: return INVTEXT("本局日志剩余次数不足，无法保证委托结算");
-        case R::InventoryLimit: return INVTEXT("本局库存操作次数已达上限");
+        case R::InventoryLimit: return INVTEXT("本局可用库存操作次数不足");
         case R::Missing: return INVTEXT("缺少所需物品或材料");
         default: return INVTEXT("操作无效");
         }

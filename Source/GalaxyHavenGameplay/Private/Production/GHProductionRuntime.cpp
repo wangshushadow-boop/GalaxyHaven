@@ -1,6 +1,5 @@
 #include "Players/GHPlayerSession.h"
 #include "Facility/GHFieldStation.h"
-#include "Inventory/GHInventoryComponent.h"
 #include "Production/GHProductionPlans.h"
 #include "Engine/World.h"
 #include "TimerManager.h"
@@ -28,11 +27,6 @@ void UGHPlayerSession::SetOperating(bool bRunning)
 void UGHPlayerSession::RestoreProduction(TWeakObjectPtr<AGHFieldStation> SavedMill,
     float RemainingSeconds)
 {
-    if (auto* Bag = GetOwner()->FindComponentByClass<UGHInventoryComponent>())
-        Bag->DeliveryCheck.BindWeakLambda(this, [this](const FGHInventorySnapshot& Next)
-        {
-            return GH::Production::CanDeliver(Journal.Order, Next);
-        });
     auto& J = Journal;
     J.Mill = SavedMill.Get();
     // 弱引用过期表示离线期间失厂。已退料或待领的快照不再重复判定。

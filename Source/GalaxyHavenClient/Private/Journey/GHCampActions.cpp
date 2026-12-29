@@ -1,6 +1,7 @@
 #include "Journey/GHCampActions.h"
-#include "Quest/GHQuestPlans.h"
+#include "Players/GHProgressPlans.h"
 #include "Production/GHProductionPlans.h"
+#include "Players/GHInventoryReservations.h"
 #include "Combat/GHTrainingBeast.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
@@ -50,7 +51,7 @@ namespace GH::Camp
         auto Order = State.Order;
         const auto Result = Production::PlanOrder(Command, Recipes ? Recipes->Find(RecipeId) : nullptr,
             Station->FacilityId, Bag, Order, World);
-        return Results.Add(RecipeId, Result);
+        return Results.Add(RecipeId, Result == R::Success ? Players::CheckInventory(Bag, State.Quest, Order) : Result);
     }
 
     bool CanCommand(TWeakObjectPtr<UGHJourney> Journal, A Command, FWorkPreview* Preview, int32 RecipeId)
@@ -80,16 +81,27 @@ namespace GH::Camp
         return Game->Catalogs().Offers().For(Command).Version;
     }
 
+    EGHResult FEntryAction::CheckAcceptance() const
+    {
+        const auto* World = Journal.IsValid() ? Journal->GetWorld() : nullptr;
+        const auto* Game = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
+        if (!Game || CatalogVersion(A::Accept, Game) != Version) return EGHResult::Stale;
+        const auto* Owner = Journal->GetOwner();
+        const auto* Bag = Owner ? Owner->FindComponentByClass<UGHInventoryComponent>() : nullptr;
+        return Players::PlanAcceptance(Journal->State(), Game->Catalogs().Quests().Find(Id),
+            Bag ? &Bag->GetSnapshot() : nullptr);
+    }
+
     bool FEntryAction::Enabled(FWorkPreview* Preview) const
     {
         if (!CanCommand(Journal, Command, Preview, Id)) return false;
+        if (Command == A::Accept) return CheckAcceptance() == EGHResult::Success;
         const auto& Progress = Journal->State();
         if (Command == A::BuildMill && (!Production::CanStartOrder(Progress.Order.Stage) || IsValid(Progress.Mill))) return false;
         const auto* World = Journal->GetWorld();
         const auto* Game = World->GetGameState<AGHGalaxyGameState>();
         if (!Game || CatalogVersion(Command, Game) != Version) return false;
         if (Command == A::Learn || Command == A::Dash) return true;
-        if (Command == A::Accept) return GH::Quests::CheckAcceptQuest(Progress.Quest, Id) == EGHResult::Success;
         return Offers::QuoteVersion(Command, World) == Quote;
     }
 

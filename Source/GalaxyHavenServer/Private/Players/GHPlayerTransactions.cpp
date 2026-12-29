@@ -26,11 +26,12 @@ namespace GH::Players
         return Expected.Journal >= Required && Expected.Journal <= Journal.Revision;
     }
 
+    static bool IsGather(A Action) { return Action == A::Harvest || Action == A::Mine; }
+
     bool TransactionMatches(FTransactionVersions Expected, const FGHJournal& Journal, const FGHInventorySnapshot* Bag)
     {
         // 采集只在实得材料匹配委托时写日志，由采集试算复核该次写入。
-        const bool bGather = Expected.Action == A::Harvest || Expected.Action == A::Mine;
-        return (bGather || Journal.CanAdvance(Expected.Action)) && JournalMatches(Expected, Journal) &&
+        return (IsGather(Expected.Action) || Journal.CanAdvance(Expected.Action)) && JournalMatches(Expected, Journal) &&
             (!Bag || (Expected.Inventory == Bag->Revision && Expected.Layout == Bag->Layout.Version));
     }
 
@@ -68,6 +69,8 @@ namespace GH::Players
         if (Result != R::Success) return Result;
         // 库存提交会核对物品和格位版本，关联权益也必须仍是试算时的那份。
         if (!Session.IsBound() || C.Journal.Revision != Revision || C.Player.GetController() != Owner) return R::Stale;
-        return Inventory->CommitSnapshot(MoveTemp(Bag), C.Intent.Inventory, C.Intent.Layout, Commit);
+        using GH::Inventory::EGrant;
+        return Inventory->CommitSnapshot(MoveTemp(Bag), C.Intent.Inventory, C.Intent.Layout, Commit,
+            IsGather(C.Intent.Action) ? EGrant::Gather : EGrant::Materials);
     }
 }

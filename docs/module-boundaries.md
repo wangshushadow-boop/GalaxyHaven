@@ -131,7 +131,7 @@ flowchart TD
 
 ### 3.2 从建厂到领取
 
-[建厂](../Source/GalaxyHavenServer/Private/Production/GHProductionService.cpp)复核建筑版本、安装面和支撑。临时设施生成后若库存提交失败，专服销毁该设施。[开工](../Source/GalaxyHavenGameplay/Private/Production/GHProductionPlans.cpp)另行核对工位、工单、配方、报价和库存，扣除投入，锁定投入、产出、时长与设施编号。后续调价只影响新单。
+[建厂](../Source/GalaxyHavenServer/Private/Production/GHProductionService.cpp)复核建筑版本、安装面和支撑。库存和交付试算通过后才请求延迟生成，正式生成前再次复核状态。[开工](../Source/GalaxyHavenGameplay/Private/Production/GHProductionPlans.cpp)另行核对工位、工单、配方、报价和库存，扣除投入，锁定投入、产出、时长与设施编号。后续调价只影响新单。
 
 ```mermaid
 flowchart LR
@@ -203,7 +203,7 @@ flowchart LR
 | Planet、Terrain | 球网、短弧与空间路径、[选点与间距](../Source/GalaxyHavenGameplay/Private/Planet/GHSurfaceSites.cpp)、顶点面积与汇流、密度及挖填 | 星球模板、随机种子、[降雨与湖泊](../Source/GalaxyHavenGameplay/Private/Planet/GHHomeClimate.cpp)、河床、矿层和采集结算 |
 | Voxel | 单元分块、格点采样、受影响块反查、多观察者需求合并、排序和订阅判定 | [区块加载](../Source/GalaxyHavenGameplay/Private/Planet/GHChunkStreaming.cpp)、[地形编辑](../Source/GalaxyHavenGameplay/Private/Planet/GHHomeTerrain.cpp)、碰撞和同步 |
 
-[依赖锁](../dependencies.yaml)指向 GameTools `57d0ffe`。已验证 Linux 独立安装包及游戏侧的安装消费测试。UE 链接仍需对应平台的引擎工具链。
+[依赖锁](../dependencies.yaml)指向 GameTools `e06f3ce`。已验证 Linux 独立安装包及游戏侧的安装消费测试。UE 链接仍需对应平台的引擎工具链。
 
 [UE 外部模块](../Source/ThirdParty/GameTools/GameTools.Build.cs)读取游戏侧 `BuildArtifacts/GameTools/<平台>` 中的安装头和静态库。开发构建允许使用平级工作树。锁定构建要求干净的指定提交，需先确认包含所需接口的 GameTools 版本已发布，再更新锁并从干净环境验证[安装消费](../Tests/gametools_install_test.cpp)。仅有本机头文件或旧安装包不足以证明可以复现。
 
@@ -332,22 +332,24 @@ python3 Tests/verify_planets.py home 500 a2 --restore
 
 ### P4 交互与可选采集委托
 
-- **P4.1**　拾取、开箱、工坊共用[交互选项](../Source/GalaxyHavenGameplay/Public/Interaction/GHInteraction.h)。GameTools 按可执行性和距离排序。UE 复核角色动作、距离和遮挡。各玩法提供候选与业务条件，专服复核余量、归属和支撑。工坊按钮、玩家和工人使用同一份[工单试算](../Source/GalaxyHavenGameplay/Private/Production/GHProductionPlans.cpp)，按当前库存判断开工、领取和退料。箱子面板每次刷新只查询一次目标、汇总一次材料，点击时重新核对。
-- **P4.2**　[关联交易](../Source/GalaxyHavenServer/Private/Players/GHPlayerTransactions.cpp)先试算，再核对会话、日志、库存和布局版本。建箱、建厂、丢包共用[延迟生成](../Source/GalaxyHavenGameplay/Public/Inventory/GHInventoryPlacement.h)。库存和交付检查通过后才向 UE 申请实体，生成期间状态过期则取消，成功时写入库存、绑定归属或内容，再完成生成。建箱只回报本次结果。
-- **P4.3**　[任务模块](../Source/GalaxyHavenServer/Private/Quest/GHGatherCredit.cpp)接单时为剩余进度和交单预留日志版本，保留工单的结算额度。营地、挖掘和伐木提交前通过可选校验检查能否记录本次收益。无关材料不占用任务额度。资源与库存提交后才广播[采集结果](../Source/GalaxyHavenGameplay/Public/Resource/GHHarvest.h)，携带玩家、库存版本和各材料实得量。任务按接单时的库存版本起算，GameTools 忽略重复和更早的操作号。同服重连保留进度和去重记录。[测试委托](../Tests/GameData/GatherQuest/Quests.csv)只在专服开发参数 `-GHGatherQuest` 下追加。
+- **P4.1**　拾取、开箱、工坊共用[交互选项](../Source/GalaxyHavenGameplay/Public/Interaction/GHInteraction.h)。GameTools 按可执行性和距离排序。UE 复核角色动作、距离和遮挡。各玩法提供候选与业务条件，专服复核余量、归属和支撑。工坊按钮、玩家和工人使用同一份[工单试算](../Source/GalaxyHavenGameplay/Private/Production/GHProductionPlans.cpp)，按当前库存判断开工、领取和退料。箱子面板每次刷新只查询一次目标，常规路径只汇总一次材料。临近版本上限时，拾取和存取的预览与专服共用[库存交付检查](../Source/GalaxyHavenGameplay/Private/Inventory/GHInventoryDelivery.cpp)。不可收取的近处包裹不会遮住其他可用目标。
+- **P4.2**　[关联交易](../Source/GalaxyHavenServer/Private/Players/GHPlayerTransactions.cpp)先试算，再核对会话、日志、库存和布局版本。建箱、建厂、丢包共用[延迟生成](../Source/GalaxyHavenGameplay/Public/Inventory/GHInventoryPlacement.h)。库存和交付检查通过后才向 UE 申请实体，生成期间状态过期则取消，成功时写入库存、绑定归属或内容，再完成生成。建箱和存取通过 UE 事件分别通知背包页和箱子页。去掉了共用的回执缓存，重复提示重新计时，换页不会重放。
+- **P4.3**　两端共用[接单试算](../Source/GalaxyHavenGameplay/Private/Players/GHProgressPlans.cpp)。[玩家会话](../Source/GalaxyHavenGameplay/Private/Players/GHInventoryReservations.cpp)组合采集剩余量和工单交付计划。按每次只获得一份预留日志、库存和格位写入，另保留交单所需的日志版本。营地、挖掘和伐木提交前通过可选校验检查能否记录本次收益。无关材料不占用任务额度。资源与库存提交后才广播[采集结果](../Source/GalaxyHavenGameplay/Public/Resource/GHHarvest.h)，携带玩家、库存版本和各材料实得量。[任务模块](../Source/GalaxyHavenServer/Private/Quest/GHGatherCredit.cpp)按接单时的库存版本起算，GameTools 忽略重复和更早的操作号。同服重连保留进度和去重记录。[测试委托](../Tests/GameData/GatherQuest/Quests.csv)只在专服开发参数 `-GHGatherQuest` 下追加。
 
-删除了逐行查箱、直接生成后再扣料和按箱子是否存在判断建造成功的旧逻辑。拆堆和丢包复用 GameTools 的 `move_slot`，方材扣料复用 `apply_batch`，工坊沿用 `plan_order_start` 和 `plan_collection`。UE 管理实体生命周期和通知，游戏负责权限、日志额度及配置。下一阶段按实际调用方检查剩余可复用规则。
+GameTools 的 `required_writes` 只计算逐份入库和整批交付前所需的写入与腾格次数。游戏分别检查成品和失厂退料，开工、存取、拾取、放置和在线或离线调参都要保留可结算的路径。临界时营地只扣可入包的目标材料，批量采集释放多余预留，地表采挖仍整批提交。
 
-Linux 离线通过 GameTools 111 项、游戏侧独立 C++ 5 项、布局与调试隔离 34 项、Python 单测 52 项。另用 UE 接口替身和 UBSan 执行实际 C++ 规则，覆盖工坊报价与容量、延迟生成失败、生成期间移堆、重复建箱、5,200 组日志边界和 2 万帧共 48 万次存取预览。启用和关闭任务的两组离线结算均剩 4 份金属、20 星币，进度分别为 5 和 0。
+拆堆和丢包复用 GameTools 的 `move_slot`，方材扣料复用 `apply_batch`，工坊沿用 `plan_order_start` 和 `plan_collection`。UE 管理实体生命周期和通知，游戏负责权限、日志额度及配置。下一阶段按实际调用方检查剩余可复用规则。
+
+Linux 离线通过 GameTools 111 项、游戏侧独立 C++ 5 项、布局与调试隔离 34 项、Python 单测 52 项。另用 UE 接口替身和 UBSan 执行实际 C++ 规则，覆盖工坊报价、延迟生成、9,500 次回执、48 万次常规存取预览、临界版本的取箱与拾取、5,200 组日志边界、150 组接单边界和 60 组采集与交付组合。启用和关闭任务的两组离线结算均剩 4 份金属、20 星币，进度分别为 5 和 0。
 
 `GatherOff` 要求甲出售金属并确认剩余金属已入箱后再采木。乙收到这次公共资源变更后再尝试交单，验证专服拒绝未接取的委托，且他人的存箱没有改变自己的资产。
 
-本机缺少可选动作资源、UE 5.9 和 Linux v26 SDK。`./Scripts/build.sh tools` 在工具链检查处停止。七个联机场景已核对调度计划，动作烘焙报告、引擎编译、DataTable 比对和一服双端联调仍待验证。
+本机缺少可选动作资源、UE 5.9 和 Linux v26 SDK。`./Scripts/build.sh tools` 在工具链检查处停止。八个联机场景已核对调度计划，动作烘焙报告、引擎编译、DataTable 比对和一服双端联调仍待验证。
 
 ```bash
 python3 Scripts/workspace.py build all --locked
 python3 Scripts/workspace.py data --check
-python3 Tests/verify_journey.py --quick Hotbar MeleeCancel FacilityVariant QuestServer GatherQuest GatherOff DebugDomains
+python3 Tests/verify_journey.py --quick Hotbar MeleeCancel FacilityVariant QuestServer GatherQuest GatherOff DebugDomains Terrain
 ```
 
 ### 一服双端必须覆盖的场景

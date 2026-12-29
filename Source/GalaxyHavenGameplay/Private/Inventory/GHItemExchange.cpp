@@ -84,10 +84,22 @@ GH::Interaction::FOption UGHInventoryComponent::PickupOption() const
 {
     GH::Interaction::FOption Option(GH::Interaction::EVerb::PickUp);
     const auto* Pawn = OwnerCharacter();
-    if (Pawn)
-        for (auto* Item : TActorRange<AGHGroundItem>(GetWorld()))
-            if (Item->Contents.Count > 0)
-                Option.Consider(*Pawn, Item, {EGHParam::PickupReach}, [&]{ return FPickupPlan{}.Prepare(*Item, Snapshot); });
+    if (!Pawn) return Option;
+    const auto Pending = PendingGrants();
+    for (auto* Item : TActorRange<AGHGroundItem>(GetWorld()))
+    {
+        if (Item->Contents.Count <= 0) continue;
+        Option.Consider(*Pawn, Item, {EGHParam::PickupReach}, [&]
+        {
+            using namespace GH::Inventory;
+            FPickupPlan Plan;
+            const auto Status = Plan.Prepare(*Item, Snapshot);
+            if (Status != EGHResult::Success || !Pending.NeedsCheck(Snapshot)) return Status;
+            auto Next = Snapshot;
+            const auto Result = Plan.Apply(Next, Item->Contents);
+            return InventoryResult(Result == EChange::Success ? Pending.Check(Next) : Result);
+        });
+    }
     return Option;
 }
 

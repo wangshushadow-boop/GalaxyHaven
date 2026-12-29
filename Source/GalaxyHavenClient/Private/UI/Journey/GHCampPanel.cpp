@@ -47,7 +47,9 @@ namespace GH::Camp
         case EGHResult::Stale: return TEXT("状态已更新，请重新确认");
         case EGHResult::TooFar: return TEXT("请靠近对应站点并避开遮挡");
         case EGHResult::JournalLimit: return TEXT("本局日志剩余次数不足，无法保证委托结算");
-        case EGHResult::InventoryLimit: return TEXT("本局库存操作次数已达上限");
+        case EGHResult::InventoryLimit:
+            if (Command == A::Accept) return TEXT("本局剩余库存操作次数不足，无法完成这份委托");
+            return TEXT("本局可用库存操作次数不足");
         case EGHResult::DeliveryBlocked: return TEXT("请先移出材料，为工单成品或退料留出空间");
         case EGHResult::NoRoom:
             if (Command == A::StockCraft) return TEXT("随身建材仓已满");
@@ -548,7 +550,12 @@ namespace GH::Camp
         return SNew(SButton).Tag(QuestTag(Quest.Id)).IsFocusable(false).HAlign(HAlign_Center)
             .TextStyle(Action()).ButtonStyle(Button()).ContentPadding(FMargin(4, 4))
             .ButtonColorAndOpacity(Ink).ForegroundColor(Light).IsEnabled_Lambda([Entry]{ return Entry.Enabled(); })
-            .Text_Lambda(Caption).ToolTipText_Lambda(Caption)
+            .Text_Lambda(Caption).ToolTipText_Lambda([Entry, Caption]
+            {
+                const auto Result = Entry.CheckAcceptance();
+                if (Result == EGHResult::Success || Result == EGHResult::Already) return Caption();
+                return FText::Format(INVTEXT("{0}\n{1}"), Caption(), FText::FromString(ResultName(Result, A::Accept)));
+            })
             .OnClicked_Static(&ClickEntry, Entry);
     }
 

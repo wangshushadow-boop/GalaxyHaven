@@ -7,6 +7,7 @@
 #include "Inventory/GHInventoryComponent.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
+#include "Players/GHInventoryReservations.h"
 #include "Players/GHPlayerSession.h"
 #include "Players/GHPlayerTransactions.h"
 #include "Players/GHProgressPlans.h"
@@ -41,15 +42,61 @@ bool FGHGatherCreditTest::RunTest(const FString&)
     Offer.Target = 5;
     Offer.Reward = 75;
     FGHSessionSnapshot Saved;
+    using GH::Players::PlanAcceptance;
+    for (bool bLayout : {false, true})
+    {
+        auto Limited = Bag;
+        auto& Version = bLayout ? Limited.Layout.Version : Limited.Revision;
+        FGHQuestProgress Candidate;
+        for (int32 Left = 0; Left < Offer.Target; ++Left)
+        {
+            Version = GH::Inventory::LastRegularVersion - Left;
+            if (!TestTrue(TEXT("库存或格位写入不足，预览与接单均拒绝且不占用委托"),
+                PlanAcceptance(Saved.Journal, &Offer, &Limited) == R::InventoryLimit &&
+                PlanAcceptance(Saved.Journal, &Offer, &Limited, &Candidate) == R::InventoryLimit &&
+                !Candidate.Id && !Saved.Journal.Quest.Id)) return false;
+        }
+        Version = GH::Inventory::LastRegularVersion - Offer.Target;
+        if (!TestTrue(TEXT("刚好够逐份入包时允许接单"),
+            PlanAcceptance(Saved.Journal, &Offer, &Limited) == R::Success &&
+            PlanAcceptance(Saved.Journal, &Offer, &Limited, &Candidate) == R::Success &&
+            Candidate.RemainingGather() == Offer.Target && Candidate.LastGatherOperation == Limited.Revision))
+            return false;
+        FGHJournal Busy;
+        Busy.Order.Stage = EGHOrder::Running;
+        Busy.Order.FacilityId = 1;
+        auto& Pending = bLayout ? Busy.Order.Inputs : Busy.Order.Outputs;
+        Pending.Init(0, GH::Inventory::MaterialCount());
+        Pending[Offer.Material] = Limited.Limit(Offer.Material) - Limited.Quantity(Offer.Material) - Offer.Target + 1;
+        if (!TestTrue(TEXT("工单成品或退料也要占用空间，需多留一次清理写入"),
+            PlanAcceptance(Busy, &Offer, &Limited) == R::DeliveryBlocked && !Busy.Quest.Id)) return false;
+        --Version;
+        TestTrue(TEXT("清理后可同时完成采集和工单"), PlanAcceptance(Busy, &Offer, &Limited) == R::Success);
+
+        Busy.Quest = Candidate;
+        Busy.Quest.Progress = Offer.Target - 1;
+        Version = GH::Inventory::LastRegularVersion - 1;
+        const int32 Space = Limited.Limit(Offer.Material) - Limited.Quantity(Offer.Material);
+        Pending[Offer.Material] = Space - 1;
+        const auto Reserved = GH::Players::PendingGrants(Busy);
+        FHarvestPlan Partial;
+        auto Trial = Limited;
+        TestTrue(TEXT("只剩一份可用容量时，营地只扣一份并保留交付空间"),
+            PlanHarvest(false, 3, Trial, Partial, World, Reserved) == R::Success &&
+            Partial.Remaining == 2 && Partial.Gains[Offer.Material] == 1 &&
+            Reserved.Check(Trial, &Limited) == GH::Inventory::EChange::Success);
+        --Version;
+        TestTrue(TEXT("还能清理时按完整批次开采"), Reserved.GatherLimit(Limited, Offer.Material, 3, Space) == 3);
+    }
     if (!TestTrue(TEXT("接单时记录库存版本"),
-        GH::Quests::AcceptQuest(Saved.Journal.Quest, &Offer, Before) == R::Success)) return false;
+        PlanAcceptance(Saved.Journal, &Offer, &Bag, &Saved.Journal.Quest) == R::Success)) return false;
     Session->RestorePlayer(MoveTemp(Saved));
     const auto& Journal = Session->State();
     const int32 Start = Journal.Revision;
     auto Next = Bag;
     FHarvestPlan Plan;
     if (!TestTrue(TEXT("矿点只剩一份，按实得量记账"),
-        PlanHarvest(false, 1, Next, Plan, World) == R::Success && Plan.Gains[Offer.Material] == 1)) return false;
+        PlanHarvest(false, 1, Next, Plan, World, {}) == R::Success && Plan.Gains[Offer.Material] == 1)) return false;
     const auto Notify = [&]{ FHarvestReceipt::Publish(*PC, Before, Plan.Gains); };
     Notify();
     TestTrue(TEXT("试算和过期提交不通知任务"), Inventory->CommitSnapshot(MoveTemp(Next), Before,
@@ -124,6 +171,34 @@ bool FGHGatherCreditTest::RunTest(const FString&)
     Session->CommitQuest(MoveTemp(Completed), Wallet);
     TestTrue(TEXT("工单仍可完工与领取"), Journal.Wallet.Balance == 75 &&
         Journal.Revision == MAX_int32 - 2 && !Journal.CanAdvance());
+
+    // 恢复只有五次普通写入的背包，普通入库不能冒用采集额度。
+    Session->ReleasePlayer(Saved);
+    Inventory->ReleasePlayer(Stored);
+    Saved = {};
+    Offer.Material = GH::Inventory::Metal;
+    Offer.Target = 5;
+    Stored.Snapshot.Revision = Stored.Snapshot.Layout.Version = GH::Inventory::LastRegularVersion - Offer.Target;
+    Inventory->RestorePlayer(MoveTemp(Stored));
+    if (!TestTrue(TEXT("接单并恢复库存预留"),
+        PlanAcceptance(Saved.Journal, &Offer, &Bag, &Saved.Journal.Quest) == R::Success)) return false;
+    Session->RestorePlayer(MoveTemp(Saved));
+    const auto Gather = [&](int32 Count)
+    {
+        const int32 Previous = Bag.Revision;
+        GH::Inventory::FAmounts Gain{};
+        Gain[Offer.Material] = Count;
+        if (!DepositHarvest(*Inventory, Previous, Gain, Error)) return false;
+        FHarvestReceipt::Publish(*PC, Previous, Gain);
+        return true;
+    };
+    const auto Deposit = [&]{ return Inventory->ApplyMaterials(Plan.Gains, Bag.Revision, Error); };
+    TestTrue(TEXT("普通入库不能占用预留，批量采集释放两次写入，余下两份仍可逐次入包"),
+        !Deposit() && Bag.ChangesLeft() == 5 && !Journal.Quest.Progress &&
+        Gather(3) && Journal.Quest.RemainingGather() == 2 &&
+        Deposit() && Deposit() && !Deposit() && Bag.ChangesLeft() == 2 && Journal.Quest.Progress == 3 &&
+        Gather(1) && Gather(1) && !Bag.ChangesLeft() && Journal.Quest.Stage == EGHQuest::Ready &&
+        !Journal.Quest.RemainingGather() && Journal.Quest.ReservedRevisions() == 1);
     return true;
 }
 #endif

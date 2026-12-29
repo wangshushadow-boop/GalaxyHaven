@@ -788,7 +788,7 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
             {
                 if (Now - Run->Next < 3.) return false;
                 AddError(FString::Printf(TEXT("无法开箱：建造=%d 木材=%d 反馈=%s"),Bag->HasChest(),Stock.Quantity(Wood),
-                    *Bag->GetTransferFeedback().ToString()));
+                    *BagNotice().ToString()));
                 return true;
             }
             if (!Run->bOpened)
@@ -816,6 +816,7 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
                 Run->Next = Now + .25;
                 return false;
             }
+            TestTrue(TEXT("打开箱子时不重放背包页建箱回执"), BagNotice().IsEmpty());
             Run->BeforeStore = Preview.Held[Run->Stored];
             Run->Moved = Preview.Deposit[Run->Stored];
             TestTrue(TEXT("同页材料总量和存取方向与库存一致"),

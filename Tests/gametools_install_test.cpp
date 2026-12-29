@@ -107,6 +107,14 @@ int main()
         return 1;
     }
 
+    // 一格已满。清空旧堆、逐份接收两次，再清出工单所需的格位。
+    const inventory::Incoming Delivery[]{{1, 1, 1}};
+    if (inventory::required_writes(Bag, {2, 2, 2}, Delivery) != 4)
+    {
+        std::fputs("inventory write reservation failed\n", stderr);
+        return 1;
+    }
+
     inventory::Slot Gear[]{{3, 1, 11, false}, {0, 2, 9}};
     inventory::Slot Worn{4, 1, 12, false};
     if (inventory::exchange_equipped(Gear, Worn, 0, 2, 1) != inventory::SlotStatus::NoCapacity ||

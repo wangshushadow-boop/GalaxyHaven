@@ -49,6 +49,7 @@ class GALAXYHAVENGAMEPLAY_API UGHPlayerSession : public UActorComponent
     GENERATED_BODY()
 public:
     UGHPlayerSession();
+    virtual void BeginPlay() override;
     void RestorePlayer(FGHSessionSnapshot&& Saved);
     void ReleasePlayer(FGHSessionSnapshot& Out);
     void EnterCamp(AGHFieldStation& Camp);
@@ -81,6 +82,7 @@ private:
     FGHRewardQueue Rewards;
     FTimerHandle RewardTimer;
     FTimerHandle ProductionTimer;
+    void BindInventory();
     void RestoreProduction(TWeakObjectPtr<AGHFieldStation> SavedMill, float RemainingSeconds);
     void StartProduction(TOptional<float> RemainingSeconds = {});
     float StopProduction();

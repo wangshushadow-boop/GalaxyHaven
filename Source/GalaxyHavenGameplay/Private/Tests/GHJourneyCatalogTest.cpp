@@ -428,7 +428,7 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
         TestTrue(TEXT("还可腾一格时允许开工，整理后使用保留的交付版本"),
             GH::Production::StartOrder(Work, 8091, Full, Pending, World) == EGHResult::Success &&
             Full.Layout.Sort(Full.Layout.Version) == EChange::Success && Full.Layout.Version == LastRegularVersion &&
-            GH::Production::CanDeliver(Pending, Full));
+            GH::Production::DeliveryFor(Pending).Check(Full) == GH::Inventory::EChange::Success);
         Pending.Stage = EGHOrder::Ready;
         TestTrue(TEXT("最后一版只领取一次"), GH::Production::CollectOrder(Pending, Full) == EGHResult::Success &&
             Full.Layout.Version == MAX_int32 && Full.Quantity(Brick) == 2 &&
