@@ -17,12 +17,42 @@ def without_comments(text: str) -> str:
 
 # UE 的 include 常省去模块名和 Public/Private。按真实文件归属检查，覆盖仅在测试中编译的代码。
 GAME, PLAY, CLIENT, SERVER = "GalaxyHaven", "GalaxyHavenGameplay", "GalaxyHavenClient", "GalaxyHavenServer"
-ALLOWED = {GAME: {PLAY}, PLAY: {"GameTools"}, CLIENT: {PLAY}, SERVER: {PLAY}}
-MODULES = {name.lower(): name for name in (*ALLOWED, "GameTools")}
+PRIVATE_DEPS = {GAME: {PLAY}, PLAY: {"GameTools"}, CLIENT: {PLAY}, SERVER: {PLAY}}
+MODULES = {name.lower(): name for name in (*PRIVATE_DEPS, "GameTools")}
+
+
+def build_violations(module, rules, extra=()):
+    rules = without_comments(rules)
+    errors = []
+    private = set()
+    for name, args in re.findall(r'\b(\w+)\s*\.\s*Add(?:Range)?\s*\(([^;]+)\)\s*;', rules):
+        for part in re.findall(r'"([^"\n]+)"', args):
+            target = MODULES.get(part.lower())
+            if name == "PrivateDependencyModuleNames" and target:
+                private.add(target)
+            path = re.split(r'[/\\]', part.lower())
+            if name.startswith("Public") and ("private" in path or any(t in MODULES for t in path)):
+                errors.append(f"{name} 禁止公开项目私有依赖 {part}")
+    if private != PRIVATE_DEPS[module]:
+        errors.append(f"{module} 私有项目依赖应为 {PRIVATE_DEPS[module]}，实际 {private}")
+    # 动态依赖、搜索路径和 .uproject 也不能指向其他层。
+    for ref in [*re.findall(r'"([^"\n]+)"', rules), *extra]:
+        path = re.split(r'[/\\]', ref.lower())
+        for part in path:
+            target = MODULES.get(part)
+            if target and target != module and (target not in PRIVATE_DEPS[module] or "private" in path):
+                errors.append(f"{module} 禁止依赖 {ref}")
+    return errors
+
+
+_MODULE_CALL = re.compile(
+    r'\b(?:LoadModule\w*|GetModule\w*|IsModuleLoaded|ModuleExists|UnloadModule|ReloadModule)'
+    r'\s*(?:<[^;{}]*?>\s*)?\(\s*(?:(?:TEXT|FName|FString)\s*\(\s*)*$')
+_SCRIPT = re.compile(r'/Script/(\w+)\b', re.I)
 
 
 def game_violations(source):
-    files = [path for name in ALLOWED for path in (source / name).rglob("*")
+    files = [path for name in PRIVATE_DEPS for path in (source / name).rglob("*")
              if path.suffix.lower() in {".h", ".hpp", ".inl", ".cpp", ".cc", ".cxx", ".hh"}]
     headers = {}
     for path in files:
@@ -32,7 +62,9 @@ def game_violations(source):
     errors = []
     for path in sorted(files):
         file = path.relative_to(source)
-        module = file.parts[0]
+        module, scope = file.parts[:2]
+        # 工程内依赖都由 PrivateDependencyModuleNames 声明，不得从 Public 重新导出。
+        allowed = PRIVATE_DEPS[module] if scope != "Public" else set()
         code = without_comments(path.read_text(encoding="utf-8-sig"))
         for line, row in enumerate(code.splitlines(), 1):
             include = re.match(r'\s*#\s*include\s*[<"]([^>"]+)', row)
@@ -43,28 +75,51 @@ def game_violations(source):
                 candidates = headers.get(target) or headers.get(parts[-1], set())
                 if not owner and len(candidates) == 1:
                     owner = next(iter(candidates))[0]
-                if not owner or owner == module:
-                    continue
-                if owner not in ALLOWED[module] or (owner, "Private") in candidates or "private" in parts:
+                private = (owner, "Private") in candidates or "private" in parts
+                if owner and ((owner != module and owner not in allowed) or
+                              (private and (scope == "Public" or owner != module))):
                     errors.append(f"{file}:{line} 禁止引用 {owner} 的 {include[1]}")
-            else:
-                # 导出宏和按名称加载模块均可绕开直接 include。
-                for ref in re.finditer(r'\b(GALAXYHAVEN(?:GAMEPLAY|CLIENT|SERVER)?)_API\b|"(GalaxyHaven(?:Client|Server|Gameplay))"', row):
-                    owner = MODULES[(ref[1] or ref[2]).lower()]
-                    if owner != module and owner not in ALLOWED[module]:
-                        errors.append(f"{file}:{line} 禁止直接依赖 {owner}")
+                continue
+            for ref in re.finditer(r'\b(\w+)_API\b', _LITERAL.sub('', row)):
+                owner = MODULES.get(ref[1].lower())
+                if owner and owner != module and owner not in allowed:
+                    errors.append(f"{file}:{line} 禁止直接依赖 {owner}")
+        # 只检查模块调用和 UE 对象路径。普通日志或标签出现同名字符串不产生依赖。
+        for literal in _LITERAL.finditer(code):
+            value = literal[0][1:-1]
+            targets = _SCRIPT.findall(value)
+            if value.lower() in MODULES and _MODULE_CALL.search(code[:literal.start()]):
+                targets.append(value)
+            for name in targets:
+                owner = MODULES.get(name.lower())
+                if owner and owner != module and owner not in allowed:
+                    line = code.count('\n', 0, literal.start()) + 1
+                    errors.append(f"{file}:{line} 禁止按名称引用 {owner}")
     return errors
 
 
 # 仅看 include 会漏掉指针、前置声明以及通过宏引入的 UE 类型。
+# 按 UE 类型前缀 + 大写开头的单词识别，保留一般名称、缩写和全大写常量。
 _ENGINE = re.compile(
     r'\b(?:[AEFIUST]?GH(?:[A-Z_]\w*)?|GalaxyHaven\w*|GALAXYHAVEN\w*|godot|godot_\w*|UE|UE_\w*|'
-    r'UCLASS|USTRUCT|UPROPERTY|UENUM|UFUNCTION|GENERATED_BODY|UObject|UWorld|UActorComponent|'
-    r'AActor|APawn|ACharacter|APlayerController|FVector\w*|FIntVector|FBox|FRotator|FQuat|FTransform|'
-    r'FString|FName|FText|TArray|TMap|TSet|TOptional|TConstArrayView|T\w*ObjectPtr)\b')
+    r'UCLASS|USTRUCT|UPROPERTY|UENUM|UFUNCTION|UINTERFACE|UDELEGATE|UPARAM|UMETA|GENERATED_\w*BODY|'
+    r'[AEFIUST][A-Z][a-z]\w*|T\w*ObjectPtr|FCString|FTSTicker\w*|ESPMode)\b')
 _INCLUDE = re.compile(r'\s*#\s*include\b\s*(.*)')
-_SYSTEM = re.compile(r'<(?:(?!godot|unreal)[a-z][a-z0-9_]*|(?:assert|ctype|errno|fenv|float|inttypes|limits|locale|math|'
-                     r'setjmp|signal|stdarg|stddef|stdint|stdio|stdlib|string|time|uchar|wchar|wctype)\.h)>')
+_HEADER = re.compile(r'"([^"]+)"|<([^>]+)>')
+# 跨平台按 C++20 标准头检查，不能依赖宿主机的编译器搜索路径。
+_SYSTEM = {f'<{name}>' for name in """
+algorithm any array atomic barrier bit bitset cassert cctype cerrno cfenv cfloat charconv chrono
+cinttypes climits clocale cmath codecvt compare complex concepts condition_variable coroutine csetjmp csignal
+cstdarg cstddef cstdint cstdio cstdlib cstring ctime cuchar cwchar cwctype deque exception execution
+filesystem format forward_list fstream functional future initializer_list iomanip ios iosfwd iostream
+istream iterator latch limits list locale map memory memory_resource mutex new numbers numeric optional
+ostream queue random ranges ratio regex scoped_allocator semaphore set shared_mutex source_location
+span sstream stack stdexcept stop_token streambuf string string_view strstream syncstream system_error
+thread tuple type_traits typeindex typeinfo unordered_map unordered_set utility valarray variant vector version
+assert.h complex.h ctype.h errno.h fenv.h float.h inttypes.h iso646.h limits.h locale.h math.h setjmp.h
+signal.h stdalign.h stdarg.h stdbool.h stddef.h stdint.h stdio.h stdlib.h string.h tgmath.h time.h
+uchar.h wchar.h wctype.h
+""".split()}
 
 
 def tools_violations(root: Path) -> list[str]:
@@ -86,11 +141,11 @@ def tools_violations(root: Path) -> list[str]:
             directive = _INCLUDE.match(line)
             if directive:
                 target = directive[1].strip()
-                if _SYSTEM.fullmatch(target):
+                if target in _SYSTEM:
                     continue
-                name = target.strip('<>"')
-                if include / name in headers or (target.startswith('"') and path.parent / name in headers):
-                    continue
+                if local := _HEADER.fullmatch(target):
+                    if include / (local[1] or local[2]) in headers or (local[1] and path.parent / local[1] in headers):
+                        continue
                 detail = f'公开头引用外部、私有或缺失头 {target}'
             elif match := _ENGINE.search(_LITERAL.sub('', line)):
                 detail = f'公开接口泄漏引擎或游戏类型 {match[0]}'
@@ -107,7 +162,9 @@ class ToolsBoundaryTest(unittest.TestCase):
             self.assertTrue(tools_violations(root))
             header = root / 'modules/math/include/gametools/math/value.hpp'
             header.parent.mkdir(parents=True)
-            (header.parent / 'base.h').write_text('#include <cstdint>\n')
+            (header.parent / 'base.h').write_text(
+                '#include <cstdint>\n#include <math.h>\n#include <concepts>\n#include <source_location>\n'
+                'struct WorkTicket; struct FFTPlan; struct Frame; constexpr auto limit = UINT32_MAX;\n')
             valid = ('/* AActor\n#include <Engine/World.h> */\n# include "gametools/math/base.h"\n'
                      'const char* url = "https://example.org/FVector"; // GH::Stock\n')
             header.write_text(valid)
@@ -119,8 +176,10 @@ class ToolsBoundaryTest(unittest.TestCase):
             self.assertEqual(tools_violations(root), [])
             for bad in ('# include "CoreMinimal.h"', '#include <godot_cpp/classes/node.hpp>',
                         '#include "Inventory/GHStock.h"', '#include <SafeInt.hpp>',
-                        '#include <gametools/math/missing.hpp>', 'struct FGHJournal;',
-                        'void visit(const UWorld*);', 'using Point = godot::Vector3;'):
+                        '#include <missingheader>', '#include <gametools/math/missing.hpp>', '#include HEADER',
+                        'struct FGHJournal;', 'struct FWorkTicket;', 'using Hit = FHitResult;',
+                        'void visit(const UWorld*);', 'class UPrimitiveComponent;', 'FGameplayTag tag;',
+                        'UNetConnection* link;', 'using Text = FCString;', 'using Point = godot::Vector3;'):
                 with self.subTest(bad=bad):
                     header.write_text(valid + bad)
                     self.assertIn('value.hpp:5:', '\n'.join(tools_violations(root)))

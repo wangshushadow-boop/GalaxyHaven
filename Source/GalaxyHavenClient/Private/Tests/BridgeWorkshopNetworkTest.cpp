@@ -14,6 +14,7 @@ namespace GH::JourneyTests
     {
         Building::FBridgeTest Bridge;
         FGHBagSlot Equipment;
+        FGHInventorySnapshot ExpectedBag;
         int32 Planks = 0;
         int32 CampRevision = 0;
         int32 OwnerId = INDEX_NONE;
@@ -39,23 +40,35 @@ namespace GH::JourneyTests
             const int32 Wood = Bag.Quantity(Inventory::Wood);
             if (!Layout.Slots.IsValidIndex(Pack::BackSlot)) return false;
             const auto& Worn = Layout.Slots[Pack::BackSlot];
+            // 库存与会话挂在控制器上。独立客户端只应能看到自己的控制器。
+            for (auto* PC : TActorRange<APlayerController>(World))
+                if (PC != InventoryComponent->GetOwner()) return Fail(TEXT("远端玩家控制器对本机可见"));
             if (!Step && !bReturn)
             {
                 InitialWood = Wood;
                 Planks = Bag.Quantity(Inventory::Plank);
+                if (!bFirst)
+                {
+                    if (Worn.Item() != Pack::EEntry::Pack || Worn.Count != 1 || !Worn.InstanceId)
+                        return Fail(TEXT("观察者缺少初始背包实例"));
+                    ExpectedBag = Bag;
+                }
                 return Send(*Journey, Action::Open, 1);
             }
-            if (!bReturn && !IsValid(State.Camp)) return false;
+            if (!IsValid(State.Camp)) return false;
 
             if (!bFirst)
             {
                 if (State.Mill || Job.Id || Job.Stage != EGHOrder::Idle || Layout.BonusSlots() ||
-                    Bag.Quantity(Inventory::Plank) != Planks) return Fail(TEXT("观察者收到他人的私人状态"));
+                    !FGHInventorySnapshot::StaticStruct()->CompareScriptStruct(&ExpectedBag, &Bag, 0))
+                    return Fail(TEXT("观察者的私人库存或工单不符"));
                 AGHPlanetCharacter* Peer = nullptr;
                 for (auto* Actor : TActorRange<AGHPlanetCharacter>(World))
                     if (Actor->GetLocalRole() == ROLE_SimulatedProxy && Actor->GetPlayerState()) Peer = Actor;
                 if (!Peer) return false;
-                if (Peer->FindComponentByClass<UGHInventoryComponent>() || Peer->FindComponentByClass<UGHPlayerSession>())
+                if (Peer->FindComponentByClass<UGHInventoryComponent>() || Peer->FindComponentByClass<UGHPlayerSession>() ||
+                    Peer->GetPlayerState()->FindComponentByClass<UGHInventoryComponent>() ||
+                    Peer->GetPlayerState()->FindComponentByClass<UGHPlayerSession>())
                     return Fail(TEXT("远端角色暴露了库存或个人日志"));
                 const int32 Id = Peer->GetPlayerState()->GetPlayerId();
                 if (Step == 1)
@@ -65,13 +78,17 @@ namespace GH::JourneyTests
                     {
                         if (Mill->FacilityId != 8001 || !Mill->HasSupport()) continue;
                         OwnerId = Id;
-                        UE_LOG(LogTemp, Display, TEXT("NetworkBridgeWorkshop joined floor=%d wood=%d"), Mill->FloorId, Wood);
+                        UE_LOG(LogTemp, Display, TEXT("NetworkBridgeWorkshop joined floor=%d wood=%d pack=%llu"),
+                            Mill->FloorId, Wood, Worn.InstanceId);
                         // 只有在看到完整桥和工厂后才采木，公共资源变化通知建造者开工。
+                        Inventory::FAmounts Change{};
+                        Change[Inventory::Wood] = 1;
+                        if (ExpectedBag.PlanMaterials(Change) != Inventory::EChange::Success)
+                            return Fail(TEXT("观察者无法试算采木"));
                         return Send(*Journey, Action::Harvest, 2);
                     }
                     return false;
                 }
-                if (Wood != InitialWood + 1) return Fail(TEXT("观察者采木数量不符"));
                 if (Id == OwnerId || !(Peer->Hands().Appearance() & 0x100)) return false;
             }
             else if (!bReturn)
@@ -141,6 +158,21 @@ namespace GH::JourneyTests
                 if (Station->FloorId) return false;
             if (bFirst && (Job.Stage != EGHOrder::Collected || Job.DefinitionId != 2001 || !Layout.BonusSlots() ||
                 !(Local->Hands().Appearance() & 0x100))) return false;
+            if (bReturn)
+            {
+                // 营地已恢复。首次打开必须走新连接裁决，再发同号只能重放，均不得写入权益。
+                if (!Step)
+                {
+                    ExpectedBag = Bag;
+                    return Send(*Journey, Action::Open, 1);
+                }
+                const auto& Reply = Journey->Last();
+                if (Request.Id != 1 || Request.Action != Action::Open || Request.Journal != State.Revision ||
+                    Reply.Revision != State.Revision || Reply.Inventory != Bag.Revision || Reply.Layout != Layout.Version ||
+                    !FGHInventorySnapshot::StaticStruct()->CompareScriptStruct(&ExpectedBag, &Bag, 0))
+                    return Fail(TEXT("重连请求窗口或恢复的权益错误"));
+                if (Step == 1) return Resend(*Journey, Request, 2, EExpect::Replay);
+            }
             int32 Fixed = 0;
             for (const auto& Part : Site.Pieces()) Fixed += int32(Part.Fixed());
             UE_LOG(LogTemp, Display, TEXT("NetworkBridgeWorkshop OK role=%s player=%d build=3 wood=%d order=%d pack=%llu layout=%d inventory=%d terrain=%d seed=%u surface=%08x fixed=%d"),

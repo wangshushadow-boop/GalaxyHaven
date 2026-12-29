@@ -16,7 +16,7 @@ SOURCE = ROOT / "Source"
 sys.path.insert(0, str(ROOT / "Scripts"))
 import workspace
 sys.path.insert(0, str(ROOT / "Tests"))
-from module_boundaries import ALLOWED, MODULES, PLAY, CLIENT, SERVER, ToolsBoundaryTest, game_violations, tools_violations, without_comments
+from module_boundaries import PLAY, CLIENT, SERVER, ToolsBoundaryTest, build_violations, game_violations, tools_violations
 
 
 class BoundaryTest(unittest.TestCase):
@@ -25,17 +25,37 @@ class BoundaryTest(unittest.TestCase):
         for module in project["Modules"]:
             name = module["Name"]
             with self.subTest(module=name):
-                rules = without_comments((SOURCE / name / f"{name}.Build.cs").read_text(encoding="utf-8-sig"))
-                calls = re.findall(r"\b(?:Public|Private)DependencyModuleNames\.Add(?:Range)?\s*\(([^)]*)\)", rules)
-                dependencies = set(re.findall(r'"(\w+)"', "\n".join(calls)))
-                self.assertEqual(dependencies & set(MODULES.values()), ALLOWED[name])
-                # 额外依赖、动态加载和 IncludePathModuleNames 也不能绕过普通依赖检查。
-                references = re.findall(r'"([^"\n]+)"', rules) + module.get("AdditionalDependencies", [])
-                for ref in references:
-                    for part in re.split(r"[/\\]", ref):
-                        target = MODULES.get(part.lower())
-                        if target and target != name:
-                            self.assertIn(target, ALLOWED[name], ref)
+                rules = (SOURCE / name / f"{name}.Build.cs").read_text(encoding="utf-8-sig")
+                self.assertEqual([], build_violations(name, rules, module.get("AdditionalDependencies", [])))
+
+    def test_dependency_scope(self):
+        private = 'PrivateDependencyModuleNames.Add("GameTools");'
+        self.assertEqual([], build_violations(PLAY, private))
+        self.assertTrue(build_violations(PLAY, private, [CLIENT]))
+        for line in ('PublicDependencyModuleNames.AddRange(new[] { "GameTools" });',
+                     'PublicIncludePathModuleNames.Add("GameTools");',
+                     'PublicIncludePaths.Add(Path.Combine(ModuleDirectory, "Private"));',
+                     'PrivateIncludePaths.Add("../GameTools/Private");',
+                     'DynamicallyLoadedModuleNames.Add("GalaxyHavenServer");'):
+            with self.subTest(line=line):
+                self.assertTrue(build_violations(PLAY, private + line))
+
+    def test_dynamic_and_public_references(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for scope in ("Public", "Private"):
+                (root / PLAY / scope).mkdir(parents=True)
+            (root / PLAY / "Private/OnlyHere.h").write_text('#include <gametools/math/grid.hpp>')
+            header = root / PLAY / "Public/Export.h"
+            header.write_text(
+                'const char* Label = "GalaxyHavenServer"; // /Script/GalaxyHavenClient.X\n'
+                'const auto Msg = TEXT("GALAXYHAVENCLIENT_API");\n'
+                'LoadObject<UClass>(nullptr, TEXT("/Script/GalaxyHavenGameplay.GHBag"));\n'
+                'FModuleManager::LoadModuleChecked<IModuleInterface>(\n  FName(TEXT("galaxyhavenserver")));\n'
+                'LoadObject<UClass>(nullptr, TEXT("/Script/GalaxyHavenClient.GHUISubsystem"));\n'
+                '#include <gametools/math/grid.hpp>\n#include "OnlyHere.h"\n')
+            errors = game_violations(root)
+            self.assertEqual([5, 6, 7, 8], sorted(int(e.split(":")[1].split()[0]) for e in errors), errors)
 
     def test_game_sources(self):
         self.assertEqual([], game_violations(SOURCE))

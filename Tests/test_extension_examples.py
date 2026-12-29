@@ -59,6 +59,20 @@ class ExtensionTest(unittest.TestCase):
         for case in ("GatherQuest", "GatherOff"):
             self.assertEqual("-GHGatherQuest" in server_flags(case, "", None, False), case == "GatherQuest")
 
+    def test_changed_rules(self):
+        tools = ROOT.parent / "GameTools"
+        for module, file in (("Economy", "trade"), ("Math", "grid"), ("Quest", "progress")):
+            path = f"modules/{module.lower()}/src/{file}.cpp"
+            with self.subTest(path=path), patch("journey_plan._changes",
+                    side_effect=lambda repo, tag: {path} if repo == tools else set()):
+                self.assertEqual(select_cases("extensions", 0, "base", ROOT, tools), [module])
+                for level in (1, 2):
+                    self.assertEqual(select_cases("extensions", level, "base", ROOT, tools),
+                                     select_cases("extensions", level, None, ROOT, tools))
+        with patch("journey_plan._changes", return_value=set()):
+            for level in range(3):
+                self.assertEqual(select_cases("extensions", level, "base", ROOT, tools), [])
+
     def test_suite(self):
         cases = select_cases("extensions", 2, None, ROOT, ROOT.parent / "GameTools")
         self.assertEqual(cases, ["SkillServer", "ItemServer", "QuestServer", "SkillVariant",

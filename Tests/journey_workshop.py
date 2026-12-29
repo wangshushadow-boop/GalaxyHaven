@@ -7,13 +7,13 @@ from journey_logs import read_log
 
 # 七件桥、七根台面，破坏一根后仍保留拆除记录。
 WORLD = r"(terrain=0 seed=\d+ surface=[0-9a-f]{8} fixed=13)"
-TOTALS = rf"build=3 wood=(\d+) peerWood=(\d+) {WORLD}"
+TOTALS = rf"build=3 wood=(\d+) peerWood=(\d+) pack=([1-9]\d*) peerPack=([1-9]\d*) journal=([1-9]\d*) {WORLD}"
 
 
 def _result(role):
     # 初始版本均为 1。甲建厂、开工、退料、换装各写一次，两次施工只改库存。乙只采一次木。
     versions = "layout=2 inventory=2" if role == "observer" else "layout=5 inventory=7"
-    return rf"OK role={role} player=(\d+) build=3 wood=(\d+) order=(\d+) pack=(\d+) {versions} {WORLD}"
+    return rf"OK role={role} player=(\d+) build=3 wood=(\d+) order=(\d+) pack=([1-9]\d*) {versions} {WORLD}"
 
 
 def _landing(revision, slot):
@@ -36,6 +36,17 @@ def _events(logs, actor, *patterns):
     return events
 
 
+def _reopened(server, journal, order):
+    # 只取甲重新落地之后的裁决，防止用旧连接或乙的回执冒充。专服快照可以先于 RPC 完成。
+    tail = server.rsplit("GalaxyHaven building ready player=", 1)[-1]
+    controller = re.escape(tail.split(" ", 1)[0])
+    replies = re.findall(r"\bJourney id=[^\r\n]*", tail)
+    return len(replies) == 2 and all(re.match(
+        rf"Journey id=1 action=0 owner={controller} result=0 replay={retry} revision={journal} "
+        rf"inventory=7 layout=5 order={order} .*?\breqJournal={journal}\b", row)
+        for retry, row in enumerate(replies))
+
+
 def verify_workshop(session):
     try:
         visits = {"Server": 1, "Client1": 1, "Client2": 2, "Client1Return": 3}
@@ -45,10 +56,10 @@ def verify_workshop(session):
         first, built, second, hit, refund, before, _, restored, after = _events(
             logs, "Server", _landing(0, 0),
             r"built build=2 bridge=7 floor=([89]|1[0-4]) wood=(\d+)", _landing(2, 1),
-            r"hit build=3 floor=(\d+) order=([1-9]\d*) wood=(\d+) peerWood=(\d+)",
+            r"hit build=3 floor=(\d+) supports=(\d+) order=([1-9]\d*) wood=(\d+) peerWood=(\d+)",
             r"refund order=(\d+)", "snapshot " + TOTALS, "offline", _landing(3, 0), "OK " + TOTALS)
         ready, owner = _events(logs, "Client1", r"ready floor=(\d+) wood=(\d+)", _result("owner"))
-        joined, peer = _events(logs, "Client2", r"joined floor=(\d+) wood=(\d+)", _result("observer"))
+        joined, peer = _events(logs, "Client2", r"joined floor=(\d+) wood=(\d+) pack=([1-9]\d*)", _result("observer"))
         returned, = _events(logs, "Client1Return", _result("return"))
     except (OSError, ValueError) as error:
         print("BridgeWorkshop", error)
@@ -61,16 +72,25 @@ def verify_workshop(session):
     floor, wood = built
     order, = refund
     peer_wood = joined[1] + 1
+    # 第 8 至 14 件是台面。正式选址可居中或跨缝，目标必须在实际支撑集合内。
+    mask = hit[1]
+    _, _, pack, peer_pack, journal, world = before
+    if mask > 0x7f or bin(mask).count("1") < 6 or not (mask & (1 << (floor - 8))):
+        print("台面实际支撑或击毁目标不符", floor, mask)
+        return False
     # 甲用四木建厂，工单再扣两木，失稳后只退工单。乙独立采木一次。
-    if (ready != (floor, wood) or joined != (floor, wood + 4) or
-            hit != (floor, order, wood - 2, peer_wood) or before[:2] != (wood, peer_wood)):
+    if (ready != (floor, wood) or joined[:2] != (floor, wood + 4) or
+            hit != (floor, mask, order, wood - 2, peer_wood) or before[:2] != (wood, peer_wood)):
         print("建厂、采集或退料与工单不符", built, hit, refund, before)
         return False
-    if before != after or before[-1] != owner[-1] or before[-1] != peer[-1]:
+    if before != after or world != owner[-1] or world != peer[-1]:
         print("破坏后的现场或库存未保持", before, after)
         return False
     if (owner[1:] != returned[1:] or owner[1:3] != (wood, order) or peer[1:3] != (peer_wood, 0) or
-            not owner[3] or owner[3] == peer[3]):
+            (pack, peer_pack) != (owner[3], peer[3]) or joined[2] != peer_pack or pack == peer_pack):
         print("私人库存、背包实例或工单归属不符", owner, peer, returned)
+        return False
+    if not _reopened(logs["Server"], journal, order):
+        print("重连后的首次打开或同号重放不符")
         return False
     return True

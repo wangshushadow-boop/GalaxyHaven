@@ -378,13 +378,13 @@ GameTools 通过 111 项单测、34 项示例和 27 项独立验证。游戏通�
 
 ### P6 日常回归
 
-**P6.1**　运行 `python3 -B Tests/check_layout.py`。检查 UE 模块声明、构建依赖和实际 include、导出宏及模块名引用。Client 和 Server 只通过 Gameplay 共享玩法，只有 Gameplay 接入 GameTools。按 `GAMETOOLS_ROOT` 或依赖目录检查规则库的公开头，拒绝缺失头、外部私有依赖与已知引擎、游戏类型。静态检查与负例能在无 UE 环境运行，宏展开与链接仍由构建验证。
+**P6.1**　运行 `python3 -B Tests/check_layout.py`。检查 UE 模块声明、构建依赖、实际 include、导出宏、动态加载与 `/Script/` 引用。Client 和 Server 只通过 Gameplay 共享玩法，只有 Gameplay 接入 GameTools。工程内依赖均为私有，公开头不得包含私有头或转引私有依赖。按 `GAMETOOLS_ROOT` 或依赖目录检查规则库的公开头，仅允许 C++20 标准头和本模块公开头，按类型命名约定拦截引擎和游戏类型。静态检查与负例能在无 UE 环境运行，宏展开与链接仍由构建验证。
 
-**P6.2**　沿用现有测试表和正式登陆目录。新增变体时，在下表记录触及的玩法和保留改动的理由。先运行 `python3 -B Tests/test_extension_examples.py` 和 `python3 -B Tests/test_item_definitions.py`，再运行 `python3 -B Tests/verify_journey.py --suite extensions`。可用 `--level 0` 先测规则库，`--level 1` 仅跑专服检查，`--plan` 只列调度。
+**P6.2**　沿用现有测试表和正式登陆目录。新增变体时，在下表记录触及的玩法和保留改动的理由。先运行 `python3 -B Tests/test_extension_examples.py` 和 `python3 -B Tests/test_item_definitions.py`，再运行 `python3 -B Tests/verify_journey.py --suite extensions`。可用 `--level 0` 先测规则库，`--level 1` 仅跑专服检查，`--plan` 只列调度。按 `--changed-since` 筛选时，学习、制作与采集场景中的交易覆盖 Economy，星球分区覆盖 Math。
 
 | 扩展示例 | 数据和已有玩法改动 | 必要性与验收 |
 |---|---|---|
-| 非位移技能 | [矿石识别 3093](../Tests/GameData/SkillVariant/Skills.csv)只在技能目录注册测试行为 | 行为需独立授予，营地和换角恢复无需区分技能。SkillServer、SkillVariant 核对购买、恢复和重放。 |
+| 非位移技能 | [矿石识别 3093](../Tests/GameData/SkillVariant/Skills.csv)在[技能目录](../Source/GalaxyHavenGameplay/Private/Abilities/GHSkillCatalog.cpp)登记测试行为，在[能力模块](../Source/GalaxyHavenGameplay/Private/Abilities/GHAbilities.h)增加 `UGHPassiveAbility`，由 [SkillClass](../Source/GalaxyHavenGameplay/Private/Abilities/GHAbilities.cpp) 仅在自动化构建中映射 | 复用 GAS 授予与回收，禁止主动施放，营地和换角恢复无需区分技能。SkillServer、SkillVariant 核对购买、恢复和重放。 |
 | 第二款扩容背包 | [远行背包 130](../Tests/GameData/ItemVariant/Rules.csv)和配方 2073 只改测试目录 | 沿用背部槽位和外观，容量由定义决定。ItemServer、CraftAndWear 验证两格和四格背包切换及缩容拒绝。 |
 | 同类新星球 | [苔谷 A2](../Config/DefaultGame.ini)复用 A1 的 Forest 和 Wide，仅登记已有星位 | 生成与区域加载无需判断星球编号。A2Restore 调用 `verify_planets.py a2 --restore` 同一流程，检查落点、碰撞和重连。 |
 | 可选采集任务 | [委托 5291](../Tests/GameData/GatherQuest/Quests.csv)由任务模块订阅已提交的采集结果 | 任务负责进度去重，采集和交易无需知道任务编号。QuestServer、GatherQuest、GatherOff 分别验证拒绝与重复通知、计数及关闭任务后正常交易。 |
@@ -393,14 +393,14 @@ GameTools 通过 111 项单测、34 项示例和 27 项独立验证。游戏通�
 
 | 发起与时机 | 权威写入与验收 | 拒绝或重试 |
 |---|---|---|
-| 甲先搭双墩五梁桥，再铺七根台面、建锯木厂 | 建造组件复核组合并扣方材，生产服务绑定设施并扣四木。确认桥面悬空、两墩接地、七根台面承重。 | 预览不扣料，放置失败不发布。施工重发和争建由 UnifiedRace 核对。 |
-| 乙在建厂后加入，确认公共现场再采一次木 | 采集服务提交乙的库存和营地资源。甲看到营地版本推进后开工，生产服务扣甲两木并记录原工单。 | 乙没有甲的私人设施引用和工单。过期采集不发料，失败开工不生成工单。 |
-| 专服确认工单运行后击毁承重件，甲领退料并重发同号请求 | 使用建筑伤害接口。设施失稳通知玩家会话，生产服务按原单退两木，不发木板。 | 主动拆除受保护的台面会被拒绝。退款装不下时原单保留，重发成功请求只返回原回执。满包及完工后失厂由 Server.OrderLoss 补测。 |
-| 甲换扩容背包并离开，乙留在原场景。专服确认解绑后甲以原票据重连 | 库存模块写入装备，GameMode 交接同服快照。对照两人库存、弹药、工单、实例编号及外观，按建筑版本比较构件、姿态和地表校验值。 | 旧槽未释放不启动重连。新连接不沿用旧请求窗口，已结算工单和双方权益保持不变。 |
+| 甲先搭双墩五梁桥，再铺七根台面、建锯木厂 | 建造组件复核组合并扣方材，生产服务绑定设施并扣四木。确认桥面悬空、两墩接地。铺台时居中预览覆盖七根，正式选址允许跨缝，开工时按实际足迹核对六或七根承重件。 | 预览不扣料，放置失败不发布。施工重发和争建由 UnifiedRace 核对。 |
+| 乙在建厂后加入，确认公共现场再采一次木 | 采集服务提交乙的库存和营地资源。甲看到营地版本推进后开工，生产服务扣甲两木并记录原工单。 | 乙仅能看到自己的控制器，拿不到甲的私人设施引用和工单。乙的库存只增加一木，初始背包实例保持不变。过期采集不发料，失败开工不生成工单。 |
+| 专服确认工单运行后击毁承重件，甲领退料并重发同号请求 | 专服记录实际承重件编号，只对其中一件调用建筑伤害接口。设施失稳通知玩家会话，生产服务按原单退两木，不发木板。 | 主动拆除受保护的台面会被拒绝。退款装不下时原单保留，重发成功请求只返回原回执。满包及完工后失厂由 Server.OrderLoss 补测。 |
+| 甲换扩容背包并离开，乙留在原场景。专服确认解绑后甲以原票据重连 | 库存模块写入装备，GameMode 交接同服快照。对照两人库存、弹药、工单和外观。两件背包的实例编号非零、不同且与各自客户端一致。按建筑版本比较构件、姿态和地表校验值。 | 旧槽未释放不启动重连。甲恢复后以 1 号请求打开已有营地，再原样重发。按新控制器核对首次成功、第二次重放，日志版本、库存、格位和工单不变。 |
 
 **本轮记录**　复用 UE 自动化、复制、碰撞、计时与会话恢复，以及 GameTools 现有的建造、破坏、工单、库存和装备规则。提取旅程回执等待、铺台、晚加入与建筑校验，移除重复轮询和星球脚本对旅程入口的反向导入。未增加玩法分支或新的公用算法，依赖锁不变。
 
-以 GalaxyHaven `cc53c18` 和 GameTools `d21142c` 为基线，布局检查从 27 项增至 31 项，Python 单测从 52 项增至 60 项，调试隔离 7 项、独立 C++ 5 项及 GameTools 全量 172 项均通过。可用 `python3 -B Tests/test_journey_workshop.py` 离线验证调度和日志反例。可选动作缺失，跳过烘焙报告 1 项。当前缺 UE 5.9 及 Linux v26 工具链，尚未验证引擎构建和真实联机。下一步在有引擎的环境构建 Editor，运行上述扩展与组合场景，保留同局四份日志。
+以 GalaxyHaven `1d8fdeb` 和 GameTools `d21142c` 为复核基线。布局检查 33 项、Python 单测 64 项、调试隔离 7 项、独立 C++ 5 项及 GameTools 全量 172 项通过。扩展套件 L0 的 56 项已计入规则库总数。可用 `python3 -B Tests/test_journey_workshop.py` 离线验证调度和日志反例。可选动作缺失，跳过烘焙报告 1 项。当前缺 UE 5.9 及 Linux v26 工具链，尚未验证引擎构建和真实联机。下一步在有引擎的环境构建 Editor，运行上述扩展与组合场景，保留同局四份日志。
 
 ### 一服双端必须覆盖的场景
 

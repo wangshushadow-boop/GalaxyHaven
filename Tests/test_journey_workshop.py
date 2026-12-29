@@ -17,25 +17,28 @@ def landing(player, slot, revision):
 
 
 WORLD = "terrain=0 seed=4073212345 surface=08b137af fixed=13"
-TOTALS = "build=3 wood=496 peerWood=501 " + WORLD
+TOTALS = "build=3 wood=496 peerWood=501 pack=7100000000000000123 peerPack=91001 journal=7 " + WORLD
+OPEN = ("Journey id=1 action=0 owner=PC_25 result=0 replay={} revision=7 inventory=7 layout=5 "
+        "order=1 encounter=0 floor=0 serial=0 definition=0 catalog=0 reqJournal=7 life=1 charge=0 motion=0 instance=0")
 OWNER = "build=3 wood=496 order=1 pack=7100000000000000123 layout=5 inventory=7 " + WORLD
 LOGS = {
     "Server": [
         landing(17, 0, 0),
         "ServerBridgeWorkshop built build=2 bridge=7 floor=8 wood=496",
         landing(21, 1, 2),
-        "ServerBridgeWorkshop hit build=3 floor=8 order=1 wood=494 peerWood=501",
+        "ServerBridgeWorkshop hit build=3 floor=8 supports=127 order=1 wood=494 peerWood=501",
         "ServerBridgeWorkshop refund order=1",
         "ServerBridgeWorkshop snapshot " + TOTALS,
         "ServerBridgeWorkshop offline",
         landing(25, 0, 3),
         "ServerBridgeWorkshop OK " + TOTALS,
+        OPEN.format(0), OPEN.format(1),
     ],
     "Client1": ["NetworkBridgeWorkshop ready floor=8 wood=496",
                 "NetworkBridgeWorkshop OK role=owner player=17 " + OWNER],
-    "Client2": ["NetworkBridgeWorkshop joined floor=8 wood=500",
+    "Client2": ["NetworkBridgeWorkshop joined floor=8 wood=500 pack=91001",
                 "NetworkBridgeWorkshop OK role=observer player=21 build=3 wood=501 order=0 "
-                "pack=0 layout=2 inventory=2 " + WORLD],
+                "pack=91001 layout=2 inventory=2 " + WORLD],
     "Client1Return": ["NetworkBridgeWorkshop OK role=return player=25 " + OWNER],
 }
 
@@ -99,7 +102,6 @@ class WorkshopTest(unittest.TestCase):
 
     def test_visits_and_single_settlement(self):
         self.assertTrue(self.check())
-        self.assertTrue(self.check("Client2", [row.replace("pack=0", "pack=12345") for row in LOGS["Client2"]]))
         rows = LOGS["Server"]
         for invalid in (rows[:4] + rows[5:], rows[:5] + rows[4:], rows[:6] + rows[7:],
                         rows[:6] + [rows[7], rows[6]] + rows[8:], rows + [rows[8]]):
@@ -107,6 +109,36 @@ class WorkshopTest(unittest.TestCase):
         self.assertFalse(self.check("Client1Return", []))
         self.assertFalse(self.check("Client2", [r for r in LOGS["Client2"] if "state rev=2 " not in r]))
         self.assertFalse(self.check("Client2", LOGS["Client2"][::-1]))
+
+    def test_supports(self):
+        for mask, expected in ((127, True), (63, True), (95, True), (126, False), (31, False), (255, False)):
+            with self.subTest(mask=mask):
+                rows = [r.replace("supports=127", f"supports={mask}") for r in LOGS["Server"]]
+                self.assertEqual(self.check("Server", rows), expected)
+
+    def test_observer_pack(self):
+        for pack in (0, 12345, 7100000000000000123):
+            with self.subTest(pack=pack):
+                rows = [r.replace("pack=91001", f"pack={pack}") for r in LOGS["Client2"]]
+                self.assertFalse(self.check("Client2", rows))
+        for key in ("peerPack=91001", "pack=7100000000000000123"):
+            rows = [r.replace(key, key + "9") for r in LOGS["Server"]]
+            self.assertFalse(self.check("Server", rows))
+
+    def test_new_request_window(self):
+        rows = LOGS["Server"]
+        without = [r for r in rows if not r.startswith("Journey id=")]
+        fresh, replay = OPEN.format(0), OPEN.format(1)
+        for invalid in ([], [fresh], [replay], [replay, fresh], [fresh, replay, replay]):
+            self.assertFalse(self.check("Server", without + invalid))
+        self.assertFalse(self.check("Server", [fresh, replay] + without))
+        for old, new in (("id=1", "id=6"), ("owner=PC_25", "owner=PC_17"), ("action=0", "action=4"),
+                         ("result=0", "result=2"), ("replay=0", "replay=1"), ("replay=1", "replay=0"),
+                         ("revision=7", "revision=9"), ("reqJournal=7", "reqJournal=6"),
+                         ("inventory=7", "inventory=8"), ("layout=5", "layout=4"), ("order=1", "order=2")):
+            with self.subTest(field=old):
+                bad = [r.replace(old, new) if r.startswith("Journey id=") else r for r in rows]
+                self.assertFalse(self.check("Server", bad))
 
     def test_mismatches(self):
         for actor, index, old, new in (
@@ -118,7 +150,8 @@ class WorkshopTest(unittest.TestCase):
                 ("Server", 7, "parts=14", "parts=13"), ("Server", 8, "peerWood=501", "peerWood=500"),
                 ("Server", 8, "fixed=13", "fixed=14"), ("Client1", 0, "wood=496", "wood=500"),
                 ("Client2", 0, "wood=500", "wood=501"), ("Client2", 1, "order=0", "order=1"),
-                ("Client2", 1, "pack=0", "pack=7100000000000000123"), ("Client2", 1, "08b137af", "18b137af"),
+                ("Client2", 0, "pack=91001", "pack=91002"), ("Client2", 1, "pack=91001", "pack=91003"),
+                ("Server", 8, "journal=7", "journal=6"), ("Client2", 1, "08b137af", "18b137af"),
                 ("Client2", 1, "inventory=2", "inventory=7"), ("Client2", 1, "wood=501", "wood=496"),
                 ("Client1Return", 0, "player=25", "player=17"), ("Client1Return", 0, "role=return", "role=owner"),
                 ("Client1Return", 0, "0123", "0124"), ("Client1Return", 0, "inventory=7", "inventory=8"),
@@ -126,6 +159,7 @@ class WorkshopTest(unittest.TestCase):
             with self.subTest(actor=actor, field=old):
                 rows = LOGS[actor].copy()
                 rows[index] = rows[index].replace(old, new)
+                self.assertNotEqual(rows, LOGS[actor])
                 self.assertFalse(self.check(actor, rows))
 
 

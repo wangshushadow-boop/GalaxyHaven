@@ -19,7 +19,7 @@ class _Suite(NamedTuple):
 
 SUITES = {
     "extensions": _Suite(
-        ("Skill", "Equipment", "Inventory", "Crafting", "Planet", "Terrain", "Voxel", "Quest", "Resource"),
+        ("Skill", "Equipment", "Inventory", "Crafting", "Economy", "Math", "Planet", "Terrain", "Voxel", "Quest", "Resource"),
         ("SkillServer", "ItemServer", "QuestServer"),
         ("SkillVariant", "CraftAndWear", "A2Restore", "GatherQuest", "GatherOff"),
         ("TransactionReplay", "ItemVariant", "PackActions", "FieldPack")),
@@ -92,8 +92,10 @@ def select_cases(suite: str, level: int, changed_since: str | None, root: Path, 
     if level == 0:
         return [name for name in cases if name.lower() in modules]
 
-    # 建筑燃烧和物品专服都依赖战斗规则。共享组件的改动保留本级全套。
-    shared = {"inventory", "math", "equipment", "combat"}
+    # 多套专服场景共用战斗与物品，联机落地还需要地形。不能只按 L0 的直接依赖筛选。
+    shared = {"inventory", "math", "equipment", "combat", "action", "attributes"}
+    if level == 2:
+        shared.update(("planet", "terrain", "voxel"))
     if modules & shared or any(name.lower() in modules for name in spec.tools):
         return list(cases)
     client = False

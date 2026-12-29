@@ -23,6 +23,13 @@ namespace GH::BridgeWorkshop
         UGHInventoryComponent* Inventory;
         const FGHInventorySnapshot& Bag() const { return Inventory->GetSnapshot(); }
         const FGHJournal& Journal() const { return Session->State(); }
+        uint64 PackId() const
+        {
+            const auto& Slots = Bag().Layout.Slots;
+            if (!Slots.IsValidIndex(GH::Pack::BackSlot)) return 0;
+            const auto& Worn = Slots[GH::Pack::BackSlot];
+            return Worn.Count == 1 ? Worn.InstanceId : 0;
+        }
     };
 
     static bool SameBag(const FGHInventorySnapshot& A, const FGHInventorySnapshot& B)
@@ -78,6 +85,7 @@ namespace GH::BridgeWorkshop
         }
     };
 
+    constexpr int32 BridgeCount = 7, PlatformCount = 7;
     enum class EStep { Bridge, Mill, Join, Start, Refund, Wear, Leave, Return };
 
     struct FRun
@@ -88,7 +96,7 @@ namespace GH::BridgeWorkshop
         TWeakObjectPtr<AGHFieldStation> Camp, Mill;
         TWeakObjectPtr<AGHHomeScene> Scene;
         FAccount Builder, Guest;
-        int32 Bridge = 0, Floor = 0, Order = 0, RunningRevision = 0;
+        int32 Floor = 0, Order = 0, RunningRevision = 0;
     };
 }
 
@@ -171,22 +179,21 @@ bool FGHBridgeWorkshopTest::RunTest(const FString&)
         if (R.Step == EStep::Bridge)
         {
             if (!Build) return false;
-            if (Build != 1 || Parts.IsEmpty() || !R.Builder.Construction(Parts, 0) || !SameBag(R.Builder.Bag, Bag))
+            if (Build != 1 || Parts.Num() != BridgeCount || !R.Builder.Construction(Parts, 0) || !SameBag(R.Builder.Bag, Bag))
                 return Fail(TEXT("首笔建桥或方材扣款错误"));
-            R.Bridge = Parts.Num();
             R.Step = EStep::Mill;
         }
         if (R.Step == EStep::Mill)
         {
             if (!J.Mill) return false;
-            if (Build != 2 || Parts.Num() != R.Bridge + 7 || !R.Builder.Construction(Parts, R.Bridge) ||
+            if (Build != 2 || Parts.Num() != BridgeCount + PlatformCount || !R.Builder.Construction(Parts, BridgeCount) ||
                 !R.Builder.ChangeWood(-4) || !SameBag(R.Builder.Bag, Bag) ||
                 J.Mill->FacilityId != 8001 || !J.Mill->HasSupport() || J.Order.Id)
                 return Fail(TEXT("铺台、建厂或扣料错误"));
             R.Mill = J.Mill.Get();
             R.Floor = J.Mill->FloorId;
             UE_LOG(LogTemp, Display, TEXT("ServerBridgeWorkshop built build=2 bridge=%d floor=%d wood=%d"),
-                R.Bridge, R.Floor, Bag.Quantity(Wood));
+                BridgeCount, R.Floor, Bag.Quantity(Wood));
             R.Step = EStep::Join;
         }
         if (Players.Num() != 2) return false;
@@ -195,6 +202,8 @@ bool FGHBridgeWorkshopTest::RunTest(const FString&)
         if (R.Step == EStep::Join)
         {
             if (Peer.Bag().Revision != 1 || PeerWood != Bag.Quantity(Wood) + 4 ||
+                !Peer.PackId() || Peer.Bag().Layout.Slots[GH::Pack::BackSlot].Item() != GH::Pack::EEntry::Pack ||
+                !Owner.PackId() || Peer.PackId() == Owner.PackId() ||
                 Peer.Bag().Stock.Num() != GH::Stock::SlotCount ||
                 Peer.Bag().Stock.ContainsByPredicate([](int32 Count){ return Count != GH::Stock::Capacity; }) ||
                 Peer.Journal().Mill || Peer.Journal().Order.Id || J.Mill.Get() != R.Mill.Get())
@@ -208,12 +217,28 @@ bool FGHBridgeWorkshopTest::RunTest(const FString&)
         {
             if (J.Order.Stage == EGHOrder::Idle) return false;
             auto* Mill = R.Mill.Get();
-            const int32 I = Parts.IndexOfByPredicate([&](const FPiece& P){ return P.Id == R.Floor && P.Fixed(); });
-            if (Build != 2 || I < R.Bridge || !Mill || Mill != J.Mill.Get() || !Mill->IsOperating() ||
-                !Mill->HasSupport() || !Mill->ProtectedSupports().Contains(R.Floor) || !R.Guest.Matches(Peer) ||
+            if (Build != 2 || !Mill || Mill != J.Mill.Get() || !Mill->IsOperating() ||
+                !Mill->HasSupport() || !R.Guest.Matches(Peer) ||
                 J.Order.Stage != EGHOrder::Running || J.Order.FacilityId != 8001 || J.Order.DefinitionId != 2001 ||
                 J.Order.Id <= 0 || J.Order.Consumed(Wood) != 2 || J.Order.Produced(Plank) != 1)
                 return Fail(TEXT("采集、真实工单或受保护台面不符"));
+            // 正式选址可能跨接缝。按实际承重件编号记录七根台面的覆盖，击毁后设施可能已销毁。
+            const auto Supports = Mill->ProtectedSupports();
+            if (Supports.Num() < PlatformCount - 1 || Supports.Num() > PlatformCount || Mill->FloorId != R.Floor)
+                return Fail(TEXT("工厂足迹或击毁目标不符"));
+            int32 Mask = 0, I = INDEX_NONE;
+            for (int32 Id : Supports)
+            {
+                const int32 Index = Parts.IndexOfByPredicate([Id](const FPiece& P){ return P.Id == Id; });
+                if (Id <= BridgeCount || Id > BridgeCount + PlatformCount || Index < BridgeCount ||
+                    !Parts[Index].Fixed() || !Parts[Index].Intact())
+                    return Fail(TEXT("承重件不属于完整固定台面"));
+                const int32 Bit = 1 << (Id - BridgeCount - 1);
+                if (Mask & Bit) return Fail(TEXT("承重件重复"));
+                Mask |= Bit;
+                if (Id == R.Floor) I = Index;
+            }
+            if (I == INDEX_NONE) return Fail(TEXT("击毁目标未实际承重"));
             const auto Material = Parts[I].Spec.Material;
             const int32 Power = Block::MaxHP(Material, World) + Block::DamageReduction(Material);
             R.Order = J.Order.Id;
@@ -222,8 +247,8 @@ bool FGHBridgeWorkshopTest::RunTest(const FString&)
             if (Result == EPlacement::Pending) return false;
             if (Result != EPlacement::Ready || Buildings.Revision() != 3 || !R.Builder.ChangeWood(-2) ||
                 !SameBag(R.Builder.Bag, Bag)) return Fail(TEXT("承重件未击毁或开工扣费异常"));
-            UE_LOG(LogTemp, Display, TEXT("ServerBridgeWorkshop hit build=3 floor=%d order=%d wood=%d peerWood=%d"),
-                R.Floor, R.Order, Bag.Quantity(Wood), PeerWood);
+            UE_LOG(LogTemp, Display, TEXT("ServerBridgeWorkshop hit build=3 floor=%d supports=%d order=%d wood=%d peerWood=%d"),
+                R.Floor, Mask, R.Order, Bag.Quantity(Wood), PeerWood);
             R.Step = EStep::Refund;
             return false;
         }
@@ -244,11 +269,11 @@ bool FGHBridgeWorkshopTest::RunTest(const FString&)
             if (J.Order.Stage != EGHOrder::Collected || !Bag.Layout.BonusSlots()) return false;
             const auto& Worn = Bag.Layout.Slots[GH::Pack::BackSlot];
             const int32 From = R.Builder.Bag.Layout.Slots.IndexOfByKey(Worn);
-            if (!Worn.InstanceId || R.Builder.Bag.PlanEquipment(From, true) != EChange::Success ||
+            if (!Owner.PackId() || Owner.PackId() == Peer.PackId() ||
+                R.Builder.Bag.PlanEquipment(From, true) != EChange::Success ||
                 !SameBag(R.Builder.Bag, Bag) || J.Revision != R.RunningRevision + 3)
                 return Fail(TEXT("领料未恰好一次或扩容装备错误"));
             R.Builder.Save(Owner);
-            R.Guest.Save(Peer);
             R.Step = EStep::Leave;
         }
         else if (R.Step != EStep::Return || R.Owner.Get() == Owner.Session || !R.Builder.Matches(Owner))
@@ -256,14 +281,14 @@ bool FGHBridgeWorkshopTest::RunTest(const FString&)
         int32 Fixed = 0;
         for (const auto& P : Parts)
         {
-            if (P.Id == R.Floor ? !P.bRemoved : !P.Fixed() || (P.Id <= R.Bridge && !P.Intact()))
+            if (P.Id == R.Floor ? !P.bRemoved : !P.Fixed() || (P.Id <= BridgeCount && !P.Intact()))
                 return Fail(TEXT("台面缺口或桥体异常"));
             Fixed += int32(P.Fixed());
         }
-        if (Fixed != R.Bridge + 6) return Fail(TEXT("固定构件数量不符"));
-        UE_LOG(LogTemp, Display, TEXT("ServerBridgeWorkshop %s build=3 wood=%d peerWood=%d terrain=%d seed=%u surface=%08x fixed=%d"),
+        if (Fixed != BridgeCount + PlatformCount - 1) return Fail(TEXT("固定构件数量不符"));
+        UE_LOG(LogTemp, Display, TEXT("ServerBridgeWorkshop %s build=3 wood=%d peerWood=%d pack=%llu peerPack=%llu journal=%d terrain=%d seed=%u surface=%08x fixed=%d"),
             R.Step == EStep::Leave ? TEXT("snapshot") : TEXT("OK"), Bag.Quantity(Wood), PeerWood,
-            Game->Planet().Revision(), Generation.TerrainSeed, Scene->PlateauCRC(), Fixed);
+            Owner.PackId(), Peer.PackId(), J.Revision, Game->Planet().Revision(), Generation.TerrainSeed, Scene->PlateauCRC(), Fixed);
         return R.Step == EStep::Return;
     }));
     return true;
