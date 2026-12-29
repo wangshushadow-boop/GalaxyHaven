@@ -1,4 +1,5 @@
 #include "Production/GHProductionService.h"
+#include "Action/GHMotionCommands.h"
 #include "Data/GHOfferCatalog.h"
 #include "Facility/GHFieldStation.h"
 #include "Players/GHPlayerSession.h"
@@ -76,7 +77,7 @@ EGHResult FGHProductionService::ProcessWork(UGHPlayerSession& Session, const FWo
     {
         // 库存提交可能触发同步回调，手势不能落到重生后的工人身上。
         if (Ticket.Worker.IsValid() && Worker.Actions().Life() == Ticket.WorkerLife && Ticket.Station.IsValid())
-            ShowWorkGesture(Worker, Station, Ticket.Action);
+            GH::Action::ShowWorkGesture(Worker, Station, Ticket.Action);
         if (auto* Owner = Session.GetOwner(); IsValid(Owner)) Owner->ForceNetUpdate();
     }
     return Result;

@@ -219,8 +219,8 @@ namespace GH::Planet
 
         // 地表路与平硐脚下保留基准高度。山脊只向目标高度混合一次，沿山口逐渐降到路面。
         const double Path = TrailDistance(Unit * (R + Base));
-        const double AditFloor = FMath::Max(AY, FMath::Abs(X) - JunctionX);
-        double H = FMath::Lerp(Natural, Base, Blend(FMath::Min(Path, AditFloor), WalkRadius, 12.));
+        const double AditFloorDistance = FMath::Max(AY, FMath::Abs(X) - JunctionX);
+        double H = FMath::Lerp(Natural, Base, Blend(FMath::Min(Path, AditFloorDistance), WalkRadius, 12.));
         if (RidgeBox.IsInsideOrOn(Ground))
         {
             const auto Hit = MapSphere::closest_on_path(ToPointM(Ground), Ridge, R);

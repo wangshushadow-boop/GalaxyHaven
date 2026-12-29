@@ -83,7 +83,7 @@ bool UGHBuildingSync::CanEdit(int32 Terrain, int32 Building, uint32 CoverageGene
 
 bool UGHBuildingSync::AimAt(FVector Eye, FVector Direction, FVector Hit)
 {
-    const auto* Pawn = CastChecked<APlayerController>(GetOwner())->GetPawn();
+    const APawn* Pawn = CastChecked<APlayerController>(GetOwner())->GetPawn();
     if (bStopped || !Pawn) return false;
     const bool bCovered = Covers(FBox(Hit, Hit), 1.);
     const double Now = GetWorld()->GetTimeSeconds();

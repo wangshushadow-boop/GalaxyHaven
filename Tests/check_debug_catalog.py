@@ -152,7 +152,7 @@ def generate(business=None):
         for ident in used.intersection(consumers):
             consumers[ident].append(name)
     for row in rows:
-        row["consumers"] = consumers[row["id"]]
+        row["consumers"] = sorted(consumers[row["id"]])
     return {"version": 1, "parameters": rows, "limits": LIMITS}
 
 

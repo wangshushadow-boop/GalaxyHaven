@@ -146,7 +146,7 @@ bool FContactMotion::PrepareStep(UPrimitiveComponent& Body, double Seconds)
 
 bool AGHHomeScene::TrackContact(const AActor& Actor, FChunkDemand* Demand)
 {
-    const auto* Body = Cast<UPrimitiveComponent>(Actor.GetRootComponent());
+    auto* Body = Cast<UPrimitiveComponent>(Actor.GetRootComponent());
     if (!Body || !Body->IsCollisionEnabled() || !Body->IsPhysicsStateCreated()) return true;
     const bool bIndex = Actor.HasAuthority();
     TSet<FChunkKey> Keys;
