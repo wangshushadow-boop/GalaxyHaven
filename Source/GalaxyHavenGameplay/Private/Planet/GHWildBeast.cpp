@@ -42,9 +42,9 @@ void AGHWildBeast::BeginPlay()
     {
         // 单独放入世界的野兽也使用目录中的第一种，无须在构造函数中维护默认属性。
         const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-        if (!DefinitionId && State && !State->Catalogs().Monsters().WildMonsterIds.IsEmpty())
-            DefinitionId = State->Catalogs().Monsters().WildMonsterIds[0];
-        const auto* Species = Definition();
+        const auto* Local = State ? &State->Catalogs().Monsters().WildMonsterIds : nullptr;
+        if (!DefinitionId && Local && !Local->IsEmpty()) DefinitionId = (*Local)[0];
+        const auto* Species = Local && Local->Contains(DefinitionId) ? Definition() : nullptr;
         if (!Species || (Species->Brain != EGHMonsterBrain::Hunter && Species->Brain != EGHMonsterBrain::CautiousHunter))
         {
             Destroy();

@@ -126,7 +126,7 @@ namespace GH::Monsters
 {
     FString ReadRows(TArray<FGHMonsterRow>& Rows, Data::EWorldFixture Fixture);
     FString BuildCatalog(TConstArrayView<FGHMonsterRow> Rows, FGHMonsterCatalog& Out,
-        const FGHLootCatalog& Loot, const UWorld* World = nullptr);
+        const FGHLootCatalog& Loot, const UWorld* World = nullptr, const FString& PlanetId = {});
 }
 
 namespace GH::Quests

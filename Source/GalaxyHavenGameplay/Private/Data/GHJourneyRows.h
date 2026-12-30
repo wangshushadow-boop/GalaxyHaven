@@ -19,6 +19,7 @@ struct FGHShopRow : public FTableRowBase
     UPROPERTY() FString Item;
     UPROPERTY() FString Quantity;
     UPROPERTY() FString UnitPrice;
+    UPROPERTY() FString PlanetId;
     UPROPERTY(VisibleAnywhere) FString Comment;
 };
 

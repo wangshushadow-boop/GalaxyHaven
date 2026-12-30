@@ -37,6 +37,8 @@ struct GALAXYHAVENGAMEPLAY_API FGHOffer
     UPROPERTY() int32 SortOrder = 0;
     UPROPERTY() FString Label;
     UPROPERTY() EGHOfferKind Kind = EGHOfferKind::Buy;
+    // 空值为公共商品，定点商品仍随完整目录发布，供星图查询。
+    UPROPERTY() FString PlanetId;
     // 仅工单使用。0 表示原有通用工位，正数限定为对应的个人设施。
     UPROPERTY() int32 FacilityId = 0;
     // 商品和配方发布物品目录中的稳定编号。设施没有产物。
@@ -47,6 +49,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHOffer
     UPROPERTY() TArray<FGHOfferIngredient> Inputs;
 
     bool IsTrade() const { return Kind == EGHOfferKind::Buy || Kind == EGHOfferKind::Sell; }
+    bool AvailableAt(const FString& Site) const { return PlanetId.IsEmpty() || PlanetId.Equals(Site, ESearchCase::CaseSensitive); }
     uint8 Material() const;
     const GH::Pack::FItemDefinition* EquipmentProduct() const;
 };
@@ -81,7 +84,8 @@ namespace GH::Offers
     inline constexpr int32 RulesVersion = 1;
     // 接单和学习传入已核对的目录版本，交易和生产各有独立调价版本。
     GALAXYHAVENGAMEPLAY_API int64 QuoteVersion(EGHAction Action, const UWorld* World, int32 CatalogVersion = 0);
-    GALAXYHAVENGAMEPLAY_API bool MatchesAction(EGHAction Action, const FGHOffer& Entry);
+    GALAXYHAVENGAMEPLAY_API bool MatchesAction(EGHAction Action, const FGHOffer& Entry, const FString& PlanetId);
     GALAXYHAVENGAMEPLAY_API const FGHOffer* ResolveDefinition(EGHAction Action, int32 Id, const UWorld* World);
-    GALAXYHAVENGAMEPLAY_API const FGHOffer* ResolveDefinition(EGHAction Action, int32 Id, const FGHOffers& Catalogs);
+    GALAXYHAVENGAMEPLAY_API const FGHOffer* ResolveDefinition(EGHAction Action, int32 Id, const FGHOffers& Catalogs,
+        const FString& PlanetId = {});
 }

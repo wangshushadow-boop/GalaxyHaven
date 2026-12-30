@@ -183,7 +183,7 @@ def server_flags(case, automation, server_tests, build_traffic):
     elif case in ("AirCombo", "HitFeedback", "HitDebug", "HitRace", "MeleeInput", "MeleeCancel", "Actions", "PoseMix", "ArcheryInput", "Firearms", "ArcheryParty", "ArcheryQuiver", "Archery", "ArcheryInterrupt", "WeaponArt"):
         flags.append("-GHArcheryRange")
     elif case in JOURNEY or case in ("SkillVariant", "QuestVariant", "WorkPose", "ToolPose", "PoseFallback", "Wildlife",
-                                     "PlayerSettings", "Hotbar"):
+                                     "PlayerSettings", "Hotbar", "PlanetTravel"):
         # 伤害断言、纯游荡轨迹、晚加入等待和持续操作界面的用例需要隔离随机袭击。
         flags.append("-GHWildPeace")
     if case == "Wildlife":
@@ -220,8 +220,6 @@ def server_flags(case, automation, server_tests, build_traffic):
 
 def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic, quick=False, baseline=None,
                 profiles=None, tuning=None, settings=None, reload_settings=False, following=()):
-    if case == "PlanetTravel":
-        workspace.ensure_planet_maps(editor)
     if case == "DebugWorld":
         from verify_debug_bridge import verify_world
         return verify_world(editor, port)
@@ -419,7 +417,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
                             return False
         if following:
             return run_batch(session, batch, clients, processes)
-        if not wait_for_tests(tests, processes):
+        if not wait_for_tests(tests, processes, timeout=330 if case == "PlanetTravel" else 190):
             return False
         if os.environ.get("GH_HIT_LOSS") == "1" and case in ("HitFeedback", "HitControl", "HitRace", "MeleeInput", "MeleeCancel"):
             for name in ("Server", *clients):
@@ -564,6 +562,7 @@ if __name__ == "__main__":
         sys.exit(0)
     host = workspace.host_platform()
     binary = root / "Engine/Binaries" / host.name / host.editor
+    workspace.ensure_world_data(binary)
     baseline = None
     if args.build_baseline:
         versions = {}

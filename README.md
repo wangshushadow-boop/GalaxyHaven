@@ -171,11 +171,13 @@ python Scripts/workspace.py galaxy --seed 2026 --homes 1
 
 ### 共享星球
 
-专服默认从 H1 家园（直径 200 米）开始，也可以选择 [A1 初林](#a1-初林资源星评估)或 A2 苔谷作为入口。按 M 在星图选择已登记的星球并点击进入。玩家可以分处不同星球，同星玩家共享地表、建筑与生态。首次到访时专服按需启动独立 UE 世界与本机监听端口，留守玩家继续使用原世界。
+专服默认从 H1 家园（直径 200 米）开始，也可以选择 [A1 初林](#a1-初林资源星评估)、A2 苔谷或 B1 铜丘作为入口。按 M 在星图选择已登记的星球并点击进入。玩家可以分处不同星球，同星玩家共享地表、建筑与生态。首次到访时专服按需启动独立 UE 世界与本机监听端口，留守玩家继续使用原世界。
 
 换星沿用本机玩家凭据。背包、弹药、星币、技能、委托和待领掉落随玩家转移，箱子、设施、未决击败回执和暂停的加工计时留在原星球。工单交付预留跨星球生效。同进程断线重连会回到最后确认的星球。进程退出后不保存现场，尚未接入私人归属与权限。
 
-[启动脚本](Scripts/workspace.py)会在缺包时生成各星球的空地图。手动运行时先执行 `python Scripts/workspace.py data`。用 `python Tests/verify_journey.py --quick Server PlanetTravel` 检查交接、两端分离、背包往返和留守端角色连续性。
+在星图比较木材产量、矿带、野外物种与本地收购。A1 初林和 A2 苔谷共用地貌，每株可采 5 份木材。苔谷只有荒原狼，营地每次收购 2 份石材，支付 2 星币。B1 铜丘有更丰富的天然铜矿和岩背狼，每株可采 3 份木材。公共商品在各星球都可交易。
+
+首次更新请先编译 Editor。缺少星球地图时，[启动脚本](Scripts/workspace.py)和联机验收会调用 UE 导入正式数据表并生成缺少的地图。仅修改 CSV 或准备打包时，执行 `python Scripts/workspace.py data` 再用 `python Scripts/workspace.py data --check` 校验。用 `python Tests/verify_journey.py --quick Server QuestServer WildServer PlanetTravel CatalogReject` 检查目录、野兽、跨星交易拒绝和 H1 → A1 → A2 → B1 → H1 双端往返。
 
 **落地与探索**　首位玩家在台地边缘落地，面朝山口。队友优先在已落地玩家附近寻找安全位置。默认台地直径约 18 米，中心留出 6×6 米建造空地。沿山脚绕到山口，翻到另一侧，再沿山脚走到铜矿洞。橙褐色洞壁可采铜矿。山脊两侧还有相对的短洞，向洞底薄岩壁施工可以打通近路。全景下点 **近看铜矿洞** 可定位洞口。
 
@@ -189,9 +191,9 @@ F10 显示本机已接收数量、存活数和最近活兽距离。专服日志 
 
 普通追击时，目标死亡、离线、距离超过 16 米、离巢超过 26 米或持续失去视线约 1.5 秒会结束追击。越过领地边界仍可贴身自卫。受到远射后，感知距离可临时扩大到 45 米。活体受困时按球面寻路，失去支撑时下落。倒地期满且附近有玩家时先尝试原巢，再检查 3 米和 8 米两圈邻点。临时占位保留巢心，地表失效或出现固定障碍时才重选领地。专用服每秒模拟 10 步，向所有客户端复制活动实体的位置、朝向、目标、行为、生命值和代次。客户端平滑显示移动并绘制血条和预警。
 
-服务端通过 GameState 发布 25 颗公共导航节点和当前星球的[生成描述](Source/GalaxyHavenGameplay/Public/Planet/GHPlanetGeneration.h)。H1 另带独立星位，A1 直接使用青森臂首站。描述包含星球编号、直径、地表种子、模板编号、配置摘要、地表生成器版本和候选序号。摘要包括获选节点、直径范围与默认值、加载半径和地貌数值。当前地表版本为 12，星图版本保持 1。调试覆盖只在发布新世界前生效。
+服务端通过 GameState 发布 25 颗公共导航节点和当前星球的[生成描述](Source/GalaxyHavenGameplay/Public/Planet/GHPlanetGeneration.h)。H1 另带独立星位，A1 直接使用青森臂首站。描述包含星球编号、直径、地表种子、模板编号、配置摘要、地表生成器版本和候选序号。摘要包括获选节点、直径范围与默认值、加载半径和地貌数值。当前地表版本为 13，星图版本保持 1。调试覆盖只在发布新世界前生效。
 
-三端读取同一份[星球模板表](GameData/World/PlanetTemplates.csv)，校验参与生成的字段并冻结参数。修改模板后按[数据导入流程](GameData/README.md#import)更新资产。专服从序号 0 依次[筛选候选](Source/GalaxyHavenGameplay/Private/Planet/GHHomeCandidate.cpp)，家园最多 8 次，初林最多 12 次。先检查台地整地量，再生成水系、树群与初林采集路线，最后用局部地表碰撞复核落点、[地基](Source/GalaxyHavenGameplay/Private/Building/GHHomeFootprint.cpp)、通路和岩壁。默认要求洞内试挖可触及至少 10 份铜矿和 10 份石材。专服直接复用首个合格候选的天然数据，撤下临时碰撞。构建时间计入 `select_ms`，专服的 `field_ms` 为 0。用尽候选则记录失败原因并停止生成。
+三端读取同一份[星球模板表](GameData/World/PlanetTemplates.csv)，校验参与生成的字段并冻结参数。修改模板后按[数据导入流程](GameData/README.md#import)更新资产。专服从序号 0 依次[筛选候选](Source/GalaxyHavenGameplay/Private/Planet/GHHomeCandidate.cpp)，家园最多 8 次，资源星最多 12 次。先检查台地整地量，再生成水系、树群与资源星采集路线，最后用局部地表碰撞复核落点、[地基](Source/GalaxyHavenGameplay/Private/Building/GHHomeFootprint.cpp)、通路和岩壁。默认要求洞内试挖可触及至少 10 份铜矿和 10 份石材。专服直接复用首个合格候选的天然数据，撤下临时碰撞。构建时间计入 `select_ms`，专服的 `field_ms` 为 0。用尽候选则记录失败原因并停止生成。
 
 客户端仅重建获选描述。专服在落地前分别比对完整描述、初始几何、矿带与材料探针、地标与路径、水系气候和交互树木。几何按 X、Y、Z 排序后的块键、空块或有表面标记、毫米精度顶点和三角形索引计算。材料探针只覆盖采样位置。任一项不一致都停止降落。校验通过后先同步地形与移除的树木，再同步建筑和复核安全落点。
 
@@ -207,7 +209,7 @@ F10 显示本机已接收数量、存活数和最近活兽距离。专服日志 
 
 [场景](Source/GalaxyHavenGameplay/Private/Planet/GHHomeStreaming.cpp)启动时先准备台地周围 48 米及恢复刚体和待复核地基需要的区块。专服按连接指定队友附近或台地的临时落地区域。双端从同一整厘米中心和 48 米半径算出有序块键。先核对天然几何，再同步地形和建筑，核对区域内最新几何与回填材料，最后由专服检查支撑、净空和占用。队友离开或落点不可用时换区域号回到台地，旧确认失效。
 
-专服合并玩家需要的区块，客户端按本地角色加载。H1 的核心、活跃、预加载、缓存半径为 24、48、72、96 米，A1 和 A2 为 48、96、144、192 米。每 0.15 秒更新常规需求，额外保护前方 0.3 秒的移动范围，预取前方 0.8 秒。实际[移动](Source/GalaxyHavenGameplay/Private/Planet/GHPlanetMovement.cpp)前双端复查胶囊经过的完整范围，缺块时暂停并优先补齐。[复活与调试传送](Source/GalaxyHavenGameplay/Private/Planet/GHGroundTransfer.cpp)先请求目标地面，原角色保持原位。
+专服合并玩家需要的区块，客户端按本地角色加载。H1 的核心、活跃、预加载、缓存半径为 24、48、72、96 米，A1、A2 和 B1 为 48、96、144、192 米。每 0.15 秒更新常规需求，额外保护前方 0.3 秒的移动范围，预取前方 0.8 秒。实际[移动](Source/GalaxyHavenGameplay/Private/Planet/GHPlanetMovement.cpp)前双端复查胶囊经过的完整范围，缺块时暂停并优先补齐。[复活与调试传送](Source/GalaxyHavenGameplay/Private/Planet/GHGroundTransfer.cpp)先请求目标地面，原角色保持原位。
 
 每个场景同时只运行一个后台批次，最多 16 块。主线程每帧最多安装或释放 6 块，在块之间检查 2 毫秒预算。单次碰撞创建可能超时。移出缓存范围且没有临时需求的块可释放。空块单独记为已就绪，回收不改变地形修订或采集记录。关场直接丢弃该场景的任务接收端。
 
@@ -229,7 +231,7 @@ F10 显示本机已接收数量、存活数和最近活兽距离。专服日志 
 
 并发施工按专服提交顺序处理。地形或建筑任一修订过期时拒绝请求，即使两人相距很远也需重新瞄准。已扣料的地基复核按原构件编号重试，待释放残件所需的接触区随待办一起保留。
 
-在 [GHPlanetCatalog](Config/DefaultGame.ini) 的 `Planets` 增加已有公共节点即可开放同类星球。苔谷 A2 复用 `Forest` 模板和 `Wide` 加载策略，沿用星图第二站的种子与航线。未登记的节点只供导航。用 `python Scripts/workspace.py run multiplayer --planet A2 --seed 2026 --diameter 500` 启动，或运行 `python Tests/verify_planets.py home 500 a2 --restore` 核对三端与重开结果。
+在 [GHPlanetCatalog](Config/DefaultGame.ini) 的 `Planets` 中登记已有星位，选择模板、加载策略和可选的野外物种。未登记的节点只供导航。用 `python Scripts/workspace.py run multiplayer --planet B1 --seed 2026 --diameter 500` 直达铜丘。运行 `python Tests/verify_planets.py --restore` 检查 2026、3141 两组种子的三端地表、落点、群落、采集与重连，覆盖初林和铜丘的 400、500、600 米直径。
 
 #### A1 初林资源星评估
 
@@ -239,7 +241,7 @@ F10 显示本机已接收数量、存活数和最近活兽距离。专服日志 
 python Scripts/workspace.py run multiplayer --planet A1 --seed 2026 --diameter 500
 ```
 
-省略 `--diameter` 时，专服优先取目录的 `DefaultDiameterM`。未指定默认值时，按银河种子和星位在登记范围内取整米，最小值和最大值相同即可固定直径。`run play`、`run building` 和 `run server` 也接受这两项星球参数。直接启动专服可用 `-GHPlanet=A1 -GHPlanetDiameter=500`。H1 允许 180～240 米，A1 和 A2 允许 400～600 米，均取整米。下局预设目标为 H1，独立于普通启动的 `DefaultId`。对比时一起记录候选序号，改直径可能改变首个合格候选。
+省略 `--diameter` 时，专服优先取目录的 `DefaultDiameterM`。未指定默认值时，按银河种子和星位在登记范围内取整米，最小值和最大值相同即可固定直径。`run play`、`run building` 和 `run server` 也接受这两项星球参数。直接启动专服可用 `-GHPlanet=A1 -GHPlanetDiameter=500`。H1 允许 180～240 米，A1、A2 和 B1 允许 400～600 米，均取整米。下局预设目标为 H1，独立于普通启动的 `DefaultId`。对比时一起记录候选序号，改直径可能改变首个合格候选。
 
 **采集路线**　从台地出发，按左上指引转向河岸林或铜矿洞。星图列出两条路线的全长。可在设置的「营地与采集指引」中关闭地表提示。
 

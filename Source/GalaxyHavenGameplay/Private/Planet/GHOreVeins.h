@@ -10,13 +10,15 @@ namespace GH::Planet
     class FOreVeins
     {
     public:
+        static constexpr int32 IronMinGrade = 1200;
+
         explicit FOreVeins(uint32 Seed)
             : Fold(MakePlanetNoise(Seed, "ore/fold", 24.)),
               Mineral(MakePlanetNoise(Seed, "ore/mineral", 12.))
         {
         }
 
-        Inventory::EResource Material(FPointM P, double BuriedM) const
+        Inventory::EResource Material(FPointM P, double BuriedM, int32 CopperMaxGrade) const
         {
             // 沿三维噪声的零等值面成带。埋深从 2 米到 16 米时逐渐放宽，阈值按万分位取整。
             const double Deep = FMath::SmoothStep(2., 16., BuriedM);
@@ -25,8 +27,8 @@ namespace GH::Planet
 
             // 只在带内采样矿化程度。两端分别富铁和富铜，中间保留岩石让矿脉自然中断。
             const double Grade = std::round(NoiseAt(Mineral, P) * 10000.);
-            if (Grade >= 1200.) return Inventory::IronOre;
-            if (Grade <= -1400.) return Inventory::CopperOre;
+            if (Grade >= IronMinGrade) return Inventory::IronOre;
+            if (Grade <= CopperMaxGrade) return Inventory::CopperOre;
             return Inventory::Stone;
         }
 

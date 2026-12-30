@@ -159,7 +159,7 @@ namespace GH::Camp
                 return SingleColumn(Game->Catalogs().Skills().Entries, SkillRow, FMargin(0), INVTEXT("暂无可用技能"));
             TArray<const FGHOffer*> Entries;
             for (const auto& Entry : Game->Catalogs().Offers().For(Command).Entries)
-                if (Offers::MatchesAction(Command, Entry)) Entries.Add(&Entry);
+                if (Offers::MatchesAction(Command, Entry, Game->GetChart().Generation.PlanetId)) Entries.Add(&Entry);
             const auto Held = Stock ? Stock->Layout.Materials() : TOptional<Inventory::FAmounts>{};
             const int32 Begin = First(Entries.Num());
             TSharedPtr<SHorizontalBox> Row;

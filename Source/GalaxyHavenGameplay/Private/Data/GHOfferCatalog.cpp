@@ -7,6 +7,7 @@
 #include "Engine/World.h"
 #include "Inventory/GHItemCatalog.h"
 #include "Inventory/GHMaterials.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "Data/GHOfferRules.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Crc.h"
@@ -97,6 +98,8 @@ namespace GH::Offers
             else if (Row.Kind == TEXT("Buy")) Entry.Kind = K::Buy;
             else return TEXT("Kind");
             if (Row.Station != TEXT("Camp")) return TEXT("Station");
+            if (!Row.PlanetId.IsEmpty() && !GetDefault<UGHPlanetCatalog>()->Find(Row.PlanetId)) return TEXT("PlanetId");
+            Entry.PlanetId = Row.PlanetId;
             if (!ResolveProduct(Row.Item, Entry)) return TEXT("Item");
             const bool Sell = Entry.Kind == K::Sell;
             if (!Number(Row.Quantity, Entry.Quantity, Sell ? F::SellQuantity : F::BuyQuantity, Entry.Material()))
@@ -186,6 +189,7 @@ namespace GH::Offers
                 Add(Entry.ProductId);
                 Add(Entry.Label.Len());
                 Hash = FCrc::StrCrc32(*Entry.Label, Hash);
+                if (Entry.IsTrade()) Hash = FCrc::StrCrc32(*Entry.PlanetId, Hash);
                 AddNumber(Entry.Quantity);
                 AddNumber(Entry.UnitPrice);
                 AddNumber(Entry.DurationMs);

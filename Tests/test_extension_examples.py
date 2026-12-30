@@ -38,16 +38,25 @@ class ExtensionTest(unittest.TestCase):
         config = (ROOT / "Config/DefaultGame.ini").read_text(encoding="utf-8-sig")
         policies = re.findall(r'^\+Policies=\(Key="(\w+)"', config, re.M)
         sites = {}
-        for name in ("A1", planet):
+        for name in ("A1", planet, "B1"):
             line, = re.findall(rf'^\+Planets=\(Id="{name}",(.+)\)$', config, re.M)
             sites[name] = dict(re.findall(r'(\w+)=\(?"?(\w+)', line))
             site = sites[name]
             self.assertLessEqual(int(site["MinDiameterM"]), size)
             self.assertLessEqual(size, int(site["MaxDiameterM"]))
             self.assertIn(site["Streaming"], policies)
-            self.assertEqual(site["Templates"], template)
-        self.assertEqual(sites["A1"]["Streaming"], sites[planet]["Streaming"])
-        self.assertIn(template, {r["TemplateId"] for r in rows(DATA / "World/PlanetTemplates.csv")})
+            self.assertEqual(site["Templates"], "CopperHill" if name == "B1" else template)
+        self.assertEqual({site["Streaming"] for site in sites.values()}, {"Wide"})
+        self.assertNotIn("WildMonsterIds", sites["A1"])
+        self.assertEqual((sites["A2"]["WildMonsterIds"], sites["B1"]["WildMonsterIds"]), ("6101", "6102"))
+        templates = {r["TemplateId"]: r for r in rows(DATA / "World/PlanetTemplates.csv")}
+        forest, hill = templates[template], templates[sites["B1"]["Templates"]]
+        self.assertEqual(forest["MinCopper"], hill["MinCopper"])
+        self.assertLess(int(forest["CopperMaxGrade"]), int(hill["CopperMaxGrade"]))
+        self.assertLess(int(hill["CopperMaxGrade"]), 1200)
+        local, = [r for r in rows(DATA / "Economy/Shops.csv") if r["Id"] == "1012"]
+        self.assertEqual(tuple(local[k] for k in ("PlanetId", "Kind", "Item", "Quantity", "UnitPrice")),
+                         ("A2", "Sell", "Stone", "2", "1"))
         with patch("verify_planets.run") as run:
             self.assertTrue(run_case("editor", "A2Restore", 7812))
             run.assert_called_once_with("editor", "a2", 7812, restore=True)

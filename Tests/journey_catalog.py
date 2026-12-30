@@ -123,6 +123,11 @@ def published_version(case, data):
             if len(stale) != 2 or stale[0] == stale[1] or shop_version == recipe_version:
                 print("未验证两名玩家用配方版本交易时均被拒绝")
                 return None
+            remote = re.findall(r"Journey id=\d+ action=27 owner=(\S+) result=1 replay=0 "
+                                rf".* definition=1012 catalog={shop_version}\b", data)
+            if sorted(remote) != sorted(stale):
+                print("未验证同两名玩家提交有效版本的异星收购时均被拒绝")
+                return None
         return published.groups()
 
 

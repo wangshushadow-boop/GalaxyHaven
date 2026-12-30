@@ -23,7 +23,7 @@ bool UGHWildlife::PlaceFixture(int32 Index, const AGHPlanetCharacter* Near)
     if (bTarget && (!IsValid(Near) || Near->GetWorld() != &World || !Near->IsPlayerControlled() || Near->Health() <= 0))
         return false;
     const FVector Origin = bTarget ? Near->GetActorLocation() : FVector::ZeroVector;
-    const int32 MonsterId = bPair ? 6101 : Species[Index % Species.Num()];
+    const int32 MonsterId = Species[bPair ? 0 : Index % Species.Num()];
     for (int32 Attempt = 0; Attempt < 32; ++Attempt)
     {
         FVector Up = Random.VRand();

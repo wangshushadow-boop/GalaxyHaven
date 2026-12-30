@@ -31,6 +31,7 @@ struct FGHPlanetDefinition
     UPROPERTY() int32 MaxDiameterM = 0;
     UPROPERTY() int32 DefaultDiameterM = 0; // 未指定时按银河种子在区间内采样。
     UPROPERTY() FString Streaming;
+    UPROPERTY() TArray<int32> WildMonsterIds; // 留空表示所有野外物种。
 
     int32 DiameterFor(uint32 GalaxySeed) const;
 

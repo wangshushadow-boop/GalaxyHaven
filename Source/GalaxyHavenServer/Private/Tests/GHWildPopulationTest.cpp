@@ -176,7 +176,8 @@ bool FGHWildPopulationTest::RunTest(const FString&)
         int32 Distant = 0;
         for (const auto& Walker : AI->Herd)
         {
-            if (!TestTrue(TEXT("远近槽位均分配稳定巢号"), Walker.MonsterId > 0 && Walker.SiteId >= 0)) return true;
+            if (!TestTrue(TEXT("远近巢位均使用本星群落"),
+                Game->Catalogs().Monsters().WildMonsterIds.Contains(Walker.MonsterId) && Walker.SiteId >= 0)) return true;
             if (!Scene->HasObserver(Walker.Home, false))
             {
                 ++Distant;
@@ -347,7 +348,7 @@ bool FGHWildPopulationTest::RunTest(const FString&)
         Down();
         SetWall(Original, 50., ECC_WorldDynamic);
         AI->Simulate(W, {});
-        TestTrue(TEXT("固定阻挡重绑邻巢"), Beast->Encounter() == 4 && W.Home != Original &&
+        TestTrue(TEXT("固定阻挡重绑邻巢后保留物种"), Beast->Encounter() == 4 && Beast->MonsterId() == Definition && W.Home != Original &&
             Beast->GetActorLocation().Equals(W.Home, .1));
         Wall->SetCollisionEnabled(ECollisionEnabled::NoCollision);
         Down();

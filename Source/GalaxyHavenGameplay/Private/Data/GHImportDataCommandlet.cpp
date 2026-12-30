@@ -125,7 +125,6 @@ int32 UGHImportDataCommandlet::Main(const FString& Params)
 #if WITH_EDITOR
     using namespace GH::Data;
     const bool CheckOnly = FParse::Param(*Params, TEXT("CheckOnly"));
-    if (FParse::Param(*Params, TEXT("PlanetMapsOnly"))) return PreparePlanetMaps(CheckOnly) ? 0 : 1;
     FCandidates Tables;
     if (FString Error = ReadSources(Tables); !Error.IsEmpty())
     {
@@ -135,7 +134,6 @@ int32 UGHImportDataCommandlet::Main(const FString& Params)
     // 谨慎策略夹具与正式服共用同一个烘焙目录。检查时一次列出树和各表的全部差异。
     const auto Update = CheckOnly ? GH::AI::EWildTreeUpdate::CheckOnly : GH::AI::EWildTreeUpdate::CreateMissing;
     bool bValid = GH::AI::PrepareWildTree(Update);
-    bValid &= PreparePlanetMaps(CheckOnly);
     if (!bValid && !CheckOnly) return 1;
     int32 Changed = 0, Rows = 0;
     for (const auto& Entry : Tables)
@@ -148,7 +146,7 @@ int32 UGHImportDataCommandlet::Main(const FString& Params)
             bValid = false;
         }
     }
-    if (!bValid) return 1;
+    if (!PreparePlanetMaps(CheckOnly) || !bValid) return 1;
     UE_LOG(LogTemp, Display, TEXT("DataTables OK tables=%d rows=%d saved=%d check=%d"),
         Tables.Num(), Rows, Changed, CheckOnly);
     return 0;

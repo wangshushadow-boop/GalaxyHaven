@@ -54,21 +54,21 @@ namespace GH::Offers
     const FGHOffer* ResolveDefinition(EGHAction Action, int32 Id, const UWorld* World)
     {
         const auto* Game = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
-        return Game ? ResolveDefinition(Action, Id, Game->Catalogs().Offers()) : nullptr;
+        return Game ? ResolveDefinition(Action, Id, Game->Catalogs().Offers(), Game->GetChart().Generation.PlanetId) : nullptr;
     }
 
-    const FGHOffer* ResolveDefinition(EGHAction Action, int32 Id, const FGHOffers& Entries)
+    const FGHOffer* ResolveDefinition(EGHAction Action, int32 Id, const FGHOffers& Entries, const FString& PlanetId)
     {
         const auto* Line = Entries.For(Action).Find(Id);
-        return Line && MatchesAction(Action, *Line) ? Line : nullptr;
+        return Line && MatchesAction(Action, *Line, PlanetId) ? Line : nullptr;
     }
 
-    bool MatchesAction(EGHAction Action, const FGHOffer& Line)
+    bool MatchesAction(EGHAction Action, const FGHOffer& Line, const FString& PlanetId)
     {
         using K = EGHOfferKind;
         switch (Action)
         {
-        case EGHAction::Trade: return Line.IsTrade();
+        case EGHAction::Trade: return Line.IsTrade() && Line.AvailableAt(PlanetId);
         case EGHAction::StartRecipe: return Line.Kind == K::Work;
         case EGHAction::BuildMill: return Line.Kind == K::Facility;
         case EGHAction::CraftRecipe: return Line.Kind == K::Craft;

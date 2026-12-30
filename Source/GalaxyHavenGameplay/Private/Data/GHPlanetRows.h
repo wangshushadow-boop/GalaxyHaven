@@ -21,6 +21,7 @@ struct FGHPlanetTemplateRow : public FTableRowBase
     UPROPERTY(EditAnywhere) int32 WallThicknessM = 0;
     UPROPERTY(EditAnywhere) int32 MinCopper = 0;
     UPROPERTY(EditAnywhere) int32 MinStone = 0;
+    UPROPERTY(EditAnywhere) int32 CopperMaxGrade = MIN_int32;
     UPROPERTY(EditAnywhere) int32 CandidateLimit = 0;
     UPROPERTY(EditAnywhere) int32 BaseTemperatureC = 0;
     UPROPERTY(EditAnywhere) int32 RainfallMm = 0;
@@ -36,6 +37,7 @@ struct FGHPlanetTemplateRow : public FTableRowBase
 
 namespace GH::Data
 {
+    FString ReadPlanetTemplates(TArray<FGHPlanetTemplateRow>& Rows);
     // 仅在整行校验通过后更新输出。生成线程使用冻结的数值，不再访问资产。
     FString ReadPlanetTemplate(const FString& TemplateId, FGHPlanetTemplateRow& Out);
 }

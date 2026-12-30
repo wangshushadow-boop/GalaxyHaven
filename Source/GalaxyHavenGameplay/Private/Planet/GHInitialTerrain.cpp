@@ -22,7 +22,7 @@ namespace GH::Planet
         namespace Terrain = gametools::terrain;
 
         // 算法、坐标约定和量化规则随地表版本更新，独立于星图版本。
-        constexpr int32 SurfaceVersion = 12;
+        constexpr int32 SurfaceVersion = 13;
 
         TOptional<FGHPlanetGeneration> Describe(const FString& Id, int32 Diameter, uint32 Seed,
             int32 Candidate, const FString& TemplateId, FGHPlanetTemplateRow& Config)
@@ -43,7 +43,7 @@ namespace GH::Planet
                 Radii.CoreM, Radii.ActiveM, Radii.PreloadM, Radii.CacheM, int32(Config.bResourceForest),
                 Config.ReliefM, Config.RegionScaleM, Config.RidgeHeightM, Config.RidgeHalfWidthM,
                 Config.CaveRadiusM, Config.CaveDepthM, Config.SoilDepthM, Config.PlateauRadiusM, Config.PassOffsetM,
-                Config.WallThicknessM, Config.MinCopper, Config.MinStone, Config.CandidateLimit,
+                Config.WallThicknessM, Config.MinCopper, Config.MinStone, Config.CopperMaxGrade, Config.CandidateLimit,
                 Config.BaseTemperatureC, Config.RainfallMm, Config.RunoffPercent, Config.RiverThresholdM3,
                 Config.TreeCoverPercent, Config.TreeSpacingM, Config.TreeWood})
                 Values += TEXT("|") + LexToString(Value);
@@ -156,7 +156,7 @@ namespace GH::Planet
             const double Buried = QuantizeM(Land.Radius + Ground.HeightM - Position.Size());
             if (Ground.SoilDepthM > 0. && Buried < Ground.SoilDepthM) return Soil;
             if (Layout.Caves.CopperSeam(Position)) return CopperOre;
-            return Veins.Material(P, Buried);
+            return Veins.Material(P, Buried, Config.CopperMaxGrade);
         }
     };
 
@@ -234,7 +234,7 @@ namespace GH::Planet
         const auto* SiteGrid = &Initial->Climate.SurfaceGrid();
         if (SiteGrid->directions().size() != 2562)
         {
-            // 初林气候网更密，独立选取四级球网，不依赖不同细分层的编号关系。
+            // 资源林气候网更密，独立选取四级球网，不依赖不同细分层的编号关系。
             static const auto Grid = Sphere::SphereGrid::build(4);
             if (!Grid) return {};
             SiteGrid = &*Grid;

@@ -33,15 +33,17 @@ class JourneyResultsTest(unittest.TestCase):
             for path in ("Economy/Shops", "Economy/Recipes", "Building/Facilities"))
         header = f"Offers shops=11/{shops} recipes=22/{recipes} facilities=33/{facilities}\n"
         rejected = "".join(f"Journey id=5 action=27 owner={p} result=2 replay=0 revision=2 definition=1091 catalog=22\n"
+                           f"Journey id=13 action=27 owner={p} result=1 replay=0 revision=2 definition=1012 catalog=11\n"
                            for p in ("A", "B"))
         versions = published_version("CatalogReject", header + rejected)
         self.assertEqual(versions, ("11", "22", "33"))
-        result = "NetworkCatalogReject OK driver=1 rejected=11 shops=11 recipes=22 facilities=33"
+        result = "NetworkCatalogReject OK driver=1 rejected=12 shops=11 recipes=22 facilities=33"
         self.assertTrue(verify_version("CatalogReject", "Client1", result, versions))
         with redirect_stdout(StringIO()):
             self.assertFalse(verify_version("CatalogReject", "Client2", result.replace("recipes=22", "recipes=11"), versions))
             self.assertIsNone(published_version("CatalogReject", header + rejected.replace("owner=B", "owner=A")))
             self.assertIsNone(published_version("CatalogReject", header + rejected.replace("catalog=22", "catalog=11")))
+            self.assertIsNone(published_version("CatalogReject", header + rejected.replace("result=1", "result=0", 1)))
 
     def test_trade_and_order_have_distinct_receipts(self):
         shops, recipes, facilities = (catalog_size("JourneyCatalog", path)

@@ -35,7 +35,8 @@ namespace GH::Journey
             break;
         case A::Trade: case A::StartRecipe: case A::CraftRecipe: case A::BuildMill:
             Find(State.Catalogs().Offers().For(Action), Selected.Line);
-            if (Selected.Line && !Offers::MatchesAction(Action, *Selected.Line)) Selected.Result = R::Invalid;
+            if (Selected.Line && !Offers::MatchesAction(Action, *Selected.Line, State.GetChart().Generation.PlanetId))
+                Selected.Result = R::Invalid;
             break;
         default:
             if (Id || ExpectedVersion.Get(0)) Selected.Result = R::Invalid;

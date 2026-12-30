@@ -1,6 +1,9 @@
 #include "Galaxy/GHGalaxyChart.h"
 #include "Galaxy/GHGalaxySubsystem.h"
 #include "Galaxy/GHGalaxyHost.h"
+#include "Galaxy/GHWorldCatalogs.h"
+#include "Data/GHPlanetRows.h"
+#include "Inventory/GHMaterials.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "Planet/GHHomeTerrain.h"
@@ -125,6 +128,44 @@ TSharedPtr<GH::Planet::FHomeTerrain> FGHGalaxyChart::Generate(const UWorld& Worl
     else for (auto& Home : Homes) if (Home.Id == Id) Home.DiameterM = DiameterM;
     bFailed = false;
     return Field;
+}
+
+void FGHGalaxyChart::DescribeSites(const UGHWorldCatalogs& Catalogs)
+{
+    // 只在发布时汇总已登记星球，未开放的星位保留旋臂概况。实时价格由当地营地报价。
+    TArray<FGHPlanetTemplateRow> Rows;
+    if (const auto Error = GH::Data::ReadPlanetTemplates(Rows); !Error.IsEmpty())
+    {
+        UE_LOG(LogTemp, Error, TEXT("星图资源读取失败 %s"), *Error);
+        return;
+    }
+    const auto* Catalog = GetDefault<UGHPlanetCatalog>();
+    const auto& Monsters = Catalogs.Monsters();
+    const auto TemplateFor = [&](const FString& Id)
+    {
+        return Rows.FindByPredicate([&](const auto& R){ return R.TemplateId.Equals(Id, ESearchCase::CaseSensitive); });
+    };
+    const auto* Home = Catalog->Find(Catalog->PresetHomeId);
+    const auto* Baseline = Home ? TemplateFor(Home->Templates[0]) : nullptr;
+    const auto Describe = [&](FGHChartPlanet& Node)
+    {
+        const auto* Site = Catalog->Find(Node.Id);
+        if (!Site) return;
+        const auto* Row = TemplateFor(Node.Id == Generation.PlanetId ? Generation.TemplateId : Site->Templates[0]);
+        if (!Row) return;
+        const bool bRich = Baseline && Row->CopperMaxGrade > Baseline->CopperMaxGrade;
+        Node.Resources = FString::Printf(TEXT("木材 %d 份/株 · %s、铁矿"), Row->TreeWood, bRich ? TEXT("富铜矿带") : TEXT("铜矿"));
+        TArray<FString> Species, Purchases;
+        for (int32 Id : Monsters.ResolveWildMonsterIds(Site->WildMonsterIds))
+            Species.Add(Monsters.Find(Id)->Label);
+        for (const auto& Offer : Catalogs.Offers().Shops.Entries)
+            if (Offer.Kind == EGHOfferKind::Sell && !Offer.PlanetId.IsEmpty() && Offer.AvailableAt(Node.Id))
+                Purchases.AddUnique(GH::Inventory::MaterialName(Offer.Material()));
+        if (!Species.IsEmpty()) Node.Resources += TEXT("\n野外物种　") + FString::Join(Species, TEXT("、"));
+        if (!Purchases.IsEmpty()) Node.Resources += TEXT("\n本地收购　") + FString::Join(Purchases, TEXT("、"));
+    };
+    for (auto& Node : Planets) Describe(Node);
+    for (auto& Node : Homes) Describe(Node);
 }
 
 TOptional<FGHChartPlanet> FGHGalaxyChart::LandingNode(const FGHPlanetDefinition& Definition) const

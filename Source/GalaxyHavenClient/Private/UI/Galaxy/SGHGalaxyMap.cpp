@@ -200,6 +200,7 @@ void SGHGalaxyMap::UpdateDetails()
             if (!Trails.IsEmpty()) AddInfo(TEXT("从台地出发采集"), FString::Join(Trails, TEXT("   /   ")));
         }
     }
+    if (!bCenter && !P.Resources.IsEmpty()) AddInfo(TEXT("物产与营地"), P.Resources);
     if (P.bHome)
     {
         AddInfo(TEXT("地貌"), TEXT("山脊、平原、岩洞"));
@@ -207,8 +208,7 @@ void SGHGalaxyMap::UpdateDetails()
     }
     else
     {
-        AddInfo(bCenter ? TEXT("公共设施") : TEXT("可采资源"),
-                bCenter ? FString(TEXT("任务大厅、商店、家园登记处")) : P.Resources);
+        if (bCenter) AddInfo(TEXT("公共设施"), TEXT("任务大厅、商店、家园登记处"));
         AddInfo(TEXT("通行规则"), bCenter ? TEXT("公共安全区") : P.bFree ? TEXT("免费往返") : TEXT("普通航线"));
     }
     if (!bCenter) AddInfo(TEXT("从主星出发"), Canvas->Route());

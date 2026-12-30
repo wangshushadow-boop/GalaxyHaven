@@ -21,11 +21,12 @@ namespace GH::Camp
             const auto Offer = GH::Economy::Price(&Entry, World);
             if (!Offer) return INVTEXT("商品报价暂不可用");
             // 主行按实际结算材料和方向展示，自定义名称不能代替报价。
-            const FString Trade = FString::Printf(TEXT("%s%s"), Offer->Quantity > 0 ? TEXT("买入") : TEXT("出售"),
-                GH::Inventory::MaterialName(Offer->Item));
+            const auto* Item = GH::Inventory::MaterialName(Offer->Item);
+            const FString Trade = FString::Printf(TEXT("%s%s"), Offer->Quantity > 0 ? TEXT("买入") : TEXT("出售"), Item);
             FString Text = FString::Printf(TEXT("%s ×%d   %s%lld 星币"),
                 *Trade, FMath::Abs(Offer->Quantity), Offer->Coins > 0 ? TEXT("+") : TEXT(""), Offer->Coins);
-            if (Entry.Label != Trade) Text += TEXT("\n") + Entry.Label;
+            if (!Entry.PlanetId.IsEmpty()) Text += Offer->Quantity < 0 ? TEXT("\n本地收购") : TEXT("\n本地供应");
+            if (Entry.Label != Trade && Entry.Label != Item) Text += TEXT("\n") + Entry.Label;
             return FText::FromString(Text);
         }
         FString Inputs;

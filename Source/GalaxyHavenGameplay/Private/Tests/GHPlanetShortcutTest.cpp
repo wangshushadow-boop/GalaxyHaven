@@ -3,6 +3,7 @@
 #include "Planet/GHHomeLayout.h"
 #include "Planet/GHChunkStreaming.h"
 #include "Planet/GHLandform.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "Galaxy/GalaxyMap.h"
 #include "Misc/AutomationTest.h"
 
@@ -15,18 +16,23 @@ bool FGHPlanetShortcutTest::RunTest(const FString&)
     using namespace GH::Inventory;
     bool bHall = false, bBranch = false;
     // 按稳定序号重建首个可生成的候选。完整通行验收由专服现场执行。
-    for (int32 Diameter : {200, 400, 500, 600})
+    struct FCase { const TCHAR* Id; int32 Diameter; uint32 GalaxySeed = 2026; };
+    const FCase Worlds[] = {{TEXT("H1"), 200}, {TEXT("A1"), 400}, {TEXT("A1"), 500}, {TEXT("A1"), 600},
+        {TEXT("B1"), 400}, {TEXT("B1"), 500}, {TEXT("B1"), 600},
+        {TEXT("B1"), 400, 3141}, {TEXT("B1"), 500, 3141}, {TEXT("B1"), 600, 3141}};
+    for (const auto& [Id, Diameter, GalaxySeed] : Worlds)
     {
-        const bool bForest = Diameter != 200;
-        const auto Template = bForest ? TEXT("Forest") : TEXT("Home");
-        const auto TerrainSeed = GH::Galaxy::Sample(2026, bForest ? "A1/surface" : "H1/surface");
+        const auto* Site = GetDefault<UGHPlanetCatalog>()->Find(Id);
+        if (!Site) return false;
+        const auto& Template = Site->Templates[0];
+        const auto TerrainSeed = GH::Galaxy::Sample(GalaxySeed, std::string(TCHAR_TO_UTF8(Id)) + "/surface");
         FGHPlanetTemplateRow Config;
         if (!GH::Data::ReadPlanetTemplate(Template, Config).IsEmpty()) return false;
         TSharedPtr<FHomeTerrain> Field;
         int32 Candidate = 0;
         for (; Candidate < Config.CandidateLimit; ++Candidate)
         {
-            const auto G = DescribePlanet(bForest ? TEXT("A1") : TEXT("H1"), Diameter, TerrainSeed, Candidate, Template);
+            const auto G = DescribePlanet(Id, Diameter, TerrainSeed, Candidate, Template);
             if (!G) return false;
             Field = FHomeTerrain::Create(*G);
             if (Field) break;
@@ -104,7 +110,7 @@ bool FGHPlanetShortcutTest::RunTest(const FString&)
             Copper += Plan.Amounts[CopperOre];
             TestEqual(TEXT("已挖位置不再产铜"), Field->PlanBrush(ETool::Dig, Wall, Side, 0).Amounts[CopperOre], 0);
         }
-        AddInfo(FString::Printf(TEXT("diameter_m=%d candidate=%d mined_copper=%d"), Diameter, Candidate, Copper));
+        AddInfo(FString::Printf(TEXT("id=%s galaxy=%u diameter_m=%d candidate=%d mined_copper=%d"), Id, GalaxySeed, Diameter, Candidate, Copper));
         TestTrue(TEXT("洞内实际开挖的铜矿达到模板下限"), Copper >= Config.MinCopper);
     }
     TestTrue(TEXT("固定样板覆盖洞厅和支洞"), bHall && bBranch);

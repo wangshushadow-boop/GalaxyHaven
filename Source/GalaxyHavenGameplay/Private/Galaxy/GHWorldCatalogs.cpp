@@ -20,7 +20,7 @@ void UGHWorldCatalogs::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
     DOREPLIFETIME(UGHWorldCatalogs, ItemCatalogVersion);
 }
 
-void UGHWorldCatalogs::Publish()
+void UGHWorldCatalogs::Publish(const FString& PlanetId)
 {
     if (!GetOwner()->HasAuthority()) return;
     ItemCatalogVersion = GH::Pack::ItemCatalogVersion();
@@ -28,7 +28,7 @@ void UGHWorldCatalogs::Publish()
     // 新世界启动时装载一次。目录不可用时保留星球、移动与战斗。
     // 只沿引用方向加载，委托错误不会使已验证的怪物和掉落失效。
     FString WorldError = GH::Rewards::LoadCatalog(LootCatalog, GetWorld());
-    if (WorldError.IsEmpty()) WorldError = GH::Monsters::LoadCatalog(MonsterCatalog, LootCatalog, GetWorld());
+    if (WorldError.IsEmpty()) WorldError = GH::Monsters::LoadCatalog(MonsterCatalog, LootCatalog, GetWorld(), PlanetId);
     if (WorldError.IsEmpty()) WorldError = GH::Quests::LoadCatalog(QuestCatalog, MonsterCatalog, LootCatalog, GetWorld());
     if (!WorldError.IsEmpty())
     {

@@ -17,7 +17,7 @@ class GALAXYHAVENGAMEPLAY_API UGHWorldCatalogs : public UActorComponent
 public:
     UGHWorldCatalogs();
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
-    void Publish();
+    void Publish(const FString& PlanetId);
     const FGHOffers& Offers() const { return OfferCatalogs; }
     const FGHSkillCatalog& Skills() const { return SkillCatalog; }
     const FGHQuestCatalog& Quests() const { return QuestCatalog; }

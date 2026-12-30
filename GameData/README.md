@@ -18,7 +18,7 @@
 | 新建生产设施、修改建厂费用 | [Facilities.csv](Building/Facilities.csv) | [FacilityCosts.csv](Building/FacilityCosts.csv) 管建厂费用，配方的 `Station` 决定在哪生产 |
 | 方材用料、重量和承载 | [方材配方与物性](#stock) | 营地按材质和长度批量加工，施工从随身建材仓扣除成品 |
 | 技能学习价格、位移速度和时长 | [Skills.csv](Combat/Skills.csv) | [Effects.csv](Combat/Effects.csv) 控制施放消耗和冷却 |
-| H1、A1、A2 地貌、水系、气候、树木和选图条件 | [PlanetTemplates.csv](World/PlanetTemplates.csv) | 专服与客户端使用同一份模板，单位见字段说明 |
+| H1、A1、A2、B1 地貌、水系、气候、树木和选图条件 | [PlanetTemplates.csv](World/PlanetTemplates.csv) | 专服与客户端使用同一份模板，单位见字段说明 |
 | 委托目标、达标数量、交单奖励 | [Quests.csv](World/Quests.csv) | [Monsters.csv](World/Monsters.csv) 控制目标的生命、反击和刷新 |
 | 野外物种、栖息偏好、生命、伤害和复活时间 | [Monsters.csv](World/Monsters.csv) | `Site=Field`，用 `TableId` 指定掉落组 |
 | 击败怪物后掉什么、掉多少、概率多大 | [LootEntries.csv](World/LootEntries.csv) | [LootTables.csv](World/LootTables.csv) 定义掉落组，怪物通过 `TableId` 选择一组 |
@@ -94,7 +94,7 @@ Loot_7003,7003,
 Loot_7003,7003,"铁背兽,矿物掉落"
 ```
 
-其他列应填有效值，按样例用 `-` 表示不适用的字段。避免单元格首尾空格、额外的说明行和 `#` 注释行。数值列只填数字，单位看字段定义，例如 4 秒填 `4000` 毫秒。支持 F10 的字段也可以填写允许的参数键。
+除公共商品的 `PlanetId` 可留空外，其他业务列应填有效值，按样例用 `-` 表示不适用的字段。避免单元格首尾空格、额外的说明行和 `#` 注释行。数值列只填数字，单位看字段定义，例如 4 秒填 `4000` 毫秒。支持 F10 的字段也可以填写允许的参数键。
 
 ### 编号的唯一范围
 
@@ -218,6 +218,7 @@ Loot_7003,7003,"铁背兽,矿物掉落"
 
 一行对应一个交易选项。`Kind` 以玩家为视角，`Buy` 表示支付星币买入，`Sell` 表示交出材料换取星币。`Station` 填 `Camp`，`Item` 填[材料键](#materials)或物品编号。
 
+- `PlanetId` 留空表示公共商品。填写一个已登记的星位编号时区分大小写，商品编号仍须全表唯一。例如 `SellStone` 只在 A2 收购 2 份石材，每份 1 星币。客户端筛选和专服结算都使用当前世界的星位。
 - `Quantity` 是一次交易的份数，范围 1–2048。`UnitPrice` 是每份单价，范围 1–100000 星币。一次交易的总价等于数量乘以单价。
 - 例如 `BuySoil` 的数量为 2、单价为 2，点击一次花 4 星币买到 2 份泥土。若只想降低价格，改 `UnitPrice`，保留 `Quantity`。
 - 同一种材料可以买卖各一行，分别设置编号、显示名、数量和价格。注意比较买入和卖出的每份价格。
@@ -336,9 +337,9 @@ FireRedBrick_Wood,2003,Wood,1,每炉消耗一份木材
 <a id="world"></a>
 ## 7. World　星球、委托、怪物和战利品
 
-### [PlanetTemplates.csv](World/PlanetTemplates.csv)　家园与初林
+### [PlanetTemplates.csv](World/PlanetTemplates.csv)　家园与资源星
 
-[登陆目录](../Config/DefaultGame.ini)引用的模板须各有一行，`TemplateId` 区分大小写。专服默认选择湿润家园 `Home`，加 `-GHPlanetTemplate=Arid` 选择干旱家园。初林 A1 和苔谷 A2 共用 `Forest`。列入 `ResourceForests` 的模板必须有径流和成河阈值，河岸采集路线依赖这两项。模板随新世界生效。修改数值后重新导入，专服与客户端需使用相同版本的资产。表中不保存本局地表种子和星球直径，这两项来自服务端发布的生成描述。
+[登陆目录](../Config/DefaultGame.ini)引用的模板须各有一行，`TemplateId` 区分大小写。专服默认选择湿润家园 `Home`，加 `-GHPlanetTemplate=Arid` 选择干旱家园。初林 A1 和苔谷 A2 共用 `Forest`，铜丘 B1 使用 `CopperHill`。列入 `ResourceForests` 的模板必须有径流和成河阈值，河岸采集路线依赖这两项。模板随新世界生效。修改数值后重新导入，专服与客户端需使用相同版本的资产。表中不保存本局地表种子和星球直径，这两项来自服务端发布的生成描述。
 
 | 字段 | 用途 | 允许范围（整数，长度用米） |
 |---|---|---|
@@ -353,6 +354,7 @@ FireRedBrick_Wood,2003,Wood,1,每炉消耗一份木材
 | `PassOffsetM` | 山口沿山脊偏离直达路线的距离，候选再浮动 ±2 米 | 16–24 |
 | `WallThicknessM` | 山脊两侧短洞之间最薄处的目标厚度 | 3–4 |
 | `MinCopper`、`MinStone` | 洞内默认挖掘可触及的铜矿、石材最低份数 | 各 1–100 |
+| `CopperMaxGrade` | 天然矿带中矿化值不高于此值的采样点产铜。单位为万分位，独立于任务铜矿和试挖下限 | −10000～1199，常规模板 −1400，铜丘 −900 |
 | `CandidateLimit` | 专服从序号 0 起最多尝试的候选数 | 1–16 |
 | `BaseTemperatureC` | 赤道基准球面气温，随纬度和海拔修正 | −10～45 摄氏度 |
 | `RainfallMm` | 区域变化前的年雨量 | Home、Forest 500～3000，Arid 0～300 毫米 |
@@ -387,6 +389,8 @@ LootEntries  TableId=7003 的三行   铁矿、铜矿、金属
 - 「矿道守卫」要求击败 1 只铁背兽，交单获得 160 星币。改成击败 2 只就把 `Target` 改为 `2`。若要调整击败时得到的矿石，去改 LootEntries。
 
 ### [Monsters.csv](World/Monsters.csv)　怪物的战斗数值、刷新与栖息偏好
+
+在 [登陆目录](../Config/DefaultGame.ini) 的星位行设置 `WildMonsterIds`。省略或留空列表时使用全部 `Site=Field` 物种。A2 选用 `(6101)`，B1 选用 `(6102)`。重复、未知或营地物种编号会使目录校验失败。建群、选巢和复活沿用本星列表，掉落仍按物种的 `TableId` 查询。
 
 | 字段 | 含义 | 铁背兽 `6003` 的例子 |
 |---|---|---|

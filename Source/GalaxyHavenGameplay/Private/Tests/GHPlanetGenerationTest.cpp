@@ -8,6 +8,7 @@
 #include "Planet/GHPlanetCatalog.h"
 #include "Misc/AutomationTest.h"
 #include "Planet/GHHomeTerrain.h"
+#include "Planet/GHOreVeins.h"
 #include "Planet/GHPlanetSpace.h"
 #include <gametools/planet/drainage.hpp>
 
@@ -19,7 +20,8 @@ bool FGHPlanetCatalogTest::RunTest(const FString&)
     const auto* Published = GetDefault<UGHPlanetCatalog>();
     const auto* Home = Published->Find(TEXT("H1"));
     const auto* Site = Published->Find(TEXT("A2"));
-    if (!TestTrue(TEXT("正式家园和公共星均可用"), Home && Site)) return false;
+    const auto* Hill = Published->Find(TEXT("B1"));
+    if (!TestTrue(TEXT("正式家园和公共星均可用"), Home && Site && Hill)) return false;
 
     // 用局部副本检查非默认节点，避免更改已加载的正式目录。
     auto* Draft = NewObject<UGHPlanetCatalog>();
@@ -27,11 +29,19 @@ bool FGHPlanetCatalogTest::RunTest(const FString&)
     Draft->Planets = {*Home, *Site};
     Draft->DefaultId = Site->Id;
     Draft->PresetHomeId = Home->Id;
-    Draft->ResourceForests = {TEXT("Forest")};
-    const TSet<FString> Names{TEXT("Home"), TEXT("Arid"), TEXT("Forest")};
+    Draft->ResourceForests = {TEXT("Forest"), TEXT("CopperHill")};
+    const TSet<FString> Names{TEXT("Home"), TEXT("Arid"), TEXT("Forest"), TEXT("CopperHill")};
     TestTrue(TEXT("公共星可作默认星球，预设独立指向家园"), Draft->Validate(Names).IsEmpty() &&
         Draft->StartSite({}, false) == &Draft->Planets[1] && Draft->StartSite({}, true) == &Draft->Planets[0]);
     TestNull(TEXT("预设不允许同时指定公共星"), Draft->StartSite(TEXT("A2"), true));
+    Draft->Planets.Add(*Hill);
+    auto& Extra = Draft->Planets.Last();
+    Extra.Id = TEXT("B2");
+    TestTrue(TEXT("复制铜丘定义并改星位即可复用模板、策略和物种"), Draft->Validate(Names).IsEmpty() &&
+        Draft->StartSite(Extra.Id, false) == &Extra && Extra.Streaming == TEXT("Wide") &&
+        Extra.WildMonsterIds == TArray<int32>{6102} && Extra.Allows(TEXT("CopperHill"), Extra.DiameterFor(3141)) &&
+        Extra.Allows(TEXT("CopperHill"), 400) && Extra.Allows(TEXT("CopperHill"), 600) &&
+        !Extra.Allows(TEXT("CopperHill"), 399) && !Extra.Allows(TEXT("CopperHill"), 601));
     auto& PublicSite = Draft->Planets[1];
     PublicSite.Id = Draft->DefaultId = TEXT("A9");
     TestTrue(TEXT("公共节点不存在时目录预检失败"), !Draft->StartSite({}, false) && !Draft->Validate(Names).IsEmpty());
@@ -98,7 +108,7 @@ bool FGHPlanetSamplingTest::RunTest(const FString&)
     const auto* FirstSite = Catalog->Find(TEXT("A1"));
     const auto* SecondSite = Catalog->Find(TEXT("A2"));
     const auto Extra = DescribePlanet(TEXT("A2"), 500, GH::Galaxy::Sample(2026, "A2/surface"), 0, TEXT("Forest"));
-    if (!TestTrue(TEXT("苔谷只增配一行，沿用初林策略"), FirstSite && SecondSite && Extra &&
+    if (!TestTrue(TEXT("苔谷沿用初林加载策略"), FirstSite && SecondSite && Extra &&
         FirstSite->Streaming == SecondSite->Streaming && !Catalog->Find(TEXT("Unknown")))) return false;
     FGHGalaxyChart Chart;
     Chart.Generation = *Extra;
@@ -178,6 +188,37 @@ bool FGHPlanetSamplingTest::RunTest(const FString&)
     return !HasAnyErrors();
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHPlanetOreTest, "GalaxyHaven.Chart.Generation.Ore",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+
+bool FGHPlanetOreTest::RunTest(const FString&)
+{
+    using namespace GH::Planet;
+    using namespace GH::Inventory;
+    FGHPlanetTemplateRow Forest, Hill;
+    const auto Grid = gametools::planet::SphereGrid::build(4);
+    if (!Grid || !GH::Data::ReadPlanetTemplate(TEXT("Forest"), Forest).IsEmpty() ||
+        !GH::Data::ReadPlanetTemplate(TEXT("CopperHill"), Hill).IsEmpty()) return false;
+
+    // 同一矿带、球网与埋深只替换铜阈值，排除任务洞、表土和施工覆盖。
+    int32 Added = 0;
+    for (uint32 Seed : {2026u, 3141u})
+    {
+        const FOreVeins Veins(GH::Galaxy::Sample(GH::Galaxy::Sample(Seed, "B1/surface"), "candidate/0"));
+        for (double Radius : {200., 250., 300.})
+            for (auto P : Grid->directions())
+            {
+                for (auto& V : P) V *= Radius - 12.;
+                const auto Old = Veins.Material(P, 12., Forest.CopperMaxGrade);
+                const auto New = Veins.Material(P, 12., Hill.CopperMaxGrade);
+                if (Old == New) continue;
+                if (!TestTrue(TEXT("富铜只把部分石材转为铜矿"), Old == Stone && New == CopperOre)) return false;
+                ++Added;
+            }
+    }
+    return TestTrue(TEXT("天然铜矿采样点确有增加"), Added > 0);
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHPlanetDrainageTest, "GalaxyHaven.Chart.Generation.Drainage",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
 
@@ -219,7 +260,7 @@ bool FGHPlanetEcologyTest::RunTest(const FString&)
     struct FCase { const TCHAR* Id; const TCHAR* Template; int32 Diameter; };
     const FCase Worlds[] = {{TEXT("H1"), TEXT("Home"), 180}, {TEXT("H1"), TEXT("Arid"), 240},
         {TEXT("A1"), TEXT("Forest"), 400}, {TEXT("A1"), TEXT("Forest"), 500}, {TEXT("A1"), TEXT("Forest"), 600},
-        {TEXT("A2"), TEXT("Forest"), 500}};
+        {TEXT("A2"), TEXT("Forest"), 500}, {TEXT("B1"), TEXT("CopperHill"), 500}};
     for (const auto& World : Worlds)
     {
         AddInfo(FString::Printf(TEXT("%s %s %d m"), World.Id, World.Template, World.Diameter));
@@ -297,7 +338,7 @@ bool FGHPlanetEcologyTest::RunTest(const FString&)
         const auto Routes = Field->Routes();
         const auto* Wood = Routes.FindByPredicate([](const auto& R){ return R.Kind == EResourceRoute::Wood; });
         const auto* Copper = Routes.FindByPredicate([](const auto& R){ return R.Kind == EResourceRoute::Copper; });
-        if (!TestTrue(TEXT("初林有两条独立可用的采集路线"), Routes.Num() == 2 && Wood && Copper &&
+        if (!TestTrue(TEXT("资源林有两条独立可用的采集路线"), Routes.Num() == 2 && Wood && Copper &&
             Wood->PointsM.Num() >= 2 && Copper->PointsM.Num() >= 2)) return false;
         for (const auto& Route : Routes)
         {

@@ -284,7 +284,7 @@ python3 Tests/verify_journey.py --quick DebugServer DebugDomains DebugPreset Deb
 
 ### P3 星球与区域
 
-- **P3.1**　专服按[可登陆目录](../Config/DefaultGame.ini)选择星位、模板、直径与加载策略。双端依据同一描述生成地表，核验版本与配置摘要。苔谷 A2 只登记现有节点，复用初林地貌与加载策略。专服用 GameTools 的闭区间映射选取直径，支持固定值。下局预设单独指定家园。校验拒绝伪主星与缺少水系的资源林。
+- **P3.1**　专服按[可登陆目录](../Config/DefaultGame.ini)选择星位、模板、直径与加载策略。双端依据同一描述生成地表，核验版本与配置摘要。苔谷 A2 复用初林地貌与加载策略。铜丘 B1 调整模板中的天然铜矿阈值，纳入地表摘要。野外物种与收购范围分别由怪物目录和商品目录校验，独立于地表。专服用 GameTools 的闭区间映射选取直径，支持固定值。下局预设单独指定家园。校验拒绝伪主星与缺少水系的资源林。
 - **P3.2**　[星球实例](../Source/GalaxyHavenGameplay/Public/Planet/GHPlanetInstance.h)提供世界厘米与星心局部米换算、重力和地表查询，关联地形、建筑及专服生态。地锚和区块共用坐标换算。感知和近战射线等待沿途碰撞就绪。休眠保留当代生命上限，复活才读取新配置。[星球宿主](../Source/GalaxyHavenGameplay/Private/Galaxy/GHGalaxyHost.cpp)在同一进程内按需创建独立 UE 世界。每个世界有自己的网络复制、物理和计时器。
 - **P3.3**　GameTools 合并区块需求。UE 安装完成后按变化区块通知[区域组件](../Source/GalaxyHavenGameplay/Private/Planet/GHRegionPresence.cpp)。物件跨块时整批只判断一次，最后一块离场才停用。箱子和工坊自行切换碰撞与外观，区域通知无权结算工单、修改库存或删除建筑。营地和工坊按完整外观和作业区的并集订阅，施工占地不变。
 
@@ -352,7 +352,7 @@ GameTools 通过 111 项单测、34 项示例和 27 项独立验证。游戏通�
 |---|---|---|
 | 非位移技能 | [矿石识别 3093](../Tests/GameData/SkillVariant/Skills.csv)在[技能目录](../Source/GalaxyHavenGameplay/Private/Abilities/GHSkillCatalog.cpp)登记测试行为，在[能力模块](../Source/GalaxyHavenGameplay/Private/Abilities/GHAbilities.h)增加 `UGHPassiveAbility`，由 [SkillClass](../Source/GalaxyHavenGameplay/Private/Abilities/GHAbilities.cpp) 仅在自动化构建中映射 | 复用 GAS 授予与回收，禁止主动施放，营地和换角恢复无需区分技能。SkillServer、SkillVariant 核对购买、恢复和重放。 |
 | 第二款扩容背包 | [远行背包 130](../Tests/GameData/ItemVariant/Rules.csv)和配方 2073 只改测试目录 | 沿用背部槽位和外观，容量由定义决定。ItemServer、CraftAndWear 验证两格和四格背包切换及缩容拒绝。 |
-| 同类新星球 | [苔谷 A2](../Config/DefaultGame.ini)复用 A1 的 Forest 和 Wide，仅登记已有星位 | 生成与区域加载无需判断星球编号。A2Restore 调用 `verify_planets.py a2 --restore` 同一流程，检查落点、碰撞和重连。 |
+| 同类新星球 | [苔谷 A2](../Config/DefaultGame.ini)复用 A1 的 Forest 和 Wide，并单独配置荒原狼和石材收购 | 星图按模板与已发布目录显示物产，营地和专服共用商品适用范围。A2Restore 调用 `verify_planets.py a2 --restore` 同一流程，检查落点、碰撞和重连。 |
 | 可选采集任务 | [委托 5291](../Tests/GameData/GatherQuest/Quests.csv)由任务模块订阅已提交的采集结果 | 任务负责进度去重，采集和交易无需知道任务编号。QuestServer、GatherQuest、GatherOff 分别验证拒绝与重复通知、计数及关闭任务后正常交易。 |
 
 **P6.3**　运行 `python3 -B Tests/verify_journey.py --quick UnifiedRace StockFall BridgeWorkshop`。前两场分别验证争建和脱落。第三场由[客户端](../Source/GalaxyHavenClient/Private/Tests/BridgeWorkshopNetworkTest.cpp)和[专服](../Source/GalaxyHavenServer/Private/Tests/GHBridgeWorkshopTest.cpp)在一局内完成下表流程。单独验证时只传对应场景名。

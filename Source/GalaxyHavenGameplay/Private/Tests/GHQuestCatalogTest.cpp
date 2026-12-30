@@ -89,6 +89,29 @@ bool FGHQuestCatalogTest::RunTest(const FString&)
     const int32 DefaultVersion = Catalog.Version;
     const int32 DefaultSpecies = Monsters.Version;
     const int32 DefaultLoot = Loot.Version;
+    {
+        FGHMonsterCatalog Forest, Ridge;
+        const auto Load = [&](const TCHAR* Id, FGHMonsterCatalog& Out)
+        {
+            return GH::Monsters::BuildCatalog(MonsterRows, Out, Loot, nullptr, Id).IsEmpty();
+        };
+        if (!TestTrue(TEXT("本星只生成指定野兽，完整定义仍可用于异星查询"),
+            Load(TEXT("A2"), Forest) && Load(TEXT("B1"), Ridge) &&
+            Forest.WildMonsterIds == TArray<int32>{6101} && Ridge.WildMonsterIds == TArray<int32>{6102} &&
+            Forest.Find(6102) && Ridge.Find(6101) && Forest.Version != Ridge.Version &&
+            Forest.Version != DefaultSpecies && !Forest.CaptureValues(nullptr))) return false;
+        const int32 Before = Ridge.Version;
+        TestTrue(TEXT("未知星球拒绝发布并保留原群落"), !Load(TEXT("Missing"), Ridge) &&
+            Ridge.Version == Before && Ridge.WildMonsterIds == TArray<int32>{6102});
+        auto Missing = MonsterRows;
+        Missing.RemoveAll([](const auto& Row){ return Row.Id == 6102; });
+        TestTrue(TEXT("导入时也复核其他星球的引用，缺失物种不覆盖原目录"),
+            GH::Monsters::BuildCatalog(Missing, Ridge, Loot).Contains(TEXT("B1")) && Ridge.Version == Before);
+        TestTrue(TEXT("空列表允许全部野兽"), Forest.ResolveWildMonsterIds() == Monsters.WildMonsterIds);
+        TestTrue(TEXT("配置顺序不影响抽样"), Forest.ResolveWildMonsterIds({6102, 6101}) == Monsters.WildMonsterIds);
+        for (int32 Invalid : {0, -1, 6001, 6101, MAX_int32})
+            TestTrue(TEXT("未知、重复、非正或营地编号均拒绝整个列表"), Forest.ResolveWildMonsterIds({6101, Invalid}).IsEmpty());
+    }
     for (auto Weight : {&FGHMonsterRow::OpenWeight, &FGHMonsterRow::GroveWeight,
         &FGHMonsterRow::BankWeight, &FGHMonsterRow::HighlandWeight})
     {
@@ -362,7 +385,7 @@ bool FGHQuestCatalogTest::RunTest(const FString&)
     auto* Live = Game ? Game->FindComponentByClass<UGHWorldCatalogs>() : nullptr;
     if (!TestNotNull(TEXT("独立测试世界目录"), Live)) return false;
     World->SetGameState(Game);
-    Live->Publish();
+    Live->Publish(TEXT("H1"));
     auto* Store = World->GetSubsystem<UGHDebugTuning>();
     if (TestNotNull(TEXT("测试世界调参表"), Store))
     {

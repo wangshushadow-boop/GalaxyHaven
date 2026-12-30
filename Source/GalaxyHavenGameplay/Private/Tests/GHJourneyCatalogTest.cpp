@@ -44,6 +44,28 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
         AddError(Error);
         return false;
     }
+    {
+        const auto* Local = ResolveDefinition(A::Trade, 1012, Catalog, TEXT("A2"));
+        if (!TestTrue(TEXT("本地收购限于指定星球，公共商品不受影响"),
+            Local && !ResolveDefinition(A::Trade, 1012, Catalog, TEXT("A1")) &&
+            !ResolveDefinition(A::Trade, 1012, Catalog) && ResolveDefinition(A::Trade, 1002, Catalog, TEXT("A2"))))
+            return false;
+        FAmounts StoneStock{};
+        StoneStock[Stone] = 2;
+        FGHInventorySnapshot Stock;
+        Stock.Layout.Initialize(StoneStock);
+        Stock.Revision = 1;
+        int64 Coins = 0;
+        TestTrue(TEXT("苔谷收购两份石材支付两星币"),
+            GH::Economy::Exchange(Local, Stock, Coins, nullptr) == EGHResult::Success &&
+            Stock.Quantity(Stone) == 0 && Coins == 2);
+        auto Changed = Rows;
+        Changed.Shops.FindByPredicate([](const auto& Row){ return Row.Id == 1012; })->PlanetId = TEXT("A1");
+        FGHOffers Moved;
+        TestTrue(TEXT("改变收购地点只更新商品版本"), BuildCatalog(Changed, Moved).IsEmpty() &&
+            Catalog.Shops.Version != Moved.Shops.Version && Catalog.Recipes.Version == Moved.Recipes.Version &&
+            Catalog.Facilities.Version == Moved.Facilities.Version && ResolveDefinition(A::Trade, 1012, Moved, TEXT("A1")));
+    }
     // 先核对完整目录。后续要注入重号、越界和额外工厂，只保留约定的基础条目。
     Rows.Shops.RemoveAll([](const auto& Row){ return Row.Id < 1001 || Row.Id > 1004; });
     Rows.Recipes.RemoveAll([](const auto& Row){ return Row.Id != 2001 && Row.Id != 2002; });
@@ -126,6 +148,8 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
     Invalid(TEXT("Quantity"), [](auto& R){ R.Shops[0].Quantity.Reset(); R.Shops[0].UnitPrice.Reset(); });
     Invalid(TEXT("UnitPrice"), [](auto& R){ R.Shops[0].UnitPrice = TEXT("9223372036854775807"); });
     Invalid(TEXT("Station"), [](auto& R){ R.Shops[0].Station = TEXT("Mill"); });
+    Invalid(TEXT("PlanetId"), [](auto& R){ R.Shops[0].PlanetId = TEXT("a2"); });
+    Invalid(TEXT("PlanetId"), [](auto& R){ R.Shops[0].PlanetId = TEXT("Unknown"); });
     Invalid(TEXT("Kind"), [](auto& R){ R.Shops[0].Kind = TEXT("Skip"); });
     Invalid(TEXT("Enabled"), [](auto& R){ R.Recipes[0].Enabled = TEXT("?"); });
     Invalid(TEXT("Behavior"), [](auto& R){ R.Facilities[0].Behavior = TEXT("Other"); });

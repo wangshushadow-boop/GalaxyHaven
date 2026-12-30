@@ -1,7 +1,7 @@
 """按玩家、降落区域和快照批次核对三端日志，不依赖连接顺序。"""
 import unittest
 
-from verify_planets import check_landings
+from verify_planets import CASES, check_landings, check_population
 
 
 class PlanetLandingTest(unittest.TestCase):
@@ -57,3 +57,21 @@ class PlanetLandingTest(unittest.TestCase):
                                ("Server", "id=2 slot=0", "id=1 slot=0"), ("Server", "rev=0 terrain=2", "rev=0 terrain=1")):
             with self.subTest(name=name, value=old), self.assertRaises(ValueError):
                 check_landings({**self.logs, name: self.logs[name].replace(old, new)}, 2026)
+
+
+class PlanetSitesTest(unittest.TestCase):
+    def test_planet_matrix(self):
+        for seed in (2026, 3141):
+            sites = [(site, diameter) for site, diameter, _, s in CASES.values() if s == seed]
+            self.assertEqual({site for site, _ in sites}, {"H1", "A1", "A2", "B1"})
+            self.assertEqual({d for site, d in sites if site == "B1"}, {400, 500, 600})
+
+    def test_species(self):
+        row = "WildPopulation round=1 present=4 planet=B1 algo=v3 species6102=4"
+        check_population(row, "B1")
+        check_population(row.replace("B1", "A2").replace("6102", "6101"), "A2")
+        check_population(row.replace("B1", "A1") + " species6101=0", "A1")
+        for bad in ("", row.replace("6102", "6101"), row.replace("=4", "=0"),
+                    row + " species6101=0", row.replace("present=4", "present=5")):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                check_population(bad, "B1")

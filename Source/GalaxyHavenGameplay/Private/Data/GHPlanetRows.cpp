@@ -1,5 +1,6 @@
 #include "Data/GHPlanetRows.h"
 #include "Data/GHDataTables.h"
+#include "Planet/GHOreVeins.h"
 #include "Planet/GHPlanetCatalog.h"
 
 namespace GH::Data
@@ -28,6 +29,8 @@ namespace GH::Data
         if (!FMath::IsWithinInclusive(Row.MinCopper, 1, 100) || !FMath::IsWithinInclusive(Row.MinStone, 1, 100) ||
             !FMath::IsWithinInclusive(Row.CandidateLimit, 1, 16))
             return TEXT("石材和铜矿下限各为 1–100 份，候选上限须为 1–16");
+        if (Row.CopperMaxGrade < -10000 || Row.CopperMaxGrade >= Planet::FOreVeins::IronMinGrade)
+            return FString::Printf(TEXT("PlanetTemplates 的 CopperMaxGrade 须在 [-10000, %d) 内"), Planet::FOreVeins::IronMinGrade);
 
         if (!FMath::IsWithinInclusive(Row.BaseTemperatureC, -10, 45) ||
             !FMath::IsWithinInclusive(Row.RainfallMm, 0, 3000))
@@ -48,13 +51,11 @@ namespace GH::Data
         return {};
     }
 
-    FString ReadPlanetTemplate(const FString& TemplateId, FGHPlanetTemplateRow& Out)
+    FString ReadPlanetTemplates(TArray<FGHPlanetTemplateRow>& Rows)
     {
-        TArray<FGHPlanetTemplateRow> Rows;
         if (auto Error = Read(PlanetTemplatesPath, Rows); !Error.IsEmpty()) return Error;
         const auto* Catalog = GetDefault<UGHPlanetCatalog>();
         TSet<FString> Names;
-        const FGHPlanetTemplateRow* Selected = nullptr;
         for (auto& Row : Rows)
         {
             if (Row.TemplateId.IsEmpty() || Names.Contains(Row.TemplateId)) return TEXT("星球模板编号缺失或重复");
@@ -62,9 +63,16 @@ namespace GH::Data
             Row.bResourceForest = Catalog->ResourceForests.ContainsByPredicate([&](const FString& Name)
                 { return Name.Equals(Row.TemplateId, ESearchCase::CaseSensitive); });
             if (auto Error = ValidateTemplate(Row); !Error.IsEmpty()) return Row.TemplateId + TEXT(" ") + Error;
-            if (TemplateId.Equals(Row.TemplateId, ESearchCase::CaseSensitive)) Selected = &Row;
         }
-        if (auto Error = Catalog->Validate(Names); !Error.IsEmpty()) return Error;
+        return Catalog->Validate(Names);
+    }
+
+    FString ReadPlanetTemplate(const FString& TemplateId, FGHPlanetTemplateRow& Out)
+    {
+        TArray<FGHPlanetTemplateRow> Rows;
+        if (auto Error = ReadPlanetTemplates(Rows); !Error.IsEmpty()) return Error;
+        const auto* Selected = Rows.FindByPredicate([&](const auto& Row)
+            { return TemplateId.Equals(Row.TemplateId, ESearchCase::CaseSensitive); });
         if (!Selected) return TEXT("未知星球模板 ") + TemplateId;
         Out = *Selected;
         return {};

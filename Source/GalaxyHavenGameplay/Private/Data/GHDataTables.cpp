@@ -6,6 +6,7 @@
 #include "Misc/CommandLine.h"
 
 #if WITH_EDITOR || WITH_DEV_AUTOMATION_TESTS
+#include "Data/GHJourneyRows.h"
 #include "DataTableUtils.h"
 #include "Misc/FileHelper.h"
 #include "Serialization/Csv/CsvParser.h"
@@ -119,7 +120,8 @@ namespace GH::Data
             for (int32 J = 0; J < Cells.Num(); ++J)
             {
                 const FString Value(Cells[J]);
-                if (Value.IsEmpty() && J > 0 && Columns[J]->GetFName() == TEXT("Comment")) continue;
+                if (Value.IsEmpty() && J > 0 && (Columns[J]->GetFName() == TEXT("Comment") ||
+                    (Type == FGHShopRow::StaticStruct() && Columns[J]->GetFName() == GET_MEMBER_NAME_CHECKED(FGHShopRow, PlanetId)))) continue;
                 bool Valid = !Value.IsEmpty() && Value == Value.TrimStartAndEnd();
                 if (!J)
                     Valid &= Value.Len() < NAME_SIZE && !FName(*Value).IsNone() &&

@@ -20,10 +20,13 @@ ROOT = workspace.ROOT
 # 星球用例在 UE 内等待 300 秒，另给进程启动和结果写入留出时间。
 PLANET_TIMEOUT = 330
 
-# 同一银河种子比较大小。干旱家园另测一个种子，覆盖非默认初始地貌。
+# 两个银河种子使用相同的星位和尺度，另测干旱家园。
 CASES = {"home": ("H1", 200, "Home", 2026), "arid": ("H1", 240, "Arid", 3141),
          "a2": ("A2", 500, "Forest", 2026),
-         **{str(d): ("A1", d, "Forest", 2026) for d in (400, 500, 600)}}
+         **{str(d): ("A1", d, "Forest", 2026) for d in (400, 500, 600)},
+         **{f"b{d}": ("B1", d, "CopperHill", 2026) for d in (400, 500, 600)}}
+CASES.update({f"{key}-3141": (planet, size, template, 3141)
+              for key, (planet, size, template, seed) in CASES.items() if seed == 2026})
 METRIC = re.compile(r"LogTemp: Display: GalaxyHaven (?:planet perf )?(select|field|scene|update|join|forest|route) (.*)")
 
 
@@ -86,12 +89,25 @@ def check_landings(logs, seed):
         require(confirmed == (build, terrain, crc), name + " 降落区域修订或碰撞不一致")
 
 
+def check_population(text, planet):
+    expected = {"A2": {"6101"}, "B1": {"6102"}}.get(planet, {"6101", "6102"})
+    populated = False
+    for row in re.findall(r"\bWildPopulation [^\r\n]+", text):
+        counts = dict(re.findall(r" species(\d+)=(\d+)", row))
+        present = int(one(row, r" present=(\d+)"))
+        require(f" planet={planet} " in row and set(counts) == expected and
+                sum(map(int, counts.values())) == present, f"{planet} 野外物种或数量不符 {row}")
+        populated |= present > 0
+    require(populated, f"{planet} 没有野外种群记录")
+
+
 def collect(folder, names, case, serial):
     planet, size, template, _ = CASES[case]
     logs = {name: read_log(folder / f"{name}.log") for name in names}
     report = {name: metrics(text) for name, text in logs.items()}
     server = report["Server"]
     check_landings(logs, CASES[case][3])
+    check_population(logs["Server"], planet)
     description = one(logs["Server"], r"LogTemp: Display: GalaxyHaven planet (id=.*)")
     require(description.startswith(f"id={planet} ") and f" diameter={size} template={template} " in description,
             f"启动参数不符 {description}")
@@ -128,7 +144,7 @@ def collect(folder, names, case, serial):
             sum(forest[k + "_trees"] for k in zones[1:]) == forest["trees"] == server["scene"][0]["living"],
             "生态分区面积或树数不符")
     require(all(0 <= s["trunks"] <= s["living"] for s in server["scene"]), "驻留树干超过全星存活树数")
-    if template == "Forest":
+    if template in ("Forest", "CopperHill"):
         routes = {row["kind"]: row for row in server["route"]}
         require(set(routes) == {"wood", "copper"} and
                 all(r["length_m"] > 0 and r[k] > 0 for k, r in routes.items()), "森林模板路线没有有效收益")
@@ -214,6 +230,7 @@ if __name__ == "__main__":
     config = json.loads((ROOT / "dependencies.yaml").read_text(encoding="utf-8"))["unreal"]
     host = workspace.host_platform()
     editor = workspace.engine(workspace.resolve(config, "UE_ROOT"), config) / "Binaries" / host.name / host.editor
+    workspace.ensure_world_data(editor)
     for case in args.cases or CASES:
         if case not in CASES:
             parser.error("未知场景 " + case)

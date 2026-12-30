@@ -5,6 +5,7 @@
 #include "GHGalaxyChart.generated.h"
 
 namespace GH::Planet { class FHomeTerrain; }
+class UGHWorldCatalogs;
 struct FGHPlanetDefinition;
 
 // 星图上的导航数据。上游索引指向本次快照中的上一站，主星没有上一站。
@@ -51,6 +52,7 @@ struct FGHGalaxyChart
 
     // 获选地形直接移交专服，星图仅复制生成描述。
     TSharedPtr<GH::Planet::FHomeTerrain> Generate(const UWorld& World);
+    void DescribeSites(const UGHWorldCatalogs& Catalogs);
 
     TOptional<FGHChartPlanet> LandingNode(const FGHPlanetDefinition& Definition) const;
 

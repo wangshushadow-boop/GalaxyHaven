@@ -90,6 +90,7 @@ namespace GH::Camp
     int32 CatalogVersion(A Command, const AGHGalaxyGameState* Game)
     {
         if (!Game) return 0;
+        if (Command == A::Trade && Game->GetChart().Generation.PlanetId.IsEmpty()) return 0;
         if (Command == A::Learn || Command == A::Dash) return Game->Catalogs().Skills().Version;
         if (Command == A::Accept) return Game->Catalogs().Quests().Version;
         if ((Command == A::CraftRecipe || Command == A::StartRecipe) && (!Game->Catalogs().ItemVersion() ||

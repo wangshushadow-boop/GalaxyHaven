@@ -4,6 +4,7 @@
 #include "Combat/GHMonsterCatalog.h"
 #include "Misc/AutomationTest.h"
 #include "Planet/GHHomeTerrain.h"
+#include "Planet/GHPlanetCatalog.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHWildDistributionTest, "GalaxyHaven.Server.WildDistribution",
     EAutomationTestFlags::ServerContext | EAutomationTestFlags::EngineFilter)
@@ -114,6 +115,17 @@ bool FGHWildDistributionTest::RunTest(const FString&)
         !BuildOrders({Invalid[0]}, Catalog, Species, Seed, 0) && !BuildOrders({Invalid[1]}, Catalog, Species, Seed, 0));
 
     const auto Visible = [](const FSurfaceSite&) { return true; };
+    for (const auto* Id : {TEXT("A2"), TEXT("B1")})
+    {
+        const auto* Planet = GetDefault<UGHPlanetCatalog>()->Find(Id);
+        if (!TestNotNull(TEXT("单物种星球已登记"), Planet)) return false;
+        const auto Local = Catalog.ResolveWildMonsterIds(Planet->WildMonsterIds);
+        const auto Spec = MakePopulation(Seed, {20, 30}, Local);
+        auto Batch = Base;
+        Batch.Orders = BuildOrders(Sites, Catalog, Local, Seed, 0);
+        if (!TestTrue(TEXT("单物种可独立建群和选巢"), Local.Num() == 1 && Spec && Spec->FirstSpecies == 0 &&
+            Batch.Orders && Batch.Orders->ByMonster.Num() == 1 && SelectSite(Batch, Local[0], 0, {}, Visible))) return false;
+    }
     struct FCountCase { int32 Count, Quota; };
     const FCountCase Cases[] = {{1, 1}, {20, 3}, {24, 4}, {30, 5}, {64, 5}};
     for (const auto& C : Cases)

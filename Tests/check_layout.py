@@ -459,11 +459,14 @@ class WorkspaceTest(unittest.TestCase):
             maps = Path(temp) / "Content/GalaxyHaven/PlanetHosts"
             maps.mkdir(parents=True)
             (maps / "GH_H1.umap").touch()
-            workspace.ensure_planet_maps("Editor")
-            self.assertIn("-PlanetMapsOnly", run.call_args.args)
+            workspace.ensure_world_data("Editor")
+            self.assertEqual(run.call_count, 2)
+            self.assertIn("-run=GHImportData", run.call_args.args)
+            self.assertNotIn("-CheckOnly", run.call_args.args)
+            run.reset_mock()
             (maps / "GH_A1.umap").touch()
-            workspace.ensure_planet_maps("Editor")
-            run.assert_called_once()
+            workspace.ensure_world_data("Editor")
+            run.assert_not_called()
 
     def test_server_not_ready(self):
         server = Mock()

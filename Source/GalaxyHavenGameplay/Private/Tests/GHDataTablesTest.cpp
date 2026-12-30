@@ -39,6 +39,12 @@ bool FGHDataTablesTest::RunTest(const FString&)
     auto* Arid = Templates->FindRow<FGHPlanetTemplateRow>(TEXT("Planet_Arid"), TEXT("干旱家园"));
     if (!Forest || !Arid) return false;
     const auto Wet = *Forest;
+    for (int32 Grade : {-10001, 1200})
+    {
+        Forest->CopperMaxGrade = Grade;
+        TestTrue(TEXT("拒绝越界或与铁矿重叠的阈值"), ValidateCandidates(Batch).Contains(TEXT("CopperMaxGrade")));
+    }
+    Forest->CopperMaxGrade = Wet.CopperMaxGrade;
     Forest->RainfallMm = 140;
     Forest->RunoffPercent = Forest->RiverThresholdM3 = 0;
     TestTrue(TEXT("拒绝无水系的河岸资源林"), ValidateCandidates(Batch).Contains(TEXT("资源林")));

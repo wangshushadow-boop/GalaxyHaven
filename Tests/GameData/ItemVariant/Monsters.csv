@@ -2,3 +2,4 @@ Name,Id,Site,Brain,Label,Health,Power,RespawnMs,TableId,OpenWeight,GroveWeight,B
 Monster_6001,6001,Camp,Counter,训练兽,Training.MaxHealth,Combat.CounterPower,Training.RespawnMs,7001,0,0,0,0,林地清障的狩猎目标，击败后按配置计时刷新
 Monster_6002,6002,Camp,Counter,掘土兽,80,7,6000,7001,0,0,0,0,验证换种后旧攻击不能跨代命中
 Monster_6101,6101,Field,Hunter,荒原狼,Wildlife.MaxHealth,Wildlife.BitePower,Wildlife.RespawnMs,7101,3,4,4,1,野外群落的普通猎食者，生命、撕咬与复活时间可通过 F10 调整
+Monster_6102,6102,Field,Hunter,岩背狼,120,16,18000,7102,2,2,1,5,岩背狼使用独立矿物掉落表

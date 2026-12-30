@@ -3,3 +3,5 @@ Loot_7001_1,7001,1,Metal,1,Loot.LootOne,训练兽掉落一份金属的抽取权�
 Loot_7001_2,7001,2,Metal,2,Loot.LootTwo,训练兽掉落两份金属的抽取权重
 Loot_7001_3,7001,3,Metal,3,Loot.LootThree,训练兽掉落三份金属的抽取权重
 Loot_7101_1,7101,1,Fiber,1,1,普通材料跨表引用
+Loot_7102_1,7102,1,IronOre,2,3,岩背狼掉落两份铁矿
+Loot_7102_2,7102,2,CopperOre,2,1,岩背狼较少掉落两份铜矿

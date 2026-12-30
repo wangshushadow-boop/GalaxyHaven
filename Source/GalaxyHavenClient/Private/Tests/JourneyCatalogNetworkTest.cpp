@@ -90,6 +90,8 @@ namespace GH::CatalogTests
                 if (Session.SendDefinition(A::Trade, 2091) || Session.SendDefinition(A::BuildMill, 1091) ||
                     Session.SendDefinition(A::StartRecipe, 8001) || Session.LastRequest().Id != LastId)
                     return Fail(TEXT("客户端接受了其他目录中的编号"));
+                if (!Catalog.Shops.Find(1012) || Session.SendDefinition(A::Trade, 1012) || Session.LastRequest().Id != LastId)
+                    return Fail(TEXT("家园应收到异星收购信息，但不可发起交易"));
                 Before = Bag;
                 Original = J;
                 Invalid = Session.LastRequest();
@@ -127,8 +129,9 @@ namespace GH::CatalogTests
                 Request.DefinitionId = Request.CatalogVersion = 0;
                 Request.PriceVersion = 0;
                 break;
+            case 12: Request.DefinitionId = 1012; break; // 绕过客户端，按有效目录和报价提交异星收购。
             default:
-                UE_LOG(LogTemp, Display, TEXT("NetworkCatalogReject OK driver=%d rejected=11 shops=%d recipes=%d facilities=%d"),
+                UE_LOG(LogTemp, Display, TEXT("NetworkCatalogReject OK driver=%d rejected=12 shops=%d recipes=%d facilities=%d"),
                     !bObserver, Catalog.Shops.Version, Catalog.Recipes.Version, Catalog.Facilities.Version);
                 return true;
             }

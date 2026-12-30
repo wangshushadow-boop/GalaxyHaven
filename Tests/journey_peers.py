@@ -22,7 +22,7 @@ ROLES = {
     "RiposteKill": (r"NetworkRiposteKill OK driver=(\d) health=52 applied=12 healed=4\+2 loot=(\d)", [("0", "0"), ("1", "1")]),
     "JourneyIsolation": (r"NetworkJourneyIsolation OK driver=(\d) hp=60 order=(\d)", [("0", "0"), ("1", "1")]),
     "Catalog": (r"NetworkCatalog OK driver=(\d) balance=(\d+) planks=(\d+)", [("0", "0", "0"), ("1", "13", "3")]),
-    "CatalogReject": (r"NetworkCatalogReject OK driver=(\d) rejected=11", ["0", "1"]),
+    "CatalogReject": (r"NetworkCatalogReject OK driver=(\d) rejected=12", ["0", "1"]),
     # 两个桥墩在修复前各受一发，修复后木墩两发、石墩五发才会断开。
     "WorkPose": (r"WorkPose (local|remote) OK", ["local", "remote"]),
     "PlayerSettings": (r"NetworkPlayerSettings OK fov=(\d+)", ["106", "83"]),

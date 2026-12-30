@@ -34,7 +34,6 @@ void AGHGalaxyGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
 void AGHGalaxyGameState::PublishChart()
 {
     if (!HasAuthority() || !Chart.Planets.IsEmpty()) return;
-    WorldCatalogs->Publish();
     FGHGalaxyChart Next;
     auto Field = Next.Generate(*GetWorld());
     if (!Field)
@@ -43,6 +42,8 @@ void AGHGalaxyGameState::PublishChart()
         return;
     }
     Chart = MoveTemp(Next);
+    WorldCatalogs->Publish(Chart.Generation.PlanetId);
+    Chart.DescribeSites(*WorldCatalogs);
     if (auto* Store = GetWorld()->GetSubsystem<UGHDebugTuning>())
     {
         ConfigureRules(*Store);

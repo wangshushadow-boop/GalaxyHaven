@@ -517,15 +517,31 @@ def run_multiplayer(editor, server_args, *, play_clients=None, debug_window=Fals
         raise
 
 
-def ensure_planet_maps(editor):
-    """运行时按星球分配独立的 UE 地图。首次联机或新增星球时补齐缺少的包。"""
+def check_data_sources():
+    for source in sorted((ROOT / "GameData").rglob("*.csv")):
+        try:
+            source.read_text(encoding="utf-8-sig")
+        except UnicodeDecodeError as exc:
+            raise ValueError(f"{source} 需要保存为 UTF-8") from exc
+    # 两种模式均先核对键、真实引用和索引，失败时不会启动 Editor 或写入资产。
+    run(sys.executable, "-B", ROOT / "Tests/check_debug_catalog.py")
+
+
+def import_data(editor, check=False):
+    run(editor, PROJECT, "-run=GHImportData", "-unattended", "-nosplash", "-nosound", "-nullrhi",
+        "-NoLiveCoding", "-NoPause", "-stdout", "-UTF8Output", "-log=GHImportData.log",
+        *(["-CheckOnly"] if check else []))
+
+
+def ensure_world_data(editor):
+    """首次运行或新增星球时，先从同一批配置更新数据表，再生成各星球的独立地图。"""
     settings = (ROOT / "Config/DefaultGame.ini").read_text(encoding="utf-8-sig")
     planets = re.findall(r'^\+Planets=\([^)]*?\bId="([A-Za-z0-9_]+)"', settings, re.MULTILINE)
     directory = ROOT / "Content/GalaxyHaven/PlanetHosts"
     if planets and all((directory / f"GH_{planet}.umap").is_file() for planet in planets):
         return
-    run(editor, PROJECT, "-run=GHImportData", "-PlanetMapsOnly", "-unattended", "-nullrhi",
-        "-nosound", "-nosplash", "-NoLiveCoding", "-NoPause", "-stdout", "-UTF8Output", "-log=GHPlanetMaps.log")
+    check_data_sources()
+    import_data(editor)
 
 
 def main():
@@ -571,20 +587,12 @@ def main():
     config = json.loads(original)
     unreal = resolve(config["unreal"], "UE_ROOT")
     if args.action == "data":
-        for source in sorted((ROOT / "GameData").rglob("*.csv")):
-            try:
-                source.read_text(encoding="utf-8-sig")
-            except UnicodeDecodeError as exc:
-                raise ValueError(f"{source} 需要保存为 UTF-8") from exc
-        # 两种模式均先核对键、真实引用和索引，失败时不会启动 Editor 或写入资产。
-        run(sys.executable, "-B", ROOT / "Tests/check_debug_catalog.py")
+        check_data_sources()
         binary = "UnrealEditor-Cmd.exe" if host is Win64 else host.editor
         editor = engine(unreal, config["unreal"]) / "Binaries" / host.name / binary
         if not editor.is_file():
             raise ValueError("请先编译 UnrealEditor 和 GalaxyHavenEditor")
-        run(editor, PROJECT, "-run=GHImportData", "-unattended", "-nosplash", "-nosound", "-nullrhi",
-            "-NoLiveCoding", "-NoPause", "-stdout", "-UTF8Output", "-log=GHImportData.log",
-            *(["-CheckOnly"] if args.check else []))
+        import_data(editor, args.check)
         return
     if args.action == "run":
         extra_debug = bool(args.debug_web or args.debug_world or args.debug_replay or args.debug_record)
@@ -636,8 +644,7 @@ def main():
                 build_tools(tools, host, unreal, revision, verify=False)
                 build_target(root, host, TARGETS["editor"], "-NoHotReloadFromIDE", "-NoEngineChanges", *modules)
             print("游戏模块已就绪。", flush=True)
-        if args.mode not in ("editor", "client"):
-            ensure_planet_maps(editor)
+        ensure_world_data(editor)
         entry = "/Engine/Maps/Entry" + (f"?GalaxySeed={args.seed}" if args.seed else "")
         if args.mode in ("play", "building"):
             server = [entry, "-server", "-nullrhi", "-port=7777", "-nosplash"]
