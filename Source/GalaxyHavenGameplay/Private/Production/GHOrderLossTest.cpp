@@ -4,7 +4,6 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Debug/GHBusinessValidation.h"
-#include "Players/GHInventoryReservations.h"
 #include "Production/GHOrderRules.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
@@ -95,13 +94,13 @@ bool FGHOrderLossTest::RunTest(const FString&)
         FGHInventorySnapshot Edge;
         Edge.Layout.Initialize({});
         Edge.Revision = LastRegularVersion - 1;
-        const auto Pending = GH::Players::PendingGrants(Remote);
+        const auto Pending = Remote.PendingGrants();
         TestTrue(TEXT("异星工单不可在本地领取，仍和本地工单共用写入预算"),
             !Remote.Production.Find(A) && Pending.Check(Edge) == EChange::DeliveryBlocked &&
             GH::Production::ReservedRevisions(Remote.Production, {}) == 8);
         auto Collected = Remote.Production.Places[0];
         Collected.Order.Stage = EGHOrder::Collected;
-        const auto Outstanding = GH::Players::PendingGrants(Remote, &Collected);
+        const auto Outstanding = Remote.PendingGrants(&Collected);
         TestTrue(TEXT("本地领取只释放本地预留，两个异星工单仍需要两次写入"),
             Outstanding.Orders.Num() == 2 && Outstanding.Check(Edge) == EChange::Success);
         --Edge.Revision;

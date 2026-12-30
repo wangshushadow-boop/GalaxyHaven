@@ -49,6 +49,8 @@ struct GALAXYHAVENGAMEPLAY_API FGHImpactEvent
     UPROPERTY() float DistanceCm = 0;
     UPROPERTY() float HeightCm = 0;
     UPROPERTY() float AngleDeg = 0;
+    // 近战回看沿用专服本次判定的触及距离、有效半角和目标半径（cm、度、cm）。
+    UPROPERTY() FVector_NetQuantize10 MeleeSector = FVector::ZeroVector;
 
     static FGHImpactEvent Contact(AGHPlanetCharacter& Pawn, const AActor& Other,
         EGHImpactSource Kind, FVector Position, FVector Direction);

@@ -11,17 +11,6 @@
 #include "Planet/GHPlanetCharacter.h"
 #include <gametools/resource/harvest.hpp>
 
-const GH::Resource::FCampSource AGHFieldStation::Sources[] = {
-    {EGHAction::Harvest, GH::Inventory::Wood, EGHParam::WoodYield, &AGHFieldStation::Wood, &AGHFieldStation::Tree},
-    {EGHAction::Mine, GH::Inventory::Metal, EGHParam::MetalYield, &AGHFieldStation::Metal, &AGHFieldStation::Vein}
-};
-
-const GH::Resource::FCampSource* AGHFieldStation::SourceFor(EGHAction Action)
-{
-    for (const auto& Source : Sources) if (Source.Action == Action) return &Source;
-    return nullptr;
-}
-
 void AGHFieldStation::RefreshDisplay()
 {
     if (IsAreaActive() && HasActorBegunPlay()) Display.ExecuteIfBound(*this, false);
@@ -50,7 +39,10 @@ void AGHFieldStation::BeginPlay()
 {
     Super::BeginPlay();
     if (HasAuthority())
-        for (const auto& Source : Sources) this->*Source.Stock = Source.Quantity(GetWorld());
+    {
+        Supply.Reset(UE_ARRAY_COUNT(GH::Resource::CampSources));
+        for (const auto& Source : GH::Resource::CampSources) Supply.Add(Source.Quantity(GetWorld()));
+    }
     Presence->Watch(LocalRegionBounds().TransformBy(GetActorTransform()),
         UGHRegionPresence::FChanged::CreateUObject(this, &ThisClass::OnRegionChanged));
     RefreshWorkArea();
@@ -158,8 +150,7 @@ void AGHFieldStation::RefreshWorkArea()
 void AGHFieldStation::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
-    DOREPLIFETIME(AGHFieldStation, Wood);
-    DOREPLIFETIME(AGHFieldStation, Metal);
+    DOREPLIFETIME(AGHFieldStation, Supply);
     DOREPLIFETIME(AGHFieldStation, Revision);
     DOREPLIFETIME(AGHFieldStation, OperatingSince);
     DOREPLIFETIME(AGHFieldStation, FloorId);
@@ -254,10 +245,11 @@ bool AGHFieldStation::HasSupport() const
     return MillSupport(MillMount,State->Planet().Structures().Pieces(),Actual) && Actual == MillMembers;
 }
 
-void AGHFieldStation::Take(const GH::Resource::FCampSource& Source, int32 Remaining)
+void AGHFieldStation::Take(int32 Slot, int32 Amount)
 {
-    this->*Source.Stock = Remaining;
-    this->*Source.Time = {int64(GetWorld()->GetTimeSeconds() * 1000.),
+    check(HasAuthority() && Supply.IsValidIndex(Slot));
+    Supply[Slot] = Amount;
+    Times[Slot] = {int64(GetWorld()->GetTimeSeconds() * 1000.),
         int64(GH::Debug::Read(GetWorld(),EGHParam::ResourceCooldownMs))};
     ++Revision;
     ForceNetUpdate();
@@ -278,12 +270,12 @@ void AGHFieldStation::Tick(float DeltaSeconds)
     }
     if (Revision == MAX_int32) return;
     bool bChanged = false;
-    for (const auto& Source : Sources)
+    for (int32 I = 0; I < Supply.Num(); ++I)
     {
-        int32& Amount = this->*Source.Stock;
+        int32& Amount = Supply[I];
         if (Amount) continue;
-        const auto& Time = this->*Source.Time;
-        const auto Result = gametools::resource::check_respawn(Amount, Source.Quantity(GetWorld()),
+        const auto& Time = Times[I];
+        const auto Result = gametools::resource::check_respawn(Amount, GH::Resource::CampSources[I].Quantity(GetWorld()),
             Time.Last, Time.DelayMs, int64(GetWorld()->GetTimeSeconds() * 1000.));
         Amount = Result.remaining_after;
         bChanged |= Result.respawned;

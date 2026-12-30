@@ -2,10 +2,24 @@
 
 #include "CoreMinimal.h"
 #include "Combat/GHImpactEvent.h"
+#include "Debug/GHParamId.h"
 
 class AGHPlanetCharacter;
 struct FGHTargetScope;
 namespace GH::Pack { enum class EEntry : uint8; }
+
+namespace GH::Melee
+{
+    // 普攻和末击共用轻击时限，蓄力各档依次对应 Light、Heavy、Full。
+    struct FWindowKeys { const TCHAR* Name; EGHParam Begin, End, Stop; };
+    inline constexpr FWindowKeys WindowKeys[] = {
+        {TEXT("普攻"), EGHParam::TapContactBeginMs, EGHParam::TapContactEndMs, EGHParam::ComboOpenMs},
+        {TEXT("末击"), EGHParam::ThirdContactBeginMs, EGHParam::ThirdContactEndMs, EGHParam::ComboOpenMs},
+        {TEXT("轻蓄"), EGHParam::LightContactBeginMs, EGHParam::LightContactEndMs, EGHParam::HeavyDurationMs},
+        {TEXT("重击"), EGHParam::HeavyContactBeginMs, EGHParam::HeavyContactEndMs, EGHParam::HeavyDurationMs},
+        {TEXT("满蓄"), EGHParam::FullContactBeginMs, EGHParam::FullContactEndMs, EGHParam::HeavyDurationMs}
+    };
+}
 
 // 新按压、预输入和已起招的攻击各自持有武器与判定范围的快照。
 struct FGHMeleeShape
@@ -22,7 +36,7 @@ struct FGHMeleeRules
 {
     FGHMeleeShape Shape;
     int32 DrainBp = 0;
-    FIntPoint Windows[5]; // 按 EStage 排列，末项是轻击终结。
+    FIntPoint Windows[UE_ARRAY_COUNT(GH::Melee::WindowKeys)];
     FGHMeleeControl Weak, Mid, Strong;
 
     bool Read(const UWorld* World, GH::Pack::EEntry Entry);
@@ -35,6 +49,7 @@ struct FGHMeleeContact
     EGHMissReason Reason = EGHMissReason::Invalid;
     FVector Point = FVector::ZeroVector;
     FVector Normal = FVector::ZeroVector;
+    FVector Sector = FVector::ZeroVector;
     float DistanceCm = 0.f, HeightCm = 0.f, AngleDeg = 0.f;
 };
 

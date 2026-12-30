@@ -95,12 +95,20 @@ namespace GH::Debug
             Model.Title=TEXT("空手三连与持剑四连  ·  曲线从轻蓄到超时前");
             Model.Keys={P::FirstPower,P::SecondPower,P::ThirdPower,P::BufferMs,P::ComboOpenMs,P::ComboCloseMs,
                 P::StrikeMs,P::StrikeEvadeMs,P::HeavyDurationMs,P::HeavyEvadeMs,
-                P::LightMs,P::HeavyMs,P::FullMs,P::TimeoutMs,P::ChargePower,P::ChargeStepMs,
-                P::TapContactBeginMs,P::TapContactEndMs,P::ThirdContactBeginMs,P::ThirdContactEndMs,
-                P::LightContactBeginMs,P::LightContactEndMs,P::HeavyContactBeginMs,P::HeavyContactEndMs,
-                P::FullContactBeginMs,P::FullContactEndMs,P::SwordOffsetMs,P::SwordReachCm,P::FistReachCm};
+                P::LightMs,P::HeavyMs,P::FullMs,P::TimeoutMs,P::ChargePower,P::ChargeStepMs};
             Model.Summary=GH::Melee::ValidateTiming(V);
             Model.Valid=Model.Summary.IsEmpty();
+            const double Offset=V(P::SwordOffsetMs);
+            FString Times;
+            for (const auto& W : GH::Melee::WindowKeys)
+            {
+                Model.Keys.Append({W.Begin,W.End});
+                if (!Model.Valid) continue;
+                const double Begin=V(W.Begin), End=V(W.End);
+                Times+=FString::Printf(TEXT("\n%s    拳 [%.0f, %.0f)   剑 [%.0f, %.0f) ms"),W.Name,
+                    Begin,End,Begin+Offset,End+Offset);
+            }
+            Model.Keys.Append({P::SwordOffsetMs,P::SwordReachCm,P::FistReachCm});
             if (!Model.Valid) return Model;
             FGHPressRules Rules;
             Rules.Timing.LightMs=int32(V(P::LightMs));
@@ -110,18 +118,6 @@ namespace GH::Debug
             Rules.ChargePower=int32(V(P::ChargePower));
             Rules.ChargeStepMs=int32(V(P::ChargeStepMs));
             const auto& T=Rules.Timing;
-            const double Offset=V(P::SwordOffsetMs);
-            FString Times;
-            const auto Window=[&](const TCHAR* Name,P Begin,P End)
-            {
-                Times+=FString::Printf(TEXT("\n%s    拳 [%.0f, %.0f)   剑 [%.0f, %.0f) ms"),Name,
-                    V(Begin),V(End),V(Begin)+Offset,V(End)+Offset);
-            };
-            Window(TEXT("普攻"),P::TapContactBeginMs,P::TapContactEndMs);
-            Window(TEXT("末击"),P::ThirdContactBeginMs,P::ThirdContactEndMs);
-            Window(TEXT("轻蓄"),P::LightContactBeginMs,P::LightContactEndMs);
-            Window(TEXT("重击"),P::HeavyContactBeginMs,P::HeavyContactEndMs);
-            Window(TEXT("满蓄"),P::FullContactBeginMs,P::FullContactEndMs);
             const int32 Maximum=Rules.Power(T.FullMs);
             for (int32 I=0; I<=100; ++I)
             {

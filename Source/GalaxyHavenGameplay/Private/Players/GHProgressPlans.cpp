@@ -2,7 +2,6 @@
 #include "Abilities/GHSkillCatalog.h"
 #include "Economy/GHTradePlans.h"
 #include "Inventory/GHInventoryComponent.h"
-#include "Players/GHInventoryReservations.h"
 #include "Players/GHPlayerSession.h"
 #include "Quest/GHQuestPlans.h"
 
@@ -20,7 +19,8 @@ namespace GH::Players
         if (!Journal.CanAdvance(EGHAction::Accept, &Next)) return R::JournalLimit;
         if (bGather)
         {
-            if (const auto Result = CheckInventory(*Bag, Next, Journal.Production); Result != R::Success) return Result;
+            const auto Result = Journal.PendingGrants(nullptr, &Next).Check(*Bag);
+            if (Result != Inventory::EChange::Success) return Inventory::InventoryResult(Result);
         }
         if (Out) *Out = MoveTemp(Next);
         return R::Success;

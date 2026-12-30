@@ -25,7 +25,8 @@ namespace GH::Building::Validation
 
     bool ValidStockEdit(const FPieceState& Old, const FPieceState& P, double EndTolerance)
     {
-        return P.Rotation == Old.Rotation && P.Spec.Shape == Old.Spec.Shape && P.Spec.Material == Old.Spec.Material &&
+        return P.Rotation == Old.Rotation && P.Spec.Shape == Old.Spec.Shape &&
+            P.Spec.Material == Old.Spec.Material && P.Spec.Finish == Old.Spec.Finish &&
             P.Spec.StartCm >= Old.Spec.StartCm && Module::EndCm(P.Spec) <= Module::EndCm(Old.Spec)+EndTolerance;
     }
 

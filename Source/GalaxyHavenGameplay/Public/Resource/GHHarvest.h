@@ -1,36 +1,42 @@
 #pragma once
 
+#include "Debug/GHParamId.h"
 #include "Inventory/GHMaterials.h"
 #include "Shared/GHAction.h"
 
 class AActor;
-class AGHFieldStation;
-enum class EGHParam : uint16;
 class UGHInventoryComponent;
 struct FGHInventorySnapshot;
 struct FGHInventoryReservation;
 
 namespace GH::Resource
 {
-    // 营地采木、采矿和地表采挖能直接产出的材料。合成品和交易品不产生采集记录。
-    inline bool CanGather(uint8 Material)
-    {
-        using namespace Inventory;
-        return Material < MaterialCount() && (Material == Wood || Material == Metal ||
-            (Material >= Soil && Material <= CopperOre));
-    }
-
-    // 动作、材料、实时产量、复制库存和刷新时间按点位绑定。
-    struct FHarvestTime { int64 Last = 0, DelayMs = 5000; };
+    // 表序对应营地复制的点位顺序，库存和刷新计时只由设施持有。
     struct FCampSource
     {
         EGHAction Action;
         Inventory::EResource Item;
         EGHParam YieldParam;
-        int32 AGHFieldStation::*Stock;
-        FHarvestTime AGHFieldStation::*Time;
         GALAXYHAVENGAMEPLAY_API int32 Quantity(const UWorld* World) const;
     };
+    inline constexpr FCampSource CampSources[] = {
+        {EGHAction::Harvest, Inventory::Wood, EGHParam::WoodYield},
+        {EGHAction::Mine, Inventory::Metal, EGHParam::MetalYield}
+    };
+
+    constexpr int32 CampSlot(EGHAction Action)
+    {
+        for (int32 I = 0; I < int32(UE_ARRAY_COUNT(CampSources)); ++I)
+            if (CampSources[I].Action == Action) return I;
+        return INDEX_NONE;
+    }
+
+    inline bool CanGather(uint8 Material)
+    {
+        if (Material >= Inventory::MaterialCount()) return false;
+        for (const auto& Source : CampSources) if (Source.Item == Material) return true;
+        return Material >= Inventory::Soil && Material <= Inventory::CopperOre;
+    }
 
     struct FHarvestPlan
     {

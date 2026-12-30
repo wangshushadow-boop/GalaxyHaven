@@ -6,7 +6,6 @@
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Inventory/GHInventoryPlacement.h"
 #include "Players/GHPlayerTransactions.h"
-#include "Players/GHInventoryReservations.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Players/GHPlayerSession.h"
 #include "Production/GHProductionPlans.h"
@@ -28,7 +27,7 @@ EGHResult FGHProductionService::CommitOrder(UGHPlayerSession& Session, UGHInvent
     auto& Order = Candidate.Order;
     const auto Status = GH::Production::PlanOrder(Action, Recipe, Station->FacilityId, Bag, Order, Session.GetWorld());
     if (Status != R::Success) return Status;
-    const auto Pending = GH::Players::PendingGrants(J, &Candidate);
+    const auto Pending = J.PendingGrants(&Candidate);
 
     // 玩家与工人竞争同一份库存。装备回调只能看到工单与库存都已提交的状态。
     return Inventory.CommitSnapshot(MoveTemp(Bag), Expected.Inventory, Expected.Layout, [&]

@@ -1,9 +1,9 @@
 #include "Debug/GHBusinessValidation.h"
 #include "Data/GHOfferRules.h"
 #include "Players/GHPlayerSession.h"
-#include "Players/GHInventoryReservations.h"
 #include "Production/GHOrderRules.h"
 #include "Rewards/GHLootTable.h"
+#include "Resource/GHHarvest.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
@@ -46,7 +46,7 @@ namespace GH::Debug
             if (!bFits)
                 return TEXT("容量无法容纳待退原料或工单成品");
         }
-        if (Players::CheckInventory(Next, Journal.Quest, Journal.Production) != EGHResult::Success)
+        if (Journal.PendingGrants().Check(Next) != EChange::Success)
             return TEXT("剩余库存操作次数不足以完成委托或交付工单");
         return {};
     }
@@ -63,13 +63,14 @@ namespace GH::Debug
                 return TEXT("每张掉落表至少一项权重须大于零");
         }
         const bool bLimits = Changed(P::WoodLimit) || Changed(P::MaterialLimit);
-        for (P Key : {P::ChestCost, P::BowWood, P::WoodYield, P::MetalYield})
-        {
-            const P Limit = Key == P::MetalYield ? P::MaterialLimit : P::WoodLimit;
+        TArray<TPair<P, P>, TInlineAllocator<4>> Costs;
+        for (P Key : {P::ChestCost, P::BowWood}) Costs.Emplace(Key, P::WoodLimit);
+        for (const auto& Source : Resource::CampSources)
+            Costs.Emplace(Source.YieldParam, Source.Item == Wood ? P::WoodLimit : P::MaterialLimit);
+        for (const auto& [Key, Limit] : Costs)
             if ((bLimits || Changed(Key)) && Amount(Key) > Amount(Limit))
                 return FString::Printf(TEXT("%s=%d 超过 %s=%d"),
                     Debug::Def(Key).Key, Amount(Key), Debug::Def(Limit).Key, Amount(Limit));
-        }
 
         // 运行中只读取本局目录。导入、启动和显式保存时还没有本局目录，从当前批次的表构造。
         bool bCheckOffers = bLimits;

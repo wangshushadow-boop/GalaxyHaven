@@ -7,12 +7,11 @@
 #include "Inventory/GHInventoryComponent.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
-#include "Players/GHInventoryReservations.h"
 #include "Players/GHPlayerSession.h"
 #include "Players/GHPlayerTransactions.h"
 #include "Players/GHProgressPlans.h"
 #include "Quest/GHQuestPlans.h"
-#include "Facility/GHFieldStation.h"
+#include "Resource/GHHarvest.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHGatherCreditTest, "GalaxyHaven.Server.GatherCredit",
     EAutomationTestFlags::ServerContext | EAutomationTestFlags::EngineFilter)
@@ -35,9 +34,9 @@ bool FGHGatherCreditTest::RunTest(const FString&)
     Inventory->RestorePlayer({});
     const auto& Bag = Inventory->GetSnapshot();
     const int32 Before = Bag.Revision;
-    const auto* Mine = AGHFieldStation::SourceFor(EGHAction::Mine);
-    if (!TestTrue(TEXT("只有采集动作绑定营地点位"), Mine && Mine->Item == GH::Inventory::Metal &&
-        !AGHFieldStation::SourceFor(EGHAction::Open))) return false;
+    const int32 Mine = CampSlot(EGHAction::Mine);
+    if (!TestTrue(TEXT("采集点位与委托材料一致"), Mine != INDEX_NONE && CampSources[Mine].Item == GH::Inventory::Metal &&
+        CanGather(GH::Inventory::Metal) && !CanGather(GH::Inventory::Plank) && CampSlot(EGHAction::Open) == INDEX_NONE)) return false;
     FGHQuestDefinition Offer;
     Offer.Id = 5291;
     Offer.Kind = EGHQuestKind::Gather;
@@ -81,11 +80,11 @@ bool FGHGatherCreditTest::RunTest(const FString&)
         Version = GH::Inventory::LastRegularVersion - 1;
         const int32 Space = Limited.Limit(Offer.Material) - Limited.Quantity(Offer.Material);
         Pending[Offer.Material] = Space - 1;
-        const auto Reserved = GH::Players::PendingGrants(Busy);
+        const auto Reserved = Busy.PendingGrants();
         FHarvestPlan Partial;
         auto Trial = Limited;
         TestTrue(TEXT("只剩一份可用容量时，营地只扣一份并保留交付空间"),
-            PlanHarvest(*Mine, 3, Trial, Partial, World, Reserved) == R::Success &&
+            PlanHarvest(CampSources[Mine], 3, Trial, Partial, World, Reserved) == R::Success &&
             Partial.Remaining == 2 && Partial.Gains[Offer.Material] == 1 &&
             Reserved.Check(Trial, &Limited) == GH::Inventory::EChange::Success);
         --Version;
@@ -99,7 +98,7 @@ bool FGHGatherCreditTest::RunTest(const FString&)
     auto Next = Bag;
     FHarvestPlan Plan;
     if (!TestTrue(TEXT("矿点只剩一份，按实得量记账"),
-        PlanHarvest(*Mine, 1, Next, Plan, World, {}) == R::Success && Plan.Gains[Offer.Material] == 1)) return false;
+        PlanHarvest(CampSources[Mine], 1, Next, Plan, World, {}) == R::Success && Plan.Gains[Offer.Material] == 1)) return false;
     const auto Notify = [&]{ FHarvestReceipt::Publish(*PC, Before, Plan.Gains); };
     Notify();
     TestTrue(TEXT("试算和过期提交不通知任务"), Inventory->CommitSnapshot(MoveTemp(Next), Before,

@@ -498,7 +498,7 @@ namespace GH::JourneyTests
                 if (Step == 1)
                 {
                     // 采木通知第一端已看到未领取保护。先等矿脉刷新，避免旧版采集请求。
-                    if (!bProtected || State.Camp->Metal != 3) return false;
+                    if (!bProtected || State.Camp->Remaining(EGHAction::Mine) != 3) return false;
                     return Send(Session, Action::Harvest, 2);
                 }
                 if (bProtected) return false;
@@ -564,7 +564,7 @@ namespace GH::JourneyTests
                     ++Step;
                     return false;
                 case 8:
-                    if (State.Camp->Wood) return false;
+                    if (State.Camp->Remaining(EGHAction::Harvest)) return false;
                     return Send(Session, Action::Collect, 9);
                 case 9: return Send(Session, Action::Collect, 10, EExpect::NotReady);
                 default:
@@ -687,7 +687,7 @@ namespace GH::JourneyTests
                         if (Cost.Item == Inventory::Metal) Metal += Cost.Quantity.Get(World);
                 if (Bag.Quantity(Inventory::Metal) < Metal)
                 {
-                    if (!State.Camp->Metal) return false;
+                    if (!State.Camp->Remaining(EGHAction::Mine)) return false;
                     Resume = FPlatformTime::Seconds() + .25;
                     return Send(Journey, Action::Mine, 6, EExpect::ResourceRace);
                 }
@@ -886,15 +886,15 @@ namespace GH::JourneyTests
                 if (Bag.Quantity(Inventory::Wood) != InitialWood + int32(bWon))
                     return Fail(TEXT("公共资源的归属与库存不符"));
                 if (Camp.Revision < 2) return false;
-                if (Camp.Wood != 0 || Camp.Revision != 2) return Fail(TEXT("两端没有看到同一次耗尽"));
+                if (Camp.Remaining(EGHAction::Harvest) != 0 || Camp.Revision != 2) return Fail(TEXT("两端没有看到同一次耗尽"));
                 Step = 3;
                 return false;
             case 3:
-                if (!Camp.Wood) return false;
-                if (Camp.Wood != 1 || Camp.Revision != 3) return Fail(TEXT("刷新数量或代次不符"));
+                if (!Camp.Remaining(EGHAction::Harvest)) return false;
+                if (Camp.Remaining(EGHAction::Harvest) != 1 || Camp.Revision != 3) return Fail(TEXT("刷新数量或代次不符"));
                 return RetryStale(Journey, Bag, 4);
             case 4:
-                if (Camp.Wood != 1 || Camp.Revision != 3 || Bag.Quantity(Inventory::Wood) != InitialWood + int32(bWon))
+                if (Camp.Remaining(EGHAction::Harvest) != 1 || Camp.Revision != 3 || Bag.Quantity(Inventory::Wood) != InitialWood + int32(bWon))
                     return Fail(TEXT("旧代次请求消耗了新资源"));
                 return Finish(State, Bag);
             }

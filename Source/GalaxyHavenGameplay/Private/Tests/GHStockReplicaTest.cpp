@@ -70,6 +70,9 @@ bool FGHStockReplicaTest::RunTest(const FString&)
     Invalid.Spec.EndCm = 101.;
     TestTrue(TEXT("同步规格不得超过一米毛坯"),Refuse(Invalid));
     Invalid = Upper;
+    Invalid.Spec.Finish = 1;
+    TestTrue(TEXT("原编号不得更换饰面，拒绝后保留原件"),Refuse(Invalid));
+    Invalid = Upper;
     Invalid.Twist = FQuat(0.,0.,0.,0.);
     TestTrue(TEXT("无效旋转拒绝"),Refuse(Invalid));
 

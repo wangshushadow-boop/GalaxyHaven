@@ -43,12 +43,9 @@ EPlacement UGHBuildingState::CommitConstruction(FConstructionEdit Edit, TFunctio
         if (Index == INDEX_NONE || !Pieces[Index].Fixed() || !P.Fixed() || !Validation::ValidPlacement(P))
             return EPlacement::Stale;
         const auto& Old = Pieces[Index];
-        if (P.FloorId != Old.FloorId)
-        {
-            if (!GH::Building::Blueprint::MayReanchor(Old,P)) return EPlacement::Stale;
-        }
-        else if (!P.Floor.Equals(Old.Floor)) return EPlacement::Stale;
-        if (!Validation::ValidStockEdit(Old,P)) return EPlacement::Stale;
+        const bool bValidAnchor = P.FloorId == Old.FloorId ? P.Floor.Equals(Old.Floor) :
+            GH::Building::Blueprint::MayReanchor(Old,P);
+        if (!bValidAnchor || !Validation::ValidStockEdit(Old,P)) return EPlacement::Stale;
         if (!P.SameGeometry(Old) || !P.Pose().Equals(Old.Pose()))
         {
             // 改组可能迁移原件，旧址和新址须同时可用。只改分组或耐久不改变占位。

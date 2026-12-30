@@ -8,7 +8,6 @@
 #include "Inventory/GHInventoryComponent.h"
 #include "Inventory/GHItemCatalog.h"
 #include "Inventory/GHStock.h"
-#include "Players/GHInventoryReservations.h"
 #include "Building/GHPartShape.h"
 
 namespace GH::Camp
@@ -47,7 +46,7 @@ namespace GH::Camp
             {
                 Pick->Last = Inputs;
                 Pick->Cached = Snapshot.QuoteStockCraft(Pick->Material, Pick->Shape, Pick->Count,
-                    Players::PendingGrants(State));
+                    State.PendingGrants());
             }
             return Pick->Cached;
         };

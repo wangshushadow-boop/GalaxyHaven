@@ -7,6 +7,7 @@
 #include "GameFramework/PlayerController.h"
 #include "UI/Inventory/GHFieldPack.h"
 #include "Inventory/GHInventoryComponent.h"
+#include "Inventory/GHItemCatalog.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Layout/SBorder.h"
@@ -48,7 +49,8 @@ namespace GH::Camp
         ];
     }
 
-    static TSharedRef<SWidget> Commands(TWeakObjectPtr<UGHJourney> Journal, std::initializer_list<A> Actions)
+    using FCampCommands = TArray<A, TInlineAllocator<3>>;
+    static TSharedRef<SWidget> Commands(TWeakObjectPtr<UGHJourney> Journal, const FCampCommands& Actions)
     {
         auto Row = SNew(SHorizontalBox);
         for (A Command : Actions)
@@ -85,19 +87,25 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
             .Text_Lambda(Text);
     };
     const auto Work = MakeShared<FWorkPreview>();
+    FCampCommands Harvest;
+    for (const auto& Source : GH::Resource::CampSources) Harvest.Add(Source.Action);
+    Harvest.Add(A::Open);
     auto Resources = SNew(SVerticalBox)
         + SVerticalBox::Slot().VAlign(VAlign_Center)
         [
             Line([Journal]{
                 const auto* Camp = Journal.IsValid() ? Journal->State().Camp.Get() : nullptr;
                 if (!IsValid(Camp)) return INVTEXT("请连接公共营地");
-                return FText::Format(INVTEXT("{0}  {1}     {2}  {3}     下次耗尽 {4} 秒后刷新"),
-                    GH::Pack::Label(GH::Pack::EEntry::Wood),Camp->Wood,
-                    GH::Pack::Label(GH::Pack::EEntry::Metal),Camp->Metal,
+                const auto Items = GH::Pack::MaterialEntries();
+                TArray<FText> Stock;
+                for (const auto& Source : GH::Resource::CampSources)
+                    if (Items.IsValidIndex(Source.Item))
+                        Stock.Add(FText::Format(INVTEXT("{0}  {1}"), GH::Pack::Label(Items[Source.Item]), Camp->Remaining(Source.Action)));
+                return FText::Format(INVTEXT("{0}     下次耗尽 {1} 秒后刷新"), FText::Join(INVTEXT("     "), Stock),
                     GH::Debug::Read(Camp->GetWorld(),EGHParam::ResourceCooldownMs)/1000.);
             })
         ]
-        + SVerticalBox::Slot().AutoHeight()[Commands(Journal,{A::Harvest,A::Mine,A::Open})]
+        + SVerticalBox::Slot().AutoHeight()[Commands(Journal,Harvest)]
         + SVerticalBox::Slot().VAlign(VAlign_Center)[WorkStatus(Journal, Work)]
         + SVerticalBox::Slot().AutoHeight()[Entries(Journal, A::StartRecipe, Work)]
         + SVerticalBox::Slot().AutoHeight()[WorkControls(Journal, Work)];

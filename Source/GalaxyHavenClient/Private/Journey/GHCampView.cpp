@@ -115,7 +115,7 @@ void GH::Camp::DrawStation(AGHFieldStation& Station, bool bOperationOnly)
         return;
     }
     // 采集点只在首次显示或余量变化时重建。运转切换只改变锯片或营地指示轮的本地转速。
-    const FStationModel Parts{Station.FloorId != 0, Station.Wood != 0, Station.Metal != 0};
+    const FStationModel Parts{Station.FloorId != 0, Station.Remaining(EGHAction::Harvest) != 0, Station.Remaining(EGHAction::Mine) != 0};
     auto* Model = Station.FindComponentByTag<UDynamicMeshComponent>(TEXT("StationBase"));
     if (!Model || !bOperationOnly)
     {

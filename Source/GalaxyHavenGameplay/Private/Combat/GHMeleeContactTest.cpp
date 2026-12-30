@@ -103,6 +103,8 @@ bool FGHMeleeContactTest::RunTest(const FString&)
             Check(Fist.Shape, 169., 99., -39.).Reason == R::Angle &&
             Check(Fist.Shape, 169., 99., 180.).Reason == R::Angle);
         const auto Edge = Check(Sword.Shape, 230., 0., 0.);
+        TestTrue(TEXT("回看保留出手形状、贴身角度和完整碰撞半径"),
+            Edge.Sector.Equals(FVector(185.,55.,45.)) && Check(Sword.Shape, 10., 0., 90.).Sector.Equals(FVector(185.,100.,45.)));
         TestTrue(TEXT("剑贴身覆盖两侧，背后、远侧和过高的目标仍在范围外"),
             Check(Sword.Shape, 85., 0., 90.).Reason == R::None &&
             Check(Sword.Shape, 85., 0., -90.).Reason == R::None &&

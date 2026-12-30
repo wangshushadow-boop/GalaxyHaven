@@ -26,9 +26,7 @@ public:
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
     virtual void Tick(float DeltaSeconds) override;
-    UPROPERTY(Replicated) int32 Wood = 1;
-    UPROPERTY(Replicated) int32 Metal = 3;
-    UPROPERTY(ReplicatedUsing=RefreshDisplay) int32 Revision = 1;
+    UPROPERTY(Replicated) int32 Revision = 1;
     UPROPERTY(ReplicatedUsing=RefreshWorkArea) int32 FloorId = 0;
     UPROPERTY(Replicated) int32 FacilityId = 0;
     static constexpr double WorkHeight = 65.;
@@ -55,8 +53,12 @@ public:
     void ReleaseOperator(UGHPlayerSession& Session);
     void SetOperating(UGHPlayerSession& Session, int32 Id, bool bRunning);
     bool HasSupport() const;
-    static const GH::Resource::FCampSource* SourceFor(EGHAction Action);
-    void Take(const GH::Resource::FCampSource& Source, int32 Remaining);
+    int32 Remaining(EGHAction Action) const
+    {
+        const int32 Slot = GH::Resource::CampSlot(Action);
+        return Supply.IsValidIndex(Slot) ? Supply[Slot] : 0;
+    }
+    void Take(int32 Slot, int32 Amount);
     static bool InUse(UWorld& World, int32 Id);
     TConstArrayView<int32> ProtectedSupports() const
     {
@@ -79,8 +81,9 @@ private:
     TMap<TWeakObjectPtr<UGHPlayerSession>, int32> ActiveOrders;
     UPROPERTY(ReplicatedUsing=RefreshOperation) double OperatingSince = -1.;
     UFUNCTION() void RefreshOperation();
-    static const GH::Resource::FCampSource Sources[];
-    GH::Resource::FHarvestTime Tree, Vein;
+    UPROPERTY(ReplicatedUsing=RefreshDisplay) TArray<int32> Supply;
+    struct FHarvestTime { int64 Last = 0, DelayMs = 0; };
+    FHarvestTime Times[UE_ARRAY_COUNT(GH::Resource::CampSources)];
     UFUNCTION() void RefreshDisplay();
     UFUNCTION() void RefreshWorkArea();
     UPROPERTY() TObjectPtr<UGHRegionPresence> Presence;

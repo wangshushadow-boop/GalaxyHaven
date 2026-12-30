@@ -11,6 +11,8 @@
 #include "Shared/GHAction.h"
 #include "GHPlayerSession.generated.h"
 
+struct FGHInventoryReservation;
+
 // 单份拥有者快照。各域分别准备变更，跨域操作成功后仅推进一次版本。
 USTRUCT()
 struct GALAXYHAVENGAMEPLAY_API FGHJournal
@@ -18,6 +20,8 @@ struct GALAXYHAVENGAMEPLAY_API FGHJournal
     GENERATED_BODY()
     UPROPERTY() int32 Revision = 1;
     bool CanAdvance(TOptional<EGHAction> Action = {}, const FGHQuestLog* NextQuest = nullptr) const;
+    // 只替换本次试算的工位或委托。工单材料视图只在同步试算期间有效。
+    FGHInventoryReservation PendingGrants(const FGHWorkplace* Candidate = nullptr, const FGHQuestLog* NextQuest = nullptr) const;
     // 只在专服记录这些数据最后变更时的日志版本。客户端仍只提交自己读到的 Revision。
     UPROPERTY(NotReplicated) int32 WalletChanged = 1;
     UPROPERTY(NotReplicated) int32 QuestChanged = 1;

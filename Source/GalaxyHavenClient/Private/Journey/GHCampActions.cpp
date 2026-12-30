@@ -1,7 +1,6 @@
 #include "Journey/GHCampActions.h"
 #include "Players/GHProgressPlans.h"
 #include "Production/GHProductionPlans.h"
-#include "Players/GHInventoryReservations.h"
 #include "Combat/GHTrainingBeast.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
@@ -71,7 +70,7 @@ namespace GH::Camp
         const auto Result = Production::PlanOrder(Command, Recipes ? Recipes->Find(RecipeId) : nullptr,
             Station->FacilityId, Bag, Candidate.Order, World);
         return Results.Add(RecipeId, Result == R::Success ?
-            Inventory::InventoryResult(Players::PendingGrants(State, &Candidate).Check(Bag)) : Result);
+            Inventory::InventoryResult(State.PendingGrants(&Candidate).Check(Bag)) : Result);
     }
 
     bool CanCommand(TWeakObjectPtr<UGHJourney> Journal, A Command, FWorkPreview* Preview, int32 RecipeId)

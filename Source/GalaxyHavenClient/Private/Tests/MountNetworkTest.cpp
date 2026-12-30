@@ -153,7 +153,7 @@ namespace GH::MountTest
             }
             const auto* Camp = State.Camp.Get();
             if (!IsValid(Camp)) return false;
-            if (Camp->Wood != 1 || Bag.Quantity(Inventory::Wood) != InitialWood)
+            if (Camp->Remaining(EGHAction::Harvest) != 1 || Bag.Quantity(Inventory::Wood) != InitialWood)
                 return Fail(TEXT("被拒绝的采集改变了木材数量"));
             if (Step == EStep::Open)
             {

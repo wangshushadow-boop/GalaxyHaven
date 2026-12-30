@@ -14,7 +14,6 @@
 #include "GameFramework/PlayerState.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Journey/GHJourney.h"
-#include "Players/GHInventoryReservations.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHHomeScene.h"
 #include "Tests/AutomationCommon.h"
@@ -330,10 +329,10 @@ bool FGHStockHouseFullTest::RunTest(const FString& Scenario)
                     int32 Need = -Inv.StockCount(1,Def.Shape);
                     for (const auto& P : Run->Design.Parts) Need += int32(P.Spec.Shape == Def.Shape);
                     if (Need <= 0) continue;
-                    const auto Quote = Inv.QuoteStockCraft(1, Def.Shape, Need, GH::Players::PendingGrants(Journal));
+                    const auto Quote = Inv.QuoteStockCraft(1, Def.Shape, Need, Journal.PendingGrants());
                     const int32 Count = FMath::Min(Need, Quote.Maximum);
                     if (Count > 0) Run->Request = Journey->SendStockCraft(1,Def.Shape,Count);
-                    else if (Journal.Camp->Wood > 0) Run->Request = Journey->Send(EGHAction::Harvest);
+                    else if (Journal.Camp->Remaining(EGHAction::Harvest) > 0) Run->Request = Journey->Send(EGHAction::Harvest);
                     Run->Next = Now+.15;
                     return false;
                 }

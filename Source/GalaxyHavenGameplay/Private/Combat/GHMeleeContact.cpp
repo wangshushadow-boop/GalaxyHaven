@@ -34,18 +34,7 @@ static double MeleeHalfAngle(const UWorld* World, const GH::Melee::FWeaponProfil
 
 namespace GH::Melee
 {
-    // 武器基线、F10 调参与出手快照共用窗口定义，轻击终结单独计时。
-    using P = EGHParam;
-    struct FWindowKeys { P Begin, End, Stop; };
-    constexpr FWindowKeys WindowKeys[] = {
-        {P::TapContactBeginMs, P::TapContactEndMs, P::ComboOpenMs},
-        {P::LightContactBeginMs, P::LightContactEndMs, P::HeavyDurationMs},
-        {P::HeavyContactBeginMs, P::HeavyContactEndMs, P::HeavyDurationMs},
-        {P::FullContactBeginMs, P::FullContactEndMs, P::HeavyDurationMs},
-        {P::ThirdContactBeginMs, P::ThirdContactEndMs, P::ComboOpenMs}
-    };
-
-    bool FitsWindows(double Offset, TFunctionRef<double(P)> V)
+    bool FitsWindows(double Offset, TFunctionRef<double(EGHParam)> V)
     {
         for (const auto& W : WindowKeys)
         {
@@ -75,7 +64,6 @@ bool FGHMeleeRules::Read(const UWorld* World, GH::Pack::EEntry Entry)
     Shape.WildRadiusCm = V(P::WildRadiusCm);
 
     const int32 Offset = Profile ? int32(Profile->OffsetMs.Get(V(P::SwordOffsetMs))) : 0;
-    static_assert(UE_ARRAY_COUNT(Windows) == UE_ARRAY_COUNT(GH::Melee::WindowKeys));
     int32 Index = 0;
     for (const auto& W : GH::Melee::WindowKeys)
         Windows[Index++] = FIntPoint(int32(V(W.Begin)) + Offset, int32(V(W.End)) + Offset);
@@ -91,10 +79,10 @@ bool FGHMeleeRules::Read(const UWorld* World, GH::Pack::EEntry Entry)
 FIntPoint FGHMeleeRules::Window(uint8 Tier, uint8 Combo) const
 {
     using GH::Melee::EStage;
+    static_assert(UE_ARRAY_COUNT(Windows) == uint8(EStage::Full) + 2);
     if (Tier > uint8(EStage::Full)) return FIntPoint::ZeroValue;
-    if (Tier == uint8(EStage::Tap) && Combo == GH::Melee::LightSteps(Shape.bSword))
-        return Windows[UE_ARRAY_COUNT(Windows) - 1];
-    return Windows[Tier];
+    if (Tier == uint8(EStage::Tap)) return Windows[Combo == GH::Melee::LightSteps(Shape.bSword) ? 1 : 0];
+    return Windows[Tier + 1];
 }
 
 FGHMeleeControl FGHMeleeRules::Control(uint8 Tier, uint8 Combo) const
@@ -181,22 +169,15 @@ namespace GH::Melee
         Result.Normal = (-Offset).GetSafeNormal(UE_SMALL_NUMBER, -Forward);
         // 贴身重叠时将接触点截到出手原点，避免把射线延伸到玩家背后。
         Result.Point = Target + Result.Normal * (Shape.bSword ? FMath::Min(Radius,Offset.Size()) : Radius);
+        // 按目标近缘放宽剑击角度，判定和回看共用同一次计算。
+        const double Angle = Shape.bSword ? FMath::Lerp(Shape.HalfAngleDeg,100.,
+            1.-FMath::SmoothStep(50.,110.,Distance-Radius)) : Shape.HalfAngleDeg;
+        Result.Sector = FVector(Shape.ReachCm, Angle, Radius);
         // 斜坡上可能同时超距和超高。先提示玩家靠近，进入水平范围后再诊断高差。
         if (Distance > Shape.ReachCm + Radius) Result.Reason = EGHMissReason::Range;
         else if (FMath::Abs(H) > Shape.HeightToleranceCm) Result.Reason = EGHMissReason::Height;
-        else
-        {
-            double Angle = Shape.HalfAngleDeg;
-            if (Shape.bSword)
-            {
-                // 按目标近缘到人物的距离逐渐放宽，贴身允许扫到两侧，不打正后方。
-                const double Gap = Distance-Radius;
-                const double Close = 1.-FMath::SmoothStep(50.,110.,Gap);
-                Angle = FMath::Lerp(Angle,100.,Close);
-            }
-            Result.Reason = Cos + UE_DOUBLE_SMALL_NUMBER < FMath::Cos(FMath::DegreesToRadians(Angle)) ?
-                EGHMissReason::Angle : EGHMissReason::None;
-        }
+        else Result.Reason = Cos + UE_DOUBLE_SMALL_NUMBER < FMath::Cos(FMath::DegreesToRadians(Angle)) ?
+            EGHMissReason::Angle : EGHMissReason::None;
         return Result;
     }
 
@@ -340,6 +321,7 @@ void UGHActions::AdvanceMelee(int64 Time, bool bInterrupt)
         Event.DistanceCm = Contact.DistanceCm;
         Event.HeightCm = Contact.HeightCm;
         Event.AngleDeg = Contact.AngleDeg;
+        Event.MeleeSector = Contact.Sector;
         Event.Reason = Contact.Reason;
         const int32 Power = Active.Power;
         const int32 DrainBp = Active.DrainBp;

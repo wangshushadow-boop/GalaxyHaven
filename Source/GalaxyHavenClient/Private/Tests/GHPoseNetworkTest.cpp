@@ -188,7 +188,7 @@ namespace GH::PoseTests
                 Step = 4;
                 return false;
             case 4:
-                if (Camp.Wood != 0) return false;
+                if (Camp.Remaining(EGHAction::Harvest) != 0) return false;
                 if (Camp.OperationStart() != Started || !Motor.IsComponentTickEnabled())
                     return Fail(TEXT("晚加入或更新采集点重置了设施"));
                 UE_LOG(LogTemp,Display,TEXT("NetworkDebugAnimationJoin OK writer=%d start=%.6f"),bFirst,Started);
@@ -215,7 +215,7 @@ namespace GH::PoseTests
                 if (!bWon && Result != R::Stale && Result != R::Depleted) return Fail(TEXT("采集裁决异常"));
                 if (Bag.Quantity(Inventory::Wood) != Wood + int32(bWon)) return Fail(TEXT("采集归属不符"));
                 if (!bWon && Hands.GestureId()) return Fail(TEXT("被拒采集仍播手势"));
-                if (Camp.Wood || (bWon && !Own.Harvest)) return false;
+                if (Camp.Remaining(EGHAction::Harvest) || (bWon && !Own.Harvest)) return false;
                 if (!bFirst && !Camp.IsOperating()) return false;
                 // 第二人在同一轮中途加入。第一人完工时轮子必须继续转动。
                 Earliest = FPlatformTime::Seconds() + (bFirst ? .2 : .75);

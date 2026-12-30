@@ -1,5 +1,6 @@
 #include "Players/GHPlayerTransactions.h"
 #include "Data/GHOfferCatalog.h"
+#include "Resource/GHHarvest.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "GameFramework/Controller.h"
@@ -29,7 +30,7 @@ namespace GH::Players
     bool TransactionMatches(FTransactionVersions Expected, const FGHJournal& Journal, const FGHInventorySnapshot* Bag)
     {
         // 采集只在实得材料匹配委托时写日志，由采集试算复核该次写入。
-        return (AGHFieldStation::SourceFor(Expected.Action) || Journal.CanAdvance(Expected.Action)) && JournalMatches(Expected, Journal) &&
+        return (Resource::CampSlot(Expected.Action) != INDEX_NONE || Journal.CanAdvance(Expected.Action)) && JournalMatches(Expected, Journal) &&
             (!Bag || (Expected.Inventory == Bag->Revision && Expected.Layout == Bag->Layout.Version));
     }
 
@@ -69,6 +70,6 @@ namespace GH::Players
         if (!Session.IsBound() || C.Journal.Revision != Revision || C.Player.GetController() != Owner) return R::Stale;
         using GH::Inventory::EGrant;
         return Inventory->CommitSnapshot(MoveTemp(Bag), C.Intent.Inventory, C.Intent.Layout, Commit,
-            AGHFieldStation::SourceFor(C.Intent.Action) ? EGrant::Gather : EGrant::Materials);
+            Resource::CampSlot(C.Intent.Action) != INDEX_NONE ? EGrant::Gather : EGrant::Materials);
     }
 }

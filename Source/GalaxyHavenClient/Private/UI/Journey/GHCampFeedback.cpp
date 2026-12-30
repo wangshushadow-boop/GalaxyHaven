@@ -1,7 +1,7 @@
 #include "UI/Journey/GHCampWidgets.h"
 #include "Abilities/GHSkillCatalog.h"
 #include "Data/GHOfferCatalog.h"
-#include "Facility/GHFieldStation.h"
+#include "Resource/GHHarvest.h"
 #include "Engine/World.h"
 #include "Inventory/GHItemCatalog.h"
 #include "UI/Inventory/GHFieldPack.h"
@@ -93,8 +93,9 @@ namespace GH::Camp
             }
             return FText::FromString(Command == A::BuildMill ? TEXT("建造") + Entry->Label : Entry->Label);
         }
-        if (const auto* Source = AGHFieldStation::SourceFor(Command); Source && Pack::MaterialEntries().IsValidIndex(Source->Item))
-            return FText::Format(INVTEXT("采{0} ×{1}"), Pack::Label(Pack::MaterialEntries()[Source->Item]), Source->Quantity(World));
+        for (const auto& Source : Resource::CampSources)
+            if (Source.Action == Command && Pack::MaterialEntries().IsValidIndex(Source.Item))
+                return FText::Format(INVTEXT("采{0} ×{1}"), Pack::Label(Pack::MaterialEntries()[Source.Item]), Source.Quantity(World));
         switch (Command)
         {
         case A::Open: return INVTEXT("连接营地");

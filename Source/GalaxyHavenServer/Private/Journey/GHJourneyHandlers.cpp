@@ -27,7 +27,7 @@ namespace GH::Journey::Server
         case A::Loot: return ERoute::Reward;
         case A::Learn: return ERoute::Learning;
         case A::Trade: return ERoute::Trade;
-        default: return AGHFieldStation::SourceFor(Action) ? ERoute::Resource : ERoute::Invalid;
+        default: return Resource::CampSlot(Action) != INDEX_NONE ? ERoute::Resource : ERoute::Invalid;
         }
     }
 

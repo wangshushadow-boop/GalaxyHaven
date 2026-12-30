@@ -198,7 +198,7 @@ namespace GH::HitDebug
             case EStep::Hit:
                 if (!Events.Num() || !bOldWindow || Beast->Health() != 60 || Moves.Current() != EGHMotion::Idle)
                     return false;
-                if (Events[0].Applied != 60 || Events[0].RuleRevision != Revision ||
+                if (Events[0].Applied != 60 || Events[0].RuleRevision != Revision || Events[0].MeleeSector.X != 125. ||
                     !Mouse(EKeys::LeftMouseButton,true)) return Fail(TEXT("旧快照未生效或第二次按住失败"));
                 Step = EStep::Second;
                 return false;
@@ -206,7 +206,7 @@ namespace GH::HitDebug
                 if (Events.Num() < 2 || !bNewWindow) return false;
                 if (Events.Num() != 2 || Events[1].Outcome != EGHImpactOutcome::Miss ||
                     Events[1].Reason != EGHMissReason::Range || Events[1].RuleRevision != Revision + 1 ||
-                    Beast->Health() != 60) return Fail(TEXT("第二次按压未按新距离挥空"));
+                    Events[1].MeleeSector.X != 30. || Beast->Health() != 60) return Fail(TEXT("第二次按压未按新距离挥空"));
                 if (!LocalFeedback(*PC, *Service)) return Fail(TEXT("F10 本机编辑、撤销重做、非法输入或复原失败"));
                 Request = Service->Submit({{P::FullContactBeginMs,0,true},{P::FistReachCm,0,true}});
                 Step = EStep::Reset;
@@ -217,7 +217,7 @@ namespace GH::HitDebug
                 break;
             case EStep::Watch:
                 if (Store->Revision(P::FistReachCm) < Revision + 2) return false;
-                if (Events.Num() != 1 || Events[0].Applied != 60 || Events[0].RuleRevision != Revision)
+                if (Events.Num() != 1 || Events[0].Applied != 60 || Events[0].RuleRevision != Revision || Events[0].MeleeSector.X != 125.)
                     return Fail(TEXT("观察端命中确认次数或版本错误"));
                 break;
             default: return Fail(TEXT("未知步骤"));

@@ -49,8 +49,7 @@ namespace GH::Building
         bool ValidTransition(const FGHPlacedPart& Old, const FGHPlacedPart& Part, bool bAcrossVersions = false)
         {
             if (Part.Revision == Old.Revision) return SameRecord(Old,Part,UE_KINDA_SMALL_NUMBER);
-            if (Part.Revision < Old.Revision || Part.Spec.Finish != Old.Spec.Finish ||
-                !Validation::ValidStockEdit(Old,Part,UE_DOUBLE_SMALL_NUMBER)) return false;
+            if (Part.Revision < Old.Revision || !Validation::ValidStockEdit(Old,Part,UE_DOUBLE_SMALL_NUMBER)) return false;
 
             // 连续版本按单次移动校验。补齐快照可能跨多次移动和损伤，最终坐标仍需匹配真实地锚。
             if ((Part.FloorId != Old.FloorId || !Part.Floor.Equals(Old.Floor)) &&

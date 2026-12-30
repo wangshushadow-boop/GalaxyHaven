@@ -141,37 +141,25 @@ const UGHImpactRouter::FSample* UGHImpactRouter::SelectedSample() const
 void UGHImpactRouter::Record(AGHPlanetCharacter& Pawn, const FGHImpactEvent& E)
 {
     if (Samples.Num()==32) Samples.RemoveAt(0,1,EAllowShrinking::No);
-    auto& S = Samples.AddDefaulted_GetRef();
-    S.Pawn = &Pawn;
-    S.Other = E.Other.Get();
-    S.Life = E.Life;
-    S.Encounter = E.Encounter;
-    S.Press = E.OriginPress;
-    S.Instance = E.Instance;
-    S.Sequence = E.EventSeq;
-    S.Server = E.ServerMs;
-    S.Age = LastAge;
-    S.Revision = E.RuleRevision;
-    S.Distance = E.DistanceCm;
-    S.Height = E.HeightCm;
-    S.Angle = E.AngleDeg;
-    S.Applied = E.Applied;
-    S.Point = E.Point;
-    S.Outcome = E.Outcome;
-    S.Reason = E.Reason;
+    auto& S = Samples.Add_GetRef(FSample{
+        .Pawn = &Pawn, .Other = E.Other.Get(), .Life = E.Life, .Encounter = E.Encounter,
+        .Press = E.OriginPress, .Instance = E.Instance, .Revision = E.RuleRevision, .Applied = E.Applied,
+        .Sequence = E.EventSeq, .Server = E.ServerMs, .Age = LastAge,
+        .Distance = E.DistanceCm, .Angle = E.AngleDeg, .Height = E.HeightCm,
+        .Point = E.Point, .Outcome = E.Outcome, .Reason = E.Reason
+    });
     if (!S.Other.IsValid() || E.Source!=EGHImpactSource::Melee || E.Outcome==EGHImpactOutcome::Cancelled) return;
-    // 由接触法线、局部半径及专服高差重建扇区原点。不同版本或已换招时只画可确定的信息。
-    S.Radius = float(E.LocalPoint.Size());
-    S.Center = S.Point-E.Normal*S.Radius;
-    S.Origin = S.Center+E.Normal*FMath::Sqrt(S.Distance*S.Distance+S.Height*S.Height);
+    // 贴身剑击的接触点会截到原点，代理球仍按完整半径绘制。
+    S.Radius = float(E.MeleeSector.Z);
+    const double Distance = FVector2D(S.Distance,S.Height).Size();
+    S.Center = S.Point-E.Normal*(E.bSword ? FMath::Min(Distance,E.MeleeSector.Z) : E.MeleeSector.Z);
+    S.Origin = S.Center+E.Normal*Distance;
     S.Up = Pawn.GetActorUpVector();
     const auto& Frame = Pawn.Actions().AuthorityFrame();
-    auto* Store = GetWorld()->GetSubsystem<UGHDebugTuning>();
-    if (Frame.Instance!=E.Instance || !Store || Store->Revision(EGHParam::TapContactBeginMs)!=E.RuleRevision ||
-        Frame.StrikeUp.IsNearlyZero() || Frame.StrikeDirection.IsNearlyZero()) return;
-    S.Forward = FQuat::FindBetweenNormals(Frame.StrikeUp.GetSafeNormal(),S.Up).RotateVector(Frame.StrikeDirection);
-    S.Reach = Value(E.bSword ? EGHParam::SwordReachCm : EGHParam::FistReachCm);
-    S.HalfAngle = Value(E.bSword ? EGHParam::SwordHalfAngleDeg : EGHParam::FistHalfAngleDeg);
+    if (Frame.Instance!=E.Instance || Frame.StrikeUp.IsNearlyZero() || Frame.StrikeDirection.IsNearlyZero()) return;
+    S.Forward = Frame.StrikeForward(S.Up);
+    S.Reach = float(E.MeleeSector.X);
+    S.HalfAngle = float(E.MeleeSector.Y);
 }
 
 void UGHImpactRouter::TraceContact(AGHPlanetCharacter& Pawn, const FGHActionView& View, FVector Start, FVector End)

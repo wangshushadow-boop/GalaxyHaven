@@ -946,6 +946,13 @@ bool FGHHomeSceneTest::RunTest(const FString&)
             const int32 Floor = InitialCount - 2;
             Id = SceneParts[Floor].Id;
             const int32 BeforeHit = Buildings.Revision();
+            auto Refinished = SceneParts[Floor];
+            Refinished.Spec.Finish ^= 1;
+            bool bPaymentAttempted = false;
+            const auto RefinishResult = Buildings.CommitConstruction({.Updated = MakeArrayView(&Refinished, 1)},
+                [&]{ bPaymentAttempted = true; return false; });
+            if (!TestTrue(TEXT("同编号改饰面在扣费前拒绝，版本不变"),
+                RefinishResult == EPlacement::Stale && !bPaymentAttempted && Buildings.Revision() == BeforeHit)) return true;
             if (!TestTrue(TEXT("只击伤上层，保留两件及其连接"),
                 Buildings.HitModules(Floor + 1, SceneParts[Floor + 1].Pose().GetLocation(), 9, 0.) == EPlacement::Ready &&
                 Buildings.Revision() == BeforeHit + 1 && SceneParts[Floor + 1].Fixed() &&
