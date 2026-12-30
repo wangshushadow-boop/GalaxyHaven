@@ -36,7 +36,7 @@ struct FGHPlayerSlot
     FString Current;
     FFlight Flight;
 
-    void Restore(FGHCharacterRecord&& Record, const FString& Entry);
+    void Restore(FGHCharacterRecord&& Record);
     bool RestoreHome(UWorld& World, const FString& Planet);
     void FinishRecovery(const FString& Id, UGHPlayerSession& Session, FGHCharacterRecord&& Saved);
     FGHCharacterRecord Capture(const UGHPlayerSession& Session, const FGHInventorySnapshot& Bag,

@@ -49,6 +49,7 @@ namespace GH::Data
 {
     struct FRegistry;
     void RegisterBusiness(FRegistry& Registry);
+    FString ValidateRegionalDemand(TConstArrayView<FGHRegionalDemand> Rows);
     FString BuildBusinessDefaults(TConstArrayView<FGHBusinessDefaultRow> Rows, TArray<double>& InOut);
     FString ReadBusinessRows(TArray<FGHBusinessDefaultRow>& Rows);
     FString ReadBusinessDefaults(TArray<double>& InOut);

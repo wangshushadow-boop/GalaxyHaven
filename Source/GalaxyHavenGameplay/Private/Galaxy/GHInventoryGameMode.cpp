@@ -82,7 +82,11 @@ FText AGHInventoryGameMode::Join(AGHInventoryPlayerController& Player, const FSt
         FGHCharacterRecord Saved;
         if (!FGHCharacterRecord::Read.Execute(Host->Seed, Id, Saved))
             return INVTEXT("无法读取角色存档，请检查存档版本或其他专服是否占用。");
-        if (!Saved.Planet.IsEmpty()) Slot.Restore(MoveTemp(Saved), Host->Entry);
+        if (!Saved.Planet.IsEmpty())
+        {
+            if (!Saved.RecoverRetired(Host->Seed, Id, Host->Entry)) return INVTEXT("下架星球物资未结清，请重新登录。");
+            Slot.Restore(MoveTemp(Saved));
+        }
     }
     if (Host->FailedHomes.Contains(Planet) || !Host->Homes.CanEnter(Id, Planet))
     {
@@ -157,6 +161,7 @@ FText AGHInventoryGameMode::FinishJoin(AGHInventoryPlayerController& Player)
         Data.Session.Camp = AGHFieldStation::StationAt(*GetWorld(), EGHStationSite::Service);
     Player.Inventory->RestorePlayer(MoveTemp(Data.Inventory));
     Player.Session->RestorePlayer(MoveTemp(Data.Session));
+    Player.Session->AdvanceFarm(*Player.Inventory, true);
     Player.FindComponentByClass<UGHHomeComponent>()->Refresh();
     if (!Player.SaveCharacter()) return INVTEXT("无法保存登陆地点，已取消本次交接。");
     if (FGHCharacterRecord::Write.IsBound())
@@ -170,6 +175,7 @@ bool AGHInventoryGameMode::Leave(AGHInventoryPlayerController& Player)
     auto* Slot = Host ? Host->Players.Find(Player.PlayerSlot) : nullptr;
     if (!Slot || Slot->Online.Get(true) != &Player) return true;
     FWorldDelegates::OnWorldPostActorTick.RemoveAll(&Player);
+    if (!Player.bWriteFailed) Player.Session->AdvanceFarm(*Player.Inventory);
     const bool bSaved = Player.SaveCharacter(true);
     Player.PlayerSlot = INDEX_NONE;
     Player.StopSync();

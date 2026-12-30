@@ -105,7 +105,7 @@ flowchart TD
 - **返回星图**　释放地表相机、输入和临时表现。联机角色与碰撞继续存在。[根布局](../Source/GalaxyHavenClient/Private/UI/SGHRootLayout.cpp)保留快捷栏和背包界面状态，重进时[重新装配外观](../Source/GalaxyHavenClient/Private/Planet/GHPlanetActors.cpp)。
 - **断线与空服**　同一专服进程内，每个玩家槽只有一个在线所有者。按凭据恢复库存、日志和待领队列。离线暂停工单，重连复核设施后续计时或按原阶段结算。游标、动作输入和回执随旧连接释放。仍有连接在分页时不能关闭场景。空服关闭前把活动残件的位姿、速度、角速度和休眠状态保存到组首件，同进程重开时恢复。
 - **正式家园**　[产权规则](../Source/GalaxyHavenGameplay/Private/Home/GHHomeRules.cpp)按稳定角色名判定访问、建拆和管理权限。星位按银河种子与编号隔离。签约使用航班的开星入口，先验证地形，后扣款。重启直接按存档重建获选候选，加载范围单独同步。[专服事务](../Source/GalaxyHavenServer/Private/Players/GHHomeStore.cpp)校验产权版本，将角色与产权变更或世界快照一起写入。星球实例统一跟踪地形、建筑和设施变更，纯角色操作不重复写世界。回收等待双向航班与连接退出，保留递增版本，旧请求不能改变新租户的权益。
-- **专服进程退出**　正式家园保留地表种子和版本、地形编辑、建筑与设施。箱内物资和工单按角色和星位恢复。租约按 UTC 继续计时，离线生产暂停。H1 开发场景不保存世界。
+- **专服进程退出**　正式家园保留地表种子和版本、地形编辑、建筑与设施。箱内物资和工单按角色和星位恢复。租约按 UTC 继续计时，普通加工暂停，农工离线最多补算 5 分钟。H1 开发场景不保存世界。
 
 <a id="flows"></a>
 
@@ -300,7 +300,8 @@ python3 Tests/verify_planets.py home 500 a2 --restore
 ### 家园经营与市场
 
 - [农场](../Source/GalaxyHavenGameplay/Private/Production/GHFarm.cpp)按星位保存批次。私人物资只存一份，农场从箱子扣料，成品入箱后才记为已结算。普通工单继续使用原工位、工人授权和交付预留。
-- [经营入口](../Source/GalaxyHavenGameplay/Private/Economy/GHCommerce.cpp)复核服务站、角色、权限与版本。客户端只显示报价、提交意图。专服[市场存储](../Source/GalaxyHavenServer/Private/Players/GHMarketStore.cpp)复核订单和库存，在同一 SQLite 事务中更新订单和角色。交易成功后才发布新余额与库存。
+- [玩家会话](../Source/GalaxyHavenGameplay/Private/Players/GHSessionEconomy.cpp)在登录、批次到期、存取物资和容量变化时调度生产。库存组件校验交付预留后提交箱内变化。存档只持久化结果，[生产流水](../Source/GalaxyHavenServer/Private/Players/GHFarmStore.cpp)与角色、家园变更一起提交或回滚。
+- [经营入口](../Source/GalaxyHavenGameplay/Private/Economy/GHCommerce.cpp)下发工时和雇工费，复核服务站、权限与版本。[交易规则](../Source/GalaxyHavenServer/Private/Economy/GHMarketTrade.cpp)校验报价并试算钱货。[市场存储](../Source/GalaxyHavenServer/Private/Players/GHMarketStore.cpp)按订单或区域查询，条件更新和角色写入共用事务。成功后才发布余额与背包，放不下的退货按订单进入个人待领队列。
 
 ### P4 交互与可选采集委托
 

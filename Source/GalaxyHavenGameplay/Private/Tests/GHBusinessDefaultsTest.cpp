@@ -5,6 +5,38 @@
 #include "Debug/GHDebug.h"
 #include "Misc/AutomationTest.h"
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHRegionalDemandTest, "GalaxyHaven.Data.RegionalDemand",
+    EAutomationTestFlags::ServerContext | EAutomationTestFlags::EngineFilter)
+
+bool FGHRegionalDemandTest::RunTest(const FString&)
+{
+    using GH::Data::ValidateRegionalDemand;
+    TArray<FGHRegionalDemand> Rows{{TEXT("C"), TEXT("Wood"), 3}, {TEXT("A1"), TEXT("0"), 4}};
+    TestTrue(TEXT("同一材料能在不同星球分别报价"), ValidateRegionalDemand(Rows).IsEmpty());
+    Rows[1].PlanetId = TEXT("C");
+    TestTrue(TEXT("材料键与编号不能在同一区域重复报价"), ValidateRegionalDemand(Rows).Contains(TEXT("重复")));
+    for (const TCHAR* Id : {TEXT("H1"), TEXT("H2"), TEXT("Unknown")})
+    {
+        Rows[1].PlanetId = Id;
+        TestTrue(TEXT("拒绝测试场、家园及未知星球"), ValidateRegionalDemand(Rows).Contains(TEXT("主星或资源星")));
+    }
+    Rows[1].PlanetId = TEXT("A1");
+    for (const TCHAR* Item : {TEXT("NotAnItem"), TEXT("28"), TEXT("256")})
+    {
+        Rows[1].Item = Item;
+        TestTrue(TEXT("拒绝未知材料、装备与越界编号"), ValidateRegionalDemand(Rows).Contains(TEXT("库存材料")));
+    }
+    Rows[1].Item = TEXT("Wood");
+    for (const int32 Price : {2, GH::Commerce::MaxUnitPrice + 1})
+    {
+        Rows[1].UnitPrice = Price;
+        TestFalse(TEXT("降价后仍须为正且不超上限"), ValidateRegionalDemand(Rows).IsEmpty());
+    }
+    Rows.Reset();
+    TestFalse(TEXT("空表拒绝开市"), ValidateRegionalDemand(Rows).IsEmpty());
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHBusinessDefaultsTest, "GalaxyHaven.Data.BusinessDefaults",
     EAutomationTestFlags::ServerContext | EAutomationTestFlags::EngineFilter)
 
@@ -12,6 +44,11 @@ bool FGHBusinessDefaultsTest::RunTest(const FString&)
 {
     using namespace GH::Data;
     using P = EGHParam;
+    const FGHFarmTerms Terms{37, 53, 19};
+    TestTrue(TEXT("农场标签只使用下发的生产周期和雇佣报价"),
+        Terms.Label(EGHFarmAction::Sow).Contains(TEXT("37 秒")) &&
+        Terms.Label(EGHFarmAction::Feed).Contains(TEXT("53 秒")) &&
+        Terms.Label(EGHFarmAction::Hire).Contains(TEXT("19 星币")));
     TArray<double> Baseline;
     Baseline.Init(-1., GH::Debug::Definitions().Num());
     TArray<FGHBusinessDefaultRow> Rows;

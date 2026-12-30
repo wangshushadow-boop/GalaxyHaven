@@ -12,14 +12,31 @@ void UGHPlayerSession::PublishSettlement(const FGHJournal& Saved)
     Journal.Revision = Saved.Revision;
 }
 
-void UGHPlayerSession::PublishTrade(UGHInventoryComponent& Inventory, FGHCharacterRecord&& Saved)
+// 仅换掉已提交的待领物资。保留本地尚未发奖的战斗凭据与去重序号。
+void UGHPlayerSession::PublishRewards(FGHCharacterRecord& Saved)
 {
-    // 事务内已完成容量及预留检查。星位仓储独立于角色存档里的随身背包。
-    PublishSettlement(Saved.Journal);
-    auto& Current = Inventory.Snapshot;
-    Current.Layout = MoveTemp(Saved.Bag.Layout);
-    Current.Revision = Saved.Bag.Revision;
-    GetOwner()->ForceNetUpdate();
+    Rewards.Drops = MoveTemp(Saved.Drops);
+    Rewards.HeadIndex = 0;
+    Rewards.Refresh(Journal.Loot);
+    Journal.LootChanged = Saved.Journal.LootChanged;
+}
+
+// 登录、存取和容量变动需要尝试复工。平时仅在批次到期时才复制库存试算。
+void UGHPlayerSession::AdvanceFarm(UGHInventoryComponent& Inventory, bool bStockChanged)
+{
+    auto& Farm = Journal.Production.Farm;
+    if (!bBound || Farm.Empty() || !GH::Home::Allowed(*GetOwner(), EGHHomeRight::Manage)) return;
+    const int64 Now = FDateTime::UtcNow().ToUnixTimestamp();
+    if (!bStockChanged && !bFarmRetry && !Farm.NeedsAdvance(Now))
+    {
+        Farm.Checkpoint(Now);
+        return;
+    }
+    // 复工被交付预留阻止时可能没有下一批到期，保留重试信号直到结算成功。
+    const FString Error = TendFarm(Inventory, {});
+    if (!Error.IsEmpty() && !bFarmRetry)
+        UE_LOG(LogTemp, Warning, TEXT("农场保留原批次，等待下次结算：%s"), *Error);
+    bFarmRetry = !Error.IsEmpty();
 }
 
 FString UGHPlayerSession::TendFarm(UGHInventoryComponent& Inventory, TOptional<EGHFarmAction> Action)
@@ -31,29 +48,32 @@ FString UGHPlayerSession::TendFarm(UGHInventoryComponent& Inventory, TOptional<E
     if (!Inventory.HasChest()) return TEXT("请先在家园建造私人箱子并存入物资。");
     if (!Journal.CanAdvance()) return TEXT("请先结清待交付工单。");
 
-    auto Next = Journal.Production.Farm;
-    auto Bag = Inventory.GetSnapshot();
-    const bool bChanged = Next.Advance(Bag, Now);
+    auto& Farm = Journal.Production.Farm;
+    auto Next = Farm;
+    const auto& Current = Inventory.GetSnapshot();
+    auto Bag = Current;
+    TArray<FGHFarmEvent> Events;
     int64 Balance = Journal.Wallet.Balance;
     if (Action)
     {
-        const auto Error = Next.Apply(*Action, Bag, Balance, Now);
+        const auto Error = Next.Apply(*Action, Bag, Balance, Now, &Events);
         if (!Error.IsEmpty()) return Error;
     }
-    else if (!bChanged)
+    else if (!Next.Advance(Bag, Now, &Events))
     {
-        // 在原本就要保存的时刻保留已工作时间，不额外消耗库存或工单版本。
-        Journal.Production.Farm.Checkpoint(Now);
+        if (Next.NeedsAdvance(Now)) return TEXT("未能结算到期批次。");
+        Farm.MaterialLimit = Next.MaterialLimit;
+        Farm.Checkpoint(Now);
         return {};
     }
 
-    if (Journal.PendingGrants().Check(Bag) != GH::Inventory::EChange::Success)
-        return TEXT("请先腾出交付空间。");
-    Inventory.Snapshot.Chest = MoveTemp(Bag.Chest);
-    Inventory.Snapshot.Revision = Bag.Revision;
-    Journal.Production.Farm = Next;
-    if (Balance != Journal.Wallet.Balance) Journal.SettleBalance(Balance, PlayedMs());
-    else InventoryChanged();
-    GetOwner()->ForceNetUpdate();
+    const auto Result = Inventory.CommitSnapshot(MoveTemp(Bag), Current.Revision, Current.Layout.Version, [&]
+    {
+        Farm = Next;
+        PendingFarmEvents.Append(MoveTemp(Events));
+        if (Balance != Journal.Wallet.Balance) Journal.SettleBalance(Balance, PlayedMs());
+        else InventoryChanged();
+    }, GH::Inventory::EGrant::Chest);
+    if (Result != EGHResult::Success) return TEXT("请检查库存版本和交付预留后重试。");
     return {};
 }

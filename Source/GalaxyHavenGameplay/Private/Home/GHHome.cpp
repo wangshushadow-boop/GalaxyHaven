@@ -114,7 +114,7 @@ void UGHHomeComponent::Refresh()
         if (View.bExpired && View.bOwner && Slot->Current == Host->Entry)
             if (const auto* Hold = Slot->Holds.Find(Site.Id))
                 View.Manifest = FGHPlanetAssets::Manifest(Hold->Chest, Hold->Production.Places,
-                    Hold->Production.Farm, Site.Until, PC->Inventory->GetSnapshot().MaterialLimit);
+                    Hold->Production.Farm, Site.Until);
     }
 }
 
@@ -188,7 +188,7 @@ void UGHHomeComponent::Resolve(const FString& Id, EGHHomeAction Action, const FS
         const auto* View = Find(Id);
         const auto* Assets = Record.Assets.Find(Id);
         const FString Items = Assets ? FGHPlanetAssets::Manifest(Assets->Chest, Assets->Places,
-            Assets->Farm, Site->Until, Record.Bag.MaterialLimit) : FString();
+            Assets->Farm, Site->Until) : FString();
         if (!View || !View->bExpired || View->Revision != Revision || Items != View->Manifest)
         {
             Homes.Reset();

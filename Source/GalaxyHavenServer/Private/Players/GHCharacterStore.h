@@ -23,7 +23,9 @@ public:
     FString TradeMarket(uint32 Seed, int32 Slot, const FString& Planet, const FGHCommerceRequest& Request,
         FGHCharacterRecord& Record, const FGHJournal& Live);
 private:
-    bool CommitChange(uint32 Seed, int32 Slot, FGHCharacterRecord& Record, TFunctionRef<bool()> Change);
+    bool CommitChange(uint32 Seed, int32 Slot, FGHCharacterRecord& Record, TFunction<bool()> Change = {});
+    bool WriteFarmEvents(int32 Slot, const FGHCharacterRecord& Record);
+    bool OpenMarket(uint32 Seed, int32 Slot);
     bool bMarketReady = false;
     bool WriteRow(int32 Slot, FGHCharacterRecord& Record);
     FSQLiteDatabase Database;

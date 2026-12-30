@@ -31,6 +31,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHCommerceRequest
     GENERATED_BODY()
     UPROPERTY() EGHCommerceAction Action = EGHCommerceAction::Refresh;
     UPROPERTY() EGHFarmAction FarmAction = EGHFarmAction::BuildField;
+    UPROPERTY() FGHFarmTerms FarmTerms;
     UPROPERTY() int64 Id = 0;
     UPROPERTY() int64 ExpiresAt = 0;
     UPROPERTY() int32 Material = INDEX_NONE;
@@ -72,6 +73,7 @@ public:
     void Request(FGHCommerceRequest Intent);
     int64 Now() const;
     TArray<FGHMarketEntry> Entries;
+    FGHFarmTerms FarmTerms;
     FText Feedback;
     int32 Revision = 0;
     bool bWaiting = false;
@@ -81,5 +83,5 @@ private:
     UFUNCTION(Server, Reliable)
     void ServerRequest(const FGHCommerceRequest& Intent);
     UFUNCTION(Client, Reliable)
-    void ClientResult(const TArray<FGHMarketEntry>& Rows, const FText& Message, int64 ServerTime);
+    void ClientResult(const TArray<FGHMarketEntry>& Rows, const FGHFarmTerms& Terms, const FText& Message, int64 ServerTime);
 };

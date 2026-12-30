@@ -11,7 +11,7 @@ PLAYERS = Path(__file__).resolve().parents[1] / "Source/GalaxyHavenServer/Privat
 
 
 def sql(prefix):
-    for file in ("GHCharacterStore.cpp", "GHHomeStore.cpp", "GHMarketStore.cpp"):
+    for file in ("GHCharacterStore.cpp", "GHHomeStore.cpp", "GHMarketStore.cpp", "GHFarmStore.cpp"):
         code = (PLAYERS / file).read_text(encoding="utf-8")
         code = re.sub(r'"\)\s+TEXT\("', "", code)
         for statement in re.findall(r'TEXT\("([^"]+)"\)', code):
@@ -42,6 +42,36 @@ class SQLiteStoreCase(unittest.TestCase):
                 return False
             db.execute(self.persist, (who, self.version, 0, payload))
             return True
+
+
+class FarmLedgerTest(SQLiteStoreCase):
+    def test_save_recovery_and_rollback(self):
+        self.db.execute(sql("CREATE TABLE IF NOT EXISTS FarmLedger"))
+        insert = sql("INSERT INTO FarmLedger")
+
+        def settle(revision, events, data):
+            self.db.execute("BEGIN IMMEDIATE")
+            with self.db:
+                for seq, row in enumerate(events):
+                    self.db.execute(insert, ("pilot", "H2", revision, seq, *row))
+                self.db.execute(self.persist, ("pilot", self.version, 0, data))
+
+        hired = [("Hire", 10, 0, 0, 0, 40, 0), ("Sow", 10, 1, 1, 0, 0, 0)]
+        closed = [("Harvest", 40, 1, 0, 4, 0, 1), ("Feed", 40, 1, 2, 0, 0, 1),
+                  ("ReturnFeed", 41, 1, 0, 2, 0, 1)]
+        settle(3, hired, b"sown")
+        with self.assertRaises(sqlite3.IntegrityError):
+            settle(3, hired, b"duplicate")
+        with self.assertRaises(sqlite3.IntegrityError):
+            settle(4, closed, None)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM FarmLedger").fetchone(), (2,))
+        self.assertEqual(self.db.execute(sql("SELECT version,crc,data"), ("pilot",)).fetchone()[2], b"sown")
+        settle(4, closed, b"recovered")
+        with closing(sqlite3.connect(self.path)) as db:
+            rows = db.execute("SELECT action,at_sec,batch,input,output,cost,recovery FROM FarmLedger "
+                              "WHERE player='pilot' AND planet='H2' ORDER BY revision,seq")
+            self.assertEqual(rows.fetchall(), hired + closed)
+            self.assertEqual(db.execute(sql("SELECT version,crc,data"), ("pilot",)).fetchone()[2], b"recovered")
 
 
 class HomeStoreTest(SQLiteStoreCase):

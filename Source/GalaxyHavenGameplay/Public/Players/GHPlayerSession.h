@@ -72,8 +72,10 @@ public:
     // 仅在专服完成校验和规划后提交。一次操作只发布一次版本。
     void CommitWallet(const FGHWallet& Wallet);
     void PublishSettlement(const FGHJournal& Saved);
-    void PublishTrade(UGHInventoryComponent& Inventory, FGHCharacterRecord&& Saved);
-    FString TendFarm(UGHInventoryComponent& Inventory, TOptional<EGHFarmAction> Action = {});
+    void PublishRewards(FGHCharacterRecord& Saved);
+    FString TendFarm(UGHInventoryComponent& Inventory, TOptional<EGHFarmAction> Action);
+    void AdvanceFarm(UGHInventoryComponent& Inventory, bool bStockChanged = false);
+    void FarmSaved() { PendingFarmEvents.Reset(); }
     void CommitLearning(FGHSkillBook&& Skills, const FGHWallet& Wallet);
     void CommitQuest(FGHQuestLog&& Quest, const FGHWallet& Wallet);
     void CollectReward(int32 Taken);
@@ -92,6 +94,8 @@ private:
 
     UPROPERTY(Replicated) FGHJournal Journal;
     FGHRewardQueue Rewards;
+    TArray<FGHFarmEvent> PendingFarmEvents;
+    bool bFarmRetry = false;
     FTimerHandle RewardTimer;
     FGHProductionRuntime Work;
     void BindInventory();

@@ -74,6 +74,8 @@ void UGHPlayerSession::ReleasePlayer(FGHSessionSnapshot& Out)
     if (!bBound) return;
     Journal.Wallet.PlayedMs = PlayedMs();
     bBound = false;
+    PendingFarmEvents.Reset();
+    bFarmRetry = false;
     if (RewardTimer.IsValid()) GetWorld()->GetTimerManager().ClearTimer(RewardTimer);
     Work.Pause(*this, &Out.Production);
     Out.Camp = Journal.Camp.Get();

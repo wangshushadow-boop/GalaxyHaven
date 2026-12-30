@@ -33,7 +33,8 @@ bool FGHFarmTest::RunTest(const FString&)
         Bag.Quantity(Seed) == 1 && !Balance)) return false;
 
     FGHFarmState Farm;
-    const auto Act = [&](A Action, int64 Time){ return Farm.Apply(Action, Bag, Balance, Time).IsEmpty(); };
+    TArray<FGHFarmEvent> Events;
+    const auto Act = [&](A Action, int64 Time){ return Farm.Apply(Action, Bag, Balance, Time, &Events).IsEmpty(); };
     FAmounts ToChest{};
     ToChest[Seed] = -1;
     if (!TestTrue(TEXT("谷种从背包转出"), Bag.PlanMaterials(ToChest) == EChange::Success)) return false;
@@ -41,15 +42,45 @@ bool FGHFarmTest::RunTest(const FString&)
     if (!TestTrue(TEXT("建造和播种各扣料一次，欠费不雇工"),
         Act(A::BuildField, 1) && Act(A::BuildPen, 1) && !Act(A::Hire, 1) && Act(A::Sow, 1) &&
         !Act(A::Sow, 1) && !Bag.Chest[Seed] && !Bag.Chest[Soil] && !Bag.Chest[Plank])) return false;
+    if (!TestTrue(TEXT("只记录成功的两次建设和首次播种，拒绝伪造退款"),
+        !Act(A::ReturnSeed, 1) && !Act(A::ReturnFeed, 1) && Events.Num() == 3 &&
+        Events[0].Action == A::BuildField && Events[0].Input == 2 && Events[1].Action == A::BuildPen &&
+        Events.Last().Action == A::Sow && Events.Last().Batch == 1 && Events.Last().Input == 1)) return false;
     const int64 Harvest = Farm.Field.Due;
-    if (!TestTrue(TEXT("收成先入库，喂鸡只占用部分谷物"),
-        Farm.Advance(Bag, Harvest) && Act(A::Harvest, Harvest) && !Act(A::Harvest, Harvest) &&
-        Act(A::Feed, Harvest) && Bag.Chest[Grain] == 2 && Farm.Valid())) return false;
+    const int32 Revision = Bag.Revision;
+    if (!TestTrue(TEXT("恰在成熟时收成，只提交一次库存版本，喂鸡只占用部分谷物"),
+        Act(A::Harvest, Harvest) && Bag.Revision == Revision + 1 && !Act(A::Harvest, Harvest) &&
+        Act(A::Feed, Harvest) && Bag.Chest[Grain] == 2 && Farm.Valid() && Events.Num() == 5 &&
+        Events[3].Action == A::Harvest && Events[3].At == Harvest && Events[3].Output == 4 &&
+        Events[4].Action == A::Feed && Events[4].Input == 2)) return false;
     auto Returned = Bag.Chest;
-    TestTrue(TEXT("未完批次仅退投入"), Farm.Recover(Returned) && Returned[Grain] == 4 && !Returned[Egg]);
+    TArray<FGHFarmEvent> Refund;
+    TestTrue(TEXT("未完批次仅退投入"), Farm.Recover(Returned, Farm.Pen.Due, &Refund) &&
+        Returned[Grain] == 4 && !Returned[Egg] && Refund.Num() == 1 && Refund[0].Action == A::ReturnFeed &&
+        Refund[0].Batch == 1 && Refund[0].Output == 2);
     const int64 Pickup = Farm.Pen.Due;
     if (!TestTrue(TEXT("产蛋后只收取一次"), Farm.Advance(Bag, Pickup) && Act(A::CollectEggs, Pickup) &&
         !Act(A::CollectEggs, Pickup) && Bag.Chest[Egg] == 2 && Farm.Valid())) return false;
+
+    auto Limited = Bag;
+    Limited.MaterialLimit = 20;
+    Limited.Chest[Grain] = 16;
+    Limited.Chest[Seed] = 10;
+    Limited.Chest[Soil] = 2;
+    FGHFarmState Away;
+    int64 Pay = FGHFarmTerms::Current().HirePrice;
+    TArray<FGHFarmEvent> Ledger;
+    if (!TestTrue(TEXT("雇佣后记录开工与原星位容量"),
+        Away.Apply(A::BuildField, Limited, Pay, 10, &Ledger).IsEmpty() &&
+        Away.Apply(A::Hire, Limited, Pay, 10, &Ledger).IsEmpty() && !Pay && Away.MaterialLimit == 20 &&
+        Ledger.Num() == 3 && Ledger[1].Cost == FGHFarmTerms::Current().HirePrice &&
+        Ledger[2].Action == A::Sow && Ledger[2].Input == 1)) return false;
+    Limited.MaterialLimit = 2048;
+    auto Preview = Limited.Chest;
+    if (!TestTrue(TEXT("主星扩容不能改变原星位回收额度，清单不写流水"),
+        Away.Recover(Preview, 400) && Ledger.Num() == 3 && Away.Recover(Limited.Chest, 400, &Ledger) &&
+        Preview == Limited.Chest && Preview[Grain] == 20 && Preview[Seed] == 9 && Ledger.Num() == 4 &&
+        Ledger.Last().Action == A::Harvest && Ledger.Last().Output == 4)) return false;
 
     FAmounts Take{};
     Swap(Take[Grain], Bag.Chest[Grain]);

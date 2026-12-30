@@ -13,7 +13,7 @@
 
 namespace
 {
-    constexpr int32 SaveVersion = 5;
+    constexpr int32 SaveVersion = 6;
     constexpr int32 MaxRecordBytes = 16 * 1024 * 1024;
 
     // 正式角色只接受名单和主星入口。即使绕过启动器，开发预设、物资注入和自动化也不能打开正式库。
@@ -89,6 +89,10 @@ bool FGHCharacterStore::Open(uint32 Seed)
         !Database.Execute(TEXT("PRAGMA synchronous=FULL")) ||
         !Database.Execute(TEXT("BEGIN EXCLUSIVE")) ||
         !Database.Execute(TEXT("CREATE TABLE IF NOT EXISTS Characters (name TEXT PRIMARY KEY, version INTEGER NOT NULL, crc INTEGER NOT NULL, data BLOB NOT NULL)")) ||
+        !Database.Execute(TEXT("CREATE TABLE IF NOT EXISTS FarmLedger(player TEXT NOT NULL,planet TEXT NOT NULL,")
+            TEXT("revision INTEGER NOT NULL,seq INTEGER NOT NULL,action TEXT NOT NULL,at_sec INTEGER NOT NULL,")
+            TEXT("batch INTEGER NOT NULL,input INTEGER NOT NULL,output INTEGER NOT NULL,cost INTEGER NOT NULL,")
+            TEXT("recovery INTEGER NOT NULL,PRIMARY KEY(player,planet,revision,seq)) WITHOUT ROWID")) ||
         !Database.Execute(TEXT("COMMIT")))
     {
         if (Lock.IsValid()) Lock.Destroy();
@@ -120,26 +124,28 @@ bool FGHCharacterStore::Read(uint32 Seed, int32 Slot, FGHCharacterRecord& Out)
 
 bool FGHCharacterStore::Write(uint32 Seed, int32 Slot, FGHCharacterRecord Record)
 {
-    if (!Players.IsValidIndex(Slot) || !Galaxy || *Galaxy != Seed || !Record.Valid()) return false;
-    return WriteRow(Slot, Record);
+    if (!Record.FarmEvents.IsEmpty()) return CommitChange(Seed, Slot, Record);
+    return Players.IsValidIndex(Slot) && Galaxy && *Galaxy == Seed && Record.Valid() && WriteRow(Slot, Record);
 }
 
 // 产权、挂单或区域成交必须恰好变更一行。条件失效时，连同本次人物结算一起回滚。
-bool FGHCharacterStore::CommitChange(uint32 Seed, int32 Slot, FGHCharacterRecord& Record, TFunctionRef<bool()> Change)
+bool FGHCharacterStore::CommitChange(uint32 Seed, int32 Slot, FGHCharacterRecord& Record, TFunction<bool()> Change)
 {
     if (!Galaxy || *Galaxy != Seed || !Players.IsValidIndex(Slot) || !Record.Valid() ||
         !Database.Execute(TEXT("BEGIN IMMEDIATE"))) return false;
     bool bCommitted = false;
     ON_SCOPE_EXIT { if (!bCommitted) Database.Execute(TEXT("ROLLBACK")); };
-    if (!Change()) return false;
-    // 零行表示已被其他请求处理。先释放查询，再写入角色和提交事务。
+    if (Change)
     {
+        if (!Change()) return false;
+        // 零行表示已被其他请求处理。先释放查询，再写入角色和提交事务。
         int32 Changed = 0;
         FSQLitePreparedStatement Count;
         if (!Count.Create(Database, TEXT("SELECT changes()"), ESQLitePreparedStatementFlags::None) ||
             Count.Step(nullptr) != ESQLitePreparedStatementStepResult::Row ||
             !Count.GetColumnValueByIndex(0, Changed) || Changed != 1) return false;
     }
+    if (!Record.FarmEvents.IsEmpty() && !WriteFarmEvents(Slot, Record)) return false;
     bCommitted = WriteRow(Slot, Record) && Database.Execute(TEXT("COMMIT"));
     return bCommitted;
 }

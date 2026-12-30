@@ -144,6 +144,23 @@ bool FGHRewardDeliveryTest::RunTest(const FString&)
     Queue.Collect(Summary, Taken);
     TestTrue(TEXT("空队列重试不再发放"), !Queue.CanCollect(Summary) &&
         Rewards::PlanLoot(Summary, Bag, Taken) == R::NotReady && !Taken && Bag.Revision == 3);
+
+    Bag.MaterialLimit = 64;
+    Queue.Grant(Site::Camp, 2, FGHRewardDrop{0, 0, 0, Inventory::Stone, 99, {}, 42}, Summary);
+    auto Wrong = Summary;
+    ++Wrong.MarketId;
+    if (!TestTrue(TEXT("缩容后按订单号分批领取"), !Queue.CanCollect(Wrong) &&
+        Rewards::PlanLoot(Summary, Bag, Taken) == R::Success && Taken == 64)) return false;
+    Queue.Collect(Summary, Taken);
+    Inventory::FAmounts Spent{};
+    Spent[Inventory::Stone] = -35;
+    if (!TestTrue(TEXT("满包保留同一订单余量"), Summary.MarketId == 42 && Summary.Amount == 35 &&
+        Rewards::PlanLoot(Summary, Bag, Taken) == R::NoRoom && !Taken &&
+        Bag.PlanMaterials(Spent) == Inventory::EChange::Success &&
+        Rewards::PlanLoot(Summary, Bag, Taken) == R::Success && Taken == 35)) return false;
+    Queue.Collect(Summary, Taken);
+    TestTrue(TEXT("整单退完后移除待领记录"), !Summary.Pending && !Summary.MarketId &&
+        Bag.Quantity(Inventory::Stone) == 64 && !Queue.CanCollect(Summary));
     return true;
 }
 #endif

@@ -55,7 +55,8 @@ bool FGHCharacterRecord::Valid() const
         }
     }
     for (const auto& Drop : Drops)
-        if (Drop.Material < 0 || Drop.Material >= MaterialCount() || Drop.Amount <= 0) return false;
+        if (Drop.Material < 0 || Drop.Material >= MaterialCount() || Drop.Amount <= 0 || Drop.MarketId < 0 ||
+            (Drop.MarketId && (!Drop.HomeId.IsEmpty() || Drop.DrawId || Drop.TableId || Drop.TableVersion))) return false;
     return true;
 }
 
@@ -65,6 +66,11 @@ FGHCharacterRecord FGHPlayerSlot::Capture(const UGHPlayerSession& Session, const
 {
     FGHCharacterRecord Out;
     Out.Planet = Current;
+    if (!Session.PendingFarmEvents.IsEmpty())
+    {
+        Out.FarmPlanet = Current;
+        Out.FarmEvents = Session.PendingFarmEvents;
+    }
     Out.Bag = Bag;
     Out.Ammo = Ammo;
     Out.Journal = Journal;
@@ -107,24 +113,11 @@ static EGHOrder RecoveryStage(const FGHProductionOrder& Order)
     return GH::Production::FinishOrder(Order.Stage, !Order.Refundable());
 }
 
-// 封存时只结算到租约截止点。清单与实际交付共用相同试算，无需加载家园世界。
-static bool ReturnFarm(TArray<int32>& Stock, FGHFarmState Farm, int64 Until, int32 Limit)
-{
-    if (Farm.Empty()) return true;
-    FGHInventorySnapshot Local;
-    Local.Revision = 1;
-    Local.MaterialLimit = Limit;
-    Local.Chest = MoveTemp(Stock);
-    if (Until > 0) Farm.Advance(Local, Until - 1);
-    Stock = MoveTemp(Local.Chest);
-    return Farm.Recover(Stock);
-}
-
 FString FGHPlanetAssets::Manifest(const TArray<int32>& Stock, TConstArrayView<FGHWorkplace> Work,
-    const FGHFarmState& SiteFarm, int64 Until, int32 Limit)
+    const FGHFarmState& SiteFarm, int64 Until)
 {
     auto Returned = Stock;
-    if (!ReturnFarm(Returned, SiteFarm, Until, Limit)) return TEXT("无法核对农场物资，暂不可回收");
+    if (!SiteFarm.Recover(Returned, Until)) return TEXT("无法核对农场物资，暂不可回收");
     FString Items = GH::Inventory::MaterialSummary(Returned);
     if (!Items.IsEmpty()) Items = (SiteFarm.Empty() ? TEXT("箱内物资  ") : TEXT("箱内及农场物资  ")) + Items;
     for (const auto& Place : Work)
@@ -147,7 +140,9 @@ bool FGHCharacterRecord::RecoverHome(const FString& Id, int64 Until)
     if (Id.IsEmpty() || Id == Hub) return false;
     auto* Site = Assets.Find(Id);
     if (!Site) return true;
-    if (!ReturnFarm(Site->Chest, Site->Farm, Until, Bag.MaterialLimit)) return false;
+    const int32 Before = FarmEvents.Num();
+    if (!Site->Farm.Recover(Site->Chest, Until, &FarmEvents)) return false;
+    if (FarmEvents.Num() != Before) FarmPlanet = Id;
     FGHPlanetAssets Closed;
     Assets.RemoveAndCopyValue(Id, Closed);
     if (Journal.Revision < MAX_int32) ++Journal.Revision;
@@ -189,26 +184,35 @@ void FGHPlayerSlot::FinishRecovery(const FString& Id, UGHPlayerSession& Session,
     Local.ClearAway();
     for (const auto& Pair : Holds)
         for (const auto& Place : Pair.Value.Production.Places) Local.AddAway(Place);
-    Session.Rewards.Drops = MoveTemp(Saved.Drops);
-    Session.Rewards.HeadIndex = 0;
-    Session.Rewards.Refresh(J.Loot);
+    Session.PublishRewards(Saved);
     J.Revision = Saved.Journal.Revision;
     J.FacilityChanged = Saved.Journal.FacilityChanged;
-    J.LootChanged = Saved.Journal.LootChanged;
 }
 
-void FGHPlayerSlot::Restore(FGHCharacterRecord&& Record, const FString& Entry)
+// 下架星位没有产权操作入口。登录时逐星结清，写入失败时仍可从该星位重试。
+bool FGHCharacterRecord::RecoverRetired(uint32 Seed, int32 Slot, const FString& Entry)
 {
-    const auto Open = [](const FString& Planet)
+    const auto Open = [](const FString& Id)
     {
-        const auto* Site = GetDefault<UGHPlanetCatalog>()->Find(Planet);
+        const auto* Site = GetDefault<UGHPlanetCatalog>()->Find(Id);
         return Site && Site->Role != EGHPlanetRole::TestHome;
     };
-    Current = Open(Record.Planet) ? Record.Planet : Entry;
+    if (!Open(Planet)) Planet = Entry;
     TArray<FString> Planets;
-    Record.Assets.GetKeys(Planets);
+    Assets.GetKeys(Planets);
     for (const auto& Id : Planets)
-        if (!Open(Id)) Record.RecoverHome(Id);
+    {
+        if (Open(Id)) continue;
+        if (!RecoverHome(Id) || !Write.IsBound() || !Write.Execute(Seed, Slot, *this)) return false;
+        FarmEvents.Reset();
+        FarmPlanet.Reset();
+    }
+    return true;
+}
+
+void FGHPlayerSlot::Restore(FGHCharacterRecord&& Record)
+{
+    Current = MoveTemp(Record.Planet);
     auto& Data = Offline.Emplace();
     Data.Inventory.Snapshot = MoveTemp(Record.Bag);
     Data.Inventory.Ammo = MoveTemp(Record.Ammo);
@@ -255,8 +259,9 @@ bool GH::Players::CommitCharacter(AActor* Owner)
 void AGHInventoryPlayerController::AfterSimulation(UWorld* World, ELevelTick, float)
 {
     if (World != GetWorld() || !Session->IsBound()) return;
-    if (!SaveCharacter()) return RejectLanding(INVTEXT("角色保存失败，已断开连接。请检查存档空间后重试。"));
     const double Now = FPlatformTime::Seconds();
+    if (!bWriteFailed && Now >= NextHomeCheck) Session->AdvanceFarm(*Inventory);
+    if (!SaveCharacter()) return RejectLanding(INVTEXT("角色保存失败，已断开连接。请检查存档空间后重试。"));
     if (NextHomeCheck > Now) return;
     NextHomeCheck = Now + 1.;
     FindComponentByClass<UGHHomeComponent>()->Refresh();
@@ -268,15 +273,6 @@ bool AGHInventoryPlayerController::SaveCharacter(bool bForce)
 {
     if (bWriteFailed) return false;
     if (!FGHCharacterRecord::Write.IsBound() || !Session->IsBound()) return true;
-    // 沿用登录、箱子提交及每秒权限检查。工人只在到点或库存有变化时重新调度。
-    const auto& Farm = Session->State().Production.Farm;
-    if (!Farm.Empty())
-    {
-        const double Now = FPlatformTime::Seconds();
-        if (bForce || SavedBag != Inventory->GetSnapshot().Revision || Now >= NextClockSave ||
-            (Now >= NextHomeCheck && Farm.NeedsAdvance(FDateTime::UtcNow().ToUnixTimestamp())))
-            Session->TendFarm(*Inventory);
-    }
     bWriteFailed = !WriteCharacter(Inventory->GetSnapshot(), Session->State(), bForce);
     return !bWriteFailed;
 }
@@ -319,6 +315,7 @@ bool AGHInventoryPlayerController::WriteCharacter(const FGHInventorySnapshot& Ba
 
 void AGHInventoryPlayerController::MarkCharacterSaved(const FGHInventorySnapshot& Bag, const FGHJournal& Journal)
 {
+    Session->FarmSaved();
     SavedJournal = Journal.Revision;
     SavedBag = Bag.Revision;
     SavedLayout = Bag.Layout.Version;

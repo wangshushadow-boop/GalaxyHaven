@@ -13,14 +13,16 @@ class MarketStoreTest(SQLiteStoreCase):
     def setUp(self):
         super().setUp()
         self.db.execute(sql("CREATE TABLE IF NOT EXISTS Market"))
-        for index in ("OpenLots", "RegionSales"):
+        for index in ("OpenLots", "VisibleLots", "RegionSales"):
             self.db.execute(sql("CREATE INDEX IF NOT EXISTS " + index))
         insert = "INSERT INTO Market(seller,revision,product,quantity,price,created,expires"
         self.listing = sql(insert + ")")
         self.region = sql(insert + ",region")
         self.buy = sql("UPDATE Market SET buyer")
         self.claim = sql("UPDATE Market SET settled")
-        self.read = sql("SELECT id,product")
+        select = "SELECT id,product,quantity,price,expires,seller=?1,buyer IS NOT NULL FROM Market WHERE id"
+        self.read = sql(select + " IN")
+        self.lot = sql(select + "=")
         self.sold = sql("SELECT COALESCE(SUM(quantity)")
 
     def test_production_and_market_catalogs(self):
@@ -52,6 +54,30 @@ class MarketStoreTest(SQLiteStoreCase):
     def post(self, rev=1, payload=b"escrow", owner="a", now=1):
         fields = (owner, rev, 148, 4, 3, now, now + 86400, 8, 64)
         return self.apply(self.db, self.listing, fields, owner, payload)
+
+    def test_lookup_and_refresh_use_indexes(self):
+        # 区域销售与玩家订单共表，已结历史增长不应放大查单、刷新和挂单成本。
+        def plan(stmt, fields):
+            rows = self.db.execute("EXPLAIN QUERY PLAN " + stmt, fields)
+            details = " ".join(row[-1] for row in rows)
+            self.assertNotIn("SCAN Market", details)
+            return details
+
+        view = plan(self.read, ("a", 2))
+        self.assertIn("OpenLots", view)
+        self.assertIn("VisibleLots", view)
+        self.assertIn("PRIMARY KEY", plan(self.lot, ("a", 1)))
+        self.assertIn("RegionSales", plan(self.sold, ("C", 3600, 148)))
+        plan(self.listing, ("a", 1, 148, 4, 3, 1, 86401, 8, 64))
+        plan(self.region, ("a", 1, 148, 1, 3, 1, 3600, "C", 0, 60))
+        self.assertTrue(self.post())
+        self.assertTrue(self.post(owner="b"))
+        own, other = self.db.execute(self.read, ("a", 2)).fetchall()
+        self.assertEqual(self.db.execute(self.lot, ("a", 1)).fetchone(), own)
+        self.assertEqual(self.db.execute(self.lot, ("a", 2)).fetchone(), other)
+        self.assertTrue(self.apply(self.db, self.claim, (1, "a", 2, 0, 0), "a", b"queued"))
+        self.assertIsNone(self.db.execute(self.lot, ("a", 1)).fetchone())
+        self.assertEqual(self.db.execute(self.read, ("a", 2)).fetchall(), [other])
 
     def test_single_purchase_and_claim_after_restart(self):
         self.assertTrue(self.post())

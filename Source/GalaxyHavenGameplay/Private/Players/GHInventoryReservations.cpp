@@ -17,7 +17,11 @@ void UGHPlayerSession::BindInventory()
     if (auto* Bag = GetOwner()->FindComponentByClass<UGHInventoryComponent>())
     {
         Bag->Reservations.BindWeakLambda(this, [this]{ return Journal.PendingGrants(); });
-        if (GetOwner()->HasAuthority()) Bag->CommitHarvest.BindUObject(this, &UGHPlayerSession::CommitHarvest);
+        if (GetOwner()->HasAuthority())
+        {
+            Bag->CommitHarvest.BindUObject(this, &UGHPlayerSession::CommitHarvest);
+            Bag->ChestChanged.BindWeakLambda(this, [this, Bag]{ AdvanceFarm(*Bag, true); });
+        }
     }
 }
 

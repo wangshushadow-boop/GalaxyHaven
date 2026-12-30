@@ -14,6 +14,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHRewardDrop
     UPROPERTY() int32 Material = INDEX_NONE;
     UPROPERTY() int32 Amount = 0;
     UPROPERTY() FString HomeId = TEXT("");
+    UPROPERTY() int64 MarketId = 0;
 };
 
 // 掉落队列保留在专服，拥有者只收到剩余份数和下一份可领的结果。
@@ -27,4 +28,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHLootSummary
     UPROPERTY() int32 TableId = 0;
     UPROPERTY() int32 Version = 0;
     UPROPERTY() FString HomeId;
+    UPROPERTY() int64 MarketId = 0;
+
+    bool CanSplit() const { return MarketId > 0 || !HomeId.IsEmpty(); }
 };

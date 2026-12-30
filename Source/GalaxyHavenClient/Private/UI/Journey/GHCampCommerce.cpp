@@ -119,19 +119,25 @@ namespace GH::Camp
             ];
             const auto Group = [&](std::initializer_list<FarmAction> Actions)
             {
-                const auto Buttons = SNew(SHorizontalBox).IsEnabled_Lambda([this]{ return CanManage(); });
+                const auto Buttons = SNew(SHorizontalBox).IsEnabled_Lambda([this]{
+                    return CanManage() && Trade->FarmTerms.HirePrice > 0;
+                });
                 for (const auto Op : Actions)
                 {
                     const auto ButtonTag = FName(*(TEXT("Farm") + StaticEnum<FarmAction>()->GetNameStringByValue(int64(Op))));
-                    const int32 Price = Op == FarmAction::Hire ? FGHFarmState::HirePrice() : 0;
+                    const auto Label = TAttribute<FText>::CreateLambda([this,Op]{
+                        if (!Trade.IsValid() || !Trade->FarmTerms.HirePrice) return INVTEXT("同步中…");
+                        return FText::FromString(Trade->FarmTerms.Label(Op));
+                    });
                     Buttons->AddSlot().Padding(2,3)
                     [
-                        ActionButton(ButtonTag, FText::FromString(FGHFarmState::Label(Op)), [this,Op,Price]
+                        ActionButton(ButtonTag, Label, [this,Op]
                         {
+                            if (!Trade.IsValid() || !Trade->FarmTerms.HirePrice) return FReply::Handled();
                             FGHCommerceRequest Intent;
                             Intent.Action = TradeAction::Farm;
                             Intent.FarmAction = Op;
-                            Intent.UnitPrice = Price;
+                            Intent.FarmTerms = Trade->FarmTerms;
                             return Send(Intent);
                         })
                     ];

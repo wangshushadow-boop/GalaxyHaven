@@ -60,9 +60,13 @@ static bool RoundTripFarmClaim(FGHGalaxyHost& Host, FGHCharacterRecord Record)
     if (!Chest.IsValidIndex(Grain)) return false;
     Chest[Grain] = Record.Bag.MaterialLimit;
     Record.Drops.Reset();
-    if (!Record.RecoverHome(TEXT("H2"), 131)) return false;
+    FGHCharacterRecord Recovered;
+    if (!Record.RecoverHome(TEXT("H2"), 131) || Record.FarmPlanet != TEXT("H2") ||
+        Record.FarmEvents.Num() != 1 || Record.FarmEvents[0].Action != EGHFarmAction::Harvest ||
+        Record.FarmEvents[0].Output != 4 || !FGHCharacterRecord::Write.Execute(Host.Seed, 1, Record) ||
+        !FGHCharacterRecord::Read.Execute(Host.Seed, 1, Recovered) || !Recovered.FarmEvents.IsEmpty()) return false;
     FGHPlayerSlot Slot;
-    Slot.Restore(MoveTemp(Record), Host.Entry);
+    Slot.Restore(MoveTemp(Recovered));
     auto& Data = *Slot.Offline;
     auto& Bag = Data.Inventory.Snapshot;
     auto* Session = NewObject<UGHPlayerSession>(Host.Worlds.FindChecked(Host.Entry)->GetGameState<AGHGalaxyGameState>());
@@ -80,7 +84,7 @@ static bool RoundTripFarmClaim(FGHGalaxyHost& Host, FGHCharacterRecord Record)
     if (!FGHCharacterRecord::Write.Execute(Host.Seed, 1, MoveTemp(Saved)) ||
         !FGHCharacterRecord::Read.Execute(Host.Seed, 1, Reloaded)) return false;
     FGHPlayerSlot Next;
-    Next.Restore(MoveTemp(Reloaded), Host.Entry);
+    Next.Restore(MoveTemp(Reloaded));
     auto& Queue = Next.Offline->Session.Rewards;
     auto& Pack = Next.Offline->Inventory.Snapshot;
     FGHLootSummary Head;
@@ -166,6 +170,7 @@ bool FGHCharacterStoreTest::RunTest(const FString&)
             auto& Site = Parcel.Assets.Add(TEXT("H2"));
             Site.Chest = Bag.Chest;
             Site.Places.AddDefaulted();
+            Site.Farm.MaterialLimit = Bag.MaterialLimit;
             Site.Farm.Field.bBuilt = true;
             Site.Farm.Field.Input = 1;
             Site.Farm.Field.Output = 4;
@@ -235,7 +240,7 @@ bool FGHCharacterStoreTest::RunTest(const FString&)
             FGHCharacterRecord::Read.Execute(Host->Seed, 1, Restored) && Restored.Assets.Contains(TEXT("H2"))))
             return false;
         FGHPlayerSlot Rejoined;
-        Rejoined.Restore(MoveTemp(Restored), Host->Entry);
+        Rejoined.Restore(MoveTemp(Restored));
         const auto* Base = Rejoined.Holds.Find(TEXT("H2"));
         if (!TestTrue(TEXT("主星与异星物资隔离，工单按原工位和剩余时间重建"), Base &&
             Base->Chest[Inventory::Wood] == 7 && !Rejoined.Offline->Inventory.Snapshot.Chest[Inventory::Wood] &&
@@ -271,7 +276,7 @@ bool FGHCharacterStoreTest::RunTest(const FString&)
         if (!TestTrue(TEXT("代领工单保留来源星位和原工位"), Receipts && Receipts->Places.Num() == 4 &&
             Receipts->Places[2].Order.HomeId == TEXT("H2") && Receipts->Places[2].SourcePlaceId == 12)) return false;
         FGHPlayerSlot RestoredClaims;
-        RestoredClaims.Restore(MoveTemp(Recovered), Host->Entry);
+        RestoredClaims.Restore(MoveTemp(Recovered));
         auto& Rewards = RestoredClaims.Offline->Session.Rewards;
         FGHLootSummary Head;
         Rewards.Refresh(Head);
@@ -302,7 +307,21 @@ bool FGHCharacterStoreTest::RunTest(const FString&)
         Retired.Assets.Reset();
         Retired.Assets.Add(Retired.Planet, Record.Assets.FindChecked(TEXT("A1")));
         FGHPlayerSlot Reopened;
-        Reopened.Restore(MoveTemp(Retired), Host->Entry);
+        auto& Removed = Retired.Assets.FindChecked(Retired.Planet).Farm;
+        Removed.ChangedAt = 100;
+        Removed.MaterialLimit = Bag.MaterialLimit;
+        Removed.Field.bBuilt = true;
+        Removed.Field.Input = 1;
+        Removed.Field.Output = 4;
+        Removed.Field.Due = 130;
+        FGHCharacterRecord RecoveredSite;
+        if (!TestTrue(TEXT("星位下架先结清生产和退料，重登不再生成流水"),
+            Retired.RecoverRetired(Host->Seed, 1, Host->Entry) && Retired.FarmEvents.IsEmpty() &&
+            FGHCharacterRecord::Read.Execute(Host->Seed, 1, RecoveredSite) &&
+            RecoveredSite.RecoverRetired(Host->Seed, 1, Host->Entry) && RecoveredSite.Drops.Num() == 2 &&
+            RecoveredSite.Drops.Last().HomeId == TEXT("Closed") && RecoveredSite.Drops.Last().Amount == 1 &&
+            RecoveredSite.Drops.Last().Material == Inventory::MaterialIndex(TEXT("Seed")))) return false;
+        Reopened.Restore(MoveTemp(RecoveredSite));
         const auto& Local = Reopened.Offline->Session.Journal.Production;
         TestTrue(TEXT("撤星后在主星领取已预留成品"), Reopened.Current == Host->Entry &&
             Reopened.Holds.IsEmpty() && Local.Places.Num() == 2 && Local.Places[1].bLost &&

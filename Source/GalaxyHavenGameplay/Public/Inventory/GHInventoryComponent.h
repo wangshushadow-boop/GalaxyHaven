@@ -174,6 +174,10 @@ public:
     EGHResult CommitSnapshot(FGHInventorySnapshot&& Next, int32 ExpectedRevision, int32 ExpectedLayoutVersion,
         TFunctionRef<void()> CommitRelated, GH::Inventory::EGrant Grant = GH::Inventory::EGrant::Materials,
         const FGHInventoryReservation* Proposed = nullptr);
+    // 仅在角色与订单已共同落库后应用随身格位。存档内的空箱子不能覆盖当前星位。
+    void PublishSavedLayout(FGHInventorySnapshot&& Saved);
+    // 存取或容量调整成功后，允许经营逻辑使用最新箱内物资。
+    FSimpleDelegate ChestChanged;
     // 两端读取同一份会话权益。预览只读，提交时重新取得当前预留。
     DECLARE_DELEGATE_RetVal(FGHInventoryReservation, FReservations);
     FReservations Reservations;
@@ -240,7 +244,6 @@ private:
     GH::Inventory::EChange ChangeInventory(TFunctionRef<GH::Inventory::EChange()> Change);
     void PublishLayout();
     friend struct FGHInventoryPlacement;
-    friend class UGHPlayerSession;
     friend class FGHFlightRecoveryTest;
     EGHResult BuildChest(int32 ExpectedRevision, int32 ExpectedWoodCost);
 

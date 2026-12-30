@@ -19,7 +19,7 @@ namespace GH::Farm
             Job.Due > 0 && Job.Due <= ChangedAt + MaxOffline && Job.bReady == (Job.Due <= ChangedAt);
     }
 
-    inline bool Begin(auto& Job, FCycle Cycle, int& Input, int Room, std::int64_t Now)
+    inline bool Begin(auto& Job, FCycle Cycle, int& Input, int Room, std::int64_t Now, const auto& Note)
     {
         if (!Job.bBuilt || Job.Due || Job.Settled == INT64_MAX || Cycle.Seconds < 1 || Cycle.Seconds > MaxOffline)
             return false;
@@ -31,16 +31,18 @@ namespace GH::Farm
         Job.Input = Cost;
         Job.Output = Cycle.Output;
         Job.Due = Now + Cycle.Seconds;
+        Note(Job, Now, Cost, 0);
         return true;
     }
 
-    inline bool Collect(auto& Job, int& Product, int Limit)
+    inline bool Collect(auto& Job, int& Product, int Limit, std::int64_t Now, const auto& Note)
     {
         if (!Job.bReady) return false;
         using namespace gametools::resource;
         const auto Plan = plan_harvest(1, 1, Job.Output, Limit - Product);
         if (Plan.status != HarvestStatus::Success) return false;
         Product += Plan.produced;
+        Note(Job, Now, 0, Plan.produced);
         ++Job.Settled;
         Job.Input = Job.Output = 0;
         Job.Due = 0;
@@ -64,40 +66,45 @@ namespace GH::Farm
     }
 
     // 没有活动工单时只从当前时间重新开工，不补发缺料、满仓或未雇工期间的产量。
-    inline bool Advance(auto& Farm, FStock Stock, FCycle Crop, FCycle Feed, std::int64_t Now)
+    inline bool Advance(auto& Farm, FStock Stock, FCycle Crop, FCycle Feed, std::int64_t Now, const auto& Note)
     {
         if (Now < Farm.ChangedAt || Now <= 0 || Now > INT64_MAX - MaxOffline) return false;
         auto& Field = Farm.Field;
         auto& Pen = Farm.Pen;
+        // 旧时间段不能用扩容后才有的空间。缩容时也不能让实际存量超过现上限。
+        const int CurrentLimit = Stock.Limit;
+        if (Farm.MaterialLimit < CurrentLimit) Stock.Limit = Farm.MaterialLimit;
+        Farm.MaterialLimit = CurrentLimit;
         bool Changed = false;
         const auto Work = [&](std::int64_t At)
         {
             if (!Farm.bHired) return;
-            Changed |= Collect(Pen, Stock.Eggs, Stock.Limit);
+            Changed |= Collect(Pen, Stock.Eggs, Stock.Limit, At, Note);
             // 先尝试腾出谷仓，若原先缺料，收获后可以在同一时刻投喂。
-            const auto Harvest = [&]{ Changed |= Collect(Field, Stock.Grain, Stock.Limit); };
+            const auto Harvest = [&]{ Changed |= Collect(Field, Stock.Grain, Stock.Limit, At, Note); };
             const bool HasFeed = Stock.Grain >= Feed.Input;
             if (!HasFeed) Harvest();
-            Changed |= Begin(Pen, Feed, Stock.Grain, Stock.Limit - Stock.Eggs, At);
+            Changed |= Begin(Pen, Feed, Stock.Grain, Stock.Limit - Stock.Eggs, At, Note);
             if (HasFeed) Harvest();
-            Changed |= Begin(Field, Crop, Stock.Seeds, Stock.Limit - Stock.Grain, At);
+            Changed |= Begin(Field, Crop, Stock.Seeds, Stock.Limit - Stock.Grain, At, Note);
         };
 
-        // 丢弃超出离线额度的时间，保留两条生产线的相对顺序和未满一批的进度。
-        const auto Skip = Now - Farm.ChangedAt - MaxOffline;
-        if (Farm.bHired && Skip > 0)
-            for (auto* Job : {&Field, &Pen})
-                if (Job->Due && !Job->bReady) Job->Due += Skip;
-
+        // 按原到期时间记账。超额离线时段只推迟尚未完成的批次，不改历史流水。
+        const auto End = Farm.bHired && Now - Farm.ChangedAt > MaxOffline ? Farm.ChangedAt + MaxOffline : Now;
         for (;;)
         {
             const auto Next = NextDue(Farm);
-            const auto At = Next && Next < Now ? Next : Now;
+            if (!Next || Next > End) break;
             for (auto* Job : {&Field, &Pen})
-                if (!Job->bReady && Job->Due == At) Job->bReady = Changed = true;
-            Work(At);
-            if (At == Now) break;
+                if (!Job->bReady && Job->Due == Next) Job->bReady = Changed = true;
+            if (Next == Now) break;
+            Work(Next);
         }
+        if (End < Now)
+            for (auto* Job : {&Field, &Pen})
+                if (Job->Due && !Job->bReady) Job->Due += Now - End;
+        Stock.Limit = CurrentLimit;
+        Work(Now);
         if (Changed) Farm.ChangedAt = Now;
         return Changed;
     }

@@ -41,7 +41,7 @@ namespace GH::Camp
         case EGHResult::NotReady:
             if (Command == A::Hunt) return TEXT("营地暂时无法召唤训练兽，请稍后再试");
             if (Command == A::Dash) return TEXT("请先在营地学习此技能");
-            if (Command == A::Loot) return TEXT("暂无可领取的战利品");
+            if (Command == A::Loot) return TEXT("暂无可领取的物资");
             return TEXT("尚未满足条件");
         case EGHResult::Depleted: return TEXT("资源已采完，等待刷新");
         case EGHResult::Funds: return TEXT("星币不足");
@@ -105,8 +105,9 @@ namespace GH::Camp
         case A::Remove: return INVTEXT("卸下");
         case A::Guard: return INVTEXT("举盾");
         case A::MultiHit: return INVTEXT("双段攻击");
-        case A::Loot: return !Journal.State().Loot.HomeId.IsEmpty() ?
-            INVTEXT("取回家园物资") : INVTEXT("领取战利品");
+        case A::Loot:
+            if (Journal.State().Loot.MarketId) return INVTEXT("领取市场退货");
+            return Journal.State().Loot.HomeId.IsEmpty() ? INVTEXT("领取战利品") : INVTEXT("取回家园物资");
         case A::Charge: return INVTEXT("蓄力");
         case A::ReleaseCharge: return INVTEXT("近战出手");
         case A::CancelCharge: return INVTEXT("取消蓄力");

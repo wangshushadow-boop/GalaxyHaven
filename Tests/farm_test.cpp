@@ -1,6 +1,7 @@
 #include "Production/GHFarmRules.h"
 #include <cstdio>
 #include <cstdlib>
+#include <vector>
 
 using namespace GH::Farm;
 
@@ -16,16 +17,34 @@ namespace
 
     constexpr FCycle Crop{30, 1, 4}, Feed{45, 2, 2};
 
+    struct Event
+    {
+        std::int64_t At, Id;
+        int Input, Output;
+        bool Field;
+        bool operator==(const Event&) const = default;
+    };
+
     struct Home
     {
         Batch Field, Pen;
+        int MaterialLimit = 100;
+        std::vector<Event> Events;
         bool bHired = true;
         std::int64_t ChangedAt = 1;
         int Seeds = 20, Grain = 0, Eggs = 0, Limit = 100;
 
+        auto Log()
+        {
+            return [this](const Batch& Job, std::int64_t At, int Input, int Output)
+            {
+                Events.push_back({At, Job.Settled + 1, Input, Output, &Job == &Field});
+            };
+        }
+
         bool Step(std::int64_t Time)
         {
-            return Advance(*this, {Seeds, Grain, Eggs, Limit}, Crop, Feed, Time);
+            return Advance(*this, {Seeds, Grain, Eggs, Limit}, Crop, Feed, Time, Log());
         }
         bool operator==(const Home&) const = default;
     };
@@ -42,15 +61,34 @@ int main()
 {
     Home Manual;
     Manual.bHired = false;
-    Check(Begin(Manual.Field, Crop, Manual.Seeds, Manual.Limit, 1) && Manual.Seeds == 19, __LINE__);
-    Check(!Begin(Manual.Field, Crop, Manual.Seeds, Manual.Limit, 1) && !Manual.Step(30), __LINE__);
+    Check(Begin(Manual.Field, Crop, Manual.Seeds, Manual.Limit, 1, Manual.Log()) && Manual.Seeds == 19, __LINE__);
+    Check(!Begin(Manual.Field, Crop, Manual.Seeds, Manual.Limit, 1, Manual.Log()) && !Manual.Step(30), __LINE__);
     int Seed = 0, Grain = 0;
     Check(Recover(Manual.Field, Seed, Grain) && Seed == 1 && Grain == 0, __LINE__);
     Check(Manual.Step(31) && !Manual.Step(31) && Manual.Field.bReady, __LINE__);
     Check(Recover(Manual.Field, Seed, Grain) && Seed == 1 && Grain == 4, __LINE__);
-    Check(!Collect(Manual.Field, Manual.Grain, 3) && Manual.Field.bReady, __LINE__);
-    Check(Collect(Manual.Field, Manual.Grain, 4) && Manual.Grain == 4 && !Collect(Manual.Field, Manual.Grain, 8), __LINE__);
+    Check(!Collect(Manual.Field, Manual.Grain, 3, 31, Manual.Log()) && Manual.Field.bReady, __LINE__);
+    Check(Collect(Manual.Field, Manual.Grain, 4, 32, Manual.Log()) && Manual.Grain == 4 &&
+        !Collect(Manual.Field, Manual.Grain, 8, 32, Manual.Log()), __LINE__);
+    Check(Manual.Events == std::vector<Event>{{1, 1, 1, 0, true}, {32, 1, 0, 4, true}}, __LINE__);
     Check(Manual.Field.Settled == 1 && !Manual.Field.Due, __LINE__);
+
+    // 扩容不能按新容量追发历史产量；缩容也不能让仓储超限。
+    Home Small;
+    Small.Pen.bBuilt = false;
+    Small.Grain = 16;
+    Small.Limit = 20;
+    Check(Small.Step(1) && Small.MaterialLimit == 20, __LINE__);
+    auto Expanded = Small;
+    Check(Small.Step(301) && Small.Grain == 20 && Small.Seeds == 19 && !Small.Field.Due, __LINE__);
+    Expanded.Limit = 2048;
+    Check(Expanded.Step(301) && Expanded.Grain == 20 && Expanded.Seeds == 18 && Expanded.Field.Due == 331 &&
+          Expanded.MaterialLimit == 2048 && Expanded.Events.back() == Event{301, 2, 1, 0, true}, __LINE__);
+    Expanded.Limit = 20;
+    Check(Expanded.Step(361) && Expanded.Field.bReady && Expanded.Grain == 20 && Expanded.MaterialLimit == 20,
+        __LINE__);
+    Small.Limit = 21;
+    Check(!Small.Step(302) && Small.MaterialLimit == 21 && Small.Events.size() == 2, __LINE__);
 
     // 无原料时不能在补货后追溯开工，满仓只保留一份待领产物。
     Home Paused;
@@ -69,6 +107,8 @@ int main()
     Check(Away.Step(1) && Away.Step(86401), __LINE__);
     Check(Away.Field.Settled == 10 && Away.Pen.Settled == 6 && Away.Grain == 26 &&
         Away.Eggs == 12 && Away.Seeds == 9 && Away.Field.Due == 86431 && Away.Pen.Due == 86446, __LINE__);
+    Home AtCap;
+    Check(AtCap.Step(1) && AtCap.Step(301) && AtCap.Events == Away.Events && Away.Events[1].At == 31, __LINE__);
     const auto Saved = Away;
     Check(!Away.Step(86401) && !Away.Step(1) && Away == Saved, __LINE__);
     Away.bHired = false;
@@ -100,8 +140,16 @@ int main()
             auto Restart = Online;
             for (int Time = 2; Time <= 301; ++Time) Online.Step(Time);
             Restart.Step(301);
-            Check(Online.Field == Restart.Field && Online.Pen == Restart.Pen &&
-                  Online.Seeds == Restart.Seeds && Online.Grain == Restart.Grain && Online.Eggs == Restart.Eggs, __LINE__);
+            Check(Online.Field == Restart.Field && Online.Pen == Restart.Pen && Online.Events == Restart.Events &&
+                Online.Seeds == Restart.Seeds && Online.Grain == Restart.Grain && Online.Eggs == Restart.Eggs, __LINE__);
+            int Seeds = Limit, GrainTotal = Stock, Eggs = 0;
+            for (const auto& E : Restart.Events)
+            {
+                Seeds -= E.Field ? E.Input : 0;
+                GrainTotal += E.Field ? E.Output : -E.Input;
+                Eggs += E.Field ? 0 : E.Output;
+            }
+            Check(Seeds == Restart.Seeds && GrainTotal == Restart.Grain && Eggs == Restart.Eggs, __LINE__);
             Check(Valid(Restart.Field, Restart.ChangedAt) && Valid(Restart.Pen, Restart.ChangedAt), __LINE__);
         }
     auto Broken = Saved.Field;

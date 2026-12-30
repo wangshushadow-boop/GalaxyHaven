@@ -16,8 +16,8 @@ EGHResult GH::Rewards::PlanLoot(const FGHLootSummary& Summary, FGHInventorySnaps
     Taken = 0;
     if (Summary.Pending <= 0 || Summary.Amount <= 0 || Summary.Material < 0 ||
         Summary.Material >= MaterialCount()) return EGHResult::NotReady;
-    // 满箱封存时，箱内存货与未入库批次的合计可能超过单个背包的容量。
-    const int32 Count = Summary.HomeId.IsEmpty() ? Summary.Amount :
+    // 家园回收和托管退货均可能超过当前背包容量，按实际余量交付。
+    const int32 Count = !Summary.CanSplit() ? Summary.Amount :
         plan_transfer(Summary.Amount, Bag.Quantity(Summary.Material), Bag.Limit(Summary.Material),
             Summary.Amount, TransferPolicy::AllowPartial).quantity;
     if (!Count) return EGHResult::NoRoom;
@@ -125,7 +125,8 @@ bool FGHRewardQueue::CanCollect(const FGHLootSummary& Summary) const
     if (Drops.IsEmpty() || Drops.Num() - HeadIndex != Summary.Pending) return false;
     const auto& Head = Drops[HeadIndex];
     return Head.TableId == Summary.TableId && Head.TableVersion == Summary.Version &&
-        Head.Material == Summary.Material && Head.Amount == Summary.Amount && Head.HomeId == Summary.HomeId;
+        Head.Material == Summary.Material && Head.Amount == Summary.Amount &&
+        Head.HomeId == Summary.HomeId && Head.MarketId == Summary.MarketId;
 }
 
 void FGHRewardQueue::Collect(FGHLootSummary& Summary, int32 Taken)
@@ -133,7 +134,7 @@ void FGHRewardQueue::Collect(FGHLootSummary& Summary, int32 Taken)
     check(CanCollect(Summary) && Taken > 0 && Taken <= Summary.Amount);
     if (Taken < Summary.Amount)
     {
-        check(!Summary.HomeId.IsEmpty());
+        check(Summary.CanSplit());
         Drops[HeadIndex].Amount -= Taken;
         Refresh(Summary);
         return;
@@ -157,6 +158,7 @@ void FGHRewardQueue::Refresh(FGHLootSummary& Summary) const
     Summary.Material = Head.Material;
     Summary.Amount = Head.Amount;
     Summary.HomeId = Head.HomeId;
+    Summary.MarketId = Head.MarketId;
     Summary.TableId = Head.TableId;
     Summary.Version = Head.TableVersion;
 }

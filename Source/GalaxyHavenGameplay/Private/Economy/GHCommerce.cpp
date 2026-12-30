@@ -34,10 +34,11 @@ void UGHCommerceComponent::Request(FGHCommerceRequest Intent)
 }
 
 void UGHCommerceComponent::ClientResult_Implementation(const TArray<FGHMarketEntry>& Rows,
-    const FText& Message, int64 ServerTime)
+    const FGHFarmTerms& Terms, const FText& Message, int64 ServerTime)
 {
     ClockOffset = double(ServerTime) - FPlatformTime::Seconds();
     Entries = Rows;
+    FarmTerms = Terms;
     Feedback = Message;
     bWaiting = false;
     ++Revision;
@@ -49,14 +50,15 @@ void UGHCommerceComponent::ServerRequest_Implementation(const FGHCommerceRequest
     auto* PC = Cast<AGHInventoryPlayerController>(GetOwner());
     if (!PC || GetNetMode() != NM_DedicatedServer) return;
     TArray<FGHMarketEntry> Rows;
+    const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
+    const auto Terms = State && State->Planet().Role() == EGHPlanetRole::Home ? FGHFarmTerms::Current() : FGHFarmTerms{};
     const auto Reply = [&](const FText& Message)
     {
-        ClientResult(Rows, Message, FDateTime::UtcNow().ToUnixTimestamp());
+        ClientResult(Rows, Terms, Message, FDateTime::UtcNow().ToUnixTimestamp());
     };
     auto* Host = FGHGalaxyHost::For(*GetWorld());
     const auto* Slot = Host ? Host->Players.Find(PC->PlayerSlot) : nullptr;
     auto* Pawn = PC->GetPawn<AGHPlanetCharacter>();
-    const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     const auto* Station = AGHFieldStation::StationAt(*GetWorld(), EGHStationSite::Service);
     auto& Session = *PC->Session;
     const auto& Live = Session.State();
@@ -78,9 +80,9 @@ void UGHCommerceComponent::ServerRequest_Implementation(const FGHCommerceRequest
     {
         if (!GH::Home::Allowed(*PC, EGHHomeRight::Manage)) return Reply(INVTEXT("仅主人可经营家园。"));
         if (bRefresh) return Reply(FText::GetEmpty());
-        if (Intent.Action != A::Farm || !FGHCharacterRecord::Write.IsBound() ||
-            (Intent.FarmAction == EGHFarmAction::Hire && Intent.UnitPrice != FGHFarmState::HirePrice()))
-            return Reply(INVTEXT("经营条件已变化，请刷新后重试。"));
+        if (Intent.Action != A::Farm || !FGHCharacterRecord::Write.IsBound())
+            return Reply(INVTEXT("当前无法经营家园。"));
+        if (Intent.FarmTerms != Terms) return Reply(INVTEXT("经营条件已更新，请核对后重试。"));
         const FString Error = Session.TendFarm(Inventory, Intent.FarmAction);
         if (!Error.IsEmpty()) return Reply(FText::FromString(Error));
         if (GH::Players::CommitCharacter(PC)) Reply(INVTEXT("家园经营已更新。"));
@@ -99,8 +101,11 @@ void UGHCommerceComponent::ServerRequest_Implementation(const FGHCommerceRequest
         if (Error.IsEmpty())
         {
             PC->MarkCharacterSaved(Record.Bag, Record.Journal);
-            Session.PublishTrade(Inventory, MoveTemp(Record));
-            Message = INVTEXT("交易已结算。");
+            const bool bQueued = Record.Journal.LootChanged != Live.LootChanged;
+            Session.PublishSettlement(Record.Journal);
+            if (bQueued) Session.PublishRewards(Record);
+            Inventory.PublishSavedLayout(MoveTemp(Record.Bag));
+            Message = bQueued ? INVTEXT("退货已转入服务站待领，可按背包余量分次取回。") : INVTEXT("交易已结算。");
         }
         else Message = FText::FromString(Error);
     }

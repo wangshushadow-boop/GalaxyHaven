@@ -117,10 +117,11 @@ EGHResult UGHInventoryComponent::CommitSnapshot(FGHInventorySnapshot&& Next, int
     TFunctionRef<void()> CommitRelated, GH::Inventory::EGrant Grant, const FGHInventoryReservation* Proposed)
 {
     using namespace GH::Inventory;
+    const bool bChest = Grant == EGrant::Chest;
     if (!GetOwner()->HasAuthority() || ExpectedRevision <= 0 || ExpectedRevision == MAX_int32 ||
         ExpectedLayoutVersion <= 0 || ExpectedLayoutVersion == MAX_int32 ||
         Snapshot.Revision != ExpectedRevision || Snapshot.Layout.Version != ExpectedLayoutVersion ||
-        Next.Revision != ExpectedRevision + 1 || Next.Layout.Version != ExpectedLayoutVersion + 1) return EGHResult::Stale;
+        Next.Revision != ExpectedRevision + 1 || Next.Layout.Version != ExpectedLayoutVersion + (bChest ? 0 : 1)) return EGHResult::Stale;
     if (Grant != EGrant::Delivery && Next.ChangesLeft() < 0) return InventoryResult(EChange::Exhausted);
     // 工单与背包同批写入时按提交后的整组预留复核，领取一单不能释放其余工单。
     if (Grant == EGrant::Delivery && !Proposed) return EGHResult::Invalid;
@@ -133,10 +134,28 @@ EGHResult UGHInventoryComponent::CommitSnapshot(FGHInventorySnapshot&& Next, int
         const auto Result = CommitHarvest.Execute(Snapshot, Next);
         if (Result != EGHResult::Success) return Result;
     }
-    Snapshot = MoveTemp(Next);
+    if (bChest)
+    {
+        Snapshot.Chest = MoveTemp(Next.Chest);
+        Snapshot.Revision = Next.Revision;
+    }
+    else Snapshot = MoveTemp(Next);
     CommitRelated();
-    PublishLayout();
+    if (bChest) GetOwner()->ForceNetUpdate();
+    else PublishLayout();
     return EGHResult::Success;
+}
+
+void UGHInventoryComponent::PublishSavedLayout(FGHInventorySnapshot&& Saved)
+{
+    check(GetOwner()->HasAuthority());
+    if (Saved.Revision != Snapshot.Revision)
+    {
+        check(Saved.Revision == Snapshot.Revision + 1 && Saved.Layout.Version == Snapshot.Layout.Version + 1);
+        Snapshot.Layout = MoveTemp(Saved.Layout);
+        Snapshot.Revision = Saved.Revision;
+    }
+    GetOwner()->ForceNetUpdate();
 }
 
 AGHPlanetCharacter* UGHInventoryComponent::InteractionPawn() const
@@ -172,7 +191,11 @@ void UGHInventoryComponent::RefreshLimits(EGHParam Id)
         if (Snapshot.Revision) ++Snapshot.Revision;
         return GH::Inventory::EChange::Success;
     });
-    if (Snapshot.Revision && Result == GH::Inventory::EChange::Success) GetOwner()->ForceNetUpdate();
+    if (Snapshot.Revision && Result == GH::Inventory::EChange::Success)
+    {
+        ChestChanged.ExecuteIfBound();
+        GetOwner()->ForceNetUpdate();
+    }
 }
 
 void UGHInventoryComponent::BeginPlay()
@@ -264,6 +287,7 @@ void UGHInventoryComponent::ReleasePlayer(FGHPlayerInventory& Out)
     if (!GetOwner()->HasAuthority() || !Snapshot.Revision) return;
     Reservations.Unbind();
     CommitHarvest.Unbind();
+    ChestChanged.Unbind();
     WearChanged.Unbind();
     ArrowAvailabilityChanged.Unbind();
     if (HasChest() && Storage->GetOwner() == GetOwner()) Storage->SetOwner(nullptr);
@@ -494,6 +518,7 @@ void UGHInventoryComponent::ServerTransfer_Implementation(uint8 Item, bool bToCh
         }));
         if (Result == EGHResult::Success)
         {
+            ChestChanged.ExecuteIfBound();
             if (!GH::Players::CommitCharacter(GetOwner())) return;
             GetOwner()->ForceNetUpdate();
         }

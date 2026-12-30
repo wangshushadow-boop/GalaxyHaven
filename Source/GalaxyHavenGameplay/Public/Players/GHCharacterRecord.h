@@ -13,7 +13,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHPlanetAssets
     UPROPERTY() TArray<FGHWorkplace> Places;
     UPROPERTY() FGHFarmState Farm;
     static FString Manifest(const TArray<int32>& Stock, TConstArrayView<FGHWorkplace> Work,
-        const FGHFarmState& SiteFarm = {}, int64 Until = 0, int32 Limit = GH::Defaults::MaterialLimit);
+        const FGHFarmState& SiteFarm = {}, int64 Until = 0);
 };
 
 // 只保存已归属角色的权益。场景、临时登录票、动作和游戏时间戳不跨进程。
@@ -28,7 +28,12 @@ struct GALAXYHAVENGAMEPLAY_API FGHCharacterRecord
     UPROPERTY() TMap<FString, FGHPlanetAssets> Assets;
     UPROPERTY() TArray<FGHRewardDrop> Drops;
 
+    // 本次待追加的明细与快照共用事务，历史流水不随角色序列化或复制。
+    FString FarmPlanet;
+    TArray<FGHFarmEvent> FarmEvents;
+
     bool Valid() const;
+    bool RecoverRetired(uint32 Seed, int32 Slot, const FString& Entry);
     bool RecoverHome(const FString& Id, int64 Until = 0);
     DECLARE_DELEGATE_RetVal_ThreeParams(bool, FRead, uint32, int32, FGHCharacterRecord&);
     DECLARE_DELEGATE_RetVal_ThreeParams(bool, FWrite, uint32, int32, FGHCharacterRecord);
