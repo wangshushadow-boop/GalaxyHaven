@@ -2,8 +2,7 @@
 
 #include "AI/GHWorkSlots.h"
 #include "Engine/TimerHandle.h"
-#include "Shared/GHAction.h"
-#include "Production/GHProductionOrder.h"
+#include "Production/GHProductionService.h"
 #include "Subsystems/WorldSubsystem.h"
 #include "GHWorkBoard.generated.h"
 
@@ -27,18 +26,6 @@ struct FWorkTicket
     double ExpiresAt = 0.;
     int32 PlaceId = 0;
     bool operator==(const FWorkTicket& Other) const;
-};
-
-struct FWorkSnapshot
-{
-    int32 Journal = 0;
-    int32 Inventory = 0;
-    int32 Layout = 0;
-    int32 OrderId = 0;
-    EGHOrder OrderStage = EGHOrder::Idle;
-    int32 CatalogVersion = 0;
-    int64 PriceVersion = 0;
-    bool operator==(const FWorkSnapshot&) const = default;
 };
 
 struct FWorkClaim

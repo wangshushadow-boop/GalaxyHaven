@@ -15,5 +15,6 @@ namespace GH::Melee
 
     const FWeaponProfile* FindWeaponProfile(FName Name);
     GALAXYHAVENGAMEPLAY_API bool HasWeaponProfile(FName Name);
+    bool FitsWindows(double Offset, TFunctionRef<double(EGHParam)> Read);
     bool ContactWindowsValid(TFunctionRef<double(EGHParam)> Read);
 }

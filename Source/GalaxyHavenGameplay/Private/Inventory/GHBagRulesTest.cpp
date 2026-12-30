@@ -54,6 +54,9 @@ bool FGHEquipmentSlotsTest::RunTest(const FString&)
         TestTrue(TEXT("材料双向映射"), MaterialIndex(MaterialEntries()[I]) == I);
     TestTrue(TEXT("建材快捷项和穿戴编号隔离"), MaterialIndex(EEntry::Stock) == ResourceCount &&
         !CanDrop(EEntry::Stock) && CanDrop(EEntry::Plank) && WearSlot(EEntry::Brick) == INDEX_NONE);
+    TestTrue(TEXT("手持物和穿戴格不可丢弃，仅材料可废弃"), !Bag.CanDropSlot(Find(EEntry::Soil), EEntry::Soil)
+        && Bag.CanDropSlot(Find(EEntry::Soil), EEntry::Empty, true) && !Bag.CanDropSlot(BackSlot, EEntry::Empty)
+        && CanDrop(EEntry::Sword) && !CanDrop(EEntry::Sword, true));
     const int32 WornPack = WearSlot(Expansion->Slot);
     if (!TestTrue(TEXT("扩容装备可穿在背部"), WornPack == BackSlot)) return false;
     const uint64 OriginalId = Bag.Slots[WornPack].InstanceId;

@@ -7,12 +7,22 @@ class AGHFieldStation;
 class AGHPlanetCharacter;
 class UGHInventoryComponent;
 class UGHPlayerSession;
-namespace GH::Interaction { struct FOption; }
 struct FGHOffer;
 struct FWorkTicket;
 struct FWorkClaim;
-struct FWorkSnapshot;
 namespace GH::Journey::Server { struct FContext; }
+
+struct FWorkSnapshot
+{
+    int32 Journal = 0;
+    int32 Inventory = 0;
+    int32 Layout = 0;
+    int32 OrderId = 0;
+    EGHOrder OrderStage = EGHOrder::Idle;
+    int32 CatalogVersion = 0;
+    int64 PriceVersion = 0;
+    bool operator==(const FWorkSnapshot&) const = default;
+};
 
 // 玩家由营地接入，工人由工作板授权。两者按同一份工单和库存结算。
 class FGHProductionService
@@ -24,9 +34,7 @@ public:
 
 private:
     static EGHResult ProcessWork(UGHPlayerSession& Session, const FWorkTicket& Ticket, const FWorkSnapshot& Snapshot);
-    static EGHResult CheckOrderAccess(const GH::Interaction::FOption& Option,
-        const UGHPlayerSession& Session, int32 PlaceId, int32 OrderId, EGHOrder Stage);
     static EGHResult CommitOrder(UGHPlayerSession& Session, UGHInventoryComponent& Inventory,
-        const AGHFieldStation& Station, int32 PlaceId, EGHAction Action, const FGHOffer* Recipe,
-        int32 ExpectedInventory, int32 ExpectedLayout);
+        AGHPlanetCharacter& Actor, int32 PlaceId, EGHAction Action, const FGHOffer* Recipe,
+        const FWorkSnapshot& Expected, const AGHFieldStation* Assigned = nullptr);
 };

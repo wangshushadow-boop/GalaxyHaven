@@ -122,8 +122,8 @@ bool UGHActions::TrySegment(FSwingTarget& Target, uint32 Segment)
     const int32 Serial = Swing.Serial;
     const int32 Generation = Target.Encounter;
     if (!Receiver || Receiver->Encounter() != Generation || !Receiver->CanReach(Pawn) ||
-        !Receiver->SettleEffects() || !IsValid(this) || Swing.Serial != Serial ||
-        !GH::Combat::Eligible(Actor, Pawn) || Receiver->Encounter() != Generation) return false;
+        !Receiver->SettleContact(*Actor, Generation) || !IsValid(this) || Swing.Serial != Serial ||
+        !GH::Combat::Eligible(Actor, Pawn)) return false;
 
     auto Event = FGHImpactEvent::Contact(Pawn, *Actor, EGHImpactSource::Practice, Actor->GetActorLocation(),
         Pawn.GetActorLocation() - Actor->GetActorLocation());

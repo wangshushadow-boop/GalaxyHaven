@@ -22,7 +22,7 @@ struct FGHMeleeRules
 {
     FGHMeleeShape Shape;
     int32 DrainBp = 0;
-    FIntPoint Tap, Third, Light, Heavy, Full;
+    FIntPoint Windows[5]; // 按 EStage 排列，末项是轻击终结。
     FGHMeleeControl Weak, Mid, Strong;
 
     bool Read(const UWorld* World, GH::Pack::EEntry Entry);

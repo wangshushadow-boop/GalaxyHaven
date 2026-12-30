@@ -47,6 +47,11 @@ void UGHCombatTargets::Visit(TFunctionRef<void(AActor&, IGHCombatTarget&)> Callb
     if (bStale && !bNested) Actors.RemoveAll([](const auto& Actor){ return !Actor.IsValid(); });
 }
 
+bool IGHCombatTarget::SettleContact(const AActor& Actor, int32 Generation)
+{
+    return SettleEffects() && IsValid(&Actor) && Encounter() == Generation;
+}
+
 static bool Accepts(const AActor& Actor, const IGHCombatTarget& Target, const AGHPlanetCharacter& Pawn,
     const FGHTargetScope* Scope)
 {

@@ -188,13 +188,28 @@ struct FGHBuildRequest
 
     bool operator==(const FGHBuildRequest&) const = default;
 
-    // 比对专服复算结果时，现场修订另按实际影响范围复核。重放去重仍比较原请求全部字段。
-    bool MatchesIntent(FGHBuildRequest Computed) const
+    bool SameHit(const FGHBuildRequest& Actual, double ToleranceCm = 1.) const
     {
-        Computed.Revision = Revision;
-        Computed.TerrainRevision = TerrainRevision;
-        Computed.CoverageGeneration = CoverageGeneration;
-        return StaticStruct()->CompareScriptStruct(&Computed, this, 0);
+        return Actual.TargetId == TargetId && Actual.Hit.Equals(Hit,ToleranceCm);
+    }
+
+    // 只归一化复算副本。移动残件按组核对，现场修订另查影响范围，重放仍比较全部原字段。
+    GH::Building::EPlacement CheckIntent(FGHBuildRequest Actual) const
+    {
+        using GH::Building::EPlacement;
+        if (Actual.InventoryRevision != InventoryRevision ||
+            (Actual.GroupId ? Actual.TargetId != TargetId : !SameHit(Actual))) return EPlacement::Stale;
+        if (Actual.Action != EGHBuildAction::Block)
+        {
+            if (!Actual.ExpectedFloor.Equals(ExpectedFloor,1.)) return EPlacement::Stale;
+            Actual.ExpectedFloor = ExpectedFloor;
+        }
+        Actual.Hit = Hit;
+        Actual.Revision = Revision;
+        Actual.TerrainRevision = TerrainRevision;
+        Actual.CoverageGeneration = CoverageGeneration;
+        if (StaticStruct()->CompareScriptStruct(&Actual, this, 0)) return EPlacement::Ready;
+        return Actual.IsBlueprintAction() ? EPlacement::Stale : EPlacement::Invalid;
     }
 
     bool IsBlueprintAction() const

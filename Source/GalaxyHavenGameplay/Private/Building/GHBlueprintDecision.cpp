@@ -322,11 +322,8 @@ EPlacement UGHBlueprintComponent::Decide(const FGHBuildRequest& Request,int32& P
     const auto Result=Preview(Request.Eye,Request.Aim,Request.Turns,Request.bMirror,Plan,Actual,Request.Drag,
         Request.Grip,Request.Twist,Request.Pattern,Request.Layers,Request.SnapTargets.X,&Payment);
     if (Result!=EPlacement::Ready) return Result;
-    if (!Actual.Hit.Equals(Request.Hit,1.) || !Actual.ExpectedFloor.Equals(Request.ExpectedFloor,1.))
-        return EPlacement::Stale;
-    Actual.Hit=Request.Hit;
-    Actual.ExpectedFloor=Request.ExpectedFloor;
-    if (!Request.MatchesIntent(MoveTemp(Actual))) return EPlacement::Stale;
+    const auto Intent = Request.CheckIntent(MoveTemp(Actual));
+    if (Intent != EPlacement::Ready) return Intent;
     // 改建预演已核对返料空间。普通组合只做过逐组择料，在此结算实际接受的整批。
     if (Refit.Ids.IsEmpty() && Plan.Cost.HasCharge())
     {

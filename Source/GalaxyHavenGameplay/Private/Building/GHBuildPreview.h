@@ -9,6 +9,14 @@ struct FCollisionQueryParams;
 
 namespace GH::Building
 {
+    // 接头和绞盘使用稳定编号。构件通常按序追加，局部清单也可能乱序。
+    inline const FPiece* FindPiece(TConstArrayView<FPiece> Parts, int32 Id)
+    {
+        if (Id <= 0) return nullptr;
+        if (Parts.IsValidIndex(Id-1) && Parts[Id-1].Id == Id) return &Parts[Id-1];
+        return Parts.FindByPredicate([&](const FPiece& P){ return P.Id == Id; });
+    }
+
     // 传 Total 的界面预览同时计数，越界回首项。服务端严格使用请求序号。
     EPlacement SelectJoint(TConstArrayView<FPiece> Parts, const FPiece& Upper, int32 Index,
         int32& LowerId, FVector* Marker, TArray<FGHBrokenFace>* Cut = nullptr, int32* Total = nullptr);

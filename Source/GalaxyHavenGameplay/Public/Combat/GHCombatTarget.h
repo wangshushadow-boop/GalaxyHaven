@@ -40,8 +40,9 @@ public:
     virtual double MeleeRadius(const FGHMeleeShape& Shape) const = 0;
     virtual int32 TargetPriority(bool bFront) const { return bFront ? 0 : 2; }
     virtual uint32 TargetId() const = 0;
-    // 先推进旧伤害。死亡或换代时调用方丢弃旧命中。
     virtual bool SettleEffects(const FGHArrowSource* Ending = nullptr) { return true; }
+    // 补算旧伤害可能触发销毁或换代。通过后，出手方仍须复核自己的动作和准入。
+    bool SettleContact(const AActor& Actor, int32 Generation);
     virtual bool Strike(AGHPlanetCharacter& Pawn, int32 Power, FGHImpactEvent& Event, int32 DrainBp) = 0;
     virtual void TryApplyMeleeReaction(const AGHPlanetCharacter&, const FGHMeleeControl&) {}
     virtual void RangedHit(AGHPlanetCharacter& Pawn, FVector Point, int32 Power, int32 ShotId, EGHImpactSource Source,

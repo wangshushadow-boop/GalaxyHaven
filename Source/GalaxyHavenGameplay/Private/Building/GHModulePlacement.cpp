@@ -11,6 +11,7 @@
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHPlanetFrame.h"
 #include "Components/PrimitiveComponent.h"
+#include "Algo/Unique.h"
 #include <algorithm>
 
 void GH::Building::FGripFrame::SetSupport(const FPiece& Host)
@@ -277,16 +278,9 @@ namespace GH::Building::Module
             if (ContactFace(*P,Part)) Ids.Add(P->Id);
         }
         Ids.Sort();
-        Part.LinkId = 0;
-        Part.ExtraSupports.Reset();
-        for (const int32 Id : Ids)
-        {
-            if (!Part.HostId) Part.HostId = Id;
-            else if (Id == Part.HostId) continue;
-            else if (!Part.LinkId) Part.LinkId = Id;
-            else if (Id != Part.LinkId && (Part.ExtraSupports.IsEmpty() || Id != Part.ExtraSupports.Last()))
-                Part.ExtraSupports.Add(Id);
-        }
+        Ids.SetNum(Algo::Unique(Ids),EAllowShrinking::No);
+        Part.ResetSupports(Part.HostId);
+        for (int32 Id : Ids) Part.AppendSupport(Id);
     }
 
     void AutoLink(TConstArrayView<FPiece> Parts, FPiece& Part, TConstArrayView<FPiece> Pending,

@@ -76,8 +76,7 @@ namespace GH::Building::Blueprint
             P.Floor = Anchor.Floor;
             P.Rotation = 0;
             P.Twist = Local.GetRotation().GetNormalized();
-            P.HostId = P.LinkId = 0;
-            P.ExtraSupports.Reset();
+            P.ResetSupports();
             P.Body.Reset();
             if (!P.Fixed() || !Module::ValidSpec(P.Spec) || !Module::SetCenter(P,Center))
                 return EPlacement::Invalid;

@@ -1,5 +1,6 @@
 #include "Combat/GHBeast.h"
 #include "Combat/GHArrowTicks.h"
+#include "Combat/GHImpactEvent.h"
 #include "Components/SceneComponent.h"
 #include "Engine/World.h"
 #include "Net/UnrealNetwork.h"
@@ -88,7 +89,13 @@ void AGHBeast::RangedHit(AGHPlanetCharacter& Pawn, FVector Point,
         RangedEncounter = Encounter();
         RangedChainUntil = Now + 1.25;
         RangedChain = Event.Tier == 2 ? 0 : Event.Tier + 1;
-        ApplyRangedReaction(Direction, Event.Tier);
+        // 共享远程硬直档位。连续第三击、满弓和长管手枪可打断扑咬。
+        static constexpr FGHMeleeControl Hits[] = {
+            {140,  0, 260, 12, false},
+            {210, 14, 260, 12, false},
+            {360, 72, 650, 12, true}
+        };
+        ApplyControl(Direction, Hits[Event.Tier]);
         if (Source == EGHImpactSource::Arrow && Effect.Kind == FGHArrowEffect::EKind::Poison && Effect.Valid())
             ApplyPoison(Pawn, Effect);
     }

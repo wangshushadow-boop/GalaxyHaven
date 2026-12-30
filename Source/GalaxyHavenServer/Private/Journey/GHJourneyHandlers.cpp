@@ -1,5 +1,7 @@
 #include "Journey/GHJourneyHandlers.h"
 #include "EngineUtils.h"
+#include "Facility/GHFieldStation.h"
+#include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
 
 namespace GH::Journey::Server
@@ -17,7 +19,6 @@ namespace GH::Journey::Server
         case A::Guard: case A::MultiHit: return ERoute::Training;
         case A::Dash: return ERoute::Skill;
         case A::Mount: case A::Dismount: return ERoute::Mount;
-        case A::Harvest: case A::Mine: return ERoute::Resource;
         case A::StockCraft: return ERoute::StockCraft;
         case A::StartRecipe: case A::Collect: case A::BuildMill: return ERoute::Production;
         case A::CraftRecipe: return ERoute::Craft;
@@ -26,7 +27,7 @@ namespace GH::Journey::Server
         case A::Loot: return ERoute::Reward;
         case A::Learn: return ERoute::Learning;
         case A::Trade: return ERoute::Trade;
-        default: return ERoute::Invalid;
+        default: return AGHFieldStation::SourceFor(Action) ? ERoute::Resource : ERoute::Invalid;
         }
     }
 
@@ -42,8 +43,7 @@ namespace GH::Journey::Server
         {
             const FVector P = Player.GetActorLocation() + Player.GetActorRightVector().RotateAngleAxis(45 * I, Up) * 200;
             FHitResult Hit;
-            if (!World->LineTraceSingleByChannel(Hit, P + Up * 150, P - Up * 400, ECC_Visibility, Query) ||
-                !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface")) || Up.Dot(Hit.ImpactNormal) < .8) continue;
+            if (!Planet::TraceGround(*World, Hit, P + Up * 150, P - Up * 400, Query, Up, .8)) continue;
             auto* Camp = World->SpawnActor<AGHFieldStation>(Hit.ImpactPoint, Player.GetActorRotation());
             if (!Camp) return nullptr;
             const FGuid Seed = FGuid::NewGuid();

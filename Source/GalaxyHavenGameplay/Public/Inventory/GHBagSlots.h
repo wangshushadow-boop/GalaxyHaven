@@ -21,10 +21,10 @@ namespace GH::Pack
     inline constexpr int32 WearSlot(EWearSlot Slot) { return Slot < EWearSlot::Count ? Cells + int32(Slot) : INDEX_NONE; }
     GALAXYHAVENGAMEPLAY_API int32 WearSlot(EEntry Entry);
 
-    inline bool CanDrop(EEntry Item)
+    inline bool CanDrop(EEntry Item, bool bDiscard = false)
     {
-        return MaterialIndex(Item) != Inventory::ResourceCount || IsHandItem(Item) ||
-            WearSlot(Item) != INDEX_NONE;
+        return MaterialIndex(Item) != Inventory::ResourceCount ||
+            (!bDiscard && (IsHandItem(Item) || WearSlot(Item) != INDEX_NONE));
     }
 }
 
@@ -73,6 +73,10 @@ struct GALAXYHAVENGAMEPLAY_API FGHBagLayout
     int32 BonusSlots() const;
     int32 Capacity() const { return GH::Pack::Cells + BonusSlots(); }
     bool IsBagSlot(int32 Index) const;
+    bool CanDropSlot(int32 Index, GH::Pack::EEntry Held, bool bDiscard = false) const
+    {
+        return IsBagSlot(Index) && Slots[Index].Item() != Held && GH::Pack::CanDrop(Slots[Index].Item(), bDiscard);
+    }
     int32 FreeSlot() const;
     int32 EquipmentSource(GH::Pack::EEntry Item) const;
     bool Has(GH::Pack::EEntry Entry) const

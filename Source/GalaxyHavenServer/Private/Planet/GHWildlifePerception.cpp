@@ -10,6 +10,12 @@ namespace
     using Phase = EGHWildPhase;
     using GH::AI::FWildCostStep;
     using GH::AI::FWildCostTimer;
+
+    double TrackingRange(const UWorld* World, bool bProvoked)
+    {
+        const double Range = GH::Debug::Read(World, EGHParam::WildLose);
+        return bProvoked ? FMath::Max(Range, GH::Debug::Read(World, EGHParam::WildProvokedRange)) : Range;
+    }
 }
 
 bool UGHWildlife::PrepareStep(const FWalker& Walker, TConstArrayView<AGHPlanetCharacter*> Players) const
@@ -47,20 +53,15 @@ bool UGHWildlife::PrepareStep(const FWalker& Walker, TConstArrayView<AGHPlanetCh
     for (const auto* Player : Players)
         if (Player != Beast->Target()) RequireSight(Player, Detection);
     if (const auto* Target = Beast->Target())
-    {
-        double Range = GH::Debug::Read(World, EGHParam::WildLose);
-        if (World->GetTimeSeconds() < Beast->ProvokedUntil)
-            Range = FMath::Max(Range, GH::Debug::Read(World, EGHParam::WildProvokedRange));
-        RequireSight(Target, Range);
-    }
+        RequireSight(Target, TrackingRange(World, World->GetTimeSeconds() < Beast->ProvokedUntil));
     return bReady;
 }
 
-AGHPlanetCharacter* UGHWildlife::ResolvePlayer(const GH::AI::FPlayerRef& Ref, const UWorld* World)
+AGHPlanetCharacter* GH::AI::FPlayerRef::Resolve(const UWorld* World) const
 {
-    auto* Player = Ref.Pawn.Get();
+    auto* Player = Pawn.Get();
     return Player && Player->GetWorld() == World && Player->IsPlayerControlled() &&
-        Player->Health() > 0 && Player->Actions().Life() == Ref.Life ? Player : nullptr;
+        Player->Health() > 0 && Player->Actions().Life() == Life ? Player : nullptr;
 }
 
 // 在巢心时，玩家到野兽和到巢心的距离相同。领地外仍只能在撕咬距离内发现玩家。
@@ -93,11 +94,9 @@ bool UGHWildlife::KeepTarget(FStepContext& Frame)
     auto& Beast = Frame.Beast;
     auto& In = Frame.Observation;
     In.Focus = {Beast.Target(), Beast.FocusLife};
-    auto* Target = ResolvePlayer(In.Focus, GetWorld());
+    auto* Target = In.Focus.Resolve(GetWorld());
     Frame.bProvoked = Frame.Now < Beast.ProvokedUntil;
-    Frame.LoseRange = GH::Debug::Read(GetWorld(), EGHParam::WildLose);
-    if (Frame.bProvoked)
-        Frame.LoseRange = FMath::Max(Frame.LoseRange, GH::Debug::Read(GetWorld(), EGHParam::WildProvokedRange));
+    Frame.LoseRange = TrackingRange(GetWorld(), Frame.bProvoked);
 
     In.bLocalTarget = Target && Frame.InTerritory(Target->GetActorLocation());
     In.bCanPursue = In.bLocalTarget || (Frame.bProvoked && Frame.FromHome <= Frame.Leash);
@@ -147,8 +146,7 @@ void UGHWildlife::Observe(FStepContext& Frame) const
         if (Frame.Walker.bInPack && In.bCanPursue)
         {
             const auto* Seen = Pack.Sighting();
-            if (Seen && Seen->Target.Pawn == In.Focus.Pawn && Seen->Target.Life == In.Focus.Life &&
-                Frame.InTerritory(Seen->LastSeenCm))
+            if (Seen && Seen->Target == In.Focus && Frame.InTerritory(Seen->LastSeenCm))
                 In.PursuitPoint = Seen->LastSeenCm;
         }
     }

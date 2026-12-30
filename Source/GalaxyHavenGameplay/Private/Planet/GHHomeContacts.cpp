@@ -93,24 +93,25 @@ namespace
     }
 }
 
-bool FContactMotion::PrepareStep(UPrimitiveComponent& Body, double Seconds)
+UPrimitiveComponent* FContactMotion::PrepareStep(AActor& Owner, double Seconds)
 {
-    if (!Held && (!Body.IsSimulatingPhysics() || !Body.IsAnyRigidBodyAwake())) return false;
-    const auto* State = Body.GetWorld()->GetGameState<AGHGalaxyGameState>();
+    auto& Body = *CastChecked<UPrimitiveComponent>(Owner.GetRootComponent());
+    if (!Held && (!Body.IsSimulatingPhysics() || !Body.IsAnyRigidBodyAwake())) return nullptr;
+    const auto* State = Owner.GetWorld()->GetGameState<AGHGalaxyGameState>();
     auto* Scene = State ? State->Planet().Scene() : nullptr;
-    const bool bAuthority = Body.GetOwner()->HasAuthority();
+    const bool bAuthority = Owner.HasAuthority();
     if (Held && !bAuthority)
     {
         // 等待接触区期间专服仍在模拟。按最新复制姿态申请碰撞，不能一直等已离开的旧块。
-        const auto& Rep = Body.GetOwner()->GetReplicatedMovement();
+        const auto& Rep = Owner.GetReplicatedMovement();
         if (Rep.bRepPhysics)
         {
-            Body.SetWorldTransform(PendingPose(*Body.GetOwner()), false, nullptr, ETeleportType::TeleportPhysics);
+            Body.SetWorldTransform(PendingPose(Owner), false, nullptr, ETeleportType::TeleportPhysics);
             Held = FRigidVelocity{Body.GetCenterOfMass(), Rep.LinearVelocity, FMath::DegreesToRadians(Rep.AngularVelocity)};
         }
     }
     const auto Velocity = Read(Body);
-    const auto* Sync = bAuthority ? nullptr : LocalSync(*Body.GetWorld());
+    const auto* Sync = bAuthority ? nullptr : LocalSync(*Owner.GetWorld());
     const bool bReady = Scene && VisitContactSweep(Body, Velocity, Seconds,
         [&](const FBox& Box, double Margin)
         {
@@ -120,7 +121,7 @@ bool FContactMotion::PrepareStep(UPrimitiveComponent& Body, double Seconds)
     {
         Held = Velocity;
         Body.SetSimulatePhysics(false);
-        if (Body.GetOwner()->HasAuthority()) Body.GetOwner()->ForceNetUpdate();
+        if (bAuthority) Owner.ForceNetUpdate();
     }
     else if (bReady && Held)
     {
@@ -128,10 +129,17 @@ bool FContactMotion::PrepareStep(UPrimitiveComponent& Body, double Seconds)
         Body.SetPhysicsLinearVelocity(Held->Linear);
         Body.SetPhysicsAngularVelocityInRadians(Held->Angular);
         Held.Reset();
-        if (Body.GetOwner()->HasAuthority()) Body.GetOwner()->ForceNetUpdate();
-        else Body.GetOwner()->OnRep_ReplicatedMovement();
+        if (bAuthority) Owner.ForceNetUpdate();
+        else Owner.OnRep_ReplicatedMovement();
     }
-    return bReady;
+    return bReady ? &Body : nullptr;
+}
+
+void GH::Planet::ApplyGravity(UPrimitiveComponent& Body)
+{
+    const auto* World = Body.GetWorld();
+    const FVector Down = FrameFor(World).GravityAt(Body.GetCenterOfMass());
+    Body.AddForce(Down * FMath::Abs(World->GetGravityZ()), NAME_None, true);
 }
 
 bool AGHHomeScene::TrackContact(const AActor& Actor, FChunkDemand* Demand)

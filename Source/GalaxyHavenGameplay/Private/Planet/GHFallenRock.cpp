@@ -144,10 +144,7 @@ void AGHFallenRock::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
     if (!Rock) return Reconcile();
-    auto* Body = CastChecked<UPrimitiveComponent>(GetRootComponent());
-    if (!Motion.PrepareStep(*Body, DeltaSeconds)) return;
-    const FVector Down = GH::Planet::FrameFor(GetWorld()).GravityAt(Body->GetCenterOfMass());
-    Body->AddForce(Down * FMath::Abs(GetWorld()->GetGravityZ()), NAME_None, true);
+    if (auto* Body = Motion.PrepareStep(*this, DeltaSeconds)) GH::Planet::ApplyGravity(*Body);
 }
 
 void AGHFallenRock::SaveMotion()

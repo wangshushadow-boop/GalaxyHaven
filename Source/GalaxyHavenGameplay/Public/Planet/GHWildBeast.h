@@ -5,7 +5,6 @@
 #include "Planet/GHWildTactic.h"
 #include "GHWildBeast.generated.h"
 
-struct FGHMeleeControl;
 class UGHWildBrain;
 
 UENUM()
@@ -32,6 +31,7 @@ public:
     EGHWildPhase Phase() const { return CurrentPhase; }
     AGHPlanetCharacter* Target() const { return Focus.Get(); }
     int32 TargetLife() const { return FocusLife; }
+    bool FocusedOn(const AGHPlanetCharacter* Player, int32 Life) const { return Target() == Player && FocusLife == Life; }
     virtual bool CanReach(const AGHPlanetCharacter& Character) const override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
@@ -49,8 +49,7 @@ private:
     virtual void BeginPlay() override;
     virtual void RecordHit(AGHPlanetCharacter& Character, int32 Applied, bool bRanged) override;
     virtual void NotifyDefeat(AGHPlanetCharacter& Killer, double DefeatTime) override;
-    virtual void ApplyRangedReaction(FVector Direction, uint8 Tier) override;
-    void ApplyControl(FVector Direction, const FGHMeleeControl& Rules);
+    virtual void ApplyControl(FVector Direction, const FGHMeleeControl& Rules) override;
     DECLARE_DELEGATE_TwoParams(FOnDirectHit, AGHWildBeast&, AGHPlanetCharacter&);
     FOnDirectHit DirectHit;
     DECLARE_DELEGATE_ThreeParams(FOnDefeated, AGHWildBeast&, AGHPlanetCharacter&, double);

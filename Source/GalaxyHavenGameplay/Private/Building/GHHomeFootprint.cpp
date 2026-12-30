@@ -30,9 +30,8 @@ namespace GH::Building
         {
             const FVector Site = Center + Frame.RotateVector(FVector(X, Y, 0) * 100.);
             FHitResult Hit;
-            if (!World.LineTraceSingleByChannel(Hit, Site + Up * 250., Site - Up * 100., ECC_Visibility, Query) ||
-                !Hit.GetComponent() || !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface")) ||
-                Hit.ImpactNormal.Dot(Up) < .98 || FMath::Abs((Hit.ImpactPoint - Site).Dot(Up)) > 5.) return false;
+            if (!Planet::TraceGround(World, Hit, Site + Up * 250., Site - Up * 100., Query, Up, .98) ||
+                FMath::Abs((Hit.ImpactPoint - Site).Dot(Up)) > 5.) return false;
 
             // 在中线和两侧试铺三根横放的两米木方。只对副本检查接地、占位和承载。
             if (X != 0 || Y % 2 != 0) continue;

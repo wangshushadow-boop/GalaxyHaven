@@ -23,19 +23,7 @@ namespace GH::Building
     {
         P.Id = Ids.FindChecked(P.Id);
         P.FloorId = Ids.FindRef(P.FloorId);
-        int32 Kept = 0;
-        for (int32 I = 0, Count = P.SupportCount(); I < Count; ++I)
-        {
-            const int32 Id = Ids.FindRef(P.SupportAt(I));
-            if (!Id) continue;
-            if (!Kept) P.HostId = Id;
-            else if (Kept == 1) P.LinkId = Id;
-            else P.ExtraSupports[Kept-2] = Id;
-            ++Kept;
-        }
-        if (!Kept) P.HostId = 0;
-        if (Kept < 2) P.LinkId = 0;
-        P.ExtraSupports.SetNum(FMath::Max(0,Kept-2),EAllowShrinking::No);
+        P.RemapSupports([&](int32 Id){ return Ids.FindRef(Id); });
     }
 
     EPlacement Blueprint::ValidateLayout(const FBlueprintDesign& Design)
@@ -50,23 +38,12 @@ namespace GH::Building
             Boxes -= P.Drill.NumBoxes();
             if (Boxes < 0) return EPlacement::Limit;
             if (P.Id != I+1 || P.FloorId < 0 || P.FloorId > Count ||
-                !P.Fixed() || !P.Intact() || P.Body.IsValid() || !P.ValidGeometry() || !P.BoxCount() ||
-                P.Rotation >= 24 || !P.Twist.IsNormalized() || P.Twist.ContainsNaN() ||
-                P.SubCm.ContainsNaN() || P.SubCm.GetAbsMax() > .5+UE_DOUBLE_SMALL_NUMBER ||
-                P.LocalCm.GetMin() < MIN_int32+1024 || P.LocalCm.GetMax() > MAX_int32-1024 ||
-                !P.Floor.IsValid() || !P.Floor.GetScale3D().Equals(FVector::OneVector,0.) ||
+                !P.Fixed() || !P.Intact() || P.Body.IsValid() || !Validation::ValidPlacement(P,true) ||
                 P.Floor.GetLocation().GetAbsMax() > MAX_int32-1024 ||
                 !Module::ValidCenter(P.Pose().GetLocation()))
                 return EPlacement::Invalid;
             if (P.FloorId && Design.Parts[P.FloorId-1].FloorId != P.FloorId) return EPlacement::Invalid;
-            if ((!P.HostId && P.LinkId) || (!P.LinkId && !P.ExtraSupports.IsEmpty())) return EPlacement::Invalid;
-            TSet<int32> Seen;
-            for (int32 J = 0; J < P.SupportCount(); ++J)
-            {
-                const int32 Id = P.SupportAt(J);
-                if (Id <= 0 || Id > Count || Id == P.Id || Seen.Contains(Id)) return EPlacement::Invalid;
-                Seen.Add(Id);
-            }
+            if (!Validation::ValidSupports(P,[Count](int32 Id){ return Id <= Count; })) return EPlacement::Invalid;
         }
         return EPlacement::Ready;
     }

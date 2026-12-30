@@ -13,14 +13,6 @@ using namespace GH::Building;
 
 namespace
 {
-    // 构件通常按编号顺序追加。即使顺序改变也必须按稳定编号匹配。
-    const FPiece* WinchPart(const TArray<FPiece>& Parts, int32 Id)
-    {
-        if (Id <= 0) return nullptr;
-        if (Parts.IsValidIndex(Id - 1) && Parts[Id - 1].Id == Id) return &Parts[Id - 1];
-        return Parts.FindByPredicate([Id](const FPiece& Part) { return Part.Id == Id; });
-    }
-
     bool SameBody(const FGHWinchPoint& A, const FGHWinchPoint& B)
     {
         return A.Id == B.Id || (A.GroupId && A.GroupId == B.GroupId);
@@ -34,7 +26,7 @@ namespace
 
         bool Resolve(const AGHGalaxyGameState& State, const FGHWinchPoint& Point)
         {
-            Part = WinchPart(State.Planet().Structures().Pieces(), Point.Id);
+            Part = FindPiece(State.Planet().Structures().Pieces(), Point.Id);
             // 建筑增量和角色复制可能乱序到达，先核对挂点处是否仍有材料。
             if (!Part || !HasWinchMaterial(*Part, Point)) return false;
             if (!Point.GroupId)
@@ -128,7 +120,7 @@ EPlacement UGHWinchComponent::Preview(FVector Eye, FVector Aim, FGHBuildRequest&
         // 同一碰撞组件可能包含多件构件，按每个成员的实际局部形状定位。
         for (const auto& Member : Group->GetMembers())
         {
-            const auto* Part = WinchPart(Parts, Member.Id);
+            const auto* Part = FindPiece(Parts, Member.Id);
             if (Part && Part->GroupId == Group->GetGroupId() && Capture(*Part, Member.Relative * Group->GetActorTransform()))
             {
                 Target = Part;
@@ -179,9 +171,8 @@ EPlacement UGHWinchComponent::Decide(const FGHBuildRequest& Request, int32& Piec
         FGHWinchPoint Point;
         const auto Status = Preview(Request.Eye, Request.Aim, Actual, &Point);
         if (Status != EPlacement::Ready) return Status;
-        if (Actual.TargetId != Request.TargetId || Actual.GroupId != Request.GroupId ||
-            Actual.Kind != Request.Kind ||
-            !Actual.Hit.Equals(Request.Hit, Actual.GroupId ? 15. : 1.)) return EPlacement::Stale;
+        if (Actual.GroupId != Request.GroupId || Actual.Kind != Request.Kind ||
+            !Request.SameHit(Actual,Actual.GroupId ? 15. : 1.)) return EPlacement::Stale;
         if (!Winch.A.Id)
         {
             auto& Model = GetWorld()->GetGameState<AGHGalaxyGameState>()->Planet().Structures();

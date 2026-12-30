@@ -13,7 +13,7 @@ bool FGHWorkplace::Selectable() const
 void FGHProductionState::AddAway(const FGHWorkplace& Place)
 {
     if (Place.Id && !Place.bLost) ++AwayFacilities;
-    if (!GH::Production::CanStartOrder(Place.Order.Stage)) Away.Add(Place.Order);
+    if (!GH::Production::IsOrderIdle(Place.Order.Stage)) Away.Add(Place.Order);
 }
 
 const FGHWorkplace* FGHProductionState::Owned(const AGHFieldStation& Station) const

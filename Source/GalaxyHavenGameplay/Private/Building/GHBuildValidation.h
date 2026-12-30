@@ -8,8 +8,23 @@ namespace GH::Building::Blueprint { struct FNeighborhood; }
 // 单件、批量与组合均对已展开的方材执行同一校验。
 namespace GH::Building::Validation
 {
-    // 只校验可同步的姿态和实体数据。现场调用方另行检查构件是否固定。
-    bool ValidPlacement(const FPieceState& Part);
+    bool ValidPose(const FPieceState& Part, bool bBlueprint = false);
+    bool ValidPlacement(const FPieceState& Part, bool bBlueprint = false);
+    bool ValidStockEdit(const FPieceState& Old, const FPieceState& Part, double EndTolerance = 0.);
+
+    // 空槽、自引用和重复支撑在设计、施工和同步时一律拒绝。编号范围和现场接触由调用方复核。
+    bool ValidSupports(const FPieceState& P, auto Accept)
+    {
+        TSet<int32,DefaultKeyFuncs<int32>,TInlineSetAllocator<4>> Seen;
+        for (int32 I = 0; I < P.SupportCount(); ++I)
+        {
+            const int32 Id = P.SupportAt(I);
+            bool bDuplicate;
+            Seen.Add(Id,&bDuplicate);
+            if (bDuplicate || Id <= 0 || Id == P.Id || !Accept(Id)) return false;
+        }
+        return true;
+    }
 
     // 穿插可以形成支撑。查重按成品在世界中的实际位置、尺寸和方向判断。
     bool IsDuplicate(const FPiece& A, const FPiece& B);

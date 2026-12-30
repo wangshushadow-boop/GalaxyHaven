@@ -1,7 +1,7 @@
 #include "UI/Journey/GHCampWidgets.h"
 #include "Abilities/GHSkillCatalog.h"
 #include "Data/GHOfferCatalog.h"
-#include "Debug/GHDebug.h"
+#include "Facility/GHFieldStation.h"
 #include "Engine/World.h"
 #include "Inventory/GHItemCatalog.h"
 #include "UI/Inventory/GHFieldPack.h"
@@ -74,7 +74,6 @@ namespace GH::Camp
     FText Label(A Command, const UGHJourney& Journal, int32 Id)
     {
         const auto* World = Journal.GetWorld();
-        const auto V = [World](EGHParam Id){ return int32(Debug::Read(World,Id)); };
         if (Command == A::Learn || Command == A::Dash)
         {
             const auto* Skill = Skills::Resolve(World, Id);
@@ -94,12 +93,12 @@ namespace GH::Camp
             }
             return FText::FromString(Command == A::BuildMill ? TEXT("建造") + Entry->Label : Entry->Label);
         }
+        if (const auto* Source = AGHFieldStation::SourceFor(Command); Source && Pack::MaterialEntries().IsValidIndex(Source->Item))
+            return FText::Format(INVTEXT("采{0} ×{1}"), Pack::Label(Pack::MaterialEntries()[Source->Item]), Source->Quantity(World));
         switch (Command)
         {
         case A::Open: return INVTEXT("连接营地");
         case A::StockCraft: return INVTEXT("加工方材");
-        case A::Harvest: return FText::Format(INVTEXT("采{0} ×{1}"),Pack::Label(Pack::EEntry::Wood),V(EGHParam::WoodYield));
-        case A::Mine: return FText::Format(INVTEXT("采{0} ×{1}"),Pack::Label(Pack::EEntry::Metal),V(EGHParam::MetalYield));
         case A::Collect: return INVTEXT("领取工单");
         case A::Wear: return INVTEXT("穿戴");
         case A::Remove: return INVTEXT("卸下");

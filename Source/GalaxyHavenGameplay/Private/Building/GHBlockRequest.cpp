@@ -104,13 +104,10 @@ GH::Building::EPlacement UGHConstructionComponent::DecideBlock(const FGHBuildReq
     FBlockPlan Plan;
     const auto Result = PlanBlocks(Request.Eye,Request.Aim,Tool,Preview,Actual,&Plan);
     if (Result != EPlacement::Ready) return Result;
-    if (Actual.TargetId != Request.TargetId || !Actual.Hit.Equals(Request.Hit,1.) ||
-        Actual.InventoryRevision != Request.InventoryRevision) return EPlacement::Stale;
-
     // 几何、冲量和飞屑共用专服命中点。请求点只用于意图校验。
     const FVector ImpactPoint = Actual.Hit;
-    Actual.Hit = Request.Hit;
-    if (!Request.MatchesIntent(MoveTemp(Actual))) return EPlacement::Invalid;
+    const auto Intent = Request.CheckIntent(MoveTemp(Actual));
+    if (Intent != EPlacement::Ready) return Intent;
     if (Tool == ETool::Repair)
     {
         auto* Bag = Pawn.GetController()->FindComponentByClass<UGHInventoryComponent>();

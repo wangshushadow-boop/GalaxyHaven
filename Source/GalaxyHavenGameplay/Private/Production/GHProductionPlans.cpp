@@ -11,45 +11,22 @@ namespace GH::Production
     using namespace GH::Inventory;
     using namespace gametools;
 
-    // 网络编号和规则库枚举分别维护，开工、完工、失厂与领取共用这一份对应关系。
+    // 网络枚举不引入工具库头。逐项校对编号，防止任一侧重排后悄悄误读阶段。
     using crafting::OrderStage;
-    struct FOrderStage
-    {
-        EGHOrder Game;
-        OrderStage Rule;
-    };
-    static constexpr FOrderStage OrderStages[] = {
-        {EGHOrder::Idle, OrderStage::Idle},
-        {EGHOrder::Running, OrderStage::Running},
-        {EGHOrder::Ready, OrderStage::Ready},
-        {EGHOrder::Refund, OrderStage::Refund},
-        {EGHOrder::Collected, OrderStage::Collected}
-    };
+    static_assert(uint8(EGHOrder::Idle) == uint8(OrderStage::Idle) &&
+        uint8(EGHOrder::Running) == uint8(OrderStage::Running) &&
+        uint8(EGHOrder::Ready) == uint8(OrderStage::Ready) &&
+        uint8(EGHOrder::Refund) == uint8(OrderStage::Refund) &&
+        uint8(EGHOrder::Collected) == uint8(OrderStage::Collected));
 
-    static TOptional<OrderStage> ToRuleStage(EGHOrder Stage)
+    bool IsOrderIdle(EGHOrder Stage)
     {
-        for (const auto& Pair : OrderStages)
-            if (Pair.Game == Stage) return Pair.Rule;
-        return {};
-    }
-
-    static TOptional<EGHOrder> ToOrderStage(OrderStage Stage)
-    {
-        for (const auto& Pair : OrderStages)
-            if (Pair.Rule == Stage) return Pair.Game;
-        return {};
-    }
-
-    bool CanStartOrder(EGHOrder Stage)
-    {
-        const auto Rule = ToRuleStage(Stage);
-        return Rule && crafting::can_start_order(*Rule);
+        return crafting::can_start_order(OrderStage(Stage));
     }
 
     bool CanCollectOrder(EGHOrder Stage)
     {
-        const auto Rule = ToRuleStage(Stage);
-        return Rule && crafting::can_collect_order(*Rule);
+        return crafting::can_collect_order(OrderStage(Stage));
     }
 
     int64 ReservedRevisions(const FGHProductionState& Production, TOptional<EGHAction> Action)
@@ -68,25 +45,22 @@ namespace GH::Production
 
     bool OrderFits(const FGHProductionOrder& Order, int32 Item, int32 Limit)
     {
-        const auto Rule = ToRuleStage(Order.Stage);
-        return Rule && crafting::fits_order_capacity(*Rule, Order.Consumed(Item), Order.Produced(Item), Limit);
+        return crafting::fits_order_capacity(OrderStage(Order.Stage), Order.Consumed(Item), Order.Produced(Item), Limit);
     }
 
     void ReserveOrder(FGHInventoryReservation& Pending, const FGHProductionOrder& Order)
     {
         // 个人设施加工中可能失厂，成品和退料互斥。
-        if (CanStartOrder(Order.Stage)) return;
+        if (IsOrderIdle(Order.Stage)) return;
+        const auto Delivery = crafting::order_delivery(OrderStage(Order.Stage), Order.FacilityId != 0);
         auto& Batch = Pending.Orders.AddDefaulted_GetRef();
-        if (Order.Stage == EGHOrder::Running || Order.Stage == EGHOrder::Ready) Batch.Delivery = Order.Outputs;
-        if (Order.Stage == EGHOrder::Refund || (Order.Stage == EGHOrder::Running && Order.FacilityId))
-            Batch.Alternative = Order.Inputs;
+        if (Delivery.output) Batch.Delivery = Order.Outputs;
+        if (Delivery.refund) Batch.Alternative = Order.Inputs;
     }
 
     EGHOrder FinishOrder(EGHOrder Stage, bool bFacilityAvailable)
     {
-        const auto Rule = ToRuleStage(Stage);
-        if (!Rule) return Stage;
-        return ToOrderStage(crafting::finish_order(*Rule, bFacilityAvailable)).Get(Stage);
+        return EGHOrder(crafting::finish_order(OrderStage(Stage), bFacilityAvailable));
     }
 
     // 工单产物和原料共用材料索引。末位供独立产物计数，装备另存物品编号，设施由专服放置。
@@ -159,20 +133,18 @@ namespace GH::Production
         FGHProductionOrder& Order, const UWorld* World)
     {
         using namespace crafting;
-        const auto Rule = ToRuleStage(Order.Stage);
-        if (!Rule) return EGHResult::Invalid;
-        if (!can_start_order(*Rule) || Order.Id == MAX_int32) return EGHResult::Busy;
+        if (Order.Stage > EGHOrder::Collected) return EGHResult::Invalid;
+        if (!CanStartOrder(Order)) return EGHResult::Busy;
         if (!Line || Line->Kind != EGHOfferKind::Work ||
             (Line->FacilityId && Line->FacilityId != FacilityId)) return EGHResult::Invalid;
         FRecipePlan Plan;
         if (const auto Result = PlanRecipe(*Line, Bag, World, Plan); Result != EGHResult::Success) return Result;
         FAmounts Limits, Consumed, Produced;
         for (int32 I = 0; I < ResourceCount; ++I) Limits[I] = Bag.Limit(I);
-        const auto Start = plan_order_start(*Rule, {Plan.Lines, ResourceCount},
+        const auto Start = plan_order_start(OrderStage(Order.Stage), {Plan.Lines, ResourceCount},
             {Plan.Counts, ResourceCount}, Limits, Consumed, Produced);
         if (Start.status == OrderStatus::NoCapacity) return EGHResult::NoRoom;
-        const auto Next = ToOrderStage(Start.next);
-        if (Start.status != OrderStatus::Success || !Next) return EGHResult::Invalid;
+        if (Start.status != OrderStatus::Success || Start.next > OrderStage::Collected) return EGHResult::Invalid;
         // 平时直接在调用方候选上扣料。只有临近耗尽时，扣料后才可能因无法交付而撤回。
         TOptional<FGHInventorySnapshot> Pending;
         if (Bag.NeedsDeliveryCheckAfterWrite()) Pending = Bag;
@@ -180,7 +152,7 @@ namespace GH::Production
         if (Paid != EGHResult::Success) return Paid;
         FGHProductionOrder Job;
         Job.Id = Order.Id + 1;
-        Job.Stage = *Next;
+        Job.Stage = EGHOrder(Start.next);
         Job.FacilityId = FacilityId;
         Job.DurationMs = Line->DurationMs.Get(World);
         Job.DefinitionId = Line->Id;
@@ -200,18 +172,16 @@ namespace GH::Production
     EGHResult CollectOrder(FGHProductionOrder& Order, FGHInventorySnapshot& Bag)
     {
         using namespace crafting;
-        const auto Rule = ToRuleStage(Order.Stage);
-        if (!Rule) return EGHResult::Invalid;
+        if (Order.Stage > EGHOrder::Collected) return EGHResult::Invalid;
         FAmounts Delta{};
-        const auto Plan = plan_collection(*Rule,
+        const auto Plan = plan_collection(OrderStage(Order.Stage),
             {Order.Inputs.GetData(), size_t(Order.Inputs.Num())},
             {Order.Outputs.GetData(), size_t(Order.Outputs.Num())}, {Delta.data(), size_t(MaterialCount())});
         if (Plan.status == OrderStatus::InvalidTransition) return EGHResult::NotReady;
-        const auto Next = ToOrderStage(Plan.next);
-        if (Plan.status != OrderStatus::Success || !Next) return EGHResult::Invalid;
+        if (Plan.status != OrderStatus::Success || Plan.next > OrderStage::Collected) return EGHResult::Invalid;
         const auto Received = InventoryResult(Bag.PlanMaterials(Delta, EGrant::Delivery));
         if (Received != EGHResult::Success) return Received;
-        Order.Stage = *Next;
+        Order.Stage = EGHOrder(Plan.next);
         Order.EndTime = 0;
         return EGHResult::Success;
     }

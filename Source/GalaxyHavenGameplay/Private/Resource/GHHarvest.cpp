@@ -7,7 +7,6 @@
 namespace GH::Resource
 {
     using namespace GH::Inventory;
-    using P = EGHParam;
 
     FHarvestReceipt::FCheck FHarvestReceipt::Admission;
     FHarvestReceipt::FConfirmed FHarvestReceipt::Confirmed;
@@ -37,12 +36,14 @@ namespace GH::Resource
         Confirmed.Broadcast(FHarvestReceipt{Player, Bag->GetSnapshot().Revision, Gains});
     }
 
-    EGHResult PlanHarvest(bool bWood, int32 Remaining, FGHInventorySnapshot& Bag, FHarvestPlan& Out,
+    int32 FCampSource::Quantity(const UWorld* World) const { return int32(Debug::Read(World, YieldParam)); }
+
+    EGHResult PlanHarvest(const FCampSource& Source, int32 Remaining, FGHInventorySnapshot& Bag, FHarvestPlan& Out,
         const UWorld* World, const FGHInventoryReservation& Pending)
     {
-        const EResource Item = bWood ? Wood : Metal;
+        const auto Item = Source.Item;
+        int32 Requested = Source.Quantity(World);
         const int32 Space = Bag.Limit(Item) - Bag.Quantity(Item);
-        int32 Requested = int32(Debug::Read(World, bWood ? P::WoodYield : P::MetalYield));
         if (Remaining > 0) Requested = Pending.GatherLimit(Bag, Item, FMath::Min(Requested, Remaining), Space);
         const auto Plan = gametools::resource::plan_harvest(Remaining, Requested, 1, Space);
         if (Plan.status == gametools::resource::HarvestStatus::Depleted) return EGHResult::Depleted;

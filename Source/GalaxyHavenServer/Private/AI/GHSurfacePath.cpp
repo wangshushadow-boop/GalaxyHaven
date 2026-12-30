@@ -17,10 +17,8 @@ namespace GH::AI
         if (Beast->Encounter() != Stamp.Encounter || Beast->Health() <= 0) return EPathReject::Encounter;
         if (Stamp.Target)
         {
-            const auto* Player = Stamp.Target->Pawn.Get();
-            if (Beast->Phase() != EGHWildPhase::Chase || !Player || Beast->Target() != Player ||
-                Player->GetWorld() != World || !Player->IsPlayerControlled() || Player->Health() <= 0 ||
-                Beast->TargetLife() != Stamp.Target->Life || Player->Actions().Life() != Stamp.Target->Life)
+            const auto* Player = Stamp.Target->Resolve(World);
+            if (Beast->Phase() != EGHWildPhase::Chase || !Player || !Beast->FocusedOn(Player, Stamp.Target->Life))
                 return EPathReject::Target;
         }
         else if (Beast->Phase() != EGHWildPhase::Return) return EPathReject::Target;

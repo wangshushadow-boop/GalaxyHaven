@@ -165,7 +165,6 @@ private:
         AGHPlanetCharacter* FindVisible(double Range) const;
         TOptional<GH::AI::FSurfaceGoal> MakeGoal(const GH::AI::FWildIntent& Intent) const;
     };
-    static AGHPlanetCharacter* ResolvePlayer(const GH::AI::FPlayerRef& Ref, const UWorld* World);
     double HomeDetectionCm() const;
     void Simulate(FWalker& Walker, TConstArrayView<AGHPlanetCharacter*> Players);
     bool AdvanceBody(FStepContext& Frame);

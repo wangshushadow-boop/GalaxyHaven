@@ -50,8 +50,7 @@ TOptional<FTransform> AGHStorageChest::FindSite(AGHPlanetCharacter& Builder)
         const FVector Forward = Builder.GetActorForwardVector().RotateAngleAxis(Turn,Up);
         const FVector Start = Origin + Forward * 170 + Up * 80;
         FHitResult Hit;
-        if (!World->LineTraceSingleByChannel(Hit,Start,Start - Up * 320,ECC_Visibility,Query) ||
-            !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface")) || Hit.ImpactNormal.Dot(Up) < .72 ||
+        if (!GH::Planet::TraceGround(*World, Hit, Start, Start - Up * 320, Query, Up, .72) ||
             FVector::DistSquared(Hit.ImpactPoint,Origin) > Reach*Reach) continue;
         const auto Pose = FRotationMatrix::MakeFromZX(Hit.ImpactNormal,Forward).ToQuat();
         const FVector Center = Hit.ImpactPoint + Hit.ImpactNormal * Lift;

@@ -207,6 +207,23 @@ namespace GH::Building
         return Local.TransformBy(Pose());
     }
 
+    void FPieceState::RemapSupports(TFunctionRef<int32(int32)> Map)
+    {
+        int32 Kept = 0;
+        for (int32 I = 0, Count = SupportCount(); I < Count; ++I)
+        {
+            const int32 Lower = Map(SupportAt(I));
+            if (!Lower) continue;
+            if (!Kept) HostId = Lower;
+            else if (Kept == 1) LinkId = Lower;
+            else ExtraSupports[Kept-2] = Lower;
+            ++Kept;
+        }
+        if (!Kept) HostId = 0;
+        if (Kept < 2) LinkId = 0;
+        ExtraSupports.SetNum(FMath::Max(0,Kept-2),EAllowShrinking::No);
+    }
+
     FTransform FPieceState::Pose() const
     {
         return {Floor.GetRotation()*Module::Orientation(*this),

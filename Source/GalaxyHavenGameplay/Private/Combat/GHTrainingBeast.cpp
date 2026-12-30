@@ -82,10 +82,7 @@ EGHResult AGHTrainingBeast::SpawnNear(AGHPlanetCharacter& Character, int32 Id, i
         const FVector Probe = Start + ProbeDirection * SpawnDistance;
         const FVector Top = Probe + Up * 300., Bottom = Probe - Up * 600.;
         FHitResult Ground;
-        if (!Scene->EnsureSight(Top, Bottom, 1.) ||
-            !World->LineTraceSingleByChannel(Ground, Top, Bottom, ECC_Visibility, Query) ||
-            !Ground.GetComponent()->ComponentHasTag(TEXT("HomeSurface")) || Up.Dot(Ground.ImpactNormal) < .8)
-            continue;
+        if (!Scene->EnsureSight(Top, Bottom, 1.) || !GH::Planet::TraceGround(*World, Ground, Top, Bottom, Query, Up, .8)) continue;
         const FVector Normal = Coordinates.UpAt(Ground.ImpactPoint);
         const FVector Position = Ground.ImpactPoint + Normal * 85.;
         if (!GH::Combat::HasSightLine(*World, GH::Combat::PlayerEye(Start, Up), Position, Query)) continue;
@@ -243,12 +240,12 @@ AGHTrainingBeast::FParticipant::FPresence AGHTrainingBeast::FParticipant::Resolv
     return {Character, bRanged};
 }
 
-void AGHTrainingBeast::ApplyRangedReaction(FVector Direction, uint8 Tier)
+void AGHTrainingBeast::ApplyControl(FVector, const FGHMeleeControl& Rules)
 {
     // 训练兽固定在营地，只暂停反击节奏，不移动训练点。
     const double Now = GetWorld()->GetTimeSeconds();
     if (StaggerUntil > 0. && Now < StaggerUntil + .35) return;
-    StaggerUntil = Now + (Tier == 2 ? .36 : Tier == 1 ? .21 : .14);
+    StaggerUntil = Now + Rules.StaggerMs / 1000.;
 }
 
 void AGHTrainingBeast::RecordHit(AGHPlanetCharacter& Character, int32 Applied, bool bRanged)

@@ -1,5 +1,6 @@
 #include "Building/GHModuleGround.h"
 #include "Building/GHBuildingGrid.h"
+#include "Building/GHBuildValidation.h"
 #include "Building/GHModulePlacement.h"
 #include "Building/GHRigidPlacement.h"
 #include "Building/GHStockSolid.h"
@@ -312,11 +313,7 @@ namespace GH::Building::Module
 
     EPlacement CheckGround(const UWorld& World, FPiece& Part)
     {
-        if (Part.Kind != EPart::Module || Part.Id <= 0 || Part.FloorId <= 0 ||
-            !ValidSpec(Part.Spec) || Part.Rotation >= 24 || !Part.Twist.IsNormalized() ||
-            !Part.Floor.IsValid() || !Part.Floor.GetScale3D().Equals(FVector::OneVector) ||
-            Part.SubCm.ContainsNaN() || Part.SubCm.GetAbsMax() > .5+UE_DOUBLE_SMALL_NUMBER)
-            return EPlacement::Invalid;
+        if (!Validation::ValidPose(Part) || !ValidSpec(Part.Spec)) return EPlacement::Invalid;
         // 每件重新取样，不能继承拖建起点或组合模板的地形接触状态。
         Part.Contacts = GroundContacts(World,Part);
         if (Part.Contacts) return EPlacement::Ready;

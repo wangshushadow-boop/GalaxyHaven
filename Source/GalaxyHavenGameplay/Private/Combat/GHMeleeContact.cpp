@@ -32,6 +32,30 @@ static double MeleeHalfAngle(const UWorld* World, const GH::Melee::FWeaponProfil
         GH::Debug::Read(World, EGHParam::FistHalfAngleDeg);
 }
 
+namespace GH::Melee
+{
+    // 武器基线、F10 调参与出手快照共用窗口定义，轻击终结单独计时。
+    using P = EGHParam;
+    struct FWindowKeys { P Begin, End, Stop; };
+    constexpr FWindowKeys WindowKeys[] = {
+        {P::TapContactBeginMs, P::TapContactEndMs, P::ComboOpenMs},
+        {P::LightContactBeginMs, P::LightContactEndMs, P::HeavyDurationMs},
+        {P::HeavyContactBeginMs, P::HeavyContactEndMs, P::HeavyDurationMs},
+        {P::FullContactBeginMs, P::FullContactEndMs, P::HeavyDurationMs},
+        {P::ThirdContactBeginMs, P::ThirdContactEndMs, P::ComboOpenMs}
+    };
+
+    bool FitsWindows(double Offset, TFunctionRef<double(P)> V)
+    {
+        for (const auto& W : WindowKeys)
+        {
+            const double Begin = V(W.Begin), End = V(W.End);
+            if (!(Begin + Offset > 0. && Begin < End && End + Offset <= V(W.Stop))) return false;
+        }
+        return true;
+    }
+}
+
 bool FGHMeleeRules::Read(const UWorld* World, GH::Pack::EEntry Entry)
 {
     using P = EGHParam;
@@ -51,12 +75,10 @@ bool FGHMeleeRules::Read(const UWorld* World, GH::Pack::EEntry Entry)
     Shape.WildRadiusCm = V(P::WildRadiusCm);
 
     const int32 Offset = Profile ? int32(Profile->OffsetMs.Get(V(P::SwordOffsetMs))) : 0;
-    const auto Range = [&](P Begin, P End) { return FIntPoint(int32(V(Begin)) + Offset, int32(V(End)) + Offset); };
-    Tap = Range(P::TapContactBeginMs, P::TapContactEndMs);
-    Third = Range(P::ThirdContactBeginMs, P::ThirdContactEndMs);
-    Light = Range(P::LightContactBeginMs, P::LightContactEndMs);
-    Heavy = Range(P::HeavyContactBeginMs, P::HeavyContactEndMs);
-    Full = Range(P::FullContactBeginMs, P::FullContactEndMs);
+    static_assert(UE_ARRAY_COUNT(Windows) == UE_ARRAY_COUNT(GH::Melee::WindowKeys));
+    int32 Index = 0;
+    for (const auto& W : GH::Melee::WindowKeys)
+        Windows[Index++] = FIntPoint(int32(V(W.Begin)) + Offset, int32(V(W.End)) + Offset);
 
     const int32 GuardMs = int32(V(P::ControlGuardMs));
     const int32 StepCm = int32(V(P::PushStepCm));
@@ -69,14 +91,10 @@ bool FGHMeleeRules::Read(const UWorld* World, GH::Pack::EEntry Entry)
 FIntPoint FGHMeleeRules::Window(uint8 Tier, uint8 Combo) const
 {
     using GH::Melee::EStage;
-    switch (EStage(Tier))
-    {
-    case EStage::Tap: return Combo == GH::Melee::LightSteps(Shape.bSword) ? Third : Tap;
-    case EStage::Light: return Light;
-    case EStage::Heavy: return Heavy;
-    case EStage::Full: return Full;
-    default: return FIntPoint::ZeroValue;
-    }
+    if (Tier > uint8(EStage::Full)) return FIntPoint::ZeroValue;
+    if (Tier == uint8(EStage::Tap) && Combo == GH::Melee::LightSteps(Shape.bSword))
+        return Windows[UE_ARRAY_COUNT(Windows) - 1];
+    return Windows[Tier];
 }
 
 FGHMeleeControl FGHMeleeRules::Control(uint8 Tier, uint8 Combo) const
@@ -311,8 +329,7 @@ void UGHActions::AdvanceMelee(int64 Time, bool bInterrupt)
     const auto ResolveContact = [&](AActor& Actor, IGHCombatTarget& Target, const FGHMeleeContact& Contact)
     {
         const int32 Generation = Target.Encounter();
-        if (Contact.Reason == EGHMissReason::None && (!Target.SettleEffects() || !IsValid(&Actor) ||
-            Target.Encounter() != Generation || !CheckAttack() ||
+        if (Contact.Reason == EGHMissReason::None && (!Target.SettleContact(Actor, Generation) || !CheckAttack() ||
             (Active.Shape.bSword && !GH::Combat::Eligible(&Actor, Pawn, &Active.Scope))))
         {
             if (Active.Instance == Instance && !Active.Shape.bSword) CancelMelee(EGHMissReason::Invalid);

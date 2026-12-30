@@ -11,33 +11,27 @@
 #include "Players/GHPlayerSession.h"
 #include "Production/GHProductionPlans.h"
 
-EGHResult FGHProductionService::CheckOrderAccess(const GH::Interaction::FOption& Option,
-    const UGHPlayerSession& Session, int32 PlaceId, int32 OrderId, EGHOrder Stage)
-{
-    const auto* Place = Session.State().Production.Find(PlaceId);
-    if (!Place || OrderId != Place->Order.Id || Stage != Place->Order.Stage) return EGHResult::Stale;
-    if (!Option.Available()) return Option.Status();
-    const auto* Station = Option.Selected<AGHFieldStation>();
-    return Station && Station->Serves(Session) ? EGHResult::Success : EGHResult::Stale;
-}
-
 EGHResult FGHProductionService::CommitOrder(UGHPlayerSession& Session, UGHInventoryComponent& Inventory,
-    const AGHFieldStation& Station, int32 PlaceId, EGHAction Action, const FGHOffer* Recipe,
-    int32 ExpectedInventory, int32 ExpectedLayout)
+    AGHPlanetCharacter& Actor, int32 PlaceId, EGHAction Action, const FGHOffer* Recipe,
+    const FWorkSnapshot& Expected, const AGHFieldStation* Assigned)
 {
     using R = EGHResult;
     const auto& J = Session.State();
-    auto Bag = Inventory.GetSnapshot();
+    const auto Option = GH::Production::WorkOption(&Actor, J, Action, Recipe ? Recipe->FacilityId : 0, PlaceId);
     const auto* Place = J.Production.Find(PlaceId);
-    if (!Place) return R::Stale;
+    if (!Place || Expected.OrderId != Place->Order.Id || Expected.OrderStage != Place->Order.Stage) return R::Stale;
+    if (!Option.Available()) return Option.Status();
+    const auto* Station = Option.Selected<AGHFieldStation>();
+    if (!Station || !Station->Serves(Session) || (Assigned && Assigned != Station)) return R::Stale;
+    auto Bag = Inventory.GetSnapshot();
     auto Candidate = *Place;
     auto& Order = Candidate.Order;
-    const auto Status = GH::Production::PlanOrder(Action, Recipe, Station.FacilityId, Bag, Order, Session.GetWorld());
+    const auto Status = GH::Production::PlanOrder(Action, Recipe, Station->FacilityId, Bag, Order, Session.GetWorld());
     if (Status != R::Success) return Status;
     const auto Pending = GH::Players::PendingGrants(J, &Candidate);
 
     // 玩家与工人竞争同一份库存。装备回调只能看到工单与库存都已提交的状态。
-    return Inventory.CommitSnapshot(MoveTemp(Bag), ExpectedInventory, ExpectedLayout, [&]
+    return Inventory.CommitSnapshot(MoveTemp(Bag), Expected.Inventory, Expected.Layout, [&]
     {
         Session.CommitOrder(PlaceId, MoveTemp(Order));
     }, Action == EGHAction::Collect ? GH::Inventory::EGrant::Delivery : GH::Inventory::EGrant::Materials, &Pending);
@@ -54,14 +48,8 @@ EGHResult FGHProductionService::Execute(UGHPlayerSession& Session, const GH::Jou
     const auto& Intent = C.Intent;
     const auto& J = Session.State();
     if (Intent.Action != EGHAction::BuildMill)
-    {
-        const auto Option = GH::Production::WorkOption(&C.Player, J, Intent.Action,
-            C.Selection.Line ? C.Selection.Line->FacilityId : 0, Intent.PlaceId);
-        const auto Access = CheckOrderAccess(Option, Session, Intent.PlaceId, Intent.OrderId, Intent.OrderStage);
-        if (Access != R::Success) return Access;
-        return CommitOrder(Session, *Inventory, *Option.Selected<AGHFieldStation>(), Intent.PlaceId, Intent.Action,
-            C.Selection.Line, Intent.Inventory, Intent.Layout);
-    }
+        return CommitOrder(Session, *Inventory, C.Player, Intent.PlaceId, Intent.Action, C.Selection.Line,
+            {Intent.Journal, Intent.Inventory, Intent.Layout, Intent.OrderId, Intent.OrderStage});
 
     if (Intent.PlaceId || Intent.OrderId || Intent.OrderStage != EGHOrder::Idle) return R::Invalid;
     if (Intent.Building != C.State.Planet().Structures().Revision()) return R::Stale;

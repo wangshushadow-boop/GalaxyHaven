@@ -39,7 +39,7 @@ protected:
     virtual bool Strike(AGHPlanetCharacter& Pawn, int32 Power, FGHImpactEvent& Event, int32 DrainBp = 0) override;
     void CommitHit(AGHPlanetCharacter& Pawn, const gametools::combat::StrikeResult& Hit,
         FGHImpactEvent& Event, int32 DrainBp = 0);
-    virtual void ApplyRangedReaction(FVector Direction, uint8 Tier) PURE_VIRTUAL(AGHBeast::ApplyRangedReaction, );
+    virtual void ApplyControl(FVector Direction, const FGHMeleeControl& Rules) PURE_VIRTUAL(AGHBeast::ApplyControl, );
     virtual void RecordHit(AGHPlanetCharacter& Character, int32 Applied, bool bRanged) PURE_VIRTUAL(AGHBeast::RecordHit, );
     virtual void NotifyDefeat(AGHPlanetCharacter& Killer, double DefeatTime) PURE_VIRTUAL(AGHBeast::NotifyDefeat, );
     UPROPERTY(Replicated) int32 HitPoints = 0;

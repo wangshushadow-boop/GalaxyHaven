@@ -65,8 +65,7 @@ namespace GH::Building::Construction
                 continue;
             }
             Part.Id += Plan.Added.Num();
-            Part.HostId = Part.LinkId = 0;
-            Part.ExtraSupports.Reset();
+            Part.ResetSupports();
             Part.GuideAxis = INDEX_NONE;
             // 岩壁上的上一层也可能独立接地。各格沿同一坐标轴展开，最后统一判断连通性。
             if (Origin.GroundModule())

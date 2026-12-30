@@ -40,30 +40,17 @@ namespace GH::Building
                 Part.Contacts > FMath::Max(1,Part.BoxCount()) ||
                 Part.ModuleDamage < 0 || Part.ModuleDamage >= 10000 ||
                 Part.ExtraSupports.Num() > MaxSupportEntries || Part.BrokenSupports.Num() > MaxSupportEntries ||
-                Part.BrokenFaces.Num() > FGHBrokenFace::MaxFaces || Part.HostId < 0 || Part.HostId == Part.Id ||
-                Part.LinkId < 0 || Part.LinkId == Part.Id || (Part.LinkId && (!Part.HostId || Part.HostId == Part.LinkId)) ||
-                (!Part.ExtraSupports.IsEmpty() && !Part.LinkId)) return false;
+                Part.BrokenFaces.Num() > FGHBrokenFace::MaxFaces) return false;
             for (int32 I = 0; I < Part.BrokenFaces.Num(); ++I)
                 if (Part.BrokenFaces.Find(Part.BrokenFaces[I]) != I) return false;
-            if (!Part.ExtraSupports.IsEmpty())
-            {
-                TSet<int32> Used{Part.HostId,Part.LinkId};
-                for (const int32 Lower : Part.ExtraSupports)
-                {
-                    if (Lower <= 0 || Lower == Part.Id || Used.Contains(Lower)) return false;
-                    Used.Add(Lower);
-                }
-            }
-            return Validation::ValidPlacement(Part);
+            return Validation::ValidSupports(Part,[](int32){ return true; }) && Validation::ValidPlacement(Part);
         }
 
         bool ValidTransition(const FGHPlacedPart& Old, const FGHPlacedPart& Part, bool bAcrossVersions = false)
         {
             if (Part.Revision == Old.Revision) return SameRecord(Old,Part,UE_KINDA_SMALL_NUMBER);
-            if (Part.Revision < Old.Revision || Part.Rotation != Old.Rotation || Part.Spec.Shape != Old.Spec.Shape ||
-                Part.Spec.Material != Old.Spec.Material || Part.Spec.Finish != Old.Spec.Finish ||
-                Part.Spec.StartCm < Old.Spec.StartCm ||
-                Module::EndCm(Part.Spec) > Module::EndCm(Old.Spec) + UE_DOUBLE_SMALL_NUMBER) return false;
+            if (Part.Revision < Old.Revision || Part.Spec.Finish != Old.Spec.Finish ||
+                !Validation::ValidStockEdit(Old,Part,UE_DOUBLE_SMALL_NUMBER)) return false;
 
             // 连续版本按单次移动校验。补齐快照可能跨多次移动和损伤，最终坐标仍需匹配真实地锚。
             if ((Part.FloorId != Old.FloorId || !Part.Floor.Equals(Old.Floor)) &&

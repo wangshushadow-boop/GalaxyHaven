@@ -182,7 +182,7 @@ AGHPlanetCharacter* AGHPlanetCharacter::Land(APlayerController& Player, const UG
     const auto& Coordinates = Instance.Frame();
 
     const auto* Capsule = GetDefault<AGHPlanetCharacter>()->GetCapsuleComponent();
-    const double Height = Capsule->GetScaledCapsuleHalfHeight();
+    const double Lift = Capsule->GetScaledCapsuleHalfHeight() + GH::Planet::GroundClearanceCm;
     const FCollisionQueryParams Query(SCENE_QUERY_STAT(HomeLanding), true);
     FActorSpawnParameters Params;
     Params.ObjectFlags |= RF_Transient;
@@ -230,14 +230,11 @@ AGHPlanetCharacter* AGHPlanetCharacter::Land(APlayerController& Player, const UG
         constexpr double Limit = (GH::Planet::LandingRadiusM - 3.) * 100.;
         if (FVector::DistSquared(Top, FocusCm) > Limit * Limit ||
             FVector::DistSquared(Bottom, FocusCm) > Limit * Limit) continue;
-        if (!World->LineTraceSingleByChannel(Hit, Top, Bottom, ECC_Visibility, Query) ||
-            !Hit.GetComponent() || !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface")) ||
-            Up.Dot(Hit.ImpactNormal) < .95) continue;
-        const FVector Start = Hit.ImpactPoint + Up * (Height + 12);
+        if (!GH::Planet::TraceGround(*World, Hit, Top, Bottom, Query, Up, GH::Planet::LandingMinUp)) continue;
+        const FVector Start = Hit.ImpactPoint + Up * Lift;
         if (I < Nearby && FVector::DistSquared(Start, Neighbor->GetActorLocation()) > FMath::Square(400.)) continue;
         const FRotator Facing = FRotationMatrix::MakeFromZX(Up, Sites.Pass).Rotator();
-        if (World->OverlapBlockingTestByChannel(Start, Facing.Quaternion(), Capsule->GetCollisionObjectType(),
-            Capsule->GetCollisionShape(), Query, FCollisionResponseParams(Capsule->GetCollisionResponseToChannels()))) continue;
+        if (!GH::Planet::CapsuleFits(*World, *Capsule, Start, Facing.Quaternion(), Query)) continue;
         auto* Walker = World->SpawnActor<AGHPlanetCharacter>(Start, Facing, Params);
         if (!Walker) continue;
         Walker->GetCharacterMovement()->SetGravityDirection(Coordinates.GravityAt(Start));

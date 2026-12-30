@@ -54,7 +54,7 @@ private:
     bool TickBrain(float DeltaSeconds);
     virtual void RecordHit(AGHPlanetCharacter& Character, int32 Applied, bool bRanged) override;
     virtual void NotifyDefeat(AGHPlanetCharacter& Killer, double DefeatTime) override;
-    virtual void ApplyRangedReaction(FVector Direction, uint8 Tier) override;
+    virtual void ApplyControl(FVector Direction, const FGHMeleeControl& Rules) override;
     double StaggerUntil = 0.;
     void SensePlayers();
     const FGHMonsterDefinition* Definition() const;

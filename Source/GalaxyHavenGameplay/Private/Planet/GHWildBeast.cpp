@@ -99,7 +99,7 @@ void AGHWildBeast::SetPhase(EGHWildPhase Next, AGHPlanetCharacter* NewTarget)
         NewTarget = nullptr;
     }
     const int32 Life = NewTarget ? NewTarget->Actions().Life() : 0;
-    if (bRelease || (NewTarget && (Target() != NewTarget || FocusLife != Life)))
+    if (bRelease || (NewTarget && !FocusedOn(NewTarget, Life)))
     {
         Focus = NewTarget;
         FocusLife = Life;
@@ -151,15 +151,14 @@ void AGHWildBeast::RecordHit(AGHPlanetCharacter& Character, int32 Applied, bool 
     {
         bReconsiderTactic = true;
         // 预警和收招保留已经锁定的目标。远程开战后，近战补刀也会推迟回血。
-        const bool bSameTarget = Target() == &Character && FocusLife == Character.Actions().Life();
         if (CurrentPhase == EGHWildPhase::Roam || CurrentPhase == EGHWildPhase::Return ||
-            (bRanged && CurrentPhase == EGHWildPhase::Chase && !bSameTarget))
+            (bRanged && CurrentPhase == EGHWildPhase::Chase && !FocusedOn(&Character, Character.Actions().Life())))
             SetPhase(EGHWildPhase::Chase, &Character);
         else ForceNetUpdate();
         if (bRanged || HealAfter)
         {
             const double Now = GetWorld()->GetTimeSeconds();
-            if (bRanged && Target() == &Character && FocusLife == Character.Actions().Life())
+            if (bRanged && FocusedOn(&Character, Character.Actions().Life()))
             {
                 LastKnown = Character.GetActorLocation();
                 ProvokedUntil = Now + GH::Debug::Read(GetWorld(), EGHParam::WildProvokedMs) * .001;
@@ -176,17 +175,6 @@ void AGHWildBeast::RecordHit(AGHPlanetCharacter& Character, int32 Applied, bool 
 void AGHWildBeast::TryApplyMeleeReaction(const AGHPlanetCharacter& Attacker, const FGHMeleeControl& Rules)
 {
     ApplyControl(GetActorLocation() - Attacker.GetActorLocation(),Rules);
-}
-
-void AGHWildBeast::ApplyRangedReaction(FVector Direction, uint8 Tier)
-{
-    // 普通命中短暂停步，连续第三击、满弓和长管手枪可打断扑咬。与近战共用防连控和碰撞检测。
-    static constexpr FGHMeleeControl Hits[] = {
-        {140,  0, 260, 12, false},
-        {210, 14, 260, 12, false},
-        {360, 72, 650, 12, true}
-    };
-    ApplyControl(Direction,Hits[Tier]);
 }
 
 void AGHWildBeast::ApplyControl(FVector Direction, const FGHMeleeControl& Rules)

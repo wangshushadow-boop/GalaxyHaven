@@ -13,6 +13,7 @@ class AGHBuildingDebris;
 class UGHBuildingBox;
 class UDynamicMeshComponent;
 class UCapsuleComponent;
+struct FCollisionQueryParams;
 namespace GH::Building { struct FPiece; }
 namespace UE::Geometry { class FDynamicMesh3; }
 namespace GH::Planet
@@ -20,7 +21,12 @@ namespace GH::Planet
     struct FChunkMesh;
     struct FChunkStreaming;
     class FChunkDemand;
-    inline constexpr double LandingRadiusM = 48.;
+    inline constexpr double LandingRadiusM = 48., LandingMinUp = .95, GroundClearanceCm = 12.;
+
+    GALAXYHAVENGAMEPLAY_API bool TraceGround(const UWorld& World, FHitResult& Hit, FVector Start, FVector End,
+        const FCollisionQueryParams& Query, FVector Up, double MinUp);
+    bool CapsuleFits(const UWorld& World, const UCapsuleComponent& Capsule, FVector Center, FQuat Rotation,
+        const FCollisionQueryParams& Query);
 
     // 输入星心局部米坐标，返回逐米采样的玩家中心世界厘米坐标。任一段不通则整条为空。
     GALAXYHAVENGAMEPLAY_API TArray<FVector> SampleWalkablePath(const UWorld& World, TConstArrayView<FVector> PathM);

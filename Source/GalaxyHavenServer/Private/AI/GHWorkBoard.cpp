@@ -59,7 +59,7 @@ bool FGHWorkBoard::IsAuthorized(const FWorkTicket& Ticket) const
         GH::Production::OrderStation(J, Ticket.PlaceId) != Station) return false;
     if (Ticket.Action == EGHAction::Collect)
         return GH::Production::CanCollectOrder(Place->Order.Stage) && Ticket.DefinitionId == Place->Order.DefinitionId;
-    return Ticket.Action == EGHAction::StartRecipe && !Place->bLost && GH::Production::CanStartOrder(Place->Order.Stage);
+    return Ticket.Action == EGHAction::StartRecipe && !Place->bLost && GH::Production::IsOrderIdle(Place->Order.Stage);
 }
 
 TOptional<FWorkTicket> FGHWorkBoard::Authorize(UGHPlayerSession& Session, AGHPlanetCharacter& Worker,

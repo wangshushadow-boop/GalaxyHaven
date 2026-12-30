@@ -1,7 +1,4 @@
 #include "Building/GHBuildAuthority.h"
-#include "Algo/Count.h"
-#include "Building/GHPartShape.h"
-#include "Building/GHBlockMaterial.h"
 #include "Debug/GHDebug.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Engine/World.h"
@@ -12,15 +9,6 @@
 #include "Planet/GHPlanetCharacter.h"
 
 using namespace GH::Building;
-
-namespace
-{
-    bool SameBuildHit(const FGHBuildRequest& Actual, const FGHBuildRequest& Expected)
-    {
-        return Actual.TargetId == Expected.TargetId &&
-            Actual.Hit.Equals(Expected.Hit, 1.);
-    }
-}
 
 EPlacement FGHBuildAuthority::Decide(AGHPlanetCharacter& Player, const FGHBuildRequest& Request, int32& PieceId)
 {
@@ -78,7 +66,7 @@ EPlacement FGHBuildAuthority::StrikeJoint(int32& PieceId) const
         Request.Drag != FGHDragRay{}) return EPlacement::Invalid;
     const auto Result = Player.Construction().PreviewJoint(Request.Eye, Request.Aim, Request.JointIndex, Plan, Actual);
     if (Result != EPlacement::Ready) return Result;
-    if (!SameBuildHit(Actual, Request) || Actual.LowerId != Request.LowerId ||
+    if (!Request.SameHit(Actual) || Actual.LowerId != Request.LowerId ||
         Actual.Kind != Request.Kind || Actual.JointIndex != Request.JointIndex) return EPlacement::Stale;
     const auto Status = State.Planet().Structures().BreakJoint(Actual.TargetId, Actual.LowerId, Actual.JointIndex);
     if (Status != EPlacement::Ready) return Status;
@@ -93,7 +81,7 @@ EPlacement FGHBuildAuthority::Blast(int32& PieceId) const
     if (Request.GroupId || Request.Turns || Request.Drag != FGHDragRay{}) return EPlacement::Invalid;
     const auto Result = Player.Construction().PreviewBlast(Request.Eye, Request.Aim, Plan, Actual);
     if (Result != EPlacement::Ready) return Result;
-    if (!SameBuildHit(Actual, Request) || Actual.Kind != Request.Kind) return EPlacement::Stale;
+    if (!Request.SameHit(Actual) || Actual.Kind != Request.Kind) return EPlacement::Stale;
     const auto Status = State.Planet().Structures().Blast(Actual.Hit);
     if (Status != EPlacement::Ready) return Status;
     PieceId = Actual.TargetId;
@@ -108,12 +96,8 @@ EPlacement FGHBuildAuthority::Place(int32& PieceId) const
     FGHStockPayment Payment;
     const auto Result = Player.Construction().PreviewStock(Request,Plan,Actual,nullptr,&Payment);
     if (Result != EPlacement::Ready) return Result;
-    if (Actual.InventoryRevision != Request.InventoryRevision ||
-        Actual.SupportDigest != Request.SupportDigest || Actual.TargetId != Request.TargetId ||
-        Actual.GroupId != Request.GroupId || !Actual.ExpectedFloor.Equals(Request.ExpectedFloor,1.) ||
-        (!Actual.GroupId && !SameBuildHit(Actual, Request))) return EPlacement::Stale;
-    Actual.Hit = Request.Hit;
-    Actual.ExpectedFloor = Request.ExpectedFloor;
-    if (!Request.MatchesIntent(MoveTemp(Actual))) return EPlacement::Invalid;
+    if (Actual.SupportDigest != Request.SupportDigest || Actual.GroupId != Request.GroupId) return EPlacement::Stale;
+    const auto Intent = Request.CheckIntent(MoveTemp(Actual));
+    if (Intent != EPlacement::Ready) return Intent;
     return Player.Construction().CommitPlacement(Request,Plan,MoveTemp(Payment),PieceId);
 }

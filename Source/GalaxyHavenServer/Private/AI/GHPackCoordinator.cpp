@@ -28,23 +28,18 @@ namespace GH::AI
                 Beast->Encounter() == Member.Encounter && Beast->Health() > 0 && Beast->Phase() != EGHWildPhase::Down;
         }
 
-        bool FocusedOn(const AGHWildBeast& Beast, const FPlayerRef& Target)
-        {
-            return Beast.Target() == Target.Pawn.Get() && Beast.TargetLife() == Target.Life;
-        }
-
         bool CanAssign(const FPackMember& Member, const FPlayerRef& Target)
         {
             if (!Member.bAvailable || !Alive(Member)) return false;
             const auto& Beast = *Member.Beast.Get();
             return !Beast.StaggerEnd() && (Beast.Phase() == EGHWildPhase::Roam ||
-                (Beast.Phase() == EGHWildPhase::Chase && FocusedOn(Beast, Target)));
+                (Beast.Phase() == EGHWildPhase::Chase && Beast.FocusedOn(Target.Pawn.Get(), Target.Life)));
         }
 
         bool InWindup(const FPackMember& Member, const FPlayerRef& Target)
         {
             return Alive(Member) && Member.Beast->Phase() == EGHWildPhase::Windup &&
-                FocusedOn(*Member.Beast.Get(), Target);
+                Member.Beast->FocusedOn(Target.Pawn.Get(), Target.Life);
         }
     }
 
@@ -74,9 +69,7 @@ namespace GH::AI
 
     bool FPackCoordinator::IsCurrent(const FPlayerRef& Target) const
     {
-        const auto* Player = Target.Pawn.Get();
-        return Scene.IsValid() && Player && Player->GetWorld() == Scene->GetWorld() &&
-            Player->IsPlayerControlled() && Player->Health() > 0 && Player->Actions().Life() == Target.Life;
+        return Scene.IsValid() && Target.Resolve(Scene->GetWorld());
     }
 
     bool FPackCoordinator::IsCurrent(const FPackOrder& Order) const
@@ -232,7 +225,7 @@ namespace GH::AI
             const auto* Member = FindMember(Permit.Member.Number);
             return Entry.bStarted || Now >= Permit.ExpiresAt || !Member || !SameMember(*Member, Permit.Member) ||
                 !Alive(*Member) || Member->Beast->StaggerEnd() || Member->Beast->Phase() != EGHWildPhase::Chase ||
-                !FocusedOn(*Member->Beast.Get(), Permit.Target);
+                !Member->Beast->FocusedOn(Permit.Target.Pawn.Get(), Permit.Target.Life);
         });
     }
 
@@ -242,7 +235,7 @@ namespace GH::AI
         const auto* Member = FindMember(Beast.GetNumber());
         // 成员快照早于本步的身体更新。击退结束后，个体已复核落点、距离与视线，可立即申请名额。
         if (!Member || Member->Beast.Get() != &Beast || !Alive(*Member) || Beast.StaggerEnd() ||
-            Beast.Phase() != EGHWildPhase::Chase || !IsCurrent(Target) || !FocusedOn(Beast, Target) ||
+            Beast.Phase() != EGHWildPhase::Chase || !IsCurrent(Target) || !Beast.FocusedOn(Target.Pawn.Get(), Target.Life) ||
             LastSerial == MAX_uint64) return {};
         CurrentTime = Now;
         const auto* Order = OrderFor(Beast);

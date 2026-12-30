@@ -84,9 +84,8 @@ EStep UGHWildlife::ExecuteWild(FStepContext& Frame, const GH::AI::FWildIntent& I
     AGHPlanetCharacter* Target = nullptr;
     if (Intent.From == Phase::Chase || Intent.Op == EWildOp::Acquire)
     {
-        Target = ResolvePlayer(Intent.Target, GetWorld());
-        if (!Target) return EStep::Stale;
-        if (Intent.From == Phase::Chase && (Target != Beast.Target() || Intent.Target.Life != Beast.FocusLife))
+        Target = Intent.Target.Resolve(GetWorld());
+        if (!Target || (Intent.From == Phase::Chase && !Beast.FocusedOn(Target, Intent.Target.Life)))
             return EStep::Stale;
     }
 
@@ -141,7 +140,7 @@ EStep UGHWildlife::ExecuteWild(FStepContext& Frame, const GH::AI::FWildIntent& I
         Beast.SetPhase(Phase::Windup);
         if (Walker.Permit)
         {
-            if (Beast.Phase() != Phase::Windup || Beast.Target() != Target || Beast.TargetLife() != Intent.Target.Life)
+            if (Beast.Phase() != Phase::Windup || !Beast.FocusedOn(Target, Intent.Target.Life))
             {
                 OnWindupEnded(Beast);
                 return EStep::Stale;
@@ -168,7 +167,7 @@ void UGHWildlife::ResolvePursuit(FStepContext& Frame, EWildOp Op, EStep Result)
     // 迈步可能同步触发受击，旧观察只能写回原来追踪的那一条生命。
     const auto* Target = In.Focus.Pawn.Get();
     if (!IsValid(&Beast) || Beast.Encounter() != In.Encounter || Beast.Phase() != Phase::Chase ||
-        Beast.bNewTarget || !Target || Beast.Target() != Target || Beast.TargetLife() != In.Focus.Life ||
+        Beast.bNewTarget || !Target || !Beast.FocusedOn(Target, In.Focus.Life) ||
         Target->Actions().Life() != In.Focus.Life) return;
     // 到达记忆点后原地等待，仍可响应近身威胁，失去目击的时间继续累计。
     const bool Advanced = Op == EWildOp::Approach && (Result == EStep::Applied ||

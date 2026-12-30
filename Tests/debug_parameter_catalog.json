@@ -1629,8 +1629,8 @@
       "consumers": [
         "GalaxyHavenClient/Private/UI/Debug/GHDebugRelated.cpp",
         "GalaxyHavenGameplay/Private/Action/GHActionRules.cpp",
-        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp",
-        "GalaxyHavenGameplay/Private/Combat/GHWeaponProfiles.cpp"
+        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
       ]
     },
     {
@@ -1660,8 +1660,8 @@
       "consumers": [
         "GalaxyHavenClient/Private/UI/Debug/GHDebugRelated.cpp",
         "GalaxyHavenGameplay/Private/Action/GHActionRules.cpp",
-        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp",
-        "GalaxyHavenGameplay/Private/Combat/GHWeaponProfiles.cpp"
+        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
       ]
     },
     {
@@ -2267,10 +2267,8 @@
       "definition": "GHJourneyParams.inl",
       "scenario": "HarvestRace",
       "consumers": [
-        "GalaxyHavenClient/Private/UI/Journey/GHCampFeedback.cpp",
         "GalaxyHavenGameplay/Private/Debug/GHBusinessValidation.cpp",
-        "GalaxyHavenGameplay/Private/Facility/GHFieldStation.cpp",
-        "GalaxyHavenGameplay/Private/Resource/GHHarvest.cpp"
+        "GalaxyHavenGameplay/Private/Facility/GHFieldStation.cpp"
       ]
     },
     {
@@ -2283,10 +2281,8 @@
       "definition": "GHJourneyParams.inl",
       "scenario": "HarvestRace",
       "consumers": [
-        "GalaxyHavenClient/Private/UI/Journey/GHCampFeedback.cpp",
         "GalaxyHavenGameplay/Private/Debug/GHBusinessValidation.cpp",
-        "GalaxyHavenGameplay/Private/Facility/GHFieldStation.cpp",
-        "GalaxyHavenGameplay/Private/Resource/GHHarvest.cpp"
+        "GalaxyHavenGameplay/Private/Facility/GHFieldStation.cpp"
       ]
     },
     {
@@ -3309,8 +3305,7 @@
       "consumers": [
         "GalaxyHavenClient/Private/Combat/GHImpactRouter.cpp",
         "GalaxyHavenClient/Private/UI/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp",
-        "GalaxyHavenGameplay/Private/Combat/GHWeaponProfiles.cpp"
+        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp"
       ]
     },
     {
@@ -3324,8 +3319,7 @@
       "scenario": "HitDebug",
       "consumers": [
         "GalaxyHavenClient/Private/UI/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp",
-        "GalaxyHavenGameplay/Private/Combat/GHWeaponProfiles.cpp"
+        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp"
       ]
     },
     {
@@ -3339,8 +3333,7 @@
       "scenario": "HitDebug",
       "consumers": [
         "GalaxyHavenClient/Private/UI/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp",
-        "GalaxyHavenGameplay/Private/Combat/GHWeaponProfiles.cpp"
+        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp"
       ]
     },
     {
@@ -3354,8 +3347,7 @@
       "scenario": "HitDebug",
       "consumers": [
         "GalaxyHavenClient/Private/UI/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp",
-        "GalaxyHavenGameplay/Private/Combat/GHWeaponProfiles.cpp"
+        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp"
       ]
     },
     {
@@ -3369,8 +3361,7 @@
       "scenario": "HitDebug",
       "consumers": [
         "GalaxyHavenClient/Private/UI/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp",
-        "GalaxyHavenGameplay/Private/Combat/GHWeaponProfiles.cpp"
+        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp"
       ]
     },
     {
@@ -3384,8 +3375,7 @@
       "scenario": "HitDebug",
       "consumers": [
         "GalaxyHavenClient/Private/UI/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp",
-        "GalaxyHavenGameplay/Private/Combat/GHWeaponProfiles.cpp"
+        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp"
       ]
     },
     {
@@ -3399,8 +3389,7 @@
       "scenario": "HitDebug",
       "consumers": [
         "GalaxyHavenClient/Private/UI/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp",
-        "GalaxyHavenGameplay/Private/Combat/GHWeaponProfiles.cpp"
+        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp"
       ]
     },
     {
@@ -3414,8 +3403,7 @@
       "scenario": "HitDebug",
       "consumers": [
         "GalaxyHavenClient/Private/UI/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp",
-        "GalaxyHavenGameplay/Private/Combat/GHWeaponProfiles.cpp"
+        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp"
       ]
     },
     {
@@ -3429,8 +3417,7 @@
       "scenario": "HitDebug",
       "consumers": [
         "GalaxyHavenClient/Private/UI/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp",
-        "GalaxyHavenGameplay/Private/Combat/GHWeaponProfiles.cpp"
+        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp"
       ]
     },
     {
@@ -3444,8 +3431,7 @@
       "scenario": "HitDebug",
       "consumers": [
         "GalaxyHavenClient/Private/UI/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp",
-        "GalaxyHavenGameplay/Private/Combat/GHWeaponProfiles.cpp"
+        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp"
       ]
     },
     {

@@ -97,17 +97,14 @@ namespace GH::Building
         {
             auto& P = Write(Pair.Key);
             auto& Delta = Pair.Value;
-            TArray<int32> Links;
-            for (int32 I = 0; I < P.SupportCount(); ++I)
-                if (!Delta.Remove.Contains(P.SupportAt(I))) Links.Add(P.SupportAt(I));
-            P.BrokenSupports.RemoveAll([&](int32 Id){ return Delta.Remove.Contains(Id); });
-            P.BrokenFaces.RemoveAll([&](const FGHBrokenFace& Face){ return Delta.Remove.Contains(Face.LowerId); });
+            if (!Delta.Remove.IsEmpty())
+            {
+                P.RemapSupports([&](int32 Id){ return Delta.Remove.Contains(Id) ? 0 : Id; });
+                P.BrokenSupports.RemoveAll([&](int32 Id){ return Delta.Remove.Contains(Id); });
+                P.BrokenFaces.RemoveAll([&](const FGHBrokenFace& Face){ return Delta.Remove.Contains(Face.LowerId); });
+            }
             Delta.Add.Sort();
-            Links.Append(Delta.Add);
-            P.HostId = Links.IsEmpty() ? 0 : Links[0];
-            P.LinkId = Links.Num() < 2 ? 0 : Links[1];
-            P.ExtraSupports.Reset();
-            if (Links.Num() > 2) P.ExtraSupports.Append(Links.GetData()+2,Links.Num()-2);
+            for (int32 Id : Delta.Add) P.AppendSupport(Id);
         }
         // 整对接面仍有连接时，截短仍可能切掉其中一个断口。下件改变也要发布断口持有者。
         for (int32 I : Fractured)
@@ -242,9 +239,7 @@ namespace GH::Building
                     if (!Module::SplitContact(Model[B],Model[A],Old,Id,Cuts)) continue;
                     auto& Owner = Model.Write(A);
                     const auto& Base = Model[B];
-                    if (!Owner.HostId) Owner.HostId = Base.Id;
-                    else if (!Owner.LinkId) Owner.LinkId = Base.Id;
-                    else Owner.ExtraSupports.Add(Base.Id);
+                    Owner.AppendSupport(Base.Id);
                     if (Old.BrokenSupports.Contains(Id)) Owner.BrokenSupports.Add(Base.Id);
                     if (Cuts.Num() > FGHBrokenFace::MaxFaces - Owner.BrokenFaces.Num()) return false;
                     Owner.BrokenFaces.Append(Cuts);

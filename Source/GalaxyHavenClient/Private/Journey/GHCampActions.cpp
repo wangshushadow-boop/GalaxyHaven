@@ -38,7 +38,7 @@ namespace GH::Camp
         using R = EGHResult;
         const auto& State = Journal.State();
         const auto& Site = Place(State);
-        const auto Active = Production::CanStartOrder(Site.Order.Stage) ? A::StartRecipe : A::Collect;
+        const auto Active = Production::IsOrderIdle(Site.Order.Stage) ? A::StartRecipe : A::Collect;
         if (Command != Active) return Command == A::Collect ? R::NotReady : R::Busy;
         if (!State.CanAdvance(Command)) return R::Stale;
         const auto* Player = Cast<APlayerController>(Journal.GetOwner());

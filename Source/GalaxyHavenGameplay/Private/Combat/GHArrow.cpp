@@ -73,8 +73,7 @@ AActor* GH::Archery::TraceShot(FGHArrowSource Source, const FGHTargetScope& Scop
         auto* First = TraceArrowSegment(*Shooter, &Scope, Start, Direction, Length, Radius, Distance, &Surface, Ignored);
         if (!First) return nullptr;
         auto* Target = CastChecked<IGHCombatTarget>(First);
-        const int32 Generation = Target->Encounter();
-        if (Target->SettleEffects() && Source.Get() && IsValid(First) && Target->Encounter() == Generation &&
+        if (Target->SettleContact(*First, Target->Encounter()) && Source.Get() &&
             GH::Combat::Eligible(First, *Shooter, &Scope)) return First;
         Ignored.Add(First);
     }

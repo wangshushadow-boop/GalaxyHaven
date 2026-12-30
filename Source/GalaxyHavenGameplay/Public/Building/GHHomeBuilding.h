@@ -236,6 +236,20 @@ namespace GH::Building
             if (Index == 1) return LinkId;
             return Index >= 2 && ExtraSupports.IsValidIndex(Index-2) ? ExtraSupports[Index-2] : 0;
         }
+        void ResetSupports(int32 Host = 0)
+        {
+            HostId = Host;
+            LinkId = 0;
+            ExtraSupports.Reset();
+        }
+        void AppendSupport(int32 Lower)
+        {
+            if (!HostId) HostId = Lower;
+            else if (!LinkId) LinkId = Lower;
+            else ExtraSupports.Add(Lower);
+        }
+        // 映射为零的接点移除，保留原顺序。断口历史归各操作处理。
+        void RemapSupports(TFunctionRef<int32(int32)> Map);
         bool ReferencesSupport(int32 Lower) const
         {
             return Lower > 0 && (Lower == HostId || Lower == LinkId || ExtraSupports.Contains(Lower));

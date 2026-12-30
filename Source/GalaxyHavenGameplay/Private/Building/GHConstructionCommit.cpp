@@ -3,7 +3,6 @@
 #include "Building/GHAssemblyRefit.h"
 #include "Building/GHBuildValidation.h"
 #include "Building/GHModuleGround.h"
-#include "Building/GHPartShape.h"
 
 using namespace GH::Building;
 
@@ -49,9 +48,7 @@ EPlacement UGHBuildingState::CommitConstruction(FConstructionEdit Edit, TFunctio
             if (!GH::Building::Blueprint::MayReanchor(Old,P)) return EPlacement::Stale;
         }
         else if (!P.Floor.Equals(Old.Floor)) return EPlacement::Stale;
-        if (P.Rotation != Old.Rotation ||
-            P.Spec.Shape != Old.Spec.Shape || P.Spec.Material != Old.Spec.Material ||
-            P.Spec.StartCm < Old.Spec.StartCm || Module::EndCm(P.Spec)>Module::EndCm(Old.Spec)) return EPlacement::Stale;
+        if (!Validation::ValidStockEdit(Old,P)) return EPlacement::Stale;
         if (!P.SameGeometry(Old) || !P.Pose().Equals(Old.Pose()))
         {
             // 改组可能迁移原件，旧址和新址须同时可用。只改分组或耐久不改变占位。

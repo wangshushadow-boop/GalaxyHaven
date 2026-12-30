@@ -223,21 +223,15 @@ void AGHBuildingDebris::Tick(float DeltaSeconds)
         auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
         if (State && State->Planet().Structures().SplitDebris(*this, Speed, PendingPoint)) return;
     }
-    auto* Body = CastChecked<UPrimitiveComponent>(GetRootComponent());
     // 客户端按相同球形重力模拟，专服在睡眠和唤醒的切换帧立即同步根刚体。
-    const bool bAwake = Motion.PrepareStep(*Body, DeltaSeconds);
-    if (HasAuthority())
+    auto* Body = Motion.PrepareStep(*this, DeltaSeconds);
+    const float Frequency = Body ? MovingHz : SleepingHz;
+    if (HasAuthority() && GetNetUpdateFrequency() != Frequency)
     {
-        const float Frequency = bAwake ? MovingHz : SleepingHz;
-        if (GetNetUpdateFrequency() != Frequency)
-        {
-            SetNetUpdateFrequency(Frequency);
-            ForceNetUpdate();
-        }
+        SetNetUpdateFrequency(Frequency);
+        ForceNetUpdate();
     }
-    if (!bAwake) return;
-    const FVector Down = GH::Planet::FrameFor(GetWorld()).GravityAt(Body->GetCenterOfMass());
-    Body->AddForce(Down * FMath::Abs(GetWorld()->GetGravityZ()), NAME_None, true);
+    if (Body) GH::Planet::ApplyGravity(*Body);
 }
 
 void AGHBuildingDebris::EndPlay(const EEndPlayReason::Type Reason)

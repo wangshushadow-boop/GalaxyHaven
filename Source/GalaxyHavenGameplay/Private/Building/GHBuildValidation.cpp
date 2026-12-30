@@ -7,15 +7,26 @@
 
 namespace GH::Building::Validation
 {
-    bool ValidPlacement(const FPieceState& P)
+    bool ValidPose(const FPieceState& P, bool bBlueprint)
     {
-        if (P.Kind != EPart::Module || P.Id <= 0 || P.FloorId <= 0 ||
-            P.Rotation >= 24 || P.Twist.ContainsNaN() || !P.Twist.IsNormalized() ||
-            !P.Floor.IsValid() || !P.Floor.GetScale3D().Equals(FVector::OneVector) ||
-            P.LocalCm.GetMin() < MIN_int32+1024 || P.LocalCm.GetMax() > MAX_int32-1024 ||
-            P.SubCm.ContainsNaN() || P.SubCm.GetAbsMax() > .5+UE_DOUBLE_SMALL_NUMBER ||
-            (!P.bRemoved && !P.GroupId && !P.BoxCount())) return false;
-        return P.ValidGeometry();
+        if (P.Kind != EPart::Module || P.Id <= 0 || P.Rotation >= 24 || !P.Twist.IsNormalized() ||
+            !P.Floor.IsValid() || P.SubCm.ContainsNaN() || P.SubCm.GetAbsMax() > .5+UE_DOUBLE_SMALL_NUMBER) return false;
+        // 蓝图允许没有现场地锚，但要求精确单位缩放。
+        return bBlueprint ? P.Floor.GetScale3D().Equals(FVector::OneVector,0.) :
+            P.FloorId > 0 && P.Floor.GetScale3D().Equals(FVector::OneVector);
+    }
+
+    bool ValidPlacement(const FPieceState& P, bool bBlueprint)
+    {
+        return ValidPose(P,bBlueprint) && !P.Twist.ContainsNaN() &&
+            P.LocalCm.GetMin() >= MIN_int32+1024 && P.LocalCm.GetMax() <= MAX_int32-1024 &&
+            (P.bRemoved || P.GroupId || P.BoxCount()) && P.ValidGeometry();
+    }
+
+    bool ValidStockEdit(const FPieceState& Old, const FPieceState& P, double EndTolerance)
+    {
+        return P.Rotation == Old.Rotation && P.Spec.Shape == Old.Spec.Shape && P.Spec.Material == Old.Spec.Material &&
+            P.Spec.StartCm >= Old.Spec.StartCm && Module::EndCm(P.Spec) <= Module::EndCm(Old.Spec)+EndTolerance;
     }
 
     bool IsDuplicate(const FPiece& A, const FPiece& B)
@@ -170,20 +181,15 @@ namespace GH::Building::Validation
         if (FindDuplicate(Nearby.Num(),[&](int32 I) -> const FPiece& { return Model.Source(Nearby[I]); },Added,&Rejected))
             return EPlacement::Occupied;
         // 先核实调用者已指定的接面。自动补边不能顺便把伪造或重复支点修成合法输入。
-        TSet<int32> Seen;
         for (const auto& P : Added)
         {
-            Seen.Reset();
-            for (int32 I = 0; I < P.SupportCount(); ++I)
+            if (ValidSupports(P,[&](int32 Id)
             {
-                const int32 Id = P.SupportAt(I);
-                bool bDuplicate;
-                Seen.Add(Id,&bDuplicate);
                 const auto* Index = ById.Find(Id);
-                if (!bDuplicate && Index && Model.Source(*Index).Supports(P)) continue;
-                Rejected = P.Id;
-                return EPlacement::NeedSupport;
-            }
+                return Index && Model.Source(*Index).Supports(P);
+            })) continue;
+            Rejected = P.Id;
+            return EPlacement::NeedSupport;
         }
         TArray<int32> Contacts;
         Contacts.Reserve(Nearby.Num()+Added.Num());

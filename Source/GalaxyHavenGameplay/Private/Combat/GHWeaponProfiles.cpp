@@ -18,20 +18,6 @@ namespace GH::Melee
         return true;
     }
 
-    // 配置加载校验基线，F10 成组调整时复核全部偏移对应的实际接触窗口。
-    static bool FitsWindows(double Offset, TFunctionRef<double(P)> V)
-    {
-        const auto Fits = [&](P Begin, P End, P Stop)
-        {
-            return V(Begin) + Offset > 0. && V(Begin) < V(End) && V(End) + Offset <= V(Stop);
-        };
-        return Fits(P::TapContactBeginMs,P::TapContactEndMs,P::ComboOpenMs) &&
-            Fits(P::ThirdContactBeginMs,P::ThirdContactEndMs,P::ComboOpenMs) &&
-            Fits(P::LightContactBeginMs,P::LightContactEndMs,P::HeavyDurationMs) &&
-            Fits(P::HeavyContactBeginMs,P::HeavyContactEndMs,P::HeavyDurationMs) &&
-            Fits(P::FullContactBeginMs,P::FullContactEndMs,P::HeavyDurationMs);
-    }
-
     FString BuildWeaponProfiles(TConstArrayView<FGHWeaponRow> Rows, FWeaponProfiles& Out)
     {
         if (Rows.IsEmpty() || Rows.Num() > 128) return TEXT("Items/Weapons 需有 1 至 128 条");

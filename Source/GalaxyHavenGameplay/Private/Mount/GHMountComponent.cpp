@@ -1,4 +1,5 @@
 #include "Mount/GHMountComponent.h"
+#include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetMovement.h"
 #include "Debug/GHDebug.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -47,10 +48,8 @@ bool UGHMountComponent::CanSwitch() const
     if (!Floor.IsWalkableFloor() || Floor.GetDistanceToFloor() > Clearance) return false;
 
     // 轮组在原有胶囊内展开、收起。全程不移动角色，也不允许在已被填埋的位置切换。
-    return !Rider->GetWorld()->OverlapBlockingTestByChannel(Position, Capsule->GetComponentQuat(),
-        Capsule->GetCollisionObjectType(), Capsule->GetCollisionShape(),
-        FCollisionQueryParams(SCENE_QUERY_STAT(MountClearance), false, Rider),
-        FCollisionResponseParams(Capsule->GetCollisionResponseToChannels()));
+    return GH::Planet::CapsuleFits(*Rider->GetWorld(), *Capsule, Position, Capsule->GetComponentQuat(),
+        FCollisionQueryParams(SCENE_QUERY_STAT(MountClearance), false, Rider));
 }
 
 bool UGHMountComponent::CanHoldBow() const

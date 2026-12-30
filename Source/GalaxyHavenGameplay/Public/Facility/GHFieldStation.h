@@ -4,7 +4,7 @@
 #include "GameFramework/Actor.h"
 #include "Planet/GHRegionPresence.h"
 #include "Interaction/GHInteraction.h"
-#include "Shared/GHAction.h"
+#include "Resource/GHHarvest.h"
 #include "GHFieldStation.generated.h"
 
 class AGHPlanetCharacter;
@@ -55,7 +55,8 @@ public:
     void ReleaseOperator(UGHPlayerSession& Session);
     void SetOperating(UGHPlayerSession& Session, int32 Id, bool bRunning);
     bool HasSupport() const;
-    void Take(bool bWood, int32 Remaining);
+    static const GH::Resource::FCampSource* SourceFor(EGHAction Action);
+    void Take(const GH::Resource::FCampSource& Source, int32 Remaining);
     static bool InUse(UWorld& World, int32 Id);
     TConstArrayView<int32> ProtectedSupports() const
     {
@@ -78,10 +79,8 @@ private:
     TMap<TWeakObjectPtr<UGHPlayerSession>, int32> ActiveOrders;
     UPROPERTY(ReplicatedUsing=RefreshOperation) double OperatingSince = -1.;
     UFUNCTION() void RefreshOperation();
-    int64 LastWood = 0;
-    int64 LastMetal = 0;
-    int64 WoodDelayMs = 5000;
-    int64 MetalDelayMs = 5000;
+    static const GH::Resource::FCampSource Sources[];
+    GH::Resource::FHarvestTime Tree, Vein;
     UFUNCTION() void RefreshDisplay();
     UFUNCTION() void RefreshWorkArea();
     UPROPERTY() TObjectPtr<UGHRegionPresence> Presence;

@@ -306,8 +306,7 @@ namespace GH::Pack
 
     FReply SFieldPack::DropItem(bool bDiscard, bool bConfirm)
     {
-        if (!ValidMenu() || !OnUse.IsBound() || bChest || !Layout().IsBagSlot(Selected) || MenuItem == Held() ||
-            !CanDrop(MenuItem) || (bDiscard && MaterialIndex(MenuItem) == Inventory::ResourceCount))
+        if (!ValidMenu() || !OnUse.IsBound() || bChest || !Layout().CanDropSlot(Selected, Held(), bDiscard))
             return ClosePopup();
         if (bDiscard && !bConfirm)
         {
@@ -323,8 +322,6 @@ namespace GH::Pack
     {
         const int32 Count = Selected == INDEX_NONE ? 1 : Layout().Slots[Selected].Count;
         const bool bMaterial = MaterialIndex(MenuItem) != Inventory::ResourceCount;
-        const bool bWorn = IsWearSlot(Selected);
-        const bool bHeld = Held() == MenuItem;
         auto Rows = SNew(SVerticalBox);
         auto Title = MakeCaption(Label(MenuItem),13,Light);
         Title->SetWrapTextAt(152.f);
@@ -374,10 +371,10 @@ namespace GH::Pack
                 Add("BagSplit",TEXT("拆分"),Light,FOnClicked::CreateSP(this,&SFieldPack::SplitStack))
                     ->SetEnabled(TAttribute<bool>::CreateLambda([this,Count]{ return MenuAmount < Count; }));
             }
-            if (OnUse.IsBound() && !bChest && !bWorn && !bHeld && CanDrop(MenuItem))
+            if (OnUse.IsBound() && !bChest && Layout().CanDropSlot(Selected, Held()))
             {
                 Add("BagDrop",TEXT("丢下"),Light,FOnClicked::CreateSP(this,&SFieldPack::DropItem,false,false));
-                if (bMaterial)
+                if (CanDrop(MenuItem, true))
                     Add("BagDiscard",TEXT("废弃"),Alert,FOnClicked::CreateSP(this,&SFieldPack::DropItem,true,false));
             }
             if (!OnUse.IsBound() && !Primary && (!bMaterial || Count <= 1))

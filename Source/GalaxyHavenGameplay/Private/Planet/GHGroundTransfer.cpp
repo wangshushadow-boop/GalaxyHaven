@@ -40,6 +40,20 @@ void AGHPlanetCharacter::ServerTransferReady_Implementation(uint32 Id)
 
 namespace GH::Planet
 {
+    bool TraceGround(const UWorld& World, FHitResult& Hit, FVector Start, FVector End,
+        const FCollisionQueryParams& Query, FVector Up, double MinUp)
+    {
+        return World.LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Query) &&
+            Hit.GetComponent() && Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface")) && Up.Dot(Hit.ImpactNormal) >= MinUp;
+    }
+
+    bool CapsuleFits(const UWorld& World, const UCapsuleComponent& Capsule, FVector Center, FQuat Rotation,
+        const FCollisionQueryParams& Query)
+    {
+        return !World.OverlapBlockingTestByChannel(Center, Rotation, Capsule.GetCollisionObjectType(),
+            Capsule.GetCollisionShape(), Query, FCollisionResponseParams(Capsule.GetCollisionResponseToChannels()));
+    }
+
     EGroundTransfer TransferToGround(AGHPlanetCharacter& Pawn, const FTransform& Anchor, bool bIncludeCenter)
     {
         if (!Pawn.HasAuthority() || Anchor.ContainsNaN()) return EGroundTransfer::Blocked;
@@ -56,7 +70,7 @@ namespace GH::Planet
         const FVector Probe = Up * 1000.;
         const auto* Capsule = Pawn.GetCapsuleComponent();
         const double HalfHeight = Capsule->GetScaledCapsuleHalfHeight();
-        const double Lift = HalfHeight + 12.;
+        const double Lift = HalfHeight + GroundClearanceCm;
         auto* Scene = State->Planet().Scene();
         const FBox Area = (FBox(ForceInit) + (Origin + Probe) + (Origin - Probe)).ExpandBy(OuterCm + Lift + HalfHeight);
         const bool bAreaReady = Scene && Scene->EnsureArea(Area, 0.);
@@ -69,12 +83,9 @@ namespace GH::Planet
             const FVector Side = Anchor.GetRotation().GetRightVector().RotateAngleAxis(45. * I, Up);
             const FVector Point = Origin + Side * (I == 0 ? 0. : I <= 8 ? 220. : OuterCm);
             FHitResult Hit;
-            if (!World->LineTraceSingleByChannel(Hit, Point + Probe, Point - Probe, ECC_Visibility, Query) ||
-                !Hit.GetComponent() || !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface")) ||
-                Up.Dot(Hit.ImpactNormal) < .8) continue;
+            if (!TraceGround(*World, Hit, Point + Probe, Point - Probe, Query, Up, .8)) continue;
             const FVector Target = Hit.ImpactPoint + Up * Lift;
-            if (World->OverlapBlockingTestByChannel(Target, Anchor.GetRotation(), Capsule->GetCollisionObjectType(),
-                Capsule->GetCollisionShape(), Query, FCollisionResponseParams(Capsule->GetCollisionResponseToChannels())) ||
+            if (!CapsuleFits(*World, *Capsule, Target, Anchor.GetRotation(), Query) ||
                 !Pawn.TeleportTo(Target, Anchor.Rotator())) continue;
             auto* Move = Pawn.GetCharacterMovement();
             Move->StopMovementImmediately();

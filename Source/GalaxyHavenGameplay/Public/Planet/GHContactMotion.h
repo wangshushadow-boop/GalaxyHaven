@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 
+class AActor;
 class UPrimitiveComponent;
 
 namespace GH::Planet
@@ -21,6 +22,7 @@ namespace GH::Planet
         {
             return Held ? *Held : FRigidVelocity::Capture(Body);
         }
-        bool PrepareStep(UPrimitiveComponent& Body, double Seconds);
+        UPrimitiveComponent* PrepareStep(AActor& Owner, double Seconds);
     };
+    void ApplyGravity(UPrimitiveComponent& Body);
 }

@@ -11,6 +11,17 @@
 #include "Planet/GHPlanetCharacter.h"
 #include <gametools/resource/harvest.hpp>
 
+const GH::Resource::FCampSource AGHFieldStation::Sources[] = {
+    {EGHAction::Harvest, GH::Inventory::Wood, EGHParam::WoodYield, &AGHFieldStation::Wood, &AGHFieldStation::Tree},
+    {EGHAction::Mine, GH::Inventory::Metal, EGHParam::MetalYield, &AGHFieldStation::Metal, &AGHFieldStation::Vein}
+};
+
+const GH::Resource::FCampSource* AGHFieldStation::SourceFor(EGHAction Action)
+{
+    for (const auto& Source : Sources) if (Source.Action == Action) return &Source;
+    return nullptr;
+}
+
 void AGHFieldStation::RefreshDisplay()
 {
     if (IsAreaActive() && HasActorBegunPlay()) Display.ExecuteIfBound(*this, false);
@@ -39,10 +50,7 @@ void AGHFieldStation::BeginPlay()
 {
     Super::BeginPlay();
     if (HasAuthority())
-    {
-        Wood = int32(GH::Debug::Read(GetWorld(),EGHParam::WoodYield));
-        Metal = int32(GH::Debug::Read(GetWorld(),EGHParam::MetalYield));
-    }
+        for (const auto& Source : Sources) this->*Source.Stock = Source.Quantity(GetWorld());
     Presence->Watch(LocalRegionBounds().TransformBy(GetActorTransform()),
         UGHRegionPresence::FChanged::CreateUObject(this, &ThisClass::OnRegionChanged));
     RefreshWorkArea();
@@ -196,7 +204,7 @@ GH::Interaction::FOption GH::Production::WorkOption(const AGHPlanetCharacter* Ac
             if (!Station->IsAreaActive()) return R::NotReady;
             if (Action == EGHAction::StartRecipe)
             {
-                if (!CanStartOrder(Place.Order.Stage) || Place.Order.Id == MAX_int32) return R::Busy;
+                if (!CanStartOrder(Place.Order)) return R::Busy;
                 if (!Station->SupportsRecipe(RequiredFacility)) return R::Invalid;
             }
             else if (!CanCollectOrder(Place.Order.Stage)) return R::NotReady;
@@ -246,11 +254,11 @@ bool AGHFieldStation::HasSupport() const
     return MillSupport(MillMount,State->Planet().Structures().Pieces(),Actual) && Actual == MillMembers;
 }
 
-void AGHFieldStation::Take(bool bWood, int32 Remaining)
+void AGHFieldStation::Take(const GH::Resource::FCampSource& Source, int32 Remaining)
 {
-    (bWood ? Wood : Metal) = Remaining;
-    (bWood ? LastWood : LastMetal) = int64(GetWorld()->GetTimeSeconds() * 1000.);
-    (bWood ? WoodDelayMs : MetalDelayMs) = int64(GH::Debug::Read(GetWorld(),EGHParam::ResourceCooldownMs));
+    this->*Source.Stock = Remaining;
+    this->*Source.Time = {int64(GetWorld()->GetTimeSeconds() * 1000.),
+        int64(GH::Debug::Read(GetWorld(),EGHParam::ResourceCooldownMs))};
     ++Revision;
     ForceNetUpdate();
 }
@@ -268,17 +276,20 @@ void AGHFieldStation::Tick(float DeltaSeconds)
         else CheckedRevision = Current;
         return;
     }
-    if ((Wood && Metal) || Revision == MAX_int32) return;
-    const int64 Now = int64(GetWorld()->GetTimeSeconds() * 1000.);
-    using gametools::resource::check_respawn;
-    const auto Tree = check_respawn(Wood, FMath::Max(Wood,int32(GH::Debug::Read(GetWorld(),EGHParam::WoodYield))),
-        LastWood, WoodDelayMs, Now);
-    const auto Vein = check_respawn(Metal, FMath::Max(Metal,int32(GH::Debug::Read(GetWorld(),EGHParam::MetalYield))),
-        LastMetal, MetalDelayMs, Now);
-    if (Tree.respawned || Vein.respawned)
+    if (Revision == MAX_int32) return;
+    bool bChanged = false;
+    for (const auto& Source : Sources)
     {
-        Wood = Tree.remaining_after;
-        Metal = Vein.remaining_after;
+        int32& Amount = this->*Source.Stock;
+        if (Amount) continue;
+        const auto& Time = this->*Source.Time;
+        const auto Result = gametools::resource::check_respawn(Amount, Source.Quantity(GetWorld()),
+            Time.Last, Time.DelayMs, int64(GetWorld()->GetTimeSeconds() * 1000.));
+        Amount = Result.remaining_after;
+        bChanged |= Result.respawned;
+    }
+    if (bChanged)
+    {
         ++Revision;
         ForceNetUpdate();
     }

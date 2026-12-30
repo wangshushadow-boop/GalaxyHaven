@@ -3,13 +3,6 @@
 
 namespace GH::Building
 {
-    static const FPiece* FindLower(TConstArrayView<FPiece> Parts, int32 Id)
-    {
-        if (Id <= 0) return nullptr;
-        if (Parts.IsValidIndex(Id-1) && Parts[Id-1].Id == Id) return &Parts[Id-1];
-        return Parts.FindByPredicate([&](const FPiece& P){ return P.Id == Id; });
-    }
-
     // 标记取面积最大的完好接面中心。直接取整组包围盒中心会把标记画进空隙。
     static const Module::FContactPatch* LargestPatch(const Module::FContactPatches& Group, bool bIncludeBroken = false)
     {
@@ -43,7 +36,7 @@ namespace GH::Building
         Module::FContactGroups Groups;
         for (int32 I = 0; I < Upper.SupportCount(); ++I)
         {
-            const auto* Lower = FindLower(Parts,Upper.SupportAt(I));
+            const auto* Lower = FindPiece(Parts,Upper.SupportAt(I));
             if (Lower) Module::ContactGroups(*Lower,Upper,Groups);
             else Groups.Reset();
             // 失去实体的老接头仍占一个位置，避免玩家点到别的支撑件。

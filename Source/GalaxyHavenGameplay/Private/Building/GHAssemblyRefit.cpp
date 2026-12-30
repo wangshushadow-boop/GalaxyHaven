@@ -205,8 +205,7 @@ namespace GH::Building::Blueprint
             const bool bAnchorChange = Old.GroundModule() != P.GroundModule();
             const int32 FloorId = bAnchorChange ? P.FloorId : Old.FloorId;
             P = Old;
-            P.HostId = P.LinkId = 0;
-            P.ExtraSupports.Reset();
+            P.ResetSupports();
             if (bAnchorChange)
             {
                 P.FloorId = FloorId;

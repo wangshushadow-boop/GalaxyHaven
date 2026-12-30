@@ -59,7 +59,7 @@ void UGHWildlife::CoordinatePack(double Now)
     {
         if (!Member.bAvailable || Front.IsNearlyZero()) continue;
         const auto& Beast = *Member.Beast.Get();
-        if (Beast.Target() != Seen->Target.Pawn.Get() || Beast.TargetLife() != Seen->Target.Life) continue;
+        if (!Beast.FocusedOn(Seen->Target.Pawn.Get(), Seen->Target.Life)) continue;
         const auto& Walker = Herd[Member.Number - 1];
         const auto* Old = Pack.OrderFor(Beast);
         // 原角色放在第二次搜索，可用同一成员另一个候选剩下的预算，总量不变。

@@ -67,13 +67,8 @@ EGHResult FGHProductionService::ProcessWork(UGHPlayerSession& Session, const FWo
         if (Selection.Result != R::Success) return Selection.Result;
         if (GH::Offers::QuoteVersion(Ticket.Action, World, Selection.Version) != Snapshot.PriceVersion) return R::Stale;
     }
-    const auto Option = GH::Production::WorkOption(&Worker, J, Ticket.Action,
-        Selection.Line ? Selection.Line->FacilityId : 0, Ticket.PlaceId);
-    const auto Access = CheckOrderAccess(Option, Session, Ticket.PlaceId, Snapshot.OrderId, Snapshot.OrderStage);
-    if (Access != R::Success) return Access;
-    if (Option.Selected<AGHFieldStation>() != &Station) return R::Stale;
-    const auto Result = CommitOrder(Session, *Inventory, Station, Ticket.PlaceId, Ticket.Action, Selection.Line,
-        Snapshot.Inventory, Snapshot.Layout);
+    const auto Result = CommitOrder(Session, *Inventory, Worker, Ticket.PlaceId, Ticket.Action, Selection.Line,
+        Snapshot, &Station);
     if (Result == R::Success && Ticket.Session.IsValid())
     {
         // 库存提交可能触发同步回调，手势不能落到重生后的工人身上。

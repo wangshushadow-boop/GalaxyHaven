@@ -38,11 +38,9 @@ namespace GH::Planet
             return true;
         }
 
-        bool Trace(const UWorld& World, FVector A, FVector B, FHitResult& Hit)
+        bool Trace(const UWorld& World, FVector A, FVector B, FHitResult& Hit, FVector Up = FVector::ZeroVector, double MinUp = 0.)
         {
-            return World.LineTraceSingleByChannel(Hit, A, B, ECC_Visibility,
-                FCollisionQueryParams(SCENE_QUERY_STAT(HomeCandidate), true)) &&
-                Hit.GetComponent() && Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface"));
+            return TraceGround(World, Hit, A, B, FCollisionQueryParams(SCENE_QUERY_STAT(HomeCandidate), true), Up, MinUp);
         }
 
         // 逐米找真实地面，并用角色默认胶囊扫过相邻落脚点，防止只检查端点漏掉悬崖或洞顶。
@@ -62,9 +60,8 @@ namespace GH::Planet
                     const FVector Up = FMath::Lerp(A, B, T).GetSafeNormal();
                     const FVector Ground = Coordinates.ToWorld(Up * FMath::Lerp(A.Size(), B.Size(), T));
                     FHitResult Hit;
-                    if (!Trace(World, Ground + Up * 110., Ground - Up * 100., Hit) ||
-                        Hit.ImpactNormal.Dot(Up) < MinUp) return false;
-                    const FVector Center = Hit.ImpactPoint + Up * (Capsule->GetScaledCapsuleHalfHeight() + 12.);
+                    if (!Trace(World, Ground + Up * 110., Ground - Up * 100., Hit, Up, MinUp)) return false;
+                    const FVector Center = Hit.ImpactPoint + Up * (Capsule->GetScaledCapsuleHalfHeight() + GroundClearanceCm);
                     const FQuat Pose = FQuat::FindBetweenNormals(FVector::UpVector, Up);
                     const auto Channel = Capsule->GetCollisionObjectType();
                     if (World.OverlapBlockingTestByChannel(Center, Pose, Channel, Capsule->GetCollisionShape(), Query))
@@ -225,7 +222,7 @@ namespace GH::Planet
         for (const FVector Slot : Layout.Sites.Landing)
         {
             const FVector Path[] = {Slot, Layout.Sites.Plateau};
-            if (!Walk(World, Path, .95)) return TEXT("台地双人落地或通往空地的净空不足");
+            if (!Walk(World, Path, LandingMinUp)) return TEXT("台地双人落地或通往空地的净空不足");
         }
         if (!Building::CheckHomeFootprint(World, Layout.Sites.Plateau)) return TEXT("空地不平或方材地基不稳");
         if (!Walk(World, Layout.Trail)) return TEXT("山口通路受阻");

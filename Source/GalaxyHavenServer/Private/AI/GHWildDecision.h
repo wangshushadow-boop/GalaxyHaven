@@ -9,6 +9,7 @@ namespace GH::AI
     {
         TWeakObjectPtr<AGHPlanetCharacter> Pawn;
         int32 Life = 0;
+        AGHPlanetCharacter* Resolve(const UWorld* World) const;
         bool operator==(const FPlayerRef&) const = default;
     };
 
