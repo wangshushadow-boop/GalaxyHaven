@@ -28,18 +28,6 @@ namespace GH::Camp
         return FString::Printf(TEXT("%.1f m"),FVector::Dist(Character.GetActorLocation(),Station.GetActorLocation()) / 100.);
     }
 
-    FString MaterialSummary(TConstArrayView<int32> Amounts)
-    {
-        FString Items;
-        for (int32 Item = 0; Item < Amounts.Num(); ++Item)
-        {
-            if (!Amounts[Item]) continue;
-            if (!Items.IsEmpty()) Items += TEXT(" + ");
-            Items += FString::Printf(TEXT("%s ×%d"), Inventory::MaterialName(Item), Amounts[Item]);
-        }
-        return Items;
-    }
-
     static TSharedRef<SWidget> Section(FText Title, TSharedRef<SVerticalBox> Content)
     {
         return SNew(SBorder).BorderImage(Frame()).Padding(14,10)
@@ -142,9 +130,9 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
             Line([Journal]{
                 if (!Journal.IsValid()) return FText::GetEmpty();
                 const auto& Loot = Journal->State().Loot;
-                return Loot.Pending ? FText::Format(INVTEXT("待领 {0} 份    ·    本份{1} ×{2}"),
-                    FText::AsNumber(Loot.Pending), FText::FromString(GH::Inventory::MaterialName(Loot.Material)),
-                    FText::AsNumber(Loot.Amount)) :
+                return Loot.Pending ? FText::Format(INVTEXT("待领 {0} 份    ·    {1}    {2} ×{3}"),
+                    FText::AsNumber(Loot.Pending), Loot.HomeId.IsEmpty() ? INVTEXT("战利品") : FText::FromString(Loot.HomeId),
+                    FText::FromString(GH::Inventory::MaterialName(Loot.Material)), FText::AsNumber(Loot.Amount)) :
                     INVTEXT("击败后个人领取战利品，交单另领奖励");
             },Muted)
         ];
@@ -260,7 +248,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
                                     if (!Bag.IsValid()) return FText::GetEmpty();
                                     const auto Held = Bag->GetSnapshot().Layout.Materials();
                                     if (!Held) return INVTEXT("正在同步材料");
-                                    const auto Items = MaterialSummary(MakeArrayView(Held->data(), GH::Inventory::MaterialCount()));
+                                    const auto Items = GH::Inventory::MaterialSummary(MakeArrayView(Held->data(), GH::Inventory::MaterialCount()));
                                     return Items.IsEmpty() ? INVTEXT("暂无随身材料") : FText::FromString(Items);
                                 })
                             ]

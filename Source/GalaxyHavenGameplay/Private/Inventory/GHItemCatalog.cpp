@@ -5,6 +5,18 @@
 
 namespace GH::Inventory
 {
+    FString MaterialSummary(TConstArrayView<int32> Amounts)
+    {
+        FString Items;
+        for (int32 Item = 0; Item < Amounts.Num(); ++Item)
+        {
+            if (!Amounts[Item]) continue;
+            if (!Items.IsEmpty()) Items += TEXT(" + ");
+            Items += FString::Printf(TEXT("%s ×%d"), MaterialName(Item), Amounts[Item]);
+        }
+        return Items;
+    }
+
     int32 MaterialCount()
     {
         return Pack::MaterialEntries().Num();

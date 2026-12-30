@@ -20,7 +20,7 @@ public:
     virtual void Destroyed() override;
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
     int32 AuthenticatedSlot() const { return PlayerSlot; }
-    bool WriteCharacter(const FGHInventorySnapshot& Bag, const FGHJournal& Journal);
+    bool WriteCharacter(const FGHInventorySnapshot& Bag, const FGHJournal& Journal, bool bForce);
     bool SaveCharacter(bool bForce = false);
     void RejectLanding(const FText& Reason);
 
@@ -35,7 +35,6 @@ private:
     int32 SavedJournal = 0, SavedBag = 0, SavedLayout = 0;
     FGHAmmunition SavedAmmo;
     double NextClockSave = 0., NextHomeCheck = 0.;
-    uint64 SavedWorld = 0;
     bool bWriteFailed = false;
     int32 PlayerSlot = INDEX_NONE;
     FGuid FlightId;
@@ -45,6 +44,7 @@ private:
     UPROPERTY() TObjectPtr<UGHInventoryComponent> Inventory;
     UPROPERTY() TObjectPtr<UGHPlayerSession> Session;
 
+    void Transfer(const FString& Planet, int32 Port);
     void ReturnToHub();
     void ChooseLanding();
     void BeginRegion(int32 InRegion, FVector FocusCm);
@@ -108,7 +108,6 @@ public:
 
 private:
     friend class AGHInventoryPlayerController;
-    friend class UGHPlanetTravel;
     FText Join(AGHInventoryPlayerController& Player, const FString& Ticket);
     FText FinishJoin(AGHInventoryPlayerController& Player);
     bool Leave(AGHInventoryPlayerController& Player);

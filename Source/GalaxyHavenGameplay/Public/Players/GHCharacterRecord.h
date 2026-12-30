@@ -11,6 +11,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHPlanetAssets
     GENERATED_BODY()
     UPROPERTY() TArray<int32> Chest;
     UPROPERTY() TArray<FGHWorkplace> Places;
+    static FString Manifest(TConstArrayView<int32> Stock, TConstArrayView<FGHWorkplace> Work);
 };
 
 // 只保存已归属角色的权益。场景、临时登录票、动作和游戏时间戳不跨进程。

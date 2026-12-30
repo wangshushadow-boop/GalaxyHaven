@@ -33,28 +33,33 @@ namespace
     {
         const auto& Site = Change.Site;
         FSQLitePreparedStatement Save;
-        if (Change.World)
+        if (Change.World && !Change.bAcquire)
         {
-            const auto& Bytes = *Change.World;
-            if (Bytes.IsEmpty() ||
-                !Save.Create(Database, TEXT("UPDATE Homes SET world=?3,crc=?4 WHERE id=?1 AND revision=?2 AND owner<>''"), Prepare) ||
-                !Save.SetBindingValueByIndex(1, Site.Id) || !Save.SetBindingValueByIndex(2, Site.Revision) ||
-                !Save.SetBindingValueByIndex(3, TConstArrayView<uint8>(Bytes), false) ||
-                !Save.SetBindingValueByIndex(4, int32(FCrc::MemCrc32(Bytes.GetData(), Bytes.Num())))) return false;
+            if (!Save.Create(Database, TEXT("UPDATE Homes SET world=?3,crc=?4 WHERE id=?1 AND revision=?2 AND owner<>''"), Prepare))
+                return false;
         }
         else
         {
             // 回收保留递增版本，避免旧航班或旧报价在同一星位再出租后生效。
             if (!Save.Create(Database,
-                TEXT("INSERT INTO Homes(id,revision,owner,guest,access,template,until) ")
-                TEXT("SELECT ?1,?2,?3,?4,?5,?6,?7 WHERE ?2=1 OR EXISTS(SELECT 1 FROM Homes WHERE id=?1 AND revision=?2-1) ")
+                TEXT("INSERT INTO Homes(id,revision,owner,guest,access,template,until,world,crc) ")
+                TEXT("SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9 WHERE (?2=1 AND ?8 IS NOT NULL) OR EXISTS(")
+                TEXT("SELECT 1 FROM Homes WHERE id=?1 AND revision=?2-1 AND (owner='')=(?8 IS NOT NULL)) ")
                 TEXT("ON CONFLICT(id) DO UPDATE SET revision=?2,owner=?3,guest=?4,access=?5,template=?6,until=?7,")
-                TEXT("world=CASE WHEN ?3='' THEN NULL ELSE world END,crc=CASE WHEN ?3='' THEN NULL ELSE crc END ")
+                TEXT("world=CASE WHEN ?3<>'' THEN COALESCE(?8,world) END,crc=CASE WHEN ?3<>'' THEN COALESCE(?9,crc) END ")
                 TEXT("WHERE revision=?2-1"), Prepare) ||
-                !Save.SetBindingValueByIndex(1, Site.Id) || !Save.SetBindingValueByIndex(2, Site.Revision) ||
                 !Save.SetBindingValueByIndex(3, Site.Owner) || !Save.SetBindingValueByIndex(4, Site.Guest) ||
                 !Save.SetBindingValueByIndex(5, int32(Site.Access)) || !Save.SetBindingValueByIndex(6, Site.TemplateId) ||
                 !Save.SetBindingValueByIndex(7, Site.Until)) return false;
+        }
+        if (!Save.SetBindingValueByIndex(1, Site.Id) || !Save.SetBindingValueByIndex(2, Site.Revision)) return false;
+        if (Change.World)
+        {
+            const auto& Bytes = *Change.World;
+            const int32 Index = Change.bAcquire ? 8 : 3;
+            if (Bytes.IsEmpty() || Site.Owner.IsEmpty() ||
+                !Save.SetBindingValueByIndex(Index, TConstArrayView<uint8>(Bytes), false) ||
+                !Save.SetBindingValueByIndex(Index + 1, int32(FCrc::MemCrc32(Bytes.GetData(), Bytes.Num())))) return false;
         }
         int32 Changed = 0;
         FSQLitePreparedStatement Count;
@@ -85,15 +90,13 @@ bool FGHCharacterStore::LoadHomes(uint32 Seed, GH::Home::FRegistry& Out)
 bool FGHCharacterStore::ReadWorld(uint32 Seed, const GH::Home::FDeed& Site, TArray<uint8>& Out)
 {
     FSQLitePreparedStatement Query;
-    int32 Empty = 0, CRC = 0;
+    int32 CRC = 0;
     if (!Galaxy || *Galaxy != Seed || Site.Owner.IsEmpty() ||
-        !Query.Create(Database, TEXT("SELECT world IS NULL AND crc IS NULL,crc,world FROM Homes WHERE id=?1 AND revision=?2 AND owner=?3"), Prepare) ||
+        !Query.Create(Database, TEXT("SELECT crc,world FROM Homes WHERE id=?1 AND revision=?2 AND owner=?3"), Prepare) ||
         !Query.SetBindingValueByIndex(1, Site.Id) || !Query.SetBindingValueByIndex(2, Site.Revision) ||
-        !Query.SetBindingValueByIndex(3, Site.Owner) || Query.Step(nullptr) != Step::Row ||
-        !Query.GetColumnValueByIndex(0, Empty)) return false;
-    Out.Reset();
-    return Empty || (Query.GetColumnValueByIndex(1, CRC) && Query.GetColumnValueByIndex(2, Out) &&
-        !Out.IsEmpty() && uint32(CRC) == FCrc::MemCrc32(Out.GetData(), Out.Num()));
+        !Query.SetBindingValueByIndex(3, Site.Owner) || Query.Step(nullptr) != Step::Row) return false;
+    return Query.GetColumnValueByIndex(0, CRC) && Query.GetColumnValueByIndex(1, Out) &&
+        !Out.IsEmpty() && uint32(CRC) == FCrc::MemCrc32(Out.GetData(), Out.Num());
 }
 
 bool FGHCharacterStore::CommitHome(uint32 Seed, int32 Slot, FGHCharacterRecord& Record, const GH::Home::FCommit& Change)

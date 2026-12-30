@@ -23,6 +23,7 @@ namespace GH::Inventory
         return Index == Wood ? Defaults::WoodLimit : Defaults::MaterialLimit;
     }
 
+    GALAXYHAVENGAMEPLAY_API FString MaterialSummary(TConstArrayView<int32> Amounts);
     GALAXYHAVENGAMEPLAY_API int32 MaterialCount();
     GALAXYHAVENGAMEPLAY_API uint8 MaterialIndex(const FString& Key);
     GALAXYHAVENGAMEPLAY_API const TCHAR* MaterialName(int32 Index);

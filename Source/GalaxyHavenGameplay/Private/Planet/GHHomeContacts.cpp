@@ -96,10 +96,15 @@ namespace
 UPrimitiveComponent* FContactMotion::PrepareStep(AActor& Owner, double Seconds)
 {
     auto& Body = *CastChecked<UPrimitiveComponent>(Owner.GetRootComponent());
-    if (!Held && (!Body.IsSimulatingPhysics() || !Body.IsAnyRigidBodyAwake())) return nullptr;
+    const bool bMoving = Body.IsSimulatingPhysics() && Body.IsAnyRigidBodyAwake();
+    if (!bMoving && !bWasMoving && !Held) return nullptr;
     const auto* State = Owner.GetWorld()->GetGameState<AGHGalaxyGameState>();
-    auto* Scene = State ? State->Planet().Scene() : nullptr;
     const bool bAuthority = Owner.HasAuthority();
+    // 落石与建筑残件共用这条路径，最后一次休眠姿态也要落盘。
+    if (bAuthority && State && (bMoving || bWasMoving)) State->Planet().MarkMotion();
+    bWasMoving = bMoving;
+    if (!bMoving && !Held) return nullptr;
+    auto* Scene = State ? State->Planet().Scene() : nullptr;
     if (Held && !bAuthority)
     {
         // 等待接触区期间专服仍在模拟。按最新复制姿态申请碰撞，不能一直等已离开的旧块。

@@ -1039,6 +1039,26 @@ bool FGHHomeSceneTest::RunTest(const FString&)
             Loaded->CollectTerrain(EditedKeys, {}, INDEX_NONE, Replaced, SavedPoints, SavedTrees);
             if (!TestTrue(TEXT("新连接可订阅全部存档差量"), Replaced.IsEmpty() && SavedTrees.Contains(Tree->Id) &&
                 SavedPoints.Num() == State->Planet().Terrain()->GetChanges().Num())) return true;
+            // 两个角色共享同一颗星的写入进度。角色强制离线保存也不应重写静止的现场。
+            Loaded->SiteRole = EGHPlanetRole::Home;
+            Loaded->MarkSaved();
+            TestFalse(TEXT("重登或离星不重写未变的世界"), Loaded->NeedsSave(true));
+            ++Loaded->TerrainRevision;
+            TestTrue(TEXT("未提交时地形修订仍待保存"), Loaded->NeedsSave(false) && Loaded->NeedsSave(false));
+            Loaded->MarkSaved();
+            TestFalse(TEXT("同星第二人跳过已提交修订"), Loaded->NeedsSave(false));
+            ++Loaded->Structures().BuildRevision;
+            TestTrue(TEXT("建筑损伤立即保存"), Loaded->NeedsSave(false));
+            Loaded->MarkSaved();
+            Loaded->MarkChanged();
+            TestTrue(TEXT("设施变化不需要地形修订"), Loaded->NeedsSave(false));
+            Loaded->MarkSaved();
+            Loaded->MarkMotion();
+            TestTrue(TEXT("只移动时合并采样，离星时立即保存"), !Loaded->NeedsSave(false) && Loaded->NeedsSave(true));
+            Loaded->NextMotionSave = 0.;
+            TestTrue(TEXT("运动采样到期"), Loaded->NeedsSave(false));
+            Loaded->MarkSaved();
+            TestFalse(TEXT("已保存运动不重写"), Loaded->NeedsSave(true));
             // 在下一次物理积分前核对，避免帧长影响速度和姿态断言。
             Visit->Ready = State->Planet().OnGenerated.AddLambda(
                 [this, State, Visit, Id, Pose, Relative, BuildRev, TerrainRev, CRC, Edits, Floor, Damage, Up]

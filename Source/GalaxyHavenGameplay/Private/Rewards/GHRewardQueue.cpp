@@ -115,7 +115,7 @@ bool FGHRewardQueue::CanCollect(const FGHLootSummary& Summary) const
     if (Drops.IsEmpty() || Drops.Num() - HeadIndex != Summary.Pending) return false;
     const auto& Head = Drops[HeadIndex];
     return Head.TableId == Summary.TableId && Head.TableVersion == Summary.Version &&
-        Head.Material == Summary.Material && Head.Amount == Summary.Amount;
+        Head.Material == Summary.Material && Head.Amount == Summary.Amount && Head.HomeId == Summary.HomeId;
 }
 
 void FGHRewardQueue::Collect(FGHLootSummary& Summary)
@@ -139,6 +139,7 @@ void FGHRewardQueue::Refresh(FGHLootSummary& Summary) const
     Summary.Pending = Drops.Num() - HeadIndex;
     Summary.Material = Head.Material;
     Summary.Amount = Head.Amount;
+    Summary.HomeId = Head.HomeId;
     Summary.TableId = Head.TableId;
     Summary.Version = Head.TableVersion;
 }

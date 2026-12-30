@@ -120,7 +120,9 @@ TSharedRef<SWidget> SGHGalaxyMap::HomeOptions(const FString& Id)
     }
     if (View->bExpired)
     {
-        Note(TEXT("回收将永久清空建筑及地形。到主星服务站按 J 取回箱内物资，切换工位领取成品或退料。"), Gold);
+        Note(Id + TEXT(" · 回收清单"), Cyan);
+        Note(View->Manifest.IsEmpty() ? FString(TEXT("无待领物资和工单")) : View->Manifest);
+        Note(TEXT("回收后将清空建筑和地形。主星服务站按 J 领取箱内物资，切换工位领取成品或退料。"), Gold);
         Offer(A::Recover, TEXT("回收家园并取回物资"), true);
     }
     else if (View->bFree || View->Until)

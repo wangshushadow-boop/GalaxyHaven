@@ -59,6 +59,41 @@ bool FGHPlanetTravelTest::RunTest(const FString&)
         Traveler.Admit(Hub, Hub, Return, 84.) == ELogin::Refused &&
         Traveler.Admit(TEXT("H1"), Hub, {}, 85.) == ELogin::Refused);
 
+    const FString Home = TEXT("H2");
+    FGHGalaxyHost Host;
+    Host.Entry = Hub;
+    auto& Guest = Host.Players.Add(0);
+    auto& Pending = Guest.Offline.Emplace();
+    Pending.Inventory.Snapshot.Chest.Init(0, GH::Inventory::MaterialCount());
+    Guest.Current = Hub;
+    Guest.Flight = {Outbound, Home, FPlatformTime::Seconds() + 60.};
+    TestFalse(TEXT("尚未验票的入站航班阻止回收"), Host.Vacant(Home));
+    Guest.Flight.Deadline = 0.;
+    TestTrue(TEXT("超时航班不再占用星位"), Host.Vacant(Home));
+    Guest.Arrive(Home, Pending);
+    Guest.Flight = {Return, Hub, FPlatformTime::Seconds() + 60.};
+    TestFalse(TEXT("返航途中不能提前把归属改为主星"), Host.Vacant(Home));
+    TestTrue(TEXT("验票时仍从家园出发"),
+        Guest.Admit(Hub, Hub, Return, FPlatformTime::Seconds()) == ELogin::Prepare && Guest.Current == Home);
+    Guest.Online = GetMutableDefault<AGHInventoryPlayerController>();
+    TestFalse(TEXT("验票到完成落地期间不能回收"), Host.Vacant(Home));
+    Guest.Arrive(Hub, Pending);
+    TestTrue(TEXT("抵达后可回收"), Host.Vacant(Home));
+    Guest.Online.Reset();
+
+    Guest.Arrive(Home, Pending);
+    Pending.Inventory.Snapshot.Chest[0] = 7;
+    Pending.Session.Journal.Wallet.Balance = 9;
+    Host.FailedHomes.Add(Home);
+    TestTrue(TEXT("隔离中不能开星或回收"), !Host.Open(Home) && !Host.Vacant(Home));
+    Host.Retire(Home);
+    TestTrue(TEXT("失效世界也能解除隔离，不丢离线资产"),
+        Host.Vacant(Home) && Guest.Current == Home && Pending.Inventory.Snapshot.Chest[0] == 7);
+    Guest.Arrive(Hub, Pending);
+    TestTrue(TEXT("家园故障回主星保留随身资产，箱子留在原星"),
+        Pending.Session.Journal.Wallet.Balance == 9 && !Pending.Inventory.Snapshot.Chest[0] &&
+        Guest.Holds.FindChecked(Home).Chest[0] == 7);
+
     const FString Entry = TEXT("H1"), Forest = TEXT("A1"), Valley = TEXT("A2");
     FGHPlayerSlot Slot;
     FGHOfflinePlayer Data;

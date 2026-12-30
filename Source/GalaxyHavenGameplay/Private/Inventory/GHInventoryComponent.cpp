@@ -2,6 +2,7 @@
 #include "Planet/GHPlanetCatalog.h"
 #include "Inventory/GHInventoryPlacement.h"
 #include "Home/GHHome.h"
+#include "Home/GHHomeFixtures.h"
 #include "Combat/GHRangedWeapons.h"
 #include "Inventory/WoodTransfer.h"
 #include "Debug/GHDebug.h"
@@ -138,10 +139,12 @@ EGHResult UGHInventoryComponent::CommitSnapshot(FGHInventorySnapshot&& Next, int
     return EGHResult::Success;
 }
 
-AGHPlanetCharacter* UGHInventoryComponent::OwnerCharacter() const
+AGHPlanetCharacter* UGHInventoryComponent::InteractionPawn() const
 {
     auto* Pawn = Snapshot.Revision ? CastChecked<APlayerController>(GetOwner())->GetPawn<AGHPlanetCharacter>() : nullptr;
-    return IsValid(Pawn) && Pawn->GetController() == GetOwner() ? Pawn : nullptr;
+    // 失权后立即停止拾取、投放和箱子交互，不能依赖稍后才执行的返航。延迟放置提交前也经过这里。
+    return IsValid(Pawn) && Pawn->GetController() == GetOwner() &&
+        GH::Home::Allowed(*Pawn, EGHHomeRight::Visit) ? Pawn : nullptr;
 }
 
 void UGHInventoryComponent::PublishLayout()
@@ -323,7 +326,7 @@ void UGHInventoryComponent::ServerMove_Implementation(int32 From, int32 To, int3
 {
     if (GH::Pack::IsWearSlot(From) || GH::Pack::IsWearSlot(To))
     {
-        const auto* Pawn = OwnerCharacter();
+        const auto* Pawn = InteractionPawn();
         if (!Pawn || !Pawn->Hands().CanChangeWearables())
             return ClientMoveRejected(EGHResult::Blocked);
     }
@@ -370,7 +373,7 @@ GH::Interaction::FOption UGHInventoryComponent::ChestOption(FGHChestPreview* Out
 {
     using namespace GH::Inventory;
     GH::Interaction::FOption Option(GH::Interaction::EVerb::OpenChest);
-    if (const auto* Pawn = OwnerCharacter(); Pawn && GH::Planet::CanBuild(*GetWorld()))
+    if (const auto* Pawn = InteractionPawn(); Pawn && GH::Planet::CanBuild(*GetWorld()))
         Option.Consider(*Pawn, Storage.Get(), {EGHParam::ChestReach}, [&]
         {
             if (!GH::Home::Allowed(*GetOwner(), EGHHomeRight::Manage)) return EGHResult::Blocked;
@@ -429,7 +432,7 @@ EGHResult UGHInventoryComponent::BuildChest(int32 ExpectedRevision, int32 Expect
 {
     using namespace GH::Inventory;
     using R = EGHResult;
-    auto* Pawn = OwnerCharacter();
+    auto* Pawn = InteractionPawn();
     if (!Pawn || ExpectedRevision != Snapshot.Revision || ExpectedWoodCost != ChestCost()) return R::Stale;
     if (!GH::Planet::CanBuild(*GetWorld()) || !GH::Home::Allowed(*GetOwner(), EGHHomeRight::Manage))
         return R::Blocked;
@@ -449,6 +452,7 @@ EGHResult UGHInventoryComponent::BuildChest(int32 ExpectedRevision, int32 Expect
         {
             Storage = &Chest;
             Chest.SetOwner(GetOwner());
+            GH::Home::FixtureChanged(*GetWorld());
         });
 }
 

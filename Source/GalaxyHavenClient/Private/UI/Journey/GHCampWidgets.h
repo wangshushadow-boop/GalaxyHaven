@@ -15,7 +15,6 @@ namespace GH::Camp
     FText Label(EGHAction Command, const UGHJourney& Journal, int32 Id = 0);
     FText ReplyText(const UGHJourney& Journal);
     bool ShowActionFailure(EGHAction Command);
-    FString MaterialSummary(TConstArrayView<int32> Amounts);
     FString Distance(const AGHPlanetCharacter& Character, const AGHFieldStation& Station);
 
     FString MonsterName(const UWorld* World, int32 Id);

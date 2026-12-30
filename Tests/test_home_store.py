@@ -34,6 +34,9 @@ class HomeStoreTest(unittest.TestCase):
         self.read = sql("SELECT revision,owner")
         self.persist = sql("INSERT INTO Characters")
         self.change = sql("SELECT changes()")
+        self.snapshot = sql("SELECT crc,world")
+        code = (PLAYERS / "GHCharacterStore.cpp").read_text(encoding="utf-8")
+        self.version = int(re.search(r"SaveVersion = (\d+);", code)[1])
 
     def apply(self, db, stmt, fields, who, payload):
         db.execute("BEGIN IMMEDIATE")
@@ -42,13 +45,13 @@ class HomeStoreTest(unittest.TestCase):
             if db.execute(self.change).fetchone()[0] != 1:
                 db.rollback()
                 return False
-            db.execute(self.persist, (who, 3, 0, payload))
+            db.execute(self.persist, (who, self.version, 0, payload))
             return True
 
     def test_race_and_replay(self):
         def rent(who):
             with closing(sqlite3.connect(self.path, isolation_level=None)) as db:
-                return self.apply(db, self.deed, ("H2", 1, who, "", 0, "Home", 99), who, b"paid")
+                return self.apply(db, self.deed, ("H2", 1, who, "", 0, "Home", 99, b"initial", 41), who, b"paid")
 
         with ThreadPoolExecutor(2) as pool:
             self.assertEqual(sum(pool.map(rent, ("pilot", "guest"))), 1)
@@ -57,23 +60,25 @@ class HomeStoreTest(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT name,data FROM Characters").fetchall(), [(winner, b"paid")])
 
     def test_rollback_and_recycle(self):
-        lease = ("H2", 1, "pilot", "", 0, "Home", 99)
+        lease = ("H2", 1, "pilot", "", 0, "Home", 99, b"initial", 41)
         def commit(stmt, fields, payload=b"paid"):
             return self.apply(self.db, stmt, fields, "pilot", payload)
 
         with self.assertRaises(sqlite3.IntegrityError):
             commit(self.deed, lease, None)
         self.assertIsNone(self.db.execute(self.read, ("H2",)).fetchone())
+        self.assertFalse(commit(self.deed, (*lease[:7], None, None)))
         self.assertTrue(commit(self.deed, lease))
+        self.assertEqual(self.db.execute(self.snapshot, ("H2", 1, "pilot")).fetchone(), (41, b"initial"))
         self.assertTrue(commit(self.world, ("H2", 1, b"terrain", 42), b"built"))
         with self.assertRaises(sqlite3.IntegrityError):
             commit(self.world, ("H2", 1, b"unpaid", 43), None)
-        self.assertTrue(commit(self.deed, ("H2", 2, "pilot", "guest", 2, "Home", 100), b"renewed"))
+        self.assertTrue(commit(self.deed, ("H2", 2, "pilot", "guest", 2, "Home", 100, None, None), b"renewed"))
         self.assertFalse(commit(self.world, ("H2", 1, b"stale", 44)))
         with closing(sqlite3.connect(self.path)) as other:
-            self.assertEqual(other.execute(sql("SELECT world IS NULL"), ("H2", 2, "pilot")).fetchone(), (0, 42, b"terrain"))
+            self.assertEqual(other.execute(self.snapshot, ("H2", 2, "pilot")).fetchone(), (42, b"terrain"))
             self.assertEqual(other.execute(sql("SELECT version,crc,data"), ("pilot",)).fetchone()[2], b"renewed")
-        closed = ("H2", 3, "", "", 0, "", 0)
+        closed = ("H2", 3, "", "", 0, "", 0, None, None)
         with self.assertRaises(sqlite3.IntegrityError):
             commit(self.deed, closed, None)
         self.assertEqual(self.db.execute(self.read, ("H2",)).fetchone()[1], "pilot")
@@ -81,7 +86,10 @@ class HomeStoreTest(unittest.TestCase):
         self.assertFalse(commit(self.deed, closed, b"duplicate"))
         self.assertFalse(commit(self.deed, lease))
         self.assertFalse(commit(self.world, ("H2", 3, b"stale", 42)))
-        self.assertTrue(self.apply(self.db, self.deed, ("H2", 4, "guest", "", 0, "Arid", 0), "guest", b"bought"))
-        self.assertEqual(self.db.execute(sql("SELECT world IS NULL"), ("H2", 4, "guest")).fetchone(), (1, None, None))
+        self.assertEqual(self.db.execute(self.snapshot, ("H2", 3, "")).fetchone(), (None, None))
+        new = ("H2", 4, "guest", "", 0, "Arid", 0)
+        self.assertFalse(self.apply(self.db, self.deed, (*new, None, None), "guest", b"bought"))
+        self.assertTrue(self.apply(self.db, self.deed, (*new, b"new", 44), "guest", b"bought"))
+        self.assertEqual(self.db.execute(self.snapshot, ("H2", 4, "guest")).fetchone(), (44, b"new"))
         self.assertEqual(self.db.execute(sql("SELECT version,crc,data"), ("pilot",)).fetchone()[2], b"recovered")
-        self.assertFalse(commit(self.deed, ("H3", 4, "pilot", "", 0, "Home", 0)))
+        self.assertFalse(commit(self.deed, ("H3", 4, "pilot", "", 0, "Home", 0, b"initial", 41)))

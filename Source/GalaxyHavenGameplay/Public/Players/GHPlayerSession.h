@@ -24,6 +24,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHJournal
     // 只替换本次试算的工位或委托。工单材料视图只在同步试算期间有效。
     FGHInventoryReservation PendingGrants(const FGHWorkplace* Candidate = nullptr, const FGHQuestLog* NextQuest = nullptr) const;
     // 只在专服记录这些数据最后变更时的日志版本。客户端仍只提交自己读到的 Revision。
+    void SettleBalance(int64 Balance, int64 ElapsedMs);
     UPROPERTY(NotReplicated) int32 WalletChanged = 1;
     UPROPERTY(NotReplicated) int32 QuestChanged = 1;
     UPROPERTY(NotReplicated) int32 LootChanged = 1;

@@ -131,7 +131,8 @@ bool FGHPlanetSamplingTest::RunTest(const FString&)
         !DescribePlanet(TEXT("H1"), 200, 1, 0, TEXT("Forest")) &&
         !DescribePlanet(TEXT("a1"), 500, 1, 0, TEXT("Forest")) &&
         !DescribePlanet(TEXT("H1"), 200, 1, -1, TEXT("Home")) &&
-        !DescribePlanet(TEXT("H1"), 200, 1, MAX_int32, TEXT("Home")));
+        !DescribePlanet(TEXT("H1"), 200, 1, MAX_int32, TEXT("Home")) &&
+        !DescribePlanet(TEXT("H2"), 200, 1, MAX_int32, TEXT("Home")));
 
     const auto* Catalog = GetDefault<UGHPlanetCatalog>();
     const auto* FirstSite = Catalog->Find(TEXT("A1"));

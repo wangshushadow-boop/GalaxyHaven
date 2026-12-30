@@ -126,7 +126,7 @@ namespace GH::Camp
                     if (!Bag.IsValid()) return FText::GetEmpty();
                     const auto Plan = Quote();
                     return FText::Format(INVTEXT("消耗 {0}     ·     最多可做 {1} 根     ·     随身建材仓现有 {2} 根"),
-                        FText::FromString(MaterialSummary(MakeArrayView(Plan.Cost.data(),int32(Plan.Cost.size())))),
+                        FText::FromString(GH::Inventory::MaterialSummary(MakeArrayView(Plan.Cost.data(),int32(Plan.Cost.size())))),
                         Plan.Maximum,Bag->GetSnapshot().StockCount(Pick->Material,Pick->Shape));
                 })
             ];

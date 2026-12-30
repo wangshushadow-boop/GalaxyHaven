@@ -1,5 +1,7 @@
 #include "Production/GHProductionPlans.h"
 #include "Production/GHOrderRules.h"
+#include "Engine/World.h"
+#include "Galaxy/GHGalaxyGameState.h"
 #include "Quest/GHQuestProgress.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Inventory/GHItemCatalog.h"
@@ -56,9 +58,9 @@ namespace GH::Production
 
     void ReserveOrder(FGHInventoryReservation& Pending, const FGHProductionOrder& Order)
     {
-        // 个人设施加工中可能失厂，成品和退料互斥。
+        // 私人设施失稳或家园回收都可能退料，同一工单只交付一次。
         if (IsOrderIdle(Order.Stage)) return;
-        const auto Delivery = crafting::order_delivery(OrderStage(Order.Stage), Order.FacilityId != 0);
+        const auto Delivery = crafting::order_delivery(OrderStage(Order.Stage), Order.Refundable());
         auto& Batch = Pending.Orders.AddDefaulted_GetRef();
         if (Delivery.output) Batch.Delivery = Order.Outputs;
         if (Delivery.refund) Batch.Alternative = Order.Inputs;
@@ -160,6 +162,9 @@ namespace GH::Production
         Job.Id = Order.Id + 1;
         Job.Stage = EGHOrder(Start.next);
         Job.FacilityId = FacilityId;
+        if (const auto* State = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
+            State && State->Planet().Role() == EGHPlanetRole::Home)
+            Job.HomeId = State->GetChart().Generation.PlanetId;
         Job.DurationMs = Line->DurationMs.Get(World);
         Job.DefinitionId = Line->Id;
         Job.Inputs = TArray<int32>(Consumed.data(), MaterialCount());

@@ -83,7 +83,7 @@ namespace
 GH::Interaction::FOption UGHInventoryComponent::PickupOption() const
 {
     GH::Interaction::FOption Option(GH::Interaction::EVerb::PickUp);
-    const auto* Pawn = OwnerCharacter();
+    const auto* Pawn = InteractionPawn();
     if (!Pawn) return Option;
     const auto Pending = PendingGrants();
     for (auto* Item : TActorRange<AGHGroundItem>(GetWorld()))
@@ -126,7 +126,7 @@ void UGHInventoryComponent::ServerDrop_Implementation(int32 Index, int32 Count, 
 bool UGHInventoryComponent::TryDrop(int32 Index, int32 Count, int32 LayoutVersion, bool bDiscard)
 {
     using namespace GH::Pack;
-    auto* Pawn = OwnerCharacter();
+    auto* Pawn = InteractionPawn();
     auto& Layout = Snapshot.Layout;
     if (!Pawn || !Pawn->Actions().Allows(EGHMotion::Interact) ||
         Layout.Version != LayoutVersion || Layout.Version >= GH::Inventory::LastRegularVersion ||
@@ -162,7 +162,7 @@ void UGHInventoryComponent::ServerDropStock_Implementation(uint8 Material, EGHSh
 
 bool UGHInventoryComponent::TryDropStock(uint8 Material, EGHShape Shape, int32 Count, int32 ExpectedRevision)
 {
-    auto* Pawn = OwnerCharacter();
+    auto* Pawn = InteractionPawn();
     const int32 Index = GH::Stock::Index(Material,Shape);
     if (!Pawn || !Pawn->Actions().Allows(EGHMotion::Interact) || Snapshot.Revision != ExpectedRevision ||
         Index == INDEX_NONE || Count <= 0 || Count > GH::Stock::Capacity) return false;
@@ -183,7 +183,7 @@ void UGHInventoryComponent::ClientDropResult_Implementation(EGHDropSource Source
 
 EGHResult UGHInventoryComponent::PickUp(AGHGroundItem* Item)
 {
-    auto* Pawn = OwnerCharacter();
+    auto* Pawn = InteractionPawn();
     if (!GetOwner()->HasAuthority() || !Pawn || !IsValid(Item)) return EGHResult::Stale;
     // 只复核请求指定的包裹。若它已被拿走，不能改捡附近的另一个包裹。
     FPickupPlan Plan;

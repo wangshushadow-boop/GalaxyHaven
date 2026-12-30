@@ -7,12 +7,22 @@
 
 namespace GH::Home
 {
-    uint64 WorldVersion(const UWorld& World)
+    static bool Header(FArchive& Ar, uint32 Galaxy, FGHPlanetGeneration& G)
     {
-        const auto* State = World.GetGameState<AGHGalaxyGameState>();
-        if (!State) return 0;
-        const auto& Site = State->Planet();
-        return (uint64(Site.Revision()) << 32) | uint32(Site.Structures().Revision());
+        constexpr uint32 WorldFormat = 2;
+        uint32 Format = WorldFormat, Seed = Galaxy;
+        Ar << Format << Seed;
+        if (Ar.IsError() || Format != WorldFormat || Seed != Galaxy) return false;
+        Ar << G.PlanetId << G.DiameterM << G.TerrainSeed << G.TemplateId
+           << G.ConfigCRC << G.GeneratorVersion << G.Candidate;
+        return !Ar.IsError();
+    }
+
+    bool ReadGeneration(TConstArrayView<uint8> Data, uint32 Seed, FGHPlanetGeneration& Out)
+    {
+        if (Data.IsEmpty()) return false;
+        FMemoryReaderView Ar(MakeMemoryView(Data));
+        return Header(Ar, Seed, Out);
     }
 
     static bool SerializeWorld(UWorld& World, FArchive& Ar)
@@ -20,16 +30,8 @@ namespace GH::Home
         auto* State = World.GetGameState<AGHGalaxyGameState>();
         if (!State || !State->HasAuthority() || State->Planet().Role() != EGHPlanetRole::Home) return false;
         const auto& Chart = State->GetChart();
-        constexpr uint32 WorldFormat = 1;
-        uint32 Format = WorldFormat;
-        auto Seed = Chart.Seed;
         auto G = Chart.Generation;
-        // 调用方按产权实例选择记录。禁止把旧差量铺在不同种子、生成版本或地貌上。
-        Ar << Format;
-        if (Ar.IsError() || Format != WorldFormat) return false;
-        Ar << Seed << G.PlanetId << G.DiameterM << G.TerrainSeed << G.TemplateId
-           << G.ConfigCRC << G.GeneratorVersion << G.Candidate;
-        return !Ar.IsError() && Seed == Chart.Seed && G == Chart.Generation &&
+        return Header(Ar, Chart.Seed, G) && G == Chart.Generation &&
             State->Planet().SerializeChanges(Ar) && SerializeFixtures(World, Ar) && !Ar.IsError();
     }
 
@@ -44,8 +46,10 @@ namespace GH::Home
 
     bool RestoreWorld(UWorld& World, TConstArrayView<uint8> Data)
     {
-        if (Data.IsEmpty()) return true;
+        if (Data.IsEmpty()) return false;
         FMemoryReaderView Ar(MakeMemoryView(Data));
-        return SerializeWorld(World, Ar) && Ar.Tell() == Data.Num();
+        if (!SerializeWorld(World, Ar) || Ar.Tell() != Data.Num()) return false;
+        World.GetGameState<AGHGalaxyGameState>()->Planet().MarkSaved();
+        return true;
     }
 }

@@ -21,7 +21,7 @@ struct FGHInventoryPlacement
         const auto Current = [&]
         {
             return IsValid(Bag.GetOwner()) && Bag.GetOwner()->HasAuthority() &&
-                Bag.OwnerCharacter() == &Pawn && Bag.Snapshot.Revision == Revision &&
+                Bag.InteractionPawn() == &Pawn && Bag.Snapshot.Revision == Revision &&
                 Bag.Snapshot.Layout.Version == Layout && Pawn.Actions().Allows(EGHMotion::Interact) && ValidTarget();
         };
         if (!Current()) return R::Stale;

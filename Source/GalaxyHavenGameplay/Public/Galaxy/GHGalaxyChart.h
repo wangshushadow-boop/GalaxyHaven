@@ -2,11 +2,11 @@
 
 #include "CoreMinimal.h"
 #include "Planet/GHPlanetGeneration.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "GHGalaxyChart.generated.h"
 
 namespace GH::Planet { class FHomeTerrain; }
 class UGHWorldCatalogs;
-struct FGHPlanetDefinition;
 
 // 星图上的导航数据。上游索引指向本次快照中的上一站，主星没有上一站。
 USTRUCT()
@@ -51,7 +51,7 @@ struct FGHGalaxyChart
     uint32 Seed = 0;
 
     // 获选地形直接移交专服，星图仅复制生成描述。
-    TSharedPtr<GH::Planet::FHomeTerrain> Generate(const UWorld& World);
+    TSharedPtr<GH::Planet::FHomeTerrain> Generate(const UWorld& World, TArray<uint8>& SavedWorld);
     void DescribeSites(const UGHWorldCatalogs& Catalogs);
 
     TOptional<FGHChartPlanet> LandingNode(const FGHPlanetDefinition& Definition) const;
@@ -64,6 +64,10 @@ struct FGHGalaxyChart
     TArray<FGHChartPlanet> Homes;
 
     bool HasTestHome() const { return Homes.ContainsByPredicate([](const auto& Node){ return Node.Id == TEXT("H1"); }); }
+
+    // 运行时加载范围随本次联机发布，不属于持久地形。
+    UPROPERTY()
+    FGHStreamingRadii Streaming;
 
     UPROPERTY()
     FGHPlanetGeneration Generation;

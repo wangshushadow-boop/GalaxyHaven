@@ -35,16 +35,16 @@ namespace GH::Planet
                 UE_LOG(LogTemp, Error, TEXT("星球模板加载失败 %s"), *Error);
                 return {};
             }
-            if (Candidate >= Config.CandidateLimit) return {};
+            // 降低新签约的筛选次数不能废弃已经签约的合法候选。
+            if (Candidate >= (Definition->Role == EGHPlanetRole::Home ?
+                FGHPlanetTemplateRow::MaxCandidates : Config.CandidateLimit)) return {};
             Config.Role = Definition->Role;
-            // 只按固定顺序摘要生成参数，排除备注和结构体填充字节。
-            const auto& Radii = *Catalog->Policy(Definition->Streaming);
-            FString Values = Id + TEXT("|") + Config.TemplateId + TEXT("|") + Radii.Key;
-            for (int32 Value : {int32(Definition->Role), Definition->HomeSlot, Definition->MinDiameterM, Definition->MaxDiameterM, Definition->DefaultDiameterM,
-                Radii.CoreM, Radii.ActiveM, Radii.PreloadM, Radii.CacheM, int32(Config.bResourceForest),
+            // 存档只绑定实际地表。直径、种子与候选已单列，加载半径和候选搜索策略不改变地形。
+            FString Values = Id + TEXT("|") + Config.TemplateId;
+            for (int32 Value : {int32(Definition->Role), int32(Config.bResourceForest),
                 Config.ReliefM, Config.RegionScaleM, Config.RidgeHeightM, Config.RidgeHalfWidthM,
                 Config.CaveRadiusM, Config.CaveDepthM, Config.SoilDepthM, Config.PlateauRadiusM, Config.PassOffsetM,
-                Config.WallThicknessM, Config.MinCopper, Config.MinStone, Config.CopperMaxGrade, Config.CandidateLimit,
+                Config.WallThicknessM, Config.MinCopper, Config.MinStone, Config.CopperMaxGrade,
                 Config.BaseTemperatureC, Config.RainfallMm, Config.RunoffPercent, Config.RiverThresholdM3,
                 Config.TreeCoverPercent, Config.TreeSpacingM, Config.TreeWood})
                 Values += TEXT("|") + LexToString(Value);

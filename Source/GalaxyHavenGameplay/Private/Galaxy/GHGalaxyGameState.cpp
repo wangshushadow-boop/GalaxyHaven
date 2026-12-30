@@ -1,6 +1,5 @@
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Engine/World.h"
-#include "Galaxy/GHGalaxyHost.h"
 #include "Home/GHHomeWorld.h"
 #include "Net/UnrealNetwork.h"
 #include "Planet/GHPlanetCatalog.h"
@@ -37,7 +36,8 @@ void AGHGalaxyGameState::PublishChart()
 {
     if (!HasAuthority() || !Chart.Planets.IsEmpty()) return;
     FGHGalaxyChart Next;
-    auto Field = Next.Generate(*GetWorld());
+    TArray<uint8> WorldData;
+    auto Field = Next.Generate(*GetWorld(), WorldData);
     if (!Field)
     {
         Chart.bFailed = true;
@@ -52,18 +52,10 @@ void AGHGalaxyGameState::PublishChart()
         Store->Changed.AddUObject(this, &ThisClass::OnTuned, Store);
     }
     Planet().Initialize(Chart, MoveTemp(Field));
-    if (Planet().Role() == EGHPlanetRole::Home)
+    if (!WorldData.IsEmpty() && !GH::Home::RestoreWorld(*GetWorld(), WorldData))
     {
-        const auto* Host = FGHGalaxyHost::For(*GetWorld());
-        const auto* Site = Host ? Host->Homes.Find(Chart.Generation.PlanetId) : nullptr;
-        TArray<uint8> WorldData;
-        if (!Site || !GH::Home::LoadWorld.IsBound() ||
-            !GH::Home::LoadWorld.Execute(Host->Seed, *Site, WorldData) ||
-            !GH::Home::RestoreWorld(*GetWorld(), WorldData))
-        {
-            Planet().Fail(INVTEXT("家园存档与地形不一致，已停止登陆。"));
-            Chart.bFailed = true;
-        }
+        Planet().Fail(INVTEXT("家园存档与地形不一致，已停止登陆。"));
+        Chart.bFailed = true;
     }
     if (!Planet().Terrain() || Chart.bFailed)
     {

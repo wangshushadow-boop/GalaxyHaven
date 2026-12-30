@@ -7,6 +7,7 @@
 #include "EngineUtils.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
+#include "Home/GHHomeFixtures.h"
 #include "Net/UnrealNetwork.h"
 #include "Production/GHProductionPlans.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -62,8 +63,11 @@ void AGHFieldStation::EndPlay(const EEndPlayReason::Type Reason)
 {
     GetWorld()->GameStateSetEvent.RemoveAll(this);
     // 直接拆除可能早于支撑轮询和完工计时器。只处理仍由该实例持有的工单。
-    if (Reason == EEndPlayReason::Destroyed && HasAuthority() && Operator.IsValid())
-        Operator->OnFacilityRemoved(*this);
+    if (Reason == EEndPlayReason::Destroyed && HasAuthority() && FloorId)
+    {
+        GH::Home::FixtureChanged(*GetWorld());
+        if (Operator.IsValid()) Operator->OnFacilityRemoved(*this);
+    }
     Super::EndPlay(Reason);
 }
 
@@ -130,6 +134,7 @@ void AGHFieldStation::SetMillFloor(UGHPlayerSession& Session, int32 Id, int32 De
     FloorId = Id;
     MillMembers = MoveTemp(Supports);
     MillMount = GetActorTransform();
+    GH::Home::FixtureChanged(*GetWorld());
     if (HasActorBegunPlay()) RefreshWorkArea();
 }
 
@@ -224,7 +229,9 @@ GH::Interaction::FOption GH::Production::WorkOption(const AGHPlanetCharacter* Ac
 void AGHFieldStation::SetInUse(bool bInUse)
 {
     check(HasAuthority() && FloorId);
+    if (bMillInUse == bInUse) return;
     bMillInUse = bInUse;
+    GH::Home::FixtureChanged(*GetWorld());
     ForceNetUpdate();
 }
 

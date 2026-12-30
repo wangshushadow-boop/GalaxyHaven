@@ -51,7 +51,7 @@ struct FGHPlayerSlot
 struct FGHGalaxyHost
 {
     GH::Home::FRegistry Homes;
-    TSet<FString> FailedHomes;
+    TSet<FString> FailedHomes; // 隔离或正在卸载的家园，在旧世界销毁前禁止复开。
     bool Vacant(const FString& Planet) const;
     void Retire(const FString& Planet);
     uint32 Seed = 0;
@@ -61,7 +61,7 @@ struct FGHGalaxyHost
     TMap<int32, FGHPlayerSlot> Players;
 
     static int32 ListeningPort(const UWorld& World);
-    UWorld* Open(const FString& Planet);
+    UWorld* Open(const FString& Planet, const FString& NewTemplate = {});
     static FGHGalaxyHost* For(const UWorld& World);
 };
 
@@ -71,6 +71,6 @@ class UGHPlanetGameInstance final : public UGameInstance
     GENERATED_BODY()
 public:
     TSharedPtr<FGHGalaxyHost> Host;
-    FString Planet;
+    FString Planet, NewTemplate;
     UWorld* Launch(int32 Port);
 };

@@ -1,4 +1,5 @@
 #include "Journey/GHJourneyService.h"
+#include "Home/GHHome.h"
 #include "Journey/GHJourneyHandlers.h"
 #include "Action/GHMotionCommands.h"
 #include "Production/GHProductionService.h"
@@ -19,6 +20,7 @@ EGHResult FGHJourneyService::Decide(UGHPlayerSession& Session, const FGHJourneyR
         !State->Planet().Scene()->IsReady() || !Player->HasAuthority() ||
         World->GetNetMode() != NM_DedicatedServer) return EGHResult::Invalid;
 
+    if (!GH::Home::Allowed(*PC, EGHHomeRight::Visit)) return EGHResult::Blocked;
     const auto Kind = Route(Request.Action);
     if (Kind == ERoute::Invalid) return EGHResult::Invalid;
     if (!GH::Journey::StationAllows(GH::Planet::Role(*World), Request.Action, Request.DefinitionId))

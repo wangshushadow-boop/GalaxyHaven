@@ -17,6 +17,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHHomeView
     UPROPERTY() FString Id;
     UPROPERTY() FString TemplateId;
     UPROPERTY() FString Peer;
+    UPROPERTY() FString Manifest;
     UPROPERTY() int64 Revision = 0;
     UPROPERTY() int64 Until = 0;
     UPROPERTY() int32 Rent = 0;
@@ -42,6 +43,7 @@ public:
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
     void Refresh();
 private:
+    void Resolve(const FString& Id, EGHHomeAction Action, const FString& TemplateId, int64 Revision, int32 Journal);
     UFUNCTION(Server, Reliable)
     void ServerRequest(const FString& Id, EGHHomeAction Action, const FString& TemplateId, int64 Revision, int32 Journal);
     UFUNCTION(Client, Reliable)
@@ -51,5 +53,4 @@ private:
 namespace GH::Home
 {
     GALAXYHAVENGAMEPLAY_API bool Allowed(const AActor& Actor, EGHHomeRight Right);
-    GALAXYHAVENGAMEPLAY_API FString TemplateFor(const UWorld& World, const FString& PlanetId);
 }

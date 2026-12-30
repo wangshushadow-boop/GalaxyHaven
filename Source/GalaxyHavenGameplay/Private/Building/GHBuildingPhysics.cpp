@@ -27,7 +27,7 @@ bool UGHBuildingState::PrepareFootings(const TMap<FIntVector, float>& Samples)
 void UGHBuildingState::RefreshFootings(const TArray<FIntVector>& Dirty, const TSet<FIntVector>& Points)
 {
     if (!GetOwner()->HasAuthority() || (Points.IsEmpty() && FootingsReady())) return;
-    const auto& WorldPlanet = CastChecked<AGHGalaxyGameState>(GetOwner())->Planet();
+    auto& WorldPlanet = CastChecked<AGHGalaxyGameState>(GetOwner())->Planet();
     const auto& Frame = WorldPlanet.Frame();
     auto* Scene = WorldPlanet.Scene();
     if (!Scene || !Scene->IsReady())
@@ -78,6 +78,7 @@ void UGHBuildingState::RefreshFootings(const TArray<FIntVector>& Dirty, const TS
         return;
     }
     // 地基已到齐，重新求解后只保留仍待移交的接触区。重试间隔可长于普通操作的临时保留期。
+    if (!Retry.IsEmpty() || !PendingReleaseChunks.IsEmpty()) WorldPlanet.MarkChanged();
     PendingReleaseChunks.Reset();
     auto Indices = Candidates.Array();
     Indices.Sort();

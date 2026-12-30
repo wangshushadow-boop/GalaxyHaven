@@ -18,6 +18,7 @@ namespace GH::Planet
     struct FContactMotion
     {
         TOptional<FRigidVelocity> Held;
+        bool bWasMoving = false;
         FRigidVelocity Read(const UPrimitiveComponent& Body) const
         {
             return Held ? *Held : FRigidVelocity::Capture(Body);

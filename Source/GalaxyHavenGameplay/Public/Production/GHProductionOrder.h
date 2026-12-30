@@ -19,6 +19,10 @@ struct GALAXYHAVENGAMEPLAY_API FGHProductionOrder
     UPROPERTY() TArray<int32> Outputs;
     UPROPERTY() int32 DurationMs = 0;
     UPROPERTY() double EndTime = 0;
+    // 开工时固定家园归属，跨星预留、回收和主星领取使用同一来源。
+    UPROPERTY() FString HomeId;
+
+    bool Refundable() const { return FacilityId != 0 || !HomeId.IsEmpty(); }
 
     int32 Consumed(int32 Item) const { return Inputs.IsValidIndex(Item) ? Inputs[Item] : 0; }
     int32 Produced(int32 Item) const { return Outputs.IsValidIndex(Item) ? Outputs[Item] : 0; }
@@ -36,6 +40,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHWorkplace
     UPROPERTY() FGHProductionOrder Order;
     // 复制时 Actor 可能尚未解析，只有专服明确失厂才允许到营地领取。
     UPROPERTY() bool bLost = false;
+    UPROPERTY() int32 SourcePlaceId = INDEX_NONE; // 转入主星的工单保留原工位号。
     bool Selectable() const;
 };
 

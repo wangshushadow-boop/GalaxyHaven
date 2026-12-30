@@ -1,5 +1,7 @@
 #include "Home/GHHome.h"
 #include "Home/GHHomeRules.h"
+#include "Home/GHHomeWorld.h"
+#include "Containers/Ticker.h"
 #include "Data/GHBusinessDefaults.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
@@ -21,13 +23,6 @@ namespace GH::Home
         const auto* Site = Find(Id);
         return Names.IsValidIndex(Slot) && Site &&
             Site->Allows(Names[Slot], EGHHomeRight::Visit, FDateTime::UtcNow().ToUnixTimestamp());
-    }
-
-    FString TemplateFor(const UWorld& World, const FString& PlanetId)
-    {
-        const auto* Host = FGHGalaxyHost::For(World);
-        const auto* Site = Host ? Host->Homes.Find(PlanetId) : nullptr;
-        return Site ? Site->TemplateId : FString();
     }
 
     bool Allowed(const AActor& Actor, EGHHomeRight Right)
@@ -90,9 +85,10 @@ void UGHHomeComponent::Refresh()
 {
     const auto* PC = Cast<AGHInventoryPlayerController>(GetOwner());
     const auto* Host = FGHGalaxyHost::For(*GetWorld());
-    if (!PC || !Host || !Host->Homes.Names.IsValidIndex(PC->PlayerSlot)) return;
-    const auto& Names = Host->Homes.Names;
-    const auto& Me = Names[PC->PlayerSlot];
+    if (!PC || !PC->Session->IsBound() || !Host || !Host->Homes.Names.IsValidIndex(PC->PlayerSlot)) return;
+    const auto& Me = Host->Homes.Names[PC->PlayerSlot];
+    const auto* Slot = Host->Players.Find(PC->PlayerSlot);
+    if (!Slot || Slot->Online.Get() != PC) return;
     const int64 Now = FDateTime::UtcNow().ToUnixTimestamp();
     const auto Terms = GH::Home::Offer();
     Homes.SetNum(Host->Homes.Sites.Num());
@@ -114,6 +110,10 @@ void UGHHomeComponent::Refresh()
         View.bCanVisit = Site.Allows(Me, EGHHomeRight::Visit, Now);
         View.Access = View.bOwner || Site.Guest == Me ? Site.Access : EGHHomeAccess::None;
         View.Peer = View.bOwner ? GH::Home::PeerFor(Host->Homes, Site, PC->PlayerSlot) : FString();
+        View.Manifest.Reset();
+        if (View.bExpired && View.bOwner && Slot->Current == Host->Entry)
+            if (const auto* Hold = Slot->Holds.Find(Site.Id))
+                View.Manifest = FGHPlanetAssets::Manifest(Hold->Chest, Hold->Production.Places);
     }
 }
 
@@ -133,6 +133,18 @@ void UGHHomeComponent::ClientResult_Implementation(const FText& Result)
 
 void UGHHomeComponent::ServerRequest_Implementation(const FString& Id, EGHHomeAction Action,
     const FString& TemplateId, int64 Revision, int32 Journal)
+{
+    // 和航班一致，离开网络分发再开星。实际执行时重新核对连接、产权与余额。
+    FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateWeakLambda(this,
+        [this, Id, Action, TemplateId, Revision, Journal](float)
+        {
+            Resolve(Id, Action, TemplateId, Revision, Journal);
+            return false;
+        }));
+}
+
+void UGHHomeComponent::Resolve(const FString& Id, EGHHomeAction Action, const FString& TemplateId,
+    int64 Revision, int32 Journal)
 {
     using namespace GH::Home;
     auto* PC = Cast<AGHInventoryPlayerController>(GetOwner());
@@ -162,18 +174,38 @@ void UGHHomeComponent::ServerRequest_Implementation(const FString& Id, EGHHomeAc
     const bool bRecover = Action == EGHHomeAction::Recover;
     if (bRecover && !Host->Vacant(Id)) return ClientResult(INVTEXT("正在送离访客，请稍后取回。"));
 
-    auto Candidate = State;
     const bool bPaid = Wallet.Balance != State.Wallet.Balance;
-    if (bPaid)
+    const bool bNew = Site->Owner.IsEmpty();
+    // 沿用真实专服地图和落点校验。首租、直购要原子写入初始世界，续租和买断复核现有世界。
+    TArray<uint8> Initial;
+    UWorld* World = bPaid ? Host->Open(Id, bNew ? Next.TemplateId : FString()) : nullptr;
+    if (bPaid && (!World || !FGHGalaxyHost::ListeningPort(*World)))
     {
-        Candidate.Wallet.Settle(Wallet.Balance, !State.Skills.Learned.IsEmpty(), PC->Session->PlayedMs());
-        Candidate.WalletChanged = ++Candidate.Revision;
+        if (World && bNew) Host->Retire(Id);
+        return ClientResult(INVTEXT("家园无法打开，未扣费。"));
     }
-    auto Record = Slot->Capture(*PC->Session, PC->Inventory->GetSnapshot(), PC->Inventory->Ammunition(), Candidate);
-    if (bRecover && !Record.RecoverHome(Id))
-        return ClientResult(INVTEXT("暂时无法完整转回物资，请先清理待领工单。"));
-    if (!Save.Execute(Host->Seed, PC->PlayerSlot, Record, FCommit{Next}))
+    auto Record = Slot->Capture(*PC->Session, PC->Inventory->GetSnapshot(), PC->Inventory->Ammunition(), State);
+    if (bPaid) Record.Journal.SettleBalance(Wallet.Balance, Record.Journal.Wallet.PlayedMs);
+    if (bRecover)
+    {
+        const auto* View = Find(Id);
+        const auto* Assets = Record.Assets.Find(Id);
+        const FString Items = Assets ? FGHPlanetAssets::Manifest(Assets->Chest, Assets->Places) : FString();
+        if (!View || !View->bExpired || View->Revision != Revision || Items != View->Manifest)
+        {
+            Homes.Reset();
+            Refresh();
+            return ClientResult(INVTEXT("请重新核对家园清单后再回收。"));
+        }
+        if (!Record.RecoverHome(Id)) return ClientResult(INVTEXT("物资未转回，家园仍封存。"));
+    }
+    if ((bNew && !CaptureWorld(*World, Initial)) ||
+        !Save.Execute(Host->Seed, PC->PlayerSlot, Record, FCommit{Next, bNew ? &Initial : nullptr, bNew}))
+    {
+        if (bNew) Host->Retire(Id);
         return ClientResult(INVTEXT("产权与角色保存失败，未扣费。"));
+    }
+    if (bNew) World->GetGameState<AGHGalaxyGameState>()->Planet().MarkSaved();
     *Site = MoveTemp(Next);
     if (bPaid) PC->Session->CommitWallet(Wallet);
     if (bRecover)

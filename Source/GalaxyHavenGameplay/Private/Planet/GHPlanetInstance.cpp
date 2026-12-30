@@ -34,7 +34,7 @@ void UGHPlanetInstance::Initialize(const FGHGalaxyChart& Chart, TSharedPtr<GH::P
         Field = GH::Planet::FHomeTerrain::Create(G);
         FieldMs = (FPlatformTime::Seconds() - FieldStart) * 1000.;
     }
-    if (!Node || !Field)
+    if (!Node || !Field || Chart.Streaming != *Catalog->Policy(Definition->Streaming))
     {
         Fail(NSLOCTEXT("GHPlanet", "Version", "星球生成参数不兼容，请更新客户端。"));
         return;
@@ -49,7 +49,7 @@ void UGHPlanetInstance::Initialize(const FGHGalaxyChart& Chart, TSharedPtr<GH::P
 #endif
     ActiveNode = Node;
     SiteRole = Definition->Role;
-    StreamingRadii = *Catalog->Policy(Definition->Streaming);
+    StreamingRadii = Chart.Streaming;
     HomeTerrain = MoveTemp(Field);
     UE_LOG(LogTemp, Display, TEXT("GalaxyHaven planet perf field id=%s diameter_m=%d seed=%u side=%s field_ms=%.3f"),
         *G.PlanetId, G.DiameterM, G.TerrainSeed, bAuthority ? TEXT("server") : TEXT("client"), FieldMs);
@@ -179,6 +179,7 @@ TArray<FIntVector> UGHPlanetInstance::CommitBrush(const GH::Planet::FBrushPlan& 
 
 TArray<int32> UGHPlanetInstance::FinishRoots(AGHHomeScene& Scene)
 {
+    if (!PendingRoots.IsEmpty()) MarkChanged();
     auto Uprooted = Scene.UnsupportedTrees(PendingRoots);
     RecordTrees(Uprooted);
     PendingRoots.Reset();

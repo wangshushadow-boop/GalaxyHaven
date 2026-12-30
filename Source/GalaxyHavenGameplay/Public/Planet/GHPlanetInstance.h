@@ -40,6 +40,11 @@ public:
     AGHHomeScene* Open();
     void Close();
     bool SerializeChanges(FArchive& Ar);
+    // 同一世界共享一次已提交修订。设施和刚体没有自己的地表修订，单独标记。
+    void MarkChanged() { bChanged = true; }
+    void MarkMotion() { bMoved = true; }
+    bool NeedsSave(bool bLeaving) const;
+    void MarkSaved();
     // 仅允许跳过能证明与本次操作无交集的变更。
     bool IsCurrentSite(int32 Terrain, int32 Building, const FBox& Area) const;
     TArray<FIntVector> CommitBrush(const GH::Planet::FBrushPlan& Plan, TFunctionRef<bool()> Charge, FText* Feedback = nullptr);
@@ -98,5 +103,8 @@ private:
     void LogUpdate(const TCHAR* Operation, double Start, int32 Chunks, int32 Samples, int32 Trees) const;
     bool bOpenedBefore = false;
     int32 TerrainRevision = 0;
+    int32 SavedTerrain = 0, SavedBuildings = 0;
+    bool bChanged = false, bMoved = false;
+    double NextMotionSave = 0.;
     FText HomeError;
 };

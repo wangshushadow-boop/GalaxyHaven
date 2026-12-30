@@ -33,6 +33,7 @@ struct FGHStreamingRadii
     UPROPERTY() int32 CacheM = 0;
 
     bool Valid() const;
+    bool operator==(const FGHStreamingRadii&) const = default;
 };
 
 USTRUCT()

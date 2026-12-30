@@ -5,6 +5,20 @@
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHTerrainSync.h"
 
+bool UGHPlanetInstance::NeedsSave(bool bLeaving) const
+{
+    return Role() == EGHPlanetRole::Home && (bChanged || SavedTerrain != Revision() ||
+        SavedBuildings != Structures().Revision() || (bMoved && (bLeaving || FPlatformTime::Seconds() >= NextMotionSave)));
+}
+
+void UGHPlanetInstance::MarkSaved()
+{
+    SavedTerrain = Revision();
+    SavedBuildings = Structures().Revision();
+    bChanged = bMoved = false;
+    NextMotionSave = FPlatformTime::Seconds() + 15.;
+}
+
 // 天然格点由生成描述重建。只存最终改动，按原来的写入路径重建跨块索引与树木移除记录。
 bool UGHPlanetInstance::SerializeChanges(FArchive& Ar)
 {

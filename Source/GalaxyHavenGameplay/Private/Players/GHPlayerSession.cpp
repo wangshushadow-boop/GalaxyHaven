@@ -38,11 +38,16 @@ int64 UGHPlayerSession::PlayedMs() const
     return Journal.Wallet.PlayedMs + FMath::Min(Current, MAX_int64 - Journal.Wallet.PlayedMs);
 }
 
+void FGHJournal::SettleBalance(int64 Balance, int64 ElapsedMs)
+{
+    ++Revision;
+    if (Balance != Wallet.Balance) WalletChanged = Revision;
+    Wallet.Settle(Balance, !Skills.Learned.IsEmpty(), ElapsedMs);
+}
+
 void UGHPlayerSession::CommitWallet(const FGHWallet& Wallet)
 {
-    ++Journal.Revision;
-    if (Wallet.Balance != Journal.Wallet.Balance) Journal.WalletChanged = Journal.Revision;
-    Journal.Wallet.Settle(Wallet.Balance, !Journal.Skills.Learned.IsEmpty(), PlayedMs());
+    Journal.SettleBalance(Wallet.Balance, PlayedMs());
 }
 
 void UGHPlayerSession::CommitLearning(FGHSkillBook&& Skills, const FGHWallet& Wallet)

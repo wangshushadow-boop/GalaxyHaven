@@ -2,7 +2,6 @@
 #include "Containers/Ticker.h"
 #include "Engine/World.h"
 #include "Facility/GHFieldStation.h"
-#include "TimerManager.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Planet/GHPlanetCatalog.h"
 #include "Galaxy/GHGalaxyHost.h"
@@ -67,9 +66,8 @@ void UGHPlanetTravel::Depart(const FString& Planet)
     auto* PC = Cast<AGHInventoryPlayerController>(GetOwner());
     auto* Host = PC ? FGHGalaxyHost::For(*PC->GetWorld()) : nullptr;
     auto* Slot = Host ? Host->Players.Find(PC->PlayerSlot) : nullptr;
-    auto* Mode = GetWorld()->GetAuthGameMode<AGHInventoryGameMode>();
     auto* Pawn = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
-    if (!Mode || !Slot || Slot->Online.Get() != PC || !PC->Session->IsBound() || !Pawn || Pawn->Health() <= 0 ||
+    if (!Slot || Slot->Online.Get() != PC || !PC->Session->IsBound() || !Pawn || Pawn->Health() <= 0 ||
         !Pawn->Actions().Allows(EGHMotion::Interact) || !GH::Players::IsLoopback(PC->GetNetConnection()))
         return ClientRefused(INVTEXT("当前无法离开星球"));
     if (Slot->Flight.Id.IsValid()) return ClientRefused(INVTEXT("正在换星，请稍候"));
@@ -89,14 +87,5 @@ void UGHPlanetTravel::Depart(const FString& Planet)
     if (State->Planet().Scene() && !State->Planet().Error().IsEmpty()) return ClientRefused(State->Planet().Error());
     if (const auto Error = Slot->CheckArrival(*Target, Planet, PC->Inventory->GetSnapshot(), PC->Session->State());
         !Error.IsEmpty()) return ClientRefused(FText::FromString(Error));
-    // 发布换星许可前结束来源会话。复用离线快照冻结库存与任务，抵达前 Current 仍指向来源星。
-    if (!Mode->Leave(*PC)) return PC->RejectLanding(INVTEXT("角色存档失败，已取消出航。"));
-    Slot->Flight = {FGuid::NewGuid(), Planet, FPlatformTime::Seconds() + 60.};
-    PC->UnPossess();
-    Pawn->Destroy();
-    FTimerHandle DepartureTimeout;
-    GetWorld()->GetTimerManager().SetTimer(DepartureTimeout, PC, &AGHInventoryPlayerController::Disconnect, 60.f, false);
-    // 航班编号只用于关联这次跳转，身份凭据仍由目标控制器的登录 RPC 单独提交。
-    PC->ClientTravel(FString::Printf(TEXT("127.0.0.1:%d?GHFlight=%s"), Port,
-        *Slot->Flight.Id.ToString(EGuidFormats::Digits)), TRAVEL_Absolute);
+    PC->Transfer(Planet, Port);
 }

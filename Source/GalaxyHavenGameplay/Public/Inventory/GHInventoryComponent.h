@@ -232,7 +232,7 @@ protected:
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 private:
-    AGHPlanetCharacter* OwnerCharacter() const;
+    AGHPlanetCharacter* InteractionPawn() const;
     FGHInventoryReservation PendingGrants() const
     {
         return Reservations.IsBound() ? Reservations.Execute() : FGHInventoryReservation{};

@@ -21,7 +21,7 @@ namespace GH::Data
             return TEXT("山脊高度须为 7 至 ReliefM 米，半宽须为 9–14 米");
         if (!FMath::IsWithinInclusive(Row.SoilDepthM, 1, 5))
             return TEXT("PlanetTemplates 的 SoilDepthM 须为 1–5 米");
-        if (!FMath::IsWithinInclusive(Row.PlateauRadiusM, 6, 10) || !FMath::IsWithinInclusive(Row.CandidateLimit, 1, 16))
+        if (!FMath::IsWithinInclusive(Row.PlateauRadiusM, 6, 10) || !FMath::IsWithinInclusive(Row.CandidateLimit, 1, FGHPlanetTemplateRow::MaxCandidates))
             return TEXT("台地半径须为 6–10 米，候选上限须为 1–16");
         if (Row.Role == EGHPlanetRole::Hub)
         {

@@ -23,6 +23,7 @@ struct FGHPlanetTemplateRow : public FTableRowBase
     UPROPERTY(EditAnywhere) int32 MinCopper = 0;
     UPROPERTY(EditAnywhere) int32 MinStone = 0;
     UPROPERTY(EditAnywhere) int32 CopperMaxGrade = MIN_int32;
+    static constexpr int32 MaxCandidates = 16;
     UPROPERTY(EditAnywhere) int32 CandidateLimit = 0;
     UPROPERTY(EditAnywhere) int32 BaseTemperatureC = 0;
     UPROPERTY(EditAnywhere) int32 RainfallMm = 0;

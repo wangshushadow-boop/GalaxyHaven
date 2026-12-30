@@ -29,11 +29,12 @@ namespace GH::Home
         bool CanEnter(int32 Slot, const FString& Id) const;
     };
 
-    // 同一数据库事务内要么修改产权，要么保存关联世界。始终同时写入角色。
+    // 签约把初始世界、产权与扣款一次提交。其后只有改动世界才需要再次写入快照。
     struct FCommit
     {
         const FDeed& Site;
         const TArray<uint8>* World = nullptr;
+        bool bAcquire = false;
     };
 
     DECLARE_DELEGATE_RetVal_TwoParams(bool, FLoadRegistry, uint32, FRegistry&);

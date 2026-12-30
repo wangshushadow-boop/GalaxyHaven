@@ -2,7 +2,7 @@
 #include "Galaxy/GHGalaxySubsystem.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Galaxy/GHGalaxyHost.h"
-#include "Home/GHHome.h"
+#include "Home/GHHomeWorld.h"
 #include "Home/GHHomeStore.h"
 #include "Galaxy/GHWorldCatalogs.h"
 #include "Data/GHPlanetRows.h"
@@ -12,7 +12,7 @@
 #include "Planet/GHHomeTerrain.h"
 #include "Planet/GHPlanetCatalog.h"
 
-TSharedPtr<GH::Planet::FHomeTerrain> FGHGalaxyChart::Generate(const UWorld& World)
+TSharedPtr<GH::Planet::FHomeTerrain> FGHGalaxyChart::Generate(const UWorld& World, TArray<uint8>& SavedWorld)
 {
     bFailed = true;
     const auto* Galaxy = World.GetSubsystem<UGHGalaxySubsystem>();
@@ -40,12 +40,13 @@ TSharedPtr<GH::Planet::FHomeTerrain> FGHGalaxyChart::Generate(const UWorld& Worl
     const FString& Id = Definition->Id;
     if (Definition->Role == EGHPlanetRole::Home)
     {
-        TemplateId = GH::Home::TemplateFor(World, Id);
-        if (TemplateId.IsEmpty()) return nullptr;
+        if (!Child || !Child->Host) return nullptr;
+        TemplateId = Child->NewTemplate;
     }
     else if (TemplateId.IsEmpty()) TemplateId = Definition->Templates[0];
 
     Seed = Map->Seed;
+    Streaming = *Catalog->Policy(Definition->Streaming);
     const auto ToString = [](std::string_view Value)
     {
         if (Value.empty()) return FString();
@@ -133,7 +134,18 @@ TSharedPtr<GH::Planet::FHomeTerrain> FGHGalaxyChart::Generate(const UWorld& Worl
     if (Child && FParse::Value(FCommandLine::Get(), *FString::Printf(TEXT("GHTestDiameter%s="), *Id), Diameter) &&
         !ReadNumber(Diameter, DiameterM)) return nullptr;
 #endif
-    auto Field = GH::Planet::FHomeTerrain::SelectPlanet(World, Id, DiameterM, TerrainSeed, TemplateId, Generation);
+    TSharedPtr<GH::Planet::FHomeTerrain> Field;
+    if (Definition->Role == EGHPlanetRole::Home && TemplateId.IsEmpty())
+    {
+        // 续用签约时真正通过碰撞及落点检查的地形，不重新抽选或在坏档上建立空星。
+        const auto* Site = Child->Host->Homes.Find(Id);
+        if (!Site || !GH::Home::LoadWorld.IsBound() || !GH::Home::LoadWorld.Execute(Seed, *Site, SavedWorld) ||
+            !GH::Home::ReadGeneration(SavedWorld, Seed, Generation) || Generation.PlanetId != Id ||
+            Generation.TemplateId != Site->TemplateId || Generation.TerrainSeed != TerrainSeed) return nullptr;
+        DiameterM = Generation.DiameterM;
+        Field = GH::Planet::FHomeTerrain::Create(Generation);
+    }
+    else Field = GH::Planet::FHomeTerrain::SelectPlanet(World, Id, DiameterM, TerrainSeed, TemplateId, Generation);
     if (!Field) return nullptr;
     if (!bHome) Planets[Indices.FindChecked(Id)].DiameterM = DiameterM;
     else for (auto& Home : Homes) if (Home.Id == Id) Home.DiameterM = DiameterM;

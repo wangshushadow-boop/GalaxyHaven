@@ -23,10 +23,10 @@ namespace GH::Camp
         {
             const auto* Game = Journal.GetWorld()->GetGameState();
             const double Left = Game ? Order.EndTime - Game->GetServerWorldTimeSeconds() : 0.;
-            return FString::Printf(TEXT("%s  加工中  %.1f 秒"), *MaterialSummary(Order.Outputs), FMath::Max(0., Left));
+            return FString::Printf(TEXT("%s  加工中  %.1f 秒"), *GH::Inventory::MaterialSummary(Order.Outputs), FMath::Max(0., Left));
         }
-        case EGHOrder::Ready: return MaterialSummary(Order.Outputs) + TEXT(" 待领");
-        case EGHOrder::Refund: return TEXT("设施已毁，待退 ") + MaterialSummary(Order.Inputs);
+        case EGHOrder::Ready: return GH::Inventory::MaterialSummary(Order.Outputs) + TEXT(" 待领");
+        case EGHOrder::Refund: return TEXT("待退 ") + GH::Inventory::MaterialSummary(Order.Inputs);
         case EGHOrder::Collected: return TEXT("已领取");
         default: return TEXT("可开工");
         }
@@ -42,7 +42,9 @@ namespace GH::Camp
             const int32 Type = Site.bLost ? Site.Order.FacilityId : IsValid(Target) ? Target->FacilityId : 0;
             const auto* Entry = Type ? Offers::ResolveDefinition(EGHAction::BuildMill, Type, Journal->GetWorld()) : nullptr;
             FString Title = Entry ? Entry->Label : Site.Id ? TEXT("个人设施") : TEXT("公共锯木厂");
-            if (Site.Id) Title += FString::Printf(TEXT(" #%d"), Site.Id);
+            if (Site.SourcePlaceId != INDEX_NONE && !Site.Order.HomeId.IsEmpty())
+                Title = FString::Printf(TEXT("%s 工位 %d · 工单 %d"), *Site.Order.HomeId, Site.SourcePlaceId, Site.Order.Id);
+            else if (Site.Id) Title += FString::Printf(TEXT(" #%d"), Site.Id);
             if (Site.bLost) Title += TEXT(" · 营地结算");
             const auto* PC = Cast<APlayerController>(Journal->GetOwner());
             const auto* Walker = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;

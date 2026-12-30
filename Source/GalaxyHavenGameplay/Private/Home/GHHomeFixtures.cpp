@@ -2,8 +2,15 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Galaxy/GHGalaxyHost.h"
+#include "Galaxy/GHGalaxyGameState.h"
 #include "Home/GHHome.h"
 #include "Planet/GHPlanetCatalog.h"
+
+void GH::Home::FixtureChanged(UWorld& World)
+{
+    if (const auto* Game = World.GetGameState<AGHGalaxyGameState>())
+        Game->Planet().MarkChanged();
+}
 
 bool AGHFieldStation::SerializeMill(FArchive& Archive)
 {
