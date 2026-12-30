@@ -60,6 +60,8 @@ void AGHInventoryGameMode::HandleStartingNewPlayer_Implementation(APlayerControl
         GetWorldTimerManager().SetTimer(Player->LoginTimer, Player, &AGHInventoryPlayerController::Disconnect, 30.f, false);
 }
 
+static constexpr float PlanetTransferSeconds = 60.f;
+
 FText AGHInventoryGameMode::Join(AGHInventoryPlayerController& Player, const FString& Ticket)
 {
     if (!GH::Players::Identify.IsBound()) return INVTEXT("登录服务未就绪。");
@@ -113,8 +115,12 @@ FText AGHInventoryGameMode::Join(AGHInventoryPlayerController& Player, const FSt
             auto* Target = Galaxy->Homes.CanEnter(Id, Saved->Current) ? Galaxy->Open(Saved->Current) : nullptr;
             const int32 Port = Target ? FGHGalaxyHost::ListeningPort(*Target) : 0;
             if (Port) Player.Transfer(Saved->Current, Port);
-            // 失权或家园开星失败时直接在当前主星落地。FinishJoin 仍按正常交接分开箱子、工单和背包。
-            else if (Galaxy->Homes.Find(Saved->Current)) Player.ChooseLanding();
+            else if (Galaxy->Homes.Find(Saved->Current))
+            {
+                // 失权或开星失败时直接在主星落地。无票交接也须限时，否则原星会一直被占用。
+                Player.FlightDeadline = FPlatformTime::Seconds() + PlanetTransferSeconds;
+                Player.ChooseLanding();
+            }
             else Player.RejectLanding(INVTEXT("上次所在星球暂不可用，请重试。"));
             return false;
         }));
@@ -302,18 +308,17 @@ void AGHInventoryPlayerController::Transfer(const FString& Planet, int32 Port)
         return RejectLanding(INVTEXT("角色交接失败，请重新登录。"));
 
     FString URL = FString::Printf(TEXT("127.0.0.1:%d"), Port);
-    constexpr float Timeout = 60.f;
     // 未通过家园准入的连接只发回公开入口，不发票也不改动其他在线角色。
     if (Slot)
     {
-        Slot->Flight = {FGuid::NewGuid(), Planet, FPlatformTime::Seconds() + Timeout};
+        Slot->Flight = {FGuid::NewGuid(), Planet, FPlatformTime::Seconds() + PlanetTransferSeconds};
         URL += TEXT("?GHFlight=") + Slot->Flight.Id.ToString(EGuidFormats::Digits);
     }
     auto* OldPawn = GetPawn();
     UnPossess();
     if (OldPawn) OldPawn->Destroy();
     FTimerHandle DepartureTimeout;
-    GetWorldTimerManager().SetTimer(DepartureTimeout, this, &ThisClass::Disconnect, Timeout, false);
+    GetWorldTimerManager().SetTimer(DepartureTimeout, this, &ThisClass::Disconnect, PlanetTransferSeconds, false);
     ClientTravel(URL, TRAVEL_Absolute);
 }
 
@@ -401,7 +406,7 @@ void AGHInventoryPlayerController::PollLanding()
     if (!LandingRegion) return;
     if (HasAuthority() && !GH::Home::Allowed(*this, EGHHomeRight::Visit)) return ReturnToHub();
     if (FlightDeadline > 0. && !bNaturalVerified && FPlatformTime::Seconds() >= FlightDeadline)
-        return RejectLanding(INVTEXT("航班已超时，请重新登录回到出发星球。"));
+        return RejectLanding(INVTEXT("星球交接已超时，请从主星重新登录。"));
     if (const auto* Walker = GetPawn<AGHPlanetCharacter>(); Walker && Walker->GetController() == this)
     {
         ReleaseRegion();

@@ -32,6 +32,7 @@ private:
     void ServerIdentify(const FString& Ticket, int32 ItemsVersion);
     void Disconnect();
     void AfterSimulation(UWorld* World, ELevelTick TickType, float Delta);
+    void MarkCharacterSaved(const FGHInventorySnapshot& Bag, const FGHJournal& Journal);
     int32 SavedJournal = 0, SavedBag = 0, SavedLayout = 0;
     FGHAmmunition SavedAmmo;
     double NextClockSave = 0., NextHomeCheck = 0.;

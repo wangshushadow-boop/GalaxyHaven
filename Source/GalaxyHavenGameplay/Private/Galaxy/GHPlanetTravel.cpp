@@ -78,14 +78,9 @@ void UGHPlanetTravel::Depart(const FString& Planet)
         return ClientRefused(INVTEXT("航线不可用，请经中央主星中转。"));
     if (!AGHFieldStation::AtPort(*Pawn)) return ClientRefused(INVTEXT("请在星港登船区出发。"));
     if (!Host->Homes.CanEnter(PC->PlayerSlot, Planet)) return ClientRefused(INVTEXT("没有该家园的访问权。"));
-    UWorld* Target = Host->Open(Planet);
-    const int32 Port = Target ? FGHGalaxyHost::ListeningPort(*Target) : 0;
-    const auto* State = Target ? Target->GetGameState<AGHGalaxyGameState>() : nullptr;
-    if (!Port || !State || !State->Planet().Terrain() || State->GetChart().Generation.PlanetId != Planet)
-        return ClientRefused(INVTEXT("目标星球未就绪，请检查地图和监听端口"));
-    // 空服场景重开时会重新构建碰撞与站点，不能用上次装载的错误永久封锁该星。
-    if (State->Planet().Scene() && !State->Planet().Error().IsEmpty()) return ClientRefused(State->Planet().Error());
+    const auto* Target = Host->Open(Planet);
+    if (!Target) return ClientRefused(INVTEXT("目标星球未就绪，请稍后重试。"));
     if (const auto Error = Slot->CheckArrival(*Target, Planet, PC->Inventory->GetSnapshot(), PC->Session->State());
         !Error.IsEmpty()) return ClientRefused(FText::FromString(Error));
-    PC->Transfer(Planet, Port);
+    PC->Transfer(Planet, FGHGalaxyHost::ListeningPort(*Target));
 }

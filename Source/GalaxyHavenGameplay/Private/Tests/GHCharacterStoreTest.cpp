@@ -225,6 +225,12 @@ bool FGHCharacterStoreTest::RunTest(const FString&)
             if (!TestTrue(TEXT("产权、初始世界、运单和异星计时共同入库"),
                 World && GH::Home::CaptureWorld(*World, Initial) &&
                 GH::Home::Save.Execute(Host->Seed, 1, Record, GH::Home::FCommit{Deed, &Initial, true}))) return false;
+            auto& Planet = World->GetGameState<AGHGalaxyGameState>()->Planet();
+            if (!TestTrue(TEXT("正常家园可原地续租"), Planet.Open() && Host->Open(Deed.Id) == World)) return false;
+            Planet.Fail(INVTEXT("模拟站点故障"));
+            TestFalse(TEXT("活动场景故障阻止付费和乘机"), Host->Open(Deed.Id) != nullptr);
+            Planet.Close();
+            TestTrue(TEXT("空服关闭故障场景后可重新准备落地"), Host->Open(Deed.Id) == World);
             Swap(Deed.Owner, Deed.Guest);
             TestFalse(TEXT("抢租失败不能写入第二个角色"),
                 GH::Home::Save.Execute(Host->Seed, 0, Record, GH::Home::FCommit{Deed, &Initial, true}));

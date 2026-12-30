@@ -1,6 +1,8 @@
 #include "Production/GHProductionRuntime.h"
 #include "Players/GHPlayerSession.h"
 #include "Facility/GHFieldStation.h"
+#include "Galaxy/GHGalaxyGameState.h"
+#include "Home/GHHome.h"
 #include "Production/GHOrderRules.h"
 #include "Quest/GHQuestPlans.h"
 #include "Engine/World.h"
@@ -140,10 +142,19 @@ void FGHProductionRuntime::Finish(UGHPlayerSession& Session, int32 PlaceId, int3
         return Lost(Session, *Place);
     Stop(Session, *Place);
     auto& Order = Place->Order;
-    Order.Stage = GH::Production::FinishOrder(Order.Stage, true);
+    // 租约可能在返航检查前到期。家园公共工位和私人设施都只能在原星且仍有管理权时完工。
+    bool bAvailable = true;
+    if (!Order.HomeId.IsEmpty())
+    {
+        const auto* State = Session.GetWorld()->GetGameState<AGHGalaxyGameState>();
+        bAvailable = State && State->GetChart().Generation.PlanetId == Order.HomeId &&
+            GH::Home::Allowed(*Session.GetOwner(), EGHHomeRight::Manage);
+    }
+    Order.Stage = GH::Production::FinishOrder(Order.Stage, bAvailable);
     ++J.Revision;
-    UE_LOG(LogTemp, Display, TEXT("Journey ready owner=%s order=%d revision=%d definition=%d place=%d"),
-        *Session.GetOwner()->GetName(), Order.Id, J.Revision, Order.DefinitionId, PlaceId);
+    UE_LOG(LogTemp, Display, TEXT("Journey %s owner=%s order=%d revision=%d definition=%d place=%d"),
+        bAvailable ? TEXT("ready") : TEXT("refund"), *Session.GetOwner()->GetName(),
+        Order.Id, J.Revision, Order.DefinitionId, PlaceId);
     Session.GetOwner()->ForceNetUpdate();
 }
 

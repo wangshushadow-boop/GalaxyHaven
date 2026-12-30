@@ -1,6 +1,7 @@
 #include "Galaxy/GHGalaxyHost.h"
 #include "Debug/GHDebug.h"
 #include "Planet/GHPlanetCatalog.h"
+#include "Galaxy/GHGalaxyGameState.h"
 #include "Galaxy/GHGalaxySubsystem.h"
 #include "Debug/GHBusinessValidation.h"
 #include "Engine/Engine.h"
@@ -85,6 +86,15 @@ int32 FGHGalaxyHost::ListeningPort(const UWorld& World)
         Port > 0 && Port <= 65535 ? Port : 0;
 }
 
+// 签约、乘机与重登共用同一准入条件。空服卸载场景后可重新安装碰撞和站点。
+static bool ReadyForArrival(const UWorld& World, const FString& Planet)
+{
+    const auto* State = World.GetGameState<AGHGalaxyGameState>();
+    return World.GetNetMode() == NM_DedicatedServer && State && !State->GetChart().bFailed &&
+        State->GetChart().Generation.PlanetId == Planet && State->Planet().Terrain() &&
+        (!State->Planet().Scene() || State->Planet().Error().IsEmpty()) && FGHGalaxyHost::ListeningPort(World);
+}
+
 UWorld* UGHPlanetGameInstance::Launch(int32 Port)
 {
     const FString Map = UGHPlanetCatalog::WorldPackage(Planet);
@@ -105,8 +115,7 @@ UWorld* UGHPlanetGameInstance::Launch(int32 Port)
     if (GEngine->Browse(Context, URL, Error) == EBrowseReturnVal::Success)
     {
         UWorld* World = Context.World();
-        if (World && FGHGalaxyHost::ListeningPort(*World) && World->GetNetMode() == NM_DedicatedServer &&
-            Host->Worlds.FindRef(Planet).Get() == World) return World;
+        if (World && Host->Worlds.FindRef(Planet).Get() == World && ReadyForArrival(*World, Planet)) return World;
     }
     UE_LOG(LogTemp, Error, TEXT("星球启动失败 id=%s port=%d %s"), *Planet, Port, *Error);
     Host->Worlds.Remove(Planet);
@@ -124,7 +133,8 @@ UWorld* UGHPlanetGameInstance::Launch(int32 Port)
 UWorld* FGHGalaxyHost::Open(const FString& Planet, const FString& NewTemplate)
 {
     if (FailedHomes.Contains(Planet)) return nullptr;
-    if (auto* Existing = Worlds.FindRef(Planet).Get()) return NewTemplate.IsEmpty() ? Existing : nullptr;
+    if (auto* Existing = Worlds.FindRef(Planet).Get())
+        return NewTemplate.IsEmpty() && ReadyForArrival(*Existing, Planet) ? Existing : nullptr;
     auto* Root = Worlds.FindRef(Entry).Get();
     const auto* Catalog = GetDefault<UGHPlanetCatalog>();
     const auto* Site = Catalog->Find(Planet);

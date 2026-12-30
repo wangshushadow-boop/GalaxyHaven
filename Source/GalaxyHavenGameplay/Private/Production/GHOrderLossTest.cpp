@@ -123,6 +123,14 @@ bool FGHOrderLossTest::RunTest(const FString&)
         if (!TestTrue(TEXT("异步失厂只复核原工单，营地恢复计时"), Jobs.Find(A)->Order.Stage == EGHOrder::Refund &&
             Jobs.Find(B)->Order.Stage == EGHOrder::Refund && Jobs.Places[0].Order.Stage == EGHOrder::Running &&
             Job->Work.Timers.Num() == 1 && Job->Work.Timers.Contains(0))) return false;
+        auto& CampOrder = Jobs.Places[0].Order;
+        CampOrder.HomeId = TEXT("H2");
+        const int32 BeforeFinish = J.Revision;
+        Job->Work.Finish(*Job, 0, CampOrder.Id);
+        Job->Work.Finish(*Job, 0, CampOrder.Id);
+        if (!TestTrue(TEXT("失去原家园管理权后，公共工位的迟到回调只退料一次"),
+            CampOrder.Stage == EGHOrder::Refund && CampOrder.Consumed(Wood) == 1 &&
+            J.Revision == BeforeFinish + 1 && Job->Work.Timers.IsEmpty())) return false;
         Job->ReleasePlayer(Paused);
         Job->RestorePlayer({});
     }

@@ -179,11 +179,7 @@ void UGHHomeComponent::Resolve(const FString& Id, EGHHomeAction Action, const FS
     // 沿用真实专服地图和落点校验。首租、直购要原子写入初始世界，续租和买断复核现有世界。
     TArray<uint8> Initial;
     UWorld* World = bPaid ? Host->Open(Id, bNew ? Next.TemplateId : FString()) : nullptr;
-    if (bPaid && (!World || !FGHGalaxyHost::ListeningPort(*World)))
-    {
-        if (World && bNew) Host->Retire(Id);
-        return ClientResult(INVTEXT("家园无法打开，未扣费。"));
-    }
+    if (bPaid && !World) return ClientResult(INVTEXT("家园无法打开，未扣费。"));
     auto Record = Slot->Capture(*PC->Session, PC->Inventory->GetSnapshot(), PC->Inventory->Ammunition(), State);
     if (bPaid) Record.Journal.SettleBalance(Wallet.Balance, Record.Journal.Wallet.PlayedMs);
     if (bRecover)
@@ -205,6 +201,8 @@ void UGHHomeComponent::Resolve(const FString& Id, EGHHomeAction Action, const FS
         if (bNew) Host->Retire(Id);
         return ClientResult(INVTEXT("产权与角色保存失败，未扣费。"));
     }
+    // 产权事务也写入了角色，按同一份已提交快照更新保存版本。
+    PC->MarkCharacterSaved(Record.Bag, Record.Journal);
     if (bNew) World->GetGameState<AGHGalaxyGameState>()->Planet().MarkSaved();
     *Site = MoveTemp(Next);
     if (bPaid) PC->Session->CommitWallet(Wallet);

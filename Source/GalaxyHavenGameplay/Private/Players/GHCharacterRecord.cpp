@@ -174,7 +174,6 @@ void FGHPlayerSlot::FinishRecovery(const FString& Id, UGHPlayerSession& Session,
     J.Revision = Saved.Journal.Revision;
     J.FacilityChanged = Saved.Journal.FacilityChanged;
     J.LootChanged = Saved.Journal.LootChanged;
-    Session.GetOwner()->ForceNetUpdate();
 }
 
 void FGHPlayerSlot::Restore(FGHCharacterRecord&& Record, const FString& Entry)
@@ -282,10 +281,15 @@ bool AGHInventoryPlayerController::WriteCharacter(const FGHInventorySnapshot& Ba
     }
     else if (!FGHCharacterRecord::Write.Execute(Host->Seed, PlayerSlot, MoveTemp(Record))) return false;
 
+    MarkCharacterSaved(Bag, Journal);
+    return true;
+}
+
+void AGHInventoryPlayerController::MarkCharacterSaved(const FGHInventorySnapshot& Bag, const FGHJournal& Journal)
+{
     SavedJournal = Journal.Revision;
     SavedBag = Bag.Revision;
     SavedLayout = Bag.Layout.Version;
-    SavedAmmo = Ammo;
+    SavedAmmo = Inventory->Ammunition();
     NextClockSave = FPlatformTime::Seconds() + 15.;
-    return true;
 }
