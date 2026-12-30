@@ -10,7 +10,7 @@
 
 namespace
 {
-    TOptional<FGHRewardQueue::FDrop> DrawDefeat(const FGHRewardQueue::FDefeat& Event, const FGHLootCatalog& Loot)
+    TOptional<FGHRewardDrop> DrawDefeat(const FGHRewardQueue::FDefeat& Event, const FGHLootCatalog& Loot)
     {
         const auto* Table = Loot.Find(Event.TableId);
         if (!Table) return {};
@@ -20,7 +20,7 @@ namespace
         const auto Ticket = GH::Rewards::Ticket(Event.Seed, DrawId, 1, Table->TotalWeight());
         const auto* Item = Ticket ? Table->Draw(*Ticket) : nullptr;
         if (!Item) return {};
-        return FGHRewardQueue::FDrop{DrawId, Table->Id, Table->Version, Item->Material, Item->Amount};
+        return FGHRewardDrop{DrawId, Table->Id, Table->Version, Item->Material, Item->Amount};
     }
 }
 

@@ -42,6 +42,10 @@ bool FGHDebugJourneyTest::RunTest(const FString&)
         };
         const auto Quote = QuoteVersion(A::Trade,World);
         const auto Release = QuoteVersion(A::ReleaseCharge,World);
+        TestFalse(TEXT("不能低价买金属再原样卖出"), Apply({{BuyMetalPrice->Id,9}}));
+        TestFalse(TEXT("拒绝两木加工两板再出售的套利调参"), Apply({{OrderPlanks->Id,2}}));
+        TestTrue(TEXT("拒绝套利不修改价格、产量或交易版本"), Store->Get(BuyMetalPrice->Id) == 15 &&
+            Store->Get(OrderPlanks->Id) == 1 && QuoteVersion(A::Trade,World) == Quote);
         TestTrue(TEXT("调整买价"),Apply({{BuyMetalPrice->Id,18}}));
         TestFalse(TEXT("掉落不能全为零"),Apply({{P::LootOne,0},{P::LootTwo,0},{P::LootThree,0}}));
         TestEqual(TEXT("拒绝不升版"),Store->Revision(P::LootOne),0);

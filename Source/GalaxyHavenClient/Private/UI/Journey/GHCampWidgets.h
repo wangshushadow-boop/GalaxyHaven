@@ -26,6 +26,7 @@ namespace GH::Camp
         const TOptional<Inventory::FAmounts>& Held, TSharedPtr<FWorkPreview> Preview);
     TSharedRef<SWidget> StockBench(TWeakObjectPtr<UGHJourney> Journal, TWeakObjectPtr<UGHInventoryComponent> Bag);
     FText Vitals(const AGHPlanetCharacter& Character, const FGHJournal& Journal, bool bCompact = false);
+    FString UnlockHint(const UGHJourney& Journal, int32 RequiredQuest);
     FName SkillTag(EGHAction Command, int32 Id);
     TSharedRef<SWidget> SkillRow(TWeakObjectPtr<UGHJourney> Owner, const FGHSkillDefinition& Skill, int32 Version);
     FName QuestTag(int32 Id);

@@ -57,7 +57,7 @@ bool UGHPlayerSession::DeferReward(const FGHRewardQueue::FDefeat& Event)
     return true;
 }
 
-bool UGHPlayerSession::CommitReward(const FGHRewardQueue::FDefeat& Event, const TOptional<FGHRewardQueue::FDrop>& Drop)
+bool UGHPlayerSession::CommitReward(const FGHRewardQueue::FDefeat& Event, const TOptional<FGHRewardDrop>& Drop)
 {
     if (!IsBound() || Rewards.Next(Event.Site) != &Event ||
         (Event.TableId > 0) != Drop.IsSet() || (Drop && Drop->TableId != Event.TableId)) return false;
@@ -95,7 +95,7 @@ bool FGHRewardQueue::CanGrant(EGHMonsterSite Site, int32 Serial, bool bDrop, con
         (Site == EGHMonsterSite::Field && Serial > LastFieldDefeat);
 }
 
-void FGHRewardQueue::Grant(EGHMonsterSite Site, int32 Serial, const TOptional<FDrop>& Drop, FGHLootSummary& Summary)
+void FGHRewardQueue::Grant(EGHMonsterSite Site, int32 Serial, const TOptional<FGHRewardDrop>& Drop, FGHLootSummary& Summary)
 {
     check(CanGrant(Site, Serial, Drop.IsSet(), Summary));
     // 同一来源同步按序结算。只获得进度的助攻也要占用序号，防止重放时补发掉落。

@@ -44,11 +44,11 @@ bool FGHProgressPlansTest::RunTest(const FString&)
     Skill.Id = 3;
     Skill.Behavior = EGHSkillBehavior::Passive;
     Skill.LearnPrice = 10;
-    TestTrue(TEXT("学习资格与支付能力分开检查"), Book.CheckLearn(&Skill) == R::Success &&
-        Players::Learn(Book, Wallet, &Skill) == R::Funds && Wallet.Balance == 9 && Book.Learned.IsEmpty());
+    TestTrue(TEXT("学习资格与支付能力分开检查"), Book.CheckLearn(&Skill, Quest) == R::Success &&
+        Players::Learn(Book, Wallet, &Skill, Quest) == R::Funds && Wallet.Balance == 9 && Book.Learned.IsEmpty());
     Skill.LearnPrice = 9;
-    TestTrue(TEXT("重复学习不再扣款"), Players::Learn(Book, Wallet, &Skill) == R::Success &&
-        Players::Learn(Book, Wallet, &Skill) == R::Already && !Wallet.Balance && Book.Learned.Num() == 1);
+    TestTrue(TEXT("重复学习不再扣款"), Players::Learn(Book, Wallet, &Skill, Quest) == R::Success &&
+        Players::Learn(Book, Wallet, &Skill, Quest) == R::Already && !Wallet.Balance && Book.Learned.Num() == 1);
     return true;
 }
 
@@ -116,8 +116,8 @@ bool FGHRewardDeliveryTest::RunTest(const FString&)
     Bag.WoodLimit = 1;
     FGHRewardQueue Queue;
     FGHLootSummary Summary;
-    Queue.Grant(Site::Camp, 1, FGHRewardQueue::FDrop{1, 10, 5, Inventory::Wood, 2}, Summary);
-    Queue.Grant(Site::Field, 1, FGHRewardQueue::FDrop{2, 11, 6, Inventory::Metal, 1}, Summary);
+    Queue.Grant(Site::Camp, 1, FGHRewardDrop{1, 10, 5, Inventory::Wood, 2}, Summary);
+    Queue.Grant(Site::Field, 1, FGHRewardDrop{2, 11, 6, Inventory::Metal, 1}, Summary);
     const auto Before = Bag.Layout.Version;
     TestTrue(TEXT("两个来源独立去重，拒绝的领取保留队首和背包"),
         !Queue.CanGrant(Site::Camp, 1, true, Summary) && !Queue.CanGrant(Site::Field, 1, true, Summary) &&

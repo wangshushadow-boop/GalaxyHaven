@@ -1,5 +1,7 @@
 #include "Quest/GHQuestPlans.h"
 #include "Resource/GHHarvest.h"
+#include "Inventory/GHInventoryComponent.h"
+#include "Players/GHPlayerSession.h"
 #include <gametools/combat/contribution.hpp>
 #include <gametools/quest/progress.hpp>
 
@@ -10,11 +12,63 @@ bool FGHFieldHuntRules::HasCredit(int32 HitLife, int32 CurrentLife, double LastH
         DistanceSqCm, FMath::Square(CreditRangeCm), Deadline::Inclusive});
 }
 
+bool FGHQuestProgress::ReturnDue() const
+{
+    return Kind == EGHQuestKind::Freight && Stage == EGHQuest::Ready && !GH::Quests::FreightStop(Destination);
+}
+
+bool FGHQuestProgress::CanDeliverAt(const FString& PlanetId) const
+{
+    return Kind != EGHQuestKind::Freight ||
+        PlanetId.Equals(ReturnDue() ? GetDefault<UGHPlanetCatalog>()->DefaultId : Destination, ESearchCase::CaseSensitive);
+}
+
+// 存档依赖已锁定的条款。下架或改价不改变旧单，已关闭的终点可在主星退货。
+bool FGHQuestLog::Valid(int32 InventoryRevision) const
+{
+    TSet<int32> Seen;
+    for (const auto& Q : Entries)
+    {
+        if (Q.Id <= 0 || Seen.Contains(Q.Id) || Q.Target <= 0 || Q.Reward < 0 || Q.Progress < 0 ||
+            Q.Stage < EGHQuest::Active || Q.Stage > EGHQuest::Returned ||
+            (Q.Stage == EGHQuest::Active ? Q.Progress >= Q.Target : Q.Progress != Q.Target)) return false;
+        Seen.Add(Q.Id);
+        if (Q.Kind == EGHQuestKind::Freight)
+        {
+            if (Q.Stage == EGHQuest::Active || !Q.Reward || Q.Origin.IsEmpty() ||
+                Q.Destination.IsEmpty() || Q.Origin == Q.Destination) return false;
+        }
+        else if (Q.Stage == EGHQuest::Returned || !Q.Origin.IsEmpty() || !Q.Destination.IsEmpty()) return false;
+        if (Q.Kind == EGHQuestKind::Gather)
+        {
+            if (Q.LastGatherOperation <= 0 || Q.LastGatherOperation > InventoryRevision) return false;
+        }
+        else if (Q.LastGatherOperation) return false;
+        if (Q.Kind == EGHQuestKind::Defeat || Q.Kind == EGHQuestKind::FieldHunt)
+        {
+            if (Q.MonsterId <= 0 || Q.Material != GH::Inventory::ResourceCount) return false;
+        }
+        else if ((Q.Kind != EGHQuestKind::Gather && Q.Kind != EGHQuestKind::Craft && Q.Kind != EGHQuestKind::Freight) ||
+            Q.MonsterId || Q.Material >= GH::Inventory::MaterialCount()) return false;
+    }
+    return true;
+}
+
 const FGHQuestProgress& FGHQuestLog::Get(int32 Id) const
 {
     static const FGHQuestProgress Available;
     const auto* Entry = Entries.FindByPredicate([Id](const auto& Quest){ return Quest.Id == Id; });
     return Entry ? *Entry : Available;
+}
+
+// 每份已交委托计一点熟练度。换星与读档直接使用领取记录，不另行维护经验账本。
+int32 FGHQuestLog::Proficiency(EGHQuestKind Route) const
+{
+    int32 Level = 0;
+    for (const auto& Quest : Entries)
+        if (Quest.Stage == EGHQuest::Claimed && (Quest.Kind == Route ||
+            (Route == EGHQuestKind::Defeat && Quest.Kind == EGHQuestKind::FieldHunt))) ++Level;
+    return Level;
 }
 
 const FGHQuestProgress* FGHQuestLog::CampHunt(int32 Id) const
@@ -53,7 +107,7 @@ int64 FGHQuestLog::ReservedRevisions() const
     int64 Pending = 0;
     for (const auto& Quest : Entries)
     {
-        if (Quest.Stage == EGHQuest::Claimed) continue;
+        if (Quest.Settled()) continue;
         ++Pending; // 每份委托独立交单。
         if (Quest.Stage == EGHQuest::Active && Quest.Kind != EGHQuestKind::Gather)
             Pending += Quest.Target - Quest.Progress;
@@ -89,34 +143,89 @@ namespace GH::Quests
         if (OfferId <= 0) return EGHResult::Invalid;
         const auto& Current = Log.Get(OfferId);
         if (!Current.Id) return EGHResult::Success;
-        return Current.Stage >= EGHQuest::Active && Current.Stage <= EGHQuest::Claimed ?
+        return Current.Stage >= EGHQuest::Active && Current.Stage <= EGHQuest::Returned ?
             EGHResult::Already : EGHResult::Invalid;
+    }
+
+    static EGHResult Start(const FGHQuestLog& Log, const FGHQuestDefinition& Offer, FGHQuestProgress& Next)
+    {
+        using namespace quest;
+        if (const auto Result = CheckAcceptQuest(Log, Offer.Id); Result != EGHResult::Success) return Result;
+        if (!Log.Unlocks(Offer.Prerequisite)) return EGHResult::NotReady;
+        if (Offer.Reward < 0 || !ApplyProgress(Next, advance(Offer.Target, {}, {EventKind::Accept}))) return EGHResult::Invalid;
+        static_cast<FGHQuestTerms&>(Next) = Offer;
+        return EGHResult::Success;
     }
 
     EGHResult AcceptQuest(FGHQuestLog& Log, const FGHQuestDefinition* Offer, int32 InventoryRevision)
     {
-        using namespace quest;
-        if (!Offer || Offer->Reward < 0) return EGHResult::Invalid;
-        const bool bGather = Offer->NeedsInventory();
-        if (bGather)
+        if (!Offer) return EGHResult::Invalid;
+        FGHQuestProgress Quest;
+        if (Offer->Kind == EGHQuestKind::Gather)
         {
             if (InventoryRevision <= 0 || Offer->MonsterId || !Resource::CanGather(Offer->Material)) return EGHResult::Invalid;
+            Quest.LastGatherOperation = InventoryRevision;
+        }
+        else if (Offer->Kind == EGHQuestKind::Craft)
+        {
+            if (Offer->MonsterId || Offer->Material >= Inventory::MaterialCount()) return EGHResult::Invalid;
         }
         else if (!IsDefeatQuest(Offer->Kind) || Offer->MonsterId <= 0 || Offer->Material != Inventory::ResourceCount)
-            return EGHResult::Invalid;
-        if (const auto Result = CheckAcceptQuest(Log, Offer->Id); Result != EGHResult::Success) return Result;
-        FGHQuestProgress Quest;
-        if (!ApplyProgress(Quest, advance(Offer->Target, {}, {EventKind::Accept}))) return EGHResult::Invalid;
-        Quest.Id = Offer->Id;
-        Quest.Kind = Offer->Kind;
-        Quest.Label = Offer->Label;
-        Quest.MonsterId = Offer->MonsterId;
-        Quest.Material = Offer->Material;
-        Quest.LastGatherOperation = bGather ? InventoryRevision : 0;
-        Quest.Target = Offer->Target;
-        Quest.Reward = Offer->Reward;
+            return EGHResult::Invalid; // 货运必须连同背包一起试算。
+        if (const auto Result = Start(Log, *Offer, Quest); Result != EGHResult::Success) return Result;
         Log.Entries.Add(MoveTemp(Quest));
         return EGHResult::Success;
+    }
+
+    EGHResult LoadFreight(const FGHJournal& Journal, const FGHQuestDefinition& Offer, const FString& PlanetId,
+        FGHInventorySnapshot& Bag, FGHQuestLog& Out)
+    {
+        using namespace quest;
+        using R = EGHResult;
+        if (Offer.Kind != EGHQuestKind::Freight || Offer.MonsterId || Offer.Material >= Inventory::MaterialCount() ||
+            !Offer.Reward || Offer.Origin == Offer.Destination || !FreightStop(Offer.Origin) || !FreightStop(Offer.Destination))
+            return R::Invalid;
+        if (!PlanetId.Equals(Offer.Origin, ESearchCase::CaseSensitive)) return R::Blocked;
+        FGHQuestProgress Cargo;
+        if (const auto Result = Start(Journal.Quest, Offer, Cargo); Result != R::Success) return Result;
+        // 已装货的运单只待送达，唯一货权在这份快照。中转不再操作库存。
+        if (!ApplyProgress(Cargo, advance(Offer.Target, {Stage::Active, 0}, {EventKind::Progress, Offer.Target})))
+            return R::Invalid;
+        auto Next = Journal.Quest;
+        Next.Entries.Add(MoveTemp(Cargo));
+        if (!Journal.CanAdvance(EGHAction::Accept, &Next)) return R::JournalLimit;
+        Inventory::FAmounts Delta{};
+        Delta[Offer.Material] = -Offer.Target;
+        const auto Change = Bag.PlanMaterials(Delta);
+        if (Change != Inventory::EChange::Success) return Inventory::InventoryResult(Change);
+        Out = MoveTemp(Next);
+        return R::Success;
+    }
+
+    EGHResult ReturnFreight(FGHQuestLog& Log, int32 Id, const FString& PlanetId, FGHInventorySnapshot& Bag)
+    {
+        auto* Cargo = Log.Entries.FindByPredicate([Id](const auto& Q){ return Q.Id == Id; });
+        if (!Cargo || Cargo->Kind != EGHQuestKind::Freight || Cargo->Material >= Inventory::MaterialCount() ||
+            Cargo->Target <= 0 || Cargo->Progress != Cargo->Target) return EGHResult::Invalid;
+        if (Cargo->Settled()) return EGHResult::Already;
+        if (!Cargo->ReturnDue() || !Cargo->CanDeliverAt(PlanetId)) return EGHResult::Blocked;
+        Inventory::FAmounts Delta{};
+        Delta[Cargo->Material] = Cargo->Target;
+        const auto Change = Bag.PlanMaterials(Delta);
+        if (Change == Inventory::EChange::Success) Cargo->Stage = EGHQuest::Returned;
+        return Inventory::InventoryResult(Change);
+    }
+
+    bool CreditCraft(FGHQuestLog& Log, uint8 Material, int32 Quantity)
+    {
+        using namespace quest;
+        if (Material >= Inventory::MaterialCount() || Quantity <= 0) return false;
+        bool bChanged = false;
+        for (auto& Quest : Log.Entries)
+            if (Quest.Kind == EGHQuestKind::Craft && Quest.Stage == EGHQuest::Active && Quest.Material == Material)
+                bChanged |= ApplyProgress(Quest, advance(Quest.Target, {Stage::Active, Quest.Progress},
+                    {EventKind::Progress, Quantity}));
+        return bChanged;
     }
 
     bool CreditDefeat(FGHQuestLog& Log, EGHQuestKind Kind, int32 MonsterId, int32 Accepted)
@@ -152,15 +261,16 @@ namespace GH::Quests
         return bChanged;
     }
 
-    EGHResult Claim(FGHQuestLog& Log, int32 Id, TFunctionRef<EGHResult(int32)> Credit)
+    EGHResult Claim(FGHQuestLog& Log, int32 Id, const FString& PlanetId, TFunctionRef<EGHResult(int32)> Credit)
     {
         using namespace quest;
         auto* Entry = Log.Entries.FindByPredicate([Id](const auto& Q){ return Q.Id == Id; });
         if (!Entry) return EGHResult::NotReady;
         auto& Quest = *Entry;
-        if (Quest.Stage == EGHQuest::Claimed) return EGHResult::Already;
+        if (Quest.Settled()) return EGHResult::Already;
         if (Quest.Stage != EGHQuest::Ready) return EGHResult::NotReady;
         if (Quest.Id <= 0 || Quest.Reward < 0) return EGHResult::Invalid;
+        if (Quest.ReturnDue() || !Quest.CanDeliverAt(PlanetId)) return EGHResult::Blocked;
         const auto Plan = advance(Quest.Target, {Stage::Ready, Quest.Progress}, {EventKind::Claim});
         if (Plan.status != QuestStatus::Success || !Plan.claim_requested || Plan.next.stage != Stage::Claimed)
             return EGHResult::NotReady;

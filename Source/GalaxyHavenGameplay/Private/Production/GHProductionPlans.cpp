@@ -1,5 +1,6 @@
 #include "Production/GHProductionPlans.h"
 #include "Production/GHOrderRules.h"
+#include "Quest/GHQuestProgress.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Inventory/GHItemCatalog.h"
 #include "Data/GHOfferCatalog.h"
@@ -18,6 +19,13 @@ namespace GH::Production
         uint8(EGHOrder::Ready) == uint8(OrderStage::Ready) &&
         uint8(EGHOrder::Refund) == uint8(OrderStage::Refund) &&
         uint8(EGHOrder::Collected) == uint8(OrderStage::Collected));
+
+    int32 WorkDurationMs(int32 BaseMs, const FGHQuestLog& Quests)
+    {
+        // 制造路线前两级各节省 10% 工时，保留配方允许的最短计时。
+        const int32 Steps = FMath::Min(2, Quests.Proficiency(EGHQuestKind::Craft));
+        return FMath::Max(10, BaseMs - int32(int64(BaseMs) * Steps / 10));
+    }
 
     bool IsOrderIdle(EGHOrder Stage)
     {

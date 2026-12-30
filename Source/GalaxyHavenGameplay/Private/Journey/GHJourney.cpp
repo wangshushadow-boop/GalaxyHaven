@@ -1,4 +1,5 @@
 #include "Journey/GHJourney.h"
+#include "Galaxy/GHPlayerIdentity.h"
 #include "Data/GHOfferCatalog.h"
 #include "Journey/GHJourneyPlans.h"
 #include "Engine/World.h"
@@ -137,6 +138,8 @@ void UGHJourney::ServerAct_Implementation(FGHJourneyRequest Request)
     {
         Highest = Request.Id;
         Response.Result = Authority.Execute(*Session, Request);
+        // 同一调用中的扣料、进度和付款全部完成后再落盘，成功回执必须在事务之后。
+        if (!GH::Players::CommitCharacter(GetOwner())) return;
         Response.Revision = Journal.Revision;
         if (const auto* Inventory = GetOwner()->FindComponentByClass<UGHInventoryComponent>())
         {

@@ -1,5 +1,7 @@
 #include "Data/GHOfferCatalog.h"
 #include "Economy/GHTradePlans.h"
+#include "Economy/GHWallet.h"
+#include "Data/GHOfferRules.h"
 #include "Production/GHOrderRules.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Inventory/GHItemCatalog.h"
@@ -20,6 +22,23 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
     using namespace GH::Offers;
     using A = EGHAction;
 
+    {
+        FGHWallet Wallet;
+        Wallet.RentGoal = 200;
+        Wallet.Settle(0, false, 500);
+        TestEqual(TEXT("无收支不计入首笔收入"), Wallet.FirstIncomeMs, int64(-1));
+        Wallet.Settle(10, false, 9000);
+        Wallet.Settle(0, true, 12000);
+        Wallet.PlayedMs = 15000;
+        auto Resumed = Wallet;
+        Resumed.Settle(200, true, Resumed.PlayedMs + 3000);
+        Resumed.Settle(20, true, 20000);
+        Resumed.Settle(220, true, 21000);
+        TestFalse(TEXT("拒绝晚于累计时长的存档里程碑"), Resumed.Valid());
+        Resumed.PlayedMs = 21000;
+        TestTrue(TEXT("重登、消费和再次达标均不覆盖首次用时"), Resumed.FirstIncomeMs == 9000 &&
+            Resumed.FirstSkillMs == 12000 && Resumed.FirstRentMs == 18000 && Resumed.Balance == 220 && Resumed.Valid());
+    }
     {
         using GH::Data::ParseInteger;
         int32 Value = -1;
@@ -65,6 +84,34 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
         TestTrue(TEXT("改变收购地点只更新商品版本"), BuildCatalog(Changed, Moved).IsEmpty() &&
             Catalog.Shops.Version != Moved.Shops.Version && Catalog.Recipes.Version == Moved.Recipes.Version &&
             Catalog.Facilities.Version == Moved.Facilities.Version && ResolveDefinition(A::Trade, 1012, Moved, TEXT("A1")));
+    }
+    {
+        const auto Before = Catalog.Shops.Version;
+        auto Market = Rows;
+        // 低价异星购土、筛石、分选铁矿、冶炼后卖金属。逐项比较买卖价看不到该路径。
+        for (auto& Shop : Market.Shops)
+            if (Shop.Id == 1006) { Shop.UnitPrice = TEXT("1"); Shop.PlanetId = TEXT("A1"); }
+        for (auto& Work : Market.Recipes)
+            if (Work.Id == 2008) Work.Quantity = TEXT("4");
+        TestTrue(TEXT("多步加工套利不发布任何半成品目录"), BuildCatalog(Market, Catalog).Contains(TEXT("Shops Id=1001")) &&
+            Catalog.Shops.Version == Before && Catalog.Recipes.Find(2008)->Quantity.Constant == 2);
+        Market = Rows;
+        for (auto& Work : Market.Recipes)
+            if (Work.Id == 2011) Work.Quantity = TEXT("2");
+        TestTrue(TEXT("四木制三板、每板拆回两木会无成本增殖"), BuildCatalog(Market, Catalog).Contains(TEXT("循环")));
+        for (auto& Work : Market.Recipes)
+            if (Work.Id == 2011) Work.Product = TEXT("Plank");
+        TestTrue(TEXT("投入一板得到两板也应拒绝"), BuildCatalog(Market, Catalog).Contains(TEXT("循环")));
+
+        // 两地独立报价均合法，低价板材经免费航线到高价市场后产生差价。
+        auto Low = Rows, High = Rows;
+        for (auto& Shop : Low.Shops) if (Shop.Id == 1011) Shop.UnitPrice = TEXT("5");
+        for (auto& Shop : High.Shops) if (Shop.Id == 1008) Shop.UnitPrice = TEXT("6");
+        for (auto& Work : High.Recipes) if (Work.Id == 2006) Work.Enabled = TEXT("Off");
+        FGHOffers Left, Right;
+        const FMarket Markets[] = {{&Left, GH::Data::ParameterDefaults()}, {&Right, GH::Data::ParameterDefaults()}};
+        TestTrue(TEXT("两地联查防止跨星转售套利"), BuildCatalog(Low, Left).IsEmpty() &&
+            BuildCatalog(High, Right).IsEmpty() && CheckEconomy(Markets).Contains(TEXT("Shops Id=1008")));
     }
     // 先核对完整目录。后续要注入重号、越界和额外工厂，只保留约定的基础条目。
     Rows.Shops.RemoveAll([](const auto& Row){ return Row.Id < 1001 || Row.Id > 1004; });

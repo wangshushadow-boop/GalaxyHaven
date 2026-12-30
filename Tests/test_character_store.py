@@ -1,0 +1,73 @@
+"""用游戏实际执行的 SQLite 语句验证进程中断边界。UE 反射读写由 CharacterStore 专服场景验证。"""
+from contextlib import closing, redirect_stdout
+from io import StringIO
+from pathlib import Path
+from unittest.mock import Mock, patch
+import argparse
+import re
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+
+import verify_journey as journey
+from verify_journey import workspace
+
+
+class CharacterStoreTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+
+    def test_commit_survives_missing_reply(self):
+        source = journey.ROOT / "Source/GalaxyHavenServer/Private/Players/GHCharacterStore.cpp"
+        statements = re.findall(r'TEXT\("((?:CREATE TABLE|SELECT |INSERT INTO)[^"]+)"\)',
+                                source.read_text(encoding="utf-8"))
+        create, read, write = statements
+        path = self.folder / "world.sqlite"
+        with closing(sqlite3.connect(path, isolation_level=None)) as db:
+            db.execute(create)
+            db.execute(write, ("pilot", 1, 123, b"loaded,1,0"))
+            db.execute(write, ("guest", 1, 456, b"initial,0,0"))
+        # 强制停进程，不经 finally/析构。在结算提交前后各断一次。
+        command = """
+import os, sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+db.execute(sys.argv[2], ("pilot", 1, 789, b"claimed,1,24"))
+if sys.argv[3] == 'after':
+    db.commit()
+os._exit(73)
+"""
+        for step, expected in (("before", (1, 123, b"loaded,1,0")), ("after", (1, 789, b"claimed,1,24"))):
+            result = subprocess.run([sys.executable, "-c", command, str(path), write, step], timeout=15)
+            self.assertEqual(result.returncode, 73)
+            with closing(sqlite3.connect(path)) as db:
+                self.assertEqual(db.execute(read, ("pilot",)).fetchall(), [expected])
+                self.assertEqual(db.execute(read, ("guest",)).fetchall(), [(1, 456, b"initial,0,0")])
+                self.assertEqual(db.execute(read, ("new",)).fetchall(), [])
+
+    def test_character_names(self):
+        self.assertEqual(workspace.character_names("pilot_1,Guest"), "pilot_1+guest")
+        for invalid in ("a,A", "a", "a,b,c", "a,", "a,+b", "bad/name,b", "a," + "b"*33):
+            self.assertRaises(argparse.ArgumentTypeError, workspace.character_names, invalid)
+
+    def test_restart_uses_new_tickets_and_isolated_save(self):
+        with patch.object(journey, "ROOT", self.folder), redirect_stdout(StringIO()), \
+                patch.object(workspace, "log_directory", return_value=self.folder), \
+                patch.object(workspace, "wait_for_server", return_value="127.0.0.1:7777"), \
+                patch.object(journey.subprocess, "Popen", side_effect=lambda *a, **kw: Mock()) as launch, \
+                patch.object(journey, "wait_for_tests", return_value=True):
+            self.assertTrue(journey.run_case("Editor", "CharacterStore", 7777))
+        servers = [call for call in launch.call_args_list if "-server" in call.args[0]]
+        self.assertEqual(len(servers), 3)
+        self.assertEqual(len({call.kwargs["env"]["GH_PLAYER_TICKETS"] for call in servers}), 3)
+        runs = []
+        for step, call in enumerate(servers):
+            args = call.args[0]
+            self.assertIn(f"-GHSaveStep={step}", args)
+            self.assertIn("-GHCharacters=pilot+visitor" if step else "-GHCharacters=visitor+pilot", args)
+            runs.append(next(a for a in args if str(a).startswith("-GHSaveTest=")))
+        self.assertEqual(len(set(runs)), 1)
+        self.assertFalse(any((self.folder / "Saved/Automation").iterdir()))

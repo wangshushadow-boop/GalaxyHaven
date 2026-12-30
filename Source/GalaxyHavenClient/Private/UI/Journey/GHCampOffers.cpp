@@ -1,5 +1,6 @@
 #include "UI/Journey/GHCampWidgets.h"
 #include "Data/GHOfferCatalog.h"
+#include "Production/GHProductionPlans.h"
 #include "Economy/GHTradePlans.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Inventory/GHItemCatalog.h"
@@ -15,8 +16,9 @@ namespace GH::Camp
     using namespace UIStyle;
     using A = EGHAction;
 
-    static FText DefinitionText(const FGHOffer& Entry, const UWorld* World, const TOptional<Inventory::FAmounts>& Held)
+    static FText DefinitionText(const FGHOffer& Entry, const UGHJourney& Journal, const TOptional<Inventory::FAmounts>& Held)
     {
+        const auto* World = Journal.GetWorld();
         if (Entry.IsTrade())
         {
             const auto Offer = GH::Economy::Price(&Entry, World);
@@ -52,14 +54,16 @@ namespace GH::Camp
             const auto* Required = Entry.FacilityId ? Offers::ResolveDefinition(A::BuildMill, Entry.FacilityId, World) : nullptr;
             const FString Title = Required ? Entry.Label + TEXT("   ·   需") + Required->Label + TEXT("\n") : Entry.Label + TEXT("   ");
             return FText::FromString(FString::Printf(TEXT("%s%s → %d %s   %g 秒"),
-                *Title, *Inputs, Entry.Quantity.Get(World), Inventory::MaterialName(Entry.Material()), Entry.DurationMs.Get(World) / 1000.));
+                *Title, *Inputs, Entry.Quantity.Get(World), Inventory::MaterialName(Entry.Material()),
+                Production::WorkDurationMs(Entry.DurationMs.Get(World), Journal.State().Quest) / 1000.));
         }
         const auto* Product = Entry.EquipmentProduct();
         if (!Product) return INVTEXT("装备目录已更新");
         FString Title = TEXT("制作") + Product->Label;
         if (Product->ExtraSlots > 0)
             Title += FString::Printf(TEXT("   ·   扩容 +%d 格"), Product->ExtraSlots);
-        return FText::FromString(Title + TEXT("\n") + Inputs);
+        const FString Locked = UnlockHint(Journal, Entry.RequiredQuest);
+        return FText::FromString(Title + TEXT("\n") + (Locked.IsEmpty() ? Inputs : Locked));
     }
 
     FName DefinitionTag(A Command, int32 Id)
@@ -91,7 +95,10 @@ namespace GH::Camp
             return Snapshot.Revision > 0 && Snapshot.Layout.Version > 0 &&
                 Snapshot.Layout.Version >= Last.Layout && Snapshot.Revision >= Last.Inventory;
         };
-        const auto CanMake = [Ready, Source]{ return Ready() && Source() == INDEX_NONE; };
+        const auto CanMake = [Ready, Source, Choice, Required = Entry.RequiredQuest]
+        {
+            return Ready() && Source() == INDEX_NONE && Choice.Journal->State().Quest.Unlocks(Required);
+        };
         return SNew(SHorizontalBox)
             + SHorizontalBox::Slot()
             [
@@ -126,7 +133,7 @@ namespace GH::Camp
     TSharedRef<SWidget> OfferRow(FEntryAction Choice, const FGHOffer& Entry,
         const TOptional<Inventory::FAmounts>& Held, TSharedPtr<FWorkPreview> Preview)
     {
-        const auto Text = DefinitionText(Entry, Choice.Journal->GetWorld(), Held);
+        const auto Text = DefinitionText(Entry, *Choice.Journal.Get(), Held);
         if (Choice.Command == A::CraftRecipe) return CraftRow(Choice, Entry, Text);
         const bool Trade = Choice.Command == A::Trade;
         // 异星商品只展示每批收支和办理地点，客户端与专服仍各自复核交易资格。

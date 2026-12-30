@@ -41,7 +41,7 @@ namespace GH::Camp
             const auto* Target = Production::OrderStation(State, Site.Id);
             const int32 Type = Site.bLost ? Site.Order.FacilityId : IsValid(Target) ? Target->FacilityId : 0;
             const auto* Entry = Type ? Offers::ResolveDefinition(EGHAction::BuildMill, Type, Journal->GetWorld()) : nullptr;
-            FString Title = Entry ? Entry->Label : Site.Id ? TEXT("个人设施") : TEXT("公共营地");
+            FString Title = Entry ? Entry->Label : Site.Id ? TEXT("个人设施") : TEXT("公共锯木厂");
             if (Site.Id) Title += FString::Printf(TEXT(" #%d"), Site.Id);
             if (Site.bLost) Title += TEXT(" · 营地结算");
             const auto* PC = Cast<APlayerController>(Journal->GetOwner());

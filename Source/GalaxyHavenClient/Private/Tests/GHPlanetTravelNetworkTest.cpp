@@ -67,16 +67,6 @@ namespace GH::JourneyTests
                     !Node->Resources.Contains(FString::Printf(TEXT("木材 %d 份/株"), Yield)))
                     return Fail(TEXT("本地地表与星图产量或直径不符"));
             }
-            const auto Approach = [&](FVector PointM, double Range)
-            {
-                const FVector Delta = Game->Planet().Frame().ToWorld(PointM) - Pawn->GetActorLocation();
-                if (Delta.Size() > Range)
-                {
-                    Pawn->AddMovementInput(FVector::VectorPlaneProject(Delta, Pawn->GetActorUpVector()).GetSafeNormal(), .65f);
-                    return false;
-                }
-                return Pawn->GetVelocity().SizeSquared() < 100. && Pawn->Actions().Allows(EGHMotion::Interact);
-            };
             const auto Depart = [&](const TCHAR* To)
             {
                 DepartJournal = Log.Revision;
@@ -87,12 +77,12 @@ namespace GH::JourneyTests
             };
             const auto Fly = [&](const TCHAR* To)
             {
-                if (!Approach(Sites.Port, 190.) || !AGHFieldStation::AtPort(*Pawn)) return false;
+                if (!ApproachMarker(*Pawn, Sites.Port, 190.) || !AGHFieldStation::AtPort(*Pawn)) return false;
                 return Depart(To);
             };
             const auto Open = [&]
             {
-                if (!Approach(Sites.Service, 310.) || !AGHFieldStation::Nearby(*Pawn)) return false;
+                if (!ApproachMarker(*Pawn, Sites.Service, 310.) || !AGHFieldStation::Nearby(*Pawn)) return false;
                 return Send(*Journey, Action::Open, Step + 1);
             };
             const auto Order = [&](Action Command, int32 Definition, EExpect Expect = EExpect::Success)
@@ -109,7 +99,7 @@ namespace GH::JourneyTests
                     if (Copper <= 0) return false;
                 }
                 const FVector Side = (Sites.Port - Sites.Plateau).GetSafeNormal();
-                if (!Approach(Sites.Port + Side * (bFirst ? -1.2 : 1.2), 125.) ||
+                if (!ApproachMarker(*Pawn, Sites.Port + Side * (bFirst ? -1.2 : 1.2), 125.) ||
                     !AGHFieldStation::AtPort(*Pawn) || !Equip(Pack::EEntry::Sword)) return false;
                 if (!ReturnAt)
                 {
@@ -173,7 +163,7 @@ namespace GH::JourneyTests
                     case 7:
                         if (Pawn != Resident.Get() || Stone != 2 || Wood != 1 || Log.Wallet.Balance || Task.Id ||
                             Hunt.Stage != EGHQuest::Active) return Fail(TEXT("C 异星拒单后账目变化"));
-                        if (!Approach(Sites.Port, 190.) || !Peer || Peer->HeldItem() != EGHHeldItem::Drill ||
+                        if (!ApproachMarker(*Pawn, Sites.Port, 190.) || !Peer || Peer->HeldItem() != EGHHeldItem::Drill ||
                             !AGHFieldStation::AtPort(*Pawn)) return false;
                         return Depart(TEXT("A2"));
                     case 16:
@@ -204,10 +194,10 @@ namespace GH::JourneyTests
                     return Wait(*Journey, Journey->LastRequest().Id, 10);
                 case 10:
                     if (Stone || Log.Wallet.Balance != 2) return Fail(TEXT("A2 石材收购结算错误"));
-                    if (Equip(Pack::EEntry::Empty) && Approach(Trail[1], 175.)) ++Step;
+                    if (Equip(Pack::EEntry::Empty) && ApproachMarker(*Pawn, Trail[1], 175.)) ++Step;
                     return false;
                 case 11:
-                    if (!Approach(Sites.Training, 200.) || !AGHFieldStation::AtTraining(*Pawn)) return false;
+                    if (!ApproachMarker(*Pawn, Sites.Training, 200.) || !AGHFieldStation::AtTraining(*Pawn)) return false;
                     return Send(*Journey, Action::Open, 12);
                 case 12: return Order(Action::Hunt, Quests::DefaultQuest);
                 case 13:
@@ -221,7 +211,7 @@ namespace GH::JourneyTests
                     return Send(*Journey, Action::ReleaseCharge, 13);
                 }
                 case 14:
-                    if (Approach(Trail[1], 175.)) ++Step;
+                    if (ApproachMarker(*Pawn, Trail[1], 175.)) ++Step;
                     return false;
                 case 15: return Fly(TEXT("C"));
                 default: return false;

@@ -19,6 +19,7 @@ public:
     virtual void ReceivedPlayer() override;
     virtual void Destroyed() override;
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
+    bool SaveCharacter(bool bForce = false);
     void RejectLanding(const FText& Reason);
 
 private:
@@ -27,6 +28,11 @@ private:
     UFUNCTION(Server, Reliable)
     void ServerIdentify(const FString& Ticket, int32 ItemsVersion);
     void Disconnect();
+    void AfterSimulation(UWorld* World, ELevelTick TickType, float Delta);
+    int32 SavedJournal = 0, SavedBag = 0, SavedLayout = 0;
+    FGHAmmunition SavedAmmo;
+    double NextClockSave = 0.;
+    bool bWriteFailed = false;
     int32 PlayerSlot = INDEX_NONE;
     FGuid FlightId;
     double FlightDeadline = 0.;
@@ -100,5 +106,5 @@ private:
     friend class UGHPlanetTravel;
     FText Join(AGHInventoryPlayerController& Player, const FString& Ticket);
     FText FinishJoin(AGHInventoryPlayerController& Player);
-    void Leave(AGHInventoryPlayerController& Player);
+    bool Leave(AGHInventoryPlayerController& Player);
 };

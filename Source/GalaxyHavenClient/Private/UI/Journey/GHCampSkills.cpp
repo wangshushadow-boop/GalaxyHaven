@@ -5,6 +5,8 @@
 #include "Widgets/Text/STextBlock.h"
 #include "GameFramework/PlayerController.h"
 #include "Abilities/GHSkillCatalog.h"
+#include "Engine/World.h"
+#include "Galaxy/GHGalaxyGameState.h"
 #include "Debug/GHDebug.h"
 #include "Planet/GHPlanetCharacter.h"
 
@@ -33,6 +35,15 @@ namespace GH::Camp
             Character.Stamina(),int32(Debug::Read(Character.GetWorld(),EGHParam::StaminaLimit)),*Dash));
     }
 
+    FString UnlockHint(const UGHJourney& Journal, int32 RequiredQuest)
+    {
+        if (Journal.State().Quest.Unlocks(RequiredQuest)) return {};
+        const auto* World = Journal.GetWorld();
+        const auto* Game = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
+        const auto* Quest = Game ? Game->Catalogs().Quests().Find(RequiredQuest) : nullptr;
+        return Quest ? TEXT("需完成「") + Quest->Label + TEXT("」") : TEXT("前置委托未开放");
+    }
+
     FName SkillTag(A Command, int32 Id)
     {
         const TCHAR* Prefix = Command == A::Learn ? TEXT("CampLearn") : TEXT("CampDash");
@@ -55,8 +66,12 @@ namespace GH::Camp
                 {
                     if (!Owner.IsValid()) return FText::GetEmpty();
                     if (Op == A::Learn)
+                    {
+                        const FString Locked = UnlockHint(*Owner.Get(), Skill.RequiredQuest);
+                        if (!Locked.IsEmpty()) return FText::FromString(Skill.Label + TEXT("\n") + Locked);
                         return FText::FromString(FString::Printf(TEXT("%s%s\n%d 星币"),
                             Owner->State().Skills.Knows(Skill.Id) ? TEXT("已学") : TEXT("学习"), *Skill.Label, Skill.LearnPrice));
+                    }
                     const auto* PC = Cast<APlayerController>(Owner->GetOwner());
                     const auto* Pawn = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
                     const FString Status = Pawn ? SkillStatus(*Pawn, Owner->State(), Skill) : FString();

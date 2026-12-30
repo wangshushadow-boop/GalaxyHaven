@@ -1,5 +1,7 @@
 #include "Galaxy/GHInventoryGameMode.h"
 #include "Galaxy/GHGalaxyHost.h"
+#include "Players/GHCharacterRecord.h"
+#include "Containers/Ticker.h"
 #include "Galaxy/GHPlanetTravel.h"
 #include "Debug/GHBusinessValidation.h"
 #include "Inventory/GHItemCatalog.h"
@@ -68,16 +70,31 @@ FText AGHInventoryGameMode::Join(AGHInventoryPlayerController& Player, const FSt
     const auto& Planet = State->GetChart().Generation.PlanetId;
     if (Host->Worlds.FindRef(Planet).Get() != GetWorld()) return INVTEXT("目标星球已关闭，请重新连接。");
     auto& Slot = Host->Players.FindOrAdd(Id);
+    if (Slot.Current.IsEmpty() && Slot.Online.IsExplicitlyNull() && FGHCharacterRecord::Read.IsBound())
+    {
+        FGHCharacterRecord Saved;
+        if (!FGHCharacterRecord::Read.Execute(Host->Seed, Id, Saved))
+            return INVTEXT("无法读取角色存档，请检查存档版本或其他专服是否占用。");
+        if (!Saved.Planet.IsEmpty()) Slot.Restore(MoveTemp(Saved), Host->Entry);
+    }
     if (Player.FlightId.IsValid()) Player.FlightDeadline = Slot.Flight.Deadline;
     const auto Login = Slot.Admit(Planet, Host->Entry, Player.FlightId, FPlatformTime::Seconds());
     if (Login == FGHPlayerSlot::ELogin::Refused)
         return !Slot.Online.IsExplicitlyNull() ? INVTEXT("该角色已在线。") : INVTEXT("航班或目的地无效，请重新登录。");
     if (Login == FGHPlayerSlot::ELogin::Redirect)
     {
-        auto* Home = Host->Worlds.FindRef(Slot.Current).Get();
-        const int32 Port = Home ? FGHGalaxyHost::ListeningPort(*Home) : 0;
-        if (!Port || !GH::Players::IsLoopback(Player.GetNetConnection())) return INVTEXT("上次所在星球暂不可用，请重试。");
-        Player.ClientTravel(FString::Printf(TEXT("127.0.0.1:%d"), Port), TRAVEL_Absolute);
+        if (!GH::Players::IsLoopback(Player.GetNetConnection())) return INVTEXT("不支持远程重定向。");
+        // 重启后目标世界可能尚未创建，和普通登船一样在网络分发结束后再开星。
+        FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateWeakLambda(&Player, [&Player, Id](float)
+        {
+            auto* Galaxy = FGHGalaxyHost::For(*Player.GetWorld());
+            const auto* Saved = Galaxy ? Galaxy->Players.Find(Id) : nullptr;
+            auto* Home = Saved ? Galaxy->Open(Saved->Current) : nullptr;
+            const int32 Port = Home ? FGHGalaxyHost::ListeningPort(*Home) : 0;
+            if (Port) Player.ClientTravel(FString::Printf(TEXT("127.0.0.1:%d"), Port), TRAVEL_Absolute);
+            else Player.RejectLanding(INVTEXT("上次所在星球暂不可用，请重试。"));
+            return false;
+        }));
         return {};
     }
     if (Player.FlightId.IsValid())
@@ -110,16 +127,23 @@ FText AGHInventoryGameMode::FinishJoin(AGHInventoryPlayerController& Player)
     auto Data = Slot->Offline ? MoveTemp(*Slot->Offline) : FGHOfflinePlayer{};
     Slot->Offline.Reset();
     Slot->Arrive(Planet, Data);
+    if (!Data.Session.Camp.IsValid() && Data.Session.Journal.Production.Places[0].Order.Stage == EGHOrder::Running)
+        Data.Session.Camp = AGHFieldStation::StationAt(*GetWorld(), EGHStationSite::Service);
     Player.Inventory->RestorePlayer(MoveTemp(Data.Inventory));
     Player.Session->RestorePlayer(MoveTemp(Data.Session));
+    if (!Player.SaveCharacter()) return INVTEXT("无法保存登陆地点，已取消本次交接。");
+    if (FGHCharacterRecord::Write.IsBound())
+        FWorldDelegates::OnWorldPostActorTick.AddUObject(&Player, &AGHInventoryPlayerController::AfterSimulation);
     return {};
 }
 
-void AGHInventoryGameMode::Leave(AGHInventoryPlayerController& Player)
+bool AGHInventoryGameMode::Leave(AGHInventoryPlayerController& Player)
 {
     auto* Host = FGHGalaxyHost::For(*GetWorld());
     auto* Slot = Host ? Host->Players.Find(Player.PlayerSlot) : nullptr;
-    if (!Slot || Slot->Online.Get(true) != &Player) return;
+    if (!Slot || Slot->Online.Get(true) != &Player) return true;
+    FWorldDelegates::OnWorldPostActorTick.RemoveAll(&Player);
+    const bool bSaved = Player.SaveCharacter(true);
     Player.PlayerSlot = INDEX_NONE;
     Player.StopSync();
     // 准备中断时原星快照仍有效，只有提交过的会话才需写回。
@@ -130,6 +154,9 @@ void AGHInventoryGameMode::Leave(AGHInventoryPlayerController& Player)
         Player.Inventory->ReleasePlayer(Data.Inventory);
     }
     Slot->Online.Reset();
+    // 写入失败的内存候选不能用于下次登录。重读上次完整提交，避免重复扣货或发奖。
+    if (!bSaved) *Slot = {};
+    return bSaved;
 }
 
 FString AGHInventoryGameMode::CheckOfflineLimits(int32 Wood, int32 Material) const
@@ -305,6 +332,7 @@ void AGHInventoryPlayerController::StopSync()
 
 void AGHInventoryPlayerController::EndPlay(const EEndPlayReason::Type Reason)
 {
+    if (auto* Mode = GetWorld()->GetAuthGameMode<AGHInventoryGameMode>()) Mode->Leave(*this);
     StopSync();
     Super::EndPlay(Reason);
 }

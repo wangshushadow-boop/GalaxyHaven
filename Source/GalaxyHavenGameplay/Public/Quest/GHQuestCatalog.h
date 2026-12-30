@@ -10,10 +10,10 @@ struct FGHLootCatalog;
 
 // 固定值参与目录版本，接单时锁定目标类型和对应的怪物或材料。
 UENUM()
-enum class EGHQuestKind : uint8 { None = 0, Defeat = 1, FieldHunt = 2, Gather = 3 };
+enum class EGHQuestKind : uint8 { None = 0, Defeat = 1, FieldHunt = 2, Gather = 3, Freight = 4, Craft = 5 };
 
 USTRUCT()
-struct GALAXYHAVENGAMEPLAY_API FGHQuestDefinition
+struct GALAXYHAVENGAMEPLAY_API FGHQuestTerms
 {
     GENERATED_BODY()
     UPROPERTY() int32 Id = 0;
@@ -23,9 +23,17 @@ struct GALAXYHAVENGAMEPLAY_API FGHQuestDefinition
     UPROPERTY() uint8 Material = GH::Inventory::ResourceCount;
     UPROPERTY() int32 Target = 0;
     UPROPERTY() int32 Reward = 0;
-    UPROPERTY(NotReplicated) uint8 Bindings = 0;
+    UPROPERTY() FString Origin;
+    UPROPERTY() FString Destination;
+};
 
-    bool NeedsInventory() const { return Kind == EGHQuestKind::Gather; }
+// 可调参数与前置条件只在接单前使用。入账始终读取角色已接受的条款。
+USTRUCT()
+struct GALAXYHAVENGAMEPLAY_API FGHQuestDefinition : public FGHQuestTerms
+{
+    GENERATED_BODY()
+    UPROPERTY() int32 Prerequisite = 0;
+    UPROPERTY(NotReplicated) uint8 Bindings = 0;
 };
 
 // 与委托目录一起发布，专服登记命中和结算贡献使用同一组参数。
@@ -52,6 +60,8 @@ namespace GH::Quests
 {
     inline constexpr int32 DefaultQuest = 5001;
     inline constexpr int32 FirstVoyage = 5010;
+
+    bool FreightStop(const FString& PlanetId);
 
     // 目录校验和击败结算共用地点映射，切换战术不影响委托资格。
     constexpr EGHQuestKind KindForSite(EGHMonsterSite Site)

@@ -1,4 +1,5 @@
 #include "Debug/GHBusinessValidation.h"
+#include "Data/GHDataTables.h"
 #include "Data/GHOfferRules.h"
 #include "Players/GHPlayerSession.h"
 #include "Production/GHOrderRules.h"
@@ -8,6 +9,7 @@
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
+#include "Galaxy/GHGalaxyHost.h"
 #include "Galaxy/GHInventoryGameMode.h"
 #include "GameFramework/PlayerController.h"
 
@@ -88,6 +90,18 @@ namespace GH::Debug
             const auto& Catalogs = Game ? Game->Catalogs().Offers() : Loaded;
             for (const auto* Catalog : {&Catalogs.Shops, &Catalogs.Recipes, &Catalogs.Facilities})
                 if (auto Error = Offers::CheckQuantities(*Catalog, Values); !Error.IsEmpty()) return Error;
+            TArray<Offers::FMarket, TInlineAllocator<6>> Markets;
+            Markets.Add({&Catalogs, Values});
+            // 免费转乘可组合本星试调价、其他星实价以及尚未开星的基准价。
+            if (const auto* Host = World ? FGHGalaxyHost::For(*World) : nullptr)
+            {
+                Markets.Add({&Catalogs, Data::ParameterDefaults()});
+                for (const auto& [Id, Peer] : Host->Worlds)
+                    if (Peer.IsValid() && Peer.Get() != World)
+                        if (const auto* Other = Peer->GetGameState<AGHGalaxyGameState>())
+                            Markets.Add({&Other->Catalogs().Offers(), {}});
+            }
+            if (auto Error = Offers::CheckEconomy(Markets); !Error.IsEmpty()) return Error;
         }
         if (!bLimits) return {};
 #if WITH_SERVER_CODE

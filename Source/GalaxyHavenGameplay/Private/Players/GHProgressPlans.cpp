@@ -11,7 +11,7 @@ namespace GH::Players
         const FGHInventorySnapshot* Bag, FGHQuestLog* Out)
     {
         using R = EGHResult;
-        const bool bGather = Offer && Offer->NeedsInventory();
+        const bool bGather = Offer && Offer->Kind == EGHQuestKind::Gather;
         if (bGather && (!Bag || Bag->Revision <= 0 || Bag->Layout.Version <= 0)) return R::NotReady;
         auto Next = Journal.Quest;
         const auto Status = Quests::AcceptQuest(Next, Offer, bGather ? Bag->Revision : 0);
@@ -26,17 +26,18 @@ namespace GH::Players
         return R::Success;
     }
 
-    EGHResult TurnIn(FGHQuestLog& Log, int32 Id, FGHWallet& Wallet)
+    EGHResult TurnIn(FGHQuestLog& Log, int32 Id, FGHWallet& Wallet, const FString& PlanetId)
     {
-        return Quests::Claim(Log, Id, [&Wallet](int32 Reward)
+        return Quests::Claim(Log, Id, PlanetId, [&Wallet](int32 Reward)
         {
             return Economy::ApplyBalance(Wallet.Balance, Reward);
         });
     }
 
-    EGHResult Learn(FGHSkillBook& Skills, FGHWallet& Wallet, const FGHSkillDefinition* Skill)
+    EGHResult Learn(FGHSkillBook& Skills, FGHWallet& Wallet,
+        const FGHSkillDefinition* Skill, const FGHQuestLog& Quests)
     {
-        if (const auto Check = Skills.CheckLearn(Skill); Check != EGHResult::Success) return Check;
+        if (const auto Check = Skills.CheckLearn(Skill, Quests); Check != EGHResult::Success) return Check;
         const auto Debit = Economy::ApplyBalance(Wallet.Balance, -int64(Skill->LearnPrice));
         if (Debit == EGHResult::Success) Skills.RecordLearning(Skill->Id);
         return Debit;

@@ -236,6 +236,67 @@ bool FGHQuestCatalogTest::RunTest(const FString&)
             GH::Players::TurnIn(Task, 5291, Purse) == EGHResult::Success && GH::Players::TurnIn(Task, 5291, Purse) == EGHResult::Already &&
             Purse.Balance == 75 && CheckAcceptQuest(Task, 5291) == EGHResult::Already);
     }
+    {
+        using R = EGHResult;
+        using GH::Players::TurnIn;
+        auto Variants = Rows;
+        auto* Contract = Variants.Quests.FindByPredicate([](const auto& Q){ return Q.Id == 5011; });
+        FGHQuestCatalog Changed;
+        const auto Publish = [&]{ return BuildCatalog(Variants, Changed, Monsters, Loot); };
+        const auto* Offer = Catalog.Find(5011);
+        if (!TestTrue(TEXT("货运绑定初林、铜丘、三块板与二十四星币"), Contract && Offer && Offer->Kind == Kind::Freight &&
+            Offer->Origin == TEXT("A1") && Offer->Destination == TEXT("B1") && Offer->Material == Plank &&
+            Offer->Target == 3 && Offer->Reward == 24)) return false;
+        Contract->Destination = TEXT("H1");
+        TestTrue(TEXT("家园不能进入公共货运目录"), Publish().Contains(TEXT("Destination")));
+        Contract->Destination = TEXT("A2");
+        TestTrue(TEXT("只改终点使旧报价失效"), Publish().IsEmpty() && Changed.Version != DefaultVersion);
+        Contract->Enabled = TEXT("Off");
+        TestTrue(TEXT("可下架新单"), Publish().IsEmpty() && !Changed.Find(Offer->Id));
+
+        FGHJournal J;
+        auto& Log = J.Quest;
+        FGHInventorySnapshot Bag;
+        FAmounts Initial{};
+        Initial[Plank] = 2;
+        Bag.Layout.Initialize(Initial);
+        Bag.Revision = 1;
+        const auto Load = [&](const TCHAR* At){ return LoadFreight(J, *Offer, At, Bag, Log); };
+        if (!TestTrue(TEXT("缺料、异地和绕过装货均不接单"),
+            Load(TEXT("A1")) == R::Missing && Load(TEXT("C")) == R::Blocked && AcceptQuest(Log, Offer) == R::Invalid &&
+            Log.Entries.IsEmpty() && Bag.Revision == 1 && Bag.Quantity(Plank) == 2)) return false;
+        if (!TestTrue(TEXT("装货从四块扣到一块，重复装货不生效"), Bag.PlanMaterials(Initial) == EChange::Success &&
+            Load(TEXT("A1")) == R::Success && Load(TEXT("A1")) == R::Already && Log.ReservedRevisions() == 1 &&
+            Log.Get(5011).Stage == EGHQuest::Ready && Bag.Quantity(Plank) == 1 && Bag.Revision == 3)) return false;
+        auto Duplicate = Log;
+        Duplicate.Entries.Add(Log.Entries[0]);
+        TestTrue(TEXT("存档拒绝重复货单"), Log.Valid(Bag.Revision) && !Duplicate.Valid(Bag.Revision));
+        TestTrue(TEXT("中转不收货，目的地开放时不退货"),
+            TurnIn(Log, 5011, J.Wallet, TEXT("C")) == R::Blocked && !J.Wallet.Balance &&
+            ReturnFreight(Log, 5011, TEXT("C"), Bag) == R::Blocked);
+        auto Refund = Log;
+        J.Wallet.Balance = MAX_int64;
+        TestTrue(TEXT("余额已满时仍可重试"), TurnIn(Log, 5011, J.Wallet, TEXT("B1")) == R::WalletLimit &&
+            Log.Get(5011).Stage == EGHQuest::Ready);
+        J.Wallet.Balance = 0;
+        TestTrue(TEXT("下架后仍只按已接快照结算一次"), TurnIn(Log, 5011, J.Wallet, TEXT("B1")) == R::Success &&
+            TurnIn(Log, 5011, J.Wallet, TEXT("B1")) == R::Already && J.Wallet.Balance == 24 &&
+            Log.Completed(5011) && !Log.ReservedRevisions() && Bag.Quantity(Plank) == 1);
+
+        Refund.Entries[0].Destination = TEXT("Closed");
+        Bag.MaterialLimit = 3;
+        TestTrue(TEXT("终点关闭，只有主星准退，满包保留整单"),
+            TurnIn(Refund, 5011, J.Wallet, TEXT("C")) == R::Blocked &&
+            ReturnFreight(Refund, 5011, TEXT("A1"), Bag) == R::Blocked &&
+            ReturnFreight(Refund, 5011, TEXT("C"), Bag) == R::NoRoom &&
+            Refund.Get(5011).ReturnDue() && Bag.Quantity(Plank) == 1);
+        Bag.MaterialLimit = 4;
+        TestTrue(TEXT("退货后不算履约，不可领奖、重接或再次退货"),
+            ReturnFreight(Refund, 5011, TEXT("C"), Bag) == R::Success &&
+            ReturnFreight(Refund, 5011, TEXT("C"), Bag) == R::Already &&
+            TurnIn(Refund, 5011, J.Wallet, TEXT("B1")) == R::Already && CheckAcceptQuest(Refund, 5011) == R::Already &&
+            Refund.Valid(Bag.Revision) && !Refund.Completed(5011) && !Refund.ReservedRevisions() && Bag.Quantity(Plank) == 4 && J.Wallet.Balance == 24);
+    }
     const int32 Expected = Catalog.Entries.Num() + 1;
     const int32 QuestCount = Rows.Quests.Num(), MonsterCount = MonsterRows.Num();
     const int32 TableCount = LootRows.Tables.Num(), EntryCount = LootRows.Entries.Num();
@@ -320,6 +381,12 @@ bool FGHQuestCatalogTest::RunTest(const FString&)
     BadQuest(TEXT("重复"), [](auto& Bad){ Bad.Quests.Last().Id = 7092; });
     BadQuest(TEXT("重复"), [](auto& Bad){ Bad.Quests.Last().Id = 6091; });
     BadMonster(TEXT("重复"), [](auto& Bad){ Bad.Last().Id = 7092; });
+    BadQuest(TEXT("Prerequisite"), [](auto& Bad){ Bad.Quests[0].Prerequisite = 9999; });
+    BadQuest(TEXT("Prerequisite"), [](auto& Bad)
+    {
+        Bad.Quests[0].Prerequisite = Bad.Quests[1].Id;
+        Bad.Quests[1].Prerequisite = Bad.Quests[0].Id;
+    });
     BadQuest(TEXT("Enabled"), [](auto& Bad){ Bad.Quests[0].Enabled = TEXT("Yes"); });
     BadQuest(TEXT("Behavior"), [](auto& Bad){ Bad.Quests[0].Behavior = TEXT("Talk"); });
     BadQuest(TEXT("Material"), [](auto& Bad){ Bad.Quests[0].Material = TEXT("Wood"); });
@@ -434,8 +501,8 @@ bool FGHQuestCatalogTest::RunTest(const FString&)
         const auto* Dash = Live->Skills().Find(GH::Skills::DefaultDash);
         const auto* Sale = Live->Offers().Shops.Find(1002);
         TestTrue(TEXT("学疾步再出售一批木材，最终剩 8 木和 4 星币"),
-            Dash && Sale && GH::Players::Learn(Journal.Skills, Journal.Wallet, Dash) == R::Success &&
-            GH::Players::Learn(Journal.Skills, Journal.Wallet, Dash) == R::Already && !Journal.Wallet.Balance &&
+            Dash && Sale && GH::Players::Learn(Journal.Skills, Journal.Wallet, Dash, Journal.Quest) == R::Success &&
+            GH::Players::Learn(Journal.Skills, Journal.Wallet, Dash, Journal.Quest) == R::Already && !Journal.Wallet.Balance &&
             GH::Economy::Exchange(Sale, Bag, Journal.Wallet.Balance, World) == R::Success &&
             Bag.Quantity(Wood) == 8 && Journal.Wallet.Balance == 4 && Journal.Skills.Knows(Dash->Id));
     }

@@ -1,4 +1,5 @@
 #include "Players/GHPlayerSession.h"
+#include "Data/GHBusinessDefaults.h"
 #include "Engine/World.h"
 #include "Net/UnrealNetwork.h"
 #include "Production/GHOrderRules.h"
@@ -19,6 +20,8 @@ void UGHPlayerSession::RestorePlayer(FGHSessionSnapshot&& Saved)
 {
     if (bBound || !GetOwner()->HasAuthority()) return;
     Journal = MoveTemp(Saved.Journal);
+    if (!Journal.Wallet.RentGoal) Journal.Wallet.RentGoal = GetDefault<UGHOfferTuning>()->FirstRentGoal;
+    JoinedAt = FPlatformTime::Seconds();
     Rewards = MoveTemp(Saved.Rewards);
     Rewards.Refresh(Journal.Loot);
     Journal.Camp = Saved.Camp.Get();
@@ -28,21 +31,27 @@ void UGHPlayerSession::RestorePlayer(FGHSessionSnapshot&& Saved)
     if (Rewards.HasDeferred()) FGHRewardQueue::Resume.ExecuteIfBound(*this);
 }
 
-void UGHPlayerSession::CommitWallet(FGHWallet Wallet)
+int64 UGHPlayerSession::PlayedMs() const
 {
-    ++Journal.Revision;
-    if (Wallet.Balance == Journal.Wallet.Balance) return;
-    Journal.Wallet = Wallet;
-    Journal.WalletChanged = Journal.Revision;
+    // 换星和退出先保存本段时长。新会话只恢复累计值，不跨进程保存单调时钟。
+    const int64 Current = bBound ? int64((FPlatformTime::Seconds() - JoinedAt) * 1000.) : 0;
+    return Journal.Wallet.PlayedMs + FMath::Min(Current, MAX_int64 - Journal.Wallet.PlayedMs);
 }
 
-void UGHPlayerSession::CommitLearning(FGHSkillBook&& Skills, FGHWallet Wallet)
+void UGHPlayerSession::CommitWallet(const FGHWallet& Wallet)
+{
+    ++Journal.Revision;
+    if (Wallet.Balance != Journal.Wallet.Balance) Journal.WalletChanged = Journal.Revision;
+    Journal.Wallet.Settle(Wallet.Balance, !Journal.Skills.Learned.IsEmpty(), PlayedMs());
+}
+
+void UGHPlayerSession::CommitLearning(FGHSkillBook&& Skills, const FGHWallet& Wallet)
 {
     Journal.Skills = MoveTemp(Skills);
     CommitWallet(Wallet);
 }
 
-void UGHPlayerSession::CommitQuest(FGHQuestLog&& Quest, FGHWallet Wallet)
+void UGHPlayerSession::CommitQuest(FGHQuestLog&& Quest, const FGHWallet& Wallet)
 {
     Journal.Quest = MoveTemp(Quest);
     CommitWallet(Wallet);
@@ -58,6 +67,7 @@ void UGHPlayerSession::CollectReward()
 void UGHPlayerSession::ReleasePlayer(FGHSessionSnapshot& Out)
 {
     if (!bBound) return;
+    Journal.Wallet.PlayedMs = PlayedMs();
     bBound = false;
     if (RewardTimer.IsValid()) GetWorld()->GetTimerManager().ClearTimer(RewardTimer);
     Work.Pause(*this, &Out.Production);

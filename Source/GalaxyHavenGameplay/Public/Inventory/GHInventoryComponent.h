@@ -147,6 +147,7 @@ struct FGHAmmunition
     UPROPERTY() int32 Arrows = 0;
     UPROPERTY() int32 Reserve = 0;
     UPROPERTY() TArray<uint8> Spent;
+    bool operator==(const FGHAmmunition&) const = default;
 };
 
 struct FGHPlayerInventory

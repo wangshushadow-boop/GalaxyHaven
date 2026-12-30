@@ -1,2 +1,2 @@
-Name,Id,Enabled,Behavior,Label,MonsterId,Material,Target,Reward,Comment
-Quest_5291,5291,On,Gather,备齐金属,0,Metal,5,75,接单后累计采集五份金属，交单保留材料
+Name,Id,Enabled,Behavior,Label,MonsterId,Material,Target,Reward,Origin,Destination,Prerequisite,Comment
+Quest_5291,5291,On,Gather,备齐金属,0,Metal,5,75,-,-,0,接单后累计采集五份金属，交单保留材料

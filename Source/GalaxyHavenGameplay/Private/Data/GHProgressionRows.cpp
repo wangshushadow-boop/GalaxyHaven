@@ -3,6 +3,7 @@
 #include "Combat/GHMonsterCatalog.h"
 #include "Data/GHCatalogInteger.h"
 #include "Data/GHDataTables.h"
+#include "Data/GHJourneyRows.h"
 #include "Debug/GHDebug.h"
 #include "Misc/CommandLine.h"
 #include "Rewards/GHLootTable.h"
@@ -29,7 +30,24 @@ namespace GH::Data
         FGHMonsterCatalog Species;
         if (auto Error = Monsters::LoadCatalog(Species, Loot, nullptr); !Error.IsEmpty()) return Error;
         FGHQuestCatalog QuestsOut;
-        return Quests::LoadCatalog(QuestsOut, Species, Loot, nullptr);
+        if (auto Error = Quests::LoadCatalog(QuestsOut, Species, Loot, nullptr); !Error.IsEmpty()) return Error;
+        // 检查跨表解锁关系，不依赖运行中的世界和玩家。停用的委托不能阻塞正式成长路线。
+        for (const auto& Skill : SkillsOut.Entries)
+            if (Skill.RequiredQuest && !QuestsOut.Find(Skill.RequiredQuest))
+                return FString::Printf(TEXT("技能 %d 引用无效委托 %d"), Skill.Id, Skill.RequiredQuest);
+        TArray<FGHRecipeRow> Recipes;
+        if (auto Error = Read(TEXT("Economy/Recipes"), Recipes); !Error.IsEmpty()) return Error;
+        for (const auto& Recipe : Recipes)
+            if (Recipe.Enabled == TEXT("On") && Recipe.RequiredQuest && !QuestsOut.Find(Recipe.RequiredQuest))
+                return FString::Printf(TEXT("配方 %d 引用无效委托 %d"), Recipe.Id, Recipe.RequiredQuest);
+        for (const auto& Task : QuestsOut.Entries)
+            if (Task.Kind == EGHQuestKind::Craft && !Recipes.ContainsByPredicate([&](const auto& Recipe)
+            {
+                return Recipe.Enabled == TEXT("On") && Recipe.Kind == TEXT("Work") && Recipe.RequiredQuest != Task.Id &&
+                    Inventory::MaterialIndex(Recipe.Product) == Task.Material;
+            }))
+                return FString::Printf(TEXT("制造委托 %d 缺少可用的加工配方"), Task.Id);
+        return {};
     }
 }
 

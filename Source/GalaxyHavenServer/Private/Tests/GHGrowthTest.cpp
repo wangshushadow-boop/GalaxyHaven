@@ -1,0 +1,154 @@
+#include "Players/GHPlayerSession.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Data/GHOfferCatalog.h"
+#include "Engine/Engine.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerController.h"
+#include "Inventory/GHInventoryComponent.h"
+#include "Journey/GHJourneyPlans.h"
+#include "Journey/GHJourneyService.h"
+#include "Misc/ScopeExit.h"
+#include "Planet/GHPlanetCharacter.h"
+#include "Quest/GHQuestPlans.h"
+#include "Tests/GHPlanetTestStage.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHGrowthTest, "GalaxyHaven.Server.Growth",
+    EAutomationTestFlags::ServerContext | EAutomationTestFlags::EngineFilter)
+
+bool FGHGrowthTest::RunTest(const FString&)
+{
+    UWorld* World = nullptr;
+    for (const auto& Context : GEngine->GetWorldContexts())
+        if (Context.World() && Context.World()->GetNetMode() == NM_DedicatedServer) World = Context.World();
+    if (!TestNotNull(TEXT("中央主星专服"), World)) return false;
+    return GH::PlanetTests::OnStage(*this, *World, [this, World](AGHHomeScene*, FVector)
+    {
+        using namespace GH;
+        using A = EGHAction;
+        using R = EGHResult;
+        using K = EGHQuestKind;
+        auto* Game = World->GetGameState<AGHGalaxyGameState>();
+        auto* Counter = AGHFieldStation::StationAt(*World, EGHStationSite::Service);
+        if (!TestTrue(TEXT("主星公共服务站"), Counter && Game->Planet().Role() == EGHPlanetRole::Hub)) return false;
+
+        TArray<AActor*> Actors;
+        ON_SCOPE_EXIT { for (auto* Actor : Actors) if (IsValid(Actor)) Actor->Destroy(); };
+        struct FUser
+        {
+            AGHPlanetCharacter* Pawn;
+            UGHPlayerSession* Session;
+            UGHInventoryComponent* Bag;
+        };
+        FUser Users[2]{};
+        for (auto& User : Users)
+        {
+            auto* PC = World->SpawnActor<APlayerController>();
+            const auto Foot = Counter->GetActorLocation() + Counter->GetActorUpVector() * 110. +
+                Counter->GetActorRightVector() * (&User == &Users[0] ? -150. : 150.);
+            User.Pawn = World->SpawnActor<AGHPlanetCharacter>(Foot, Counter->GetActorRotation());
+            Actors.Add(User.Pawn);
+            Actors.Add(PC);
+            if (!TestTrue(TEXT("创建两名独立玩家"), User.Pawn && PC)) return false;
+            User.Bag = NewObject<UGHInventoryComponent>(PC);
+            User.Bag->RegisterComponent();
+            User.Bag->RestorePlayer({});
+            User.Session = NewObject<UGHPlayerSession>(PC);
+            User.Session->RegisterComponent();
+            User.Session->RestorePlayer({});
+            PC->Possess(User.Pawn);
+        }
+
+        int32 Sequence = 0;
+        const auto Act = [&](FUser& User, A Action, int32 Id = 0, int32 Slot = INDEX_NONE)
+        {
+            const auto& J = User.Session->State();
+            const auto& Bag = User.Bag->GetSnapshot();
+            FGHJourneyRequest Intent;
+            Intent.Id = ++Sequence;
+            Intent.Action = Action;
+            Intent.DefinitionId = Id;
+            Intent.EquipmentSlot = Slot;
+            Intent.Journal = J.Revision;
+            Intent.Inventory = Bag.Revision;
+            Intent.Layout = Bag.Layout.Version;
+            Intent.OrderId = J.Production.Places[0].Order.Id;
+            Intent.OrderStage = J.Production.Places[0].Order.Stage;
+            Intent.CatalogVersion = Journey::SelectDefinition(*Game, Action, Id).Version;
+            Intent.PriceVersion = Offers::QuoteVersion(Action, World, Intent.CatalogVersion);
+            Intent.Motion.Fighter = User.Pawn;
+            Intent.Motion.Life = User.Pawn->Actions().Life();
+            return FGHJourneyService::Decide(*User.Session, Intent);
+        };
+        auto& Owner = Users[0];
+        auto& Peer = Users[1];
+        const auto& J = Owner.Session->State();
+        const auto& Bag = Owner.Bag->GetSnapshot();
+        FText Error;
+        Inventory::FAmounts Materials{};
+        Materials[Inventory::Wood] = 3;
+        Materials[Inventory::Metal] = 2;
+        if (!TestTrue(TEXT("公共加工无需私人设施"), Act(Owner, A::Open) == R::Success && Act(Peer, A::Open) == R::Success &&
+            Owner.Bag->ApplyMaterials(Materials, Bag.Revision, Error) && J.Camp == Counter && Peer.Session->State().Camp == Counter))
+            return false;
+        const int32 Before = Bag.Revision;
+        if (!TestTrue(TEXT("不能提前学技能或制造进阶装备"), Act(Owner, A::Learn, 3004) == R::Blocked &&
+            Act(Owner, A::Learn, 3005) == R::Blocked && Act(Owner, A::CraftRecipe, 2013) == R::Blocked &&
+            Act(Owner, A::Accept, 5015) == R::NotReady && Bag.Revision == Before && !J.Wallet.Balance)) return false;
+
+        if (!TestTrue(TEXT("共用设备同时开工"), Act(Owner, A::Accept, 5014) == R::Success &&
+            Act(Peer, A::StartRecipe, 2001) == R::Success)) return false;
+        for (int32 N = 1; N <= 4; ++N)
+        {
+            if (!TestTrue(TEXT("只扣本人原料，按交单时的制造熟练度缩短新单工时"),
+                Act(Owner, A::StartRecipe, 2001) == R::Success && Bag.Quantity(Inventory::Wood) == 8 - N * 2 &&
+                J.Production.Places[0].Order.DurationMs == (N == 1 ? 3000 : 2700))) return false;
+            // 只推进本人的离线计时。交付仍经过服务端的原料、工位和领取校验。
+            FGHSessionSnapshot Saved;
+            Owner.Session->ReleasePlayer(Saved);
+            Saved.Production.FindChecked(0).Remaining = 0.f;
+            Owner.Session->RestorePlayer(MoveTemp(Saved));
+            if (!TestTrue(TEXT("本人可领且不能重复领，另一位的同号工单仍在加工"),
+                Act(Owner, A::Collect) == R::Success && Act(Owner, A::Collect) != R::Success &&
+                Bag.Quantity(Inventory::Plank) == N && Peer.Session->State().Production.Places[0].Order.Stage == EGHOrder::Running &&
+                !Peer.Bag->GetSnapshot().Quantity(Inventory::Plank))) return false;
+            if (N == 1 && !TestTrue(TEXT("领取后解锁制造进阶任务"), Act(Owner, A::TurnIn, 5014) == R::Success &&
+                Act(Owner, A::Accept, 5015) == R::Success)) return false;
+        }
+        const auto* PackItem = Pack::FindItem(TEXT("VoyagePack"));
+        if (!TestTrue(TEXT("已完成尚未交单不能制造，交单后扣三板两金属，穿戴后扩容六格"),
+            PackItem && Act(Owner, A::CraftRecipe, 2013) == R::Blocked && Act(Owner, A::TurnIn, 5015) == R::Success &&
+            J.Quest.Proficiency(K::Craft) == 2 && Act(Owner, A::CraftRecipe, 2013) == R::Success &&
+            Bag.Quantity(Inventory::Plank) == 1 && !Bag.Quantity(Inventory::Metal) &&
+            Act(Owner, A::Wear, 0, Bag.Layout.EquipmentSource(PackItem->Entry)) == R::Success &&
+            Bag.Layout.BonusSlots() == 6 && !Peer.Bag->GetSnapshot().Layout.BonusSlots())) return false;
+
+        // 模拟资源星采集和击败的权威事件，真实接单、交单、学习、授予和施放均经旅程入口。
+        for (int32 Id : {5010, 5012, 5001, 5013})
+        {
+            if (!TestTrue(TEXT("顺序接取探索与讨伐委托"), Act(Owner, A::Accept, Id) == R::Success)) return false;
+            auto Next = J.Quest;
+            const auto& Goal = Next.Get(Id);
+            if (Goal.Kind == K::Gather)
+            {
+                Inventory::FAmounts Yield{};
+                Yield[Goal.Material] = Goal.Target;
+                if (!TestTrue(TEXT("采集材料和进度使用同一库存版本"), Owner.Bag->ApplyMaterials(Yield, Bag.Revision, Error) &&
+                    Quests::CreditGather(Next, Yield, Bag.Revision, EGHPlanetRole::Resource))) return false;
+            }
+            else for (int32 N = 0; N < Goal.Target; ++N) Quests::CreditDefeat(Next, Goal.Kind, Goal.MonsterId);
+            Owner.Session->CommitQuest(MoveTemp(Next), J.Wallet);
+            if (!TestTrue(TEXT("每次交单增加对应路线熟练度"), Act(Owner, A::TurnIn, Id) == R::Success)) return false;
+        }
+        const int64 Coins = J.Wallet.Balance;
+        if (!TestTrue(TEXT("新技能须学习，重复申请不扣钱"), J.Quest.Proficiency(K::Gather) == 2 &&
+            J.Quest.Proficiency(K::Defeat) == 2 && Act(Owner, A::Learn, 3004) == R::Success &&
+            Act(Owner, A::Learn, 3005) == R::Success && Act(Owner, A::Learn, 3005) == R::Already &&
+            J.Wallet.Balance == Coins - 43 && Owner.Pawn->KnowsDash(3004) && Owner.Pawn->KnowsDash(3005))) return false;
+        Owner.Pawn->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+        const int32 Stamina = Owner.Pawn->Stamina();
+        return TestTrue(TEXT("突阵实际消耗体力并进入冷却"), Act(Owner, A::Dash, 3005) == R::Success &&
+            Owner.Pawn->Stamina() < Stamina && Owner.Pawn->DashCooldownMs(3005) > 0 && !Peer.Pawn->KnowsDash(3005));
+    });
+}
+#endif

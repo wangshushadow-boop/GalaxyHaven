@@ -17,6 +17,8 @@ struct FGHPlanetHold
     void Exchange(FGHOfflinePlayer& Data);
 };
 
+struct FGHCharacterRecord;
+
 struct FGHPlayerSlot
 {
     struct FFlight
@@ -33,6 +35,8 @@ struct FGHPlayerSlot
     FString Current;
     FFlight Flight;
 
+    void Restore(FGHCharacterRecord&& Record, const FString& Entry);
+    FGHCharacterRecord Capture(const UGHPlayerSession& Session, const UGHInventoryComponent& Inventory) const;
     ELogin Admit(const FString& Planet, const FString& Entry, FGuid FlightId, double Now);
     FString CheckArrival(const UWorld& World, const FString& Planet, const FGHInventorySnapshot& Bag,
         const FGHJournal& Journal) const;

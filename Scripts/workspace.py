@@ -385,6 +385,13 @@ def wait_for_server(server, log, timeout=120):
     raise ValueError(f"等待联调服务端监听超时，请检查 {log}")
 
 
+def character_names(value):
+    names = value.lower().split(",")
+    if len(names) != 2 or len(set(names)) != 2 or any(not re.fullmatch("[a-z0-9_-]{1,32}", n) for n in names):
+        raise argparse.ArgumentTypeError("请指定两个不同的角色编号，用英文逗号分隔。限 1 至 32 位字母、数字、下划线或短横线")
+    return "+".join(names)
+
+
 def player_tickets(count=2):
     return {f"Client{i+1}": secrets.token_hex(32) for i in range(count)}
 
@@ -570,6 +577,7 @@ def main():
     launch.add_argument("--all-items", action="store_true", help="本机测试服开局发放全部可用物品")
     launch.add_argument("--clients", choices=("1", "2", "ask"), help="本机游戏窗口数量，默认 1 个，ask 在启动前询问")
     launch.add_argument("--address", default="127.0.0.1:7777", help="分开启动的本机专服和客户端地址")
+    launch.add_argument("--characters", type=character_names, help="本机专服的两个稳定角色编号，默认 local1,local2")
     launch.add_argument("--slot", type=int, choices=(1, 2), help="本机客户端玩家槽，重连时沿用，默认 1")
     launch.add_argument("--seed", type=seed_value, help="服务端的银河种子")
     launch.add_argument("--planet", help="星球目录中的可登陆编号，省略时由专服选取默认星球")
@@ -604,6 +612,14 @@ def main():
             parser.error("--all-items 仅适用于 run play 或 run multiplayer")
         # UE 专服默认串行执行 ParallelFor。整球区块只读同一份快照，可按区块并行。
         server_flags = ["-useperfthreads"]
+        # 每次启动重发临时票。专服按名单绑定独立于票据和端口的角色，测试场与物品注入不写正式档。
+        persistent = (args.mode in ("play", "server", "multiplayer") and not args.debug_world and
+                      not args.all_items and not args.training and not args.debug_replay and
+                      args.planet in (None, "C") and args.diameter is None and not args.planet_template)
+        if args.characters and not persistent:
+            parser.error("--characters 仅适用于正式主星入口的 play、server 或 multiplayer")
+        if persistent:
+            server_flags.append("-GHCharacters=" + (args.characters or "local1+local2"))
         if args.training:
             server_flags.append("-GHCombatTraining")
         if args.all_items:

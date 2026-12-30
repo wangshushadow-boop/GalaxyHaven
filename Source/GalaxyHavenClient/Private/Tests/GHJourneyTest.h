@@ -20,6 +20,17 @@ namespace GH::JourneyTests
     using Result = EGHResult;
     enum class EExpect { Success, Refusal, Full, Replay, Conflict, WrongStation, ResourceRace, Stale, Blocked, NotReady };
 
+    inline bool ApproachMarker(AGHPlanetCharacter& Pawn, FVector PointM, double RangeCm)
+    {
+        const FVector Delta = Planet::FrameFor(Pawn.GetWorld()).ToWorld(PointM) - Pawn.GetActorLocation();
+        if (Delta.Size() > RangeCm)
+        {
+            Pawn.AddMovementInput(FVector::VectorPlaneProject(Delta, Pawn.GetActorUpVector()).GetSafeNormal(), .65f);
+            return false;
+        }
+        return Pawn.GetVelocity().SizeSquared() < 100. && Pawn.Actions().Allows(EGHMotion::Interact);
+    }
+
     // 回执、日志和库存可能分帧到达。所有旅程场景等三者对齐后再推进。
     struct FJourneyTest
     {

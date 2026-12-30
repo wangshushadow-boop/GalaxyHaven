@@ -18,3 +18,5 @@ WashCopper_Stone,2010,Stone,3,分选铜矿需要的原石
 WashCopper_Wood,2010,Wood,1,洗矿槽的木质滤料
 ReclaimWood_Plank,2011,Plank,1,拆成短木材的板料
 CrushBricks_Brick,2012,Brick,2,粉碎两份砖料
+VoyagePack_Plank,2013,Plank,3,制作远航背包需要三块木板
+VoyagePack_Metal,2013,Metal,2,制作远航背包的金属框架

@@ -19,6 +19,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHSkillDefinition
     UPROPERTY() int32 CooldownMs = 0;
     UPROPERTY() int32 DurationMs = 0;
     UPROPERTY() double Speed = 0;
+    UPROPERTY() int32 RequiredQuest = 0;
     UPROPERTY(NotReplicated) uint8 Bindings = 0;
 
     bool Supports(EGHAction Action) const

@@ -20,7 +20,7 @@ namespace GH::CatalogLateJoin
     using A = EGHAction;
     using R = EGHResult;
     using P = EGHParam;
-    enum class EStep { Open, Begin, Tune, TuneRecipe, RejectRecipe, TuneFacility, Sync, WaitPeer, FirstPickup, Mine, Sell, Buy, SecondOrder,
+    enum class EStep { Open, Begin, Tune, TuneRecipe, RejectRecipe, TuneFacility, Sync, WaitPeer, FirstPickup, Restock, Mine, Sell, Buy, SecondOrder,
                        Full, Expand, SecondPickup, OldPrice, NewPrice };
 
     struct FRun
@@ -139,7 +139,8 @@ namespace GH::CatalogLateJoin
                 if (Refusal.Status != TEXT("Invalid") || !Refusal.Detail.Contains(TEXT("Recipes.Quantity")) ||
                     Refusal.Revision != 0 || Catalog.Recipes.Revision != 0 || Recipe->Quantity.Get(World) != 1)
                     return Fail(TEXT("超限配方未整批拒绝或影响了旧报价"));
-                Edit = Service->Submit({{OrderPlanks->Id,3}});
+                // 四木制三板时购料花 16，转售得 15。只提高产量会被收支校验拒绝。
+                Edit = Service->Submit({{OrderWood->Id,4},{OrderPlanks->Id,3}});
                 if (!Edit) return Fail(TEXT("配方调参提交失败"));
                 Step = EStep::TuneFacility;
                 return false;
@@ -209,6 +210,13 @@ namespace GH::CatalogLateJoin
                     Step = EStep::WaitPeer;
                 }
                 // 第二单开工时恰好能装下。加工期间交易买入一块木板，让实际领取空间不足。
+                if (Step == EStep::Restock)
+                {
+                    if (Bag.Quantity(Inventory::Wood) != InitialWood - 1) return Fail(TEXT("补采木材数量错误"));
+                    Pending = Session->SendDefinition(A::StartRecipe, RecipeId);
+                    Step = EStep::Mine;
+                    return false;
+                }
                 if (Step == EStep::Mine)
                 {
                     if (Workplace.Order.Id != 2 || Bag.MaterialLimit != 4 || Bag.Quantity(Inventory::Plank) != InitialPlanks + 1)
@@ -264,12 +272,12 @@ namespace GH::CatalogLateJoin
                 }
                 const bool bFirst = Step == EStep::FirstPickup;
                 if (Workplace.Order.Stage != EGHOrder::Collected || Bag.Quantity(Inventory::Plank) != InitialPlanks + (bFirst ? 1 : 5) ||
-                    Bag.Quantity(Inventory::Wood) != InitialWood - (bFirst ? 2 : 4))
+                    Bag.Quantity(Inventory::Wood) != InitialWood - (bFirst ? 2 : 5))
                     return Fail(TEXT("领取数量或开工扣料错误"));
                 if (bFirst)
                 {
-                    Pending = Session->SendDefinition(A::StartRecipe, RecipeId);
-                    Step = EStep::Mine;
+                    Pending = Session->Send(A::Harvest);
+                    Step = EStep::Restock;
                     return false;
                 }
             }

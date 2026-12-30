@@ -11,6 +11,28 @@ VARIANT = ROOT / "Tests/GameData/ItemVariant"
 
 
 class ItemDefinitionsTest(unittest.TestCase):
+    def test_progression_unlocks(self):
+        quests = {r["Id"]: r for r in rows(DATA / "World/Quests.csv") if r["Enabled"] == "On"}
+        skills = {r["Id"]: r for r in rows(DATA / "Combat/Skills.csv") if r["Enabled"] == "On"}
+        recipes = {r["Id"]: r for r in rows(DATA / "Economy/Recipes.csv") if r["Enabled"] == "On"}
+        for row in (*skills.values(), *recipes.values()):
+            if row["RequiredQuest"] != "0":
+                self.assertIn(row["RequiredQuest"], quests, row["Name"])
+        for gate, route in (("3004", "Gather"), ("3005", "Defeat")):
+            skill = skills[gate]
+            goal = quests[skill["RequiredQuest"]]
+            self.assertEqual((goal["Behavior"], quests[goal["Prerequisite"]]["Behavior"]), (route, route))
+            self.assertGreaterEqual(int(goal["Reward"]), int(skill["LearnPrice"]))
+            self.assertEqual(skill["Behavior"], "Dash")
+            self.assertGreater(int(skill["Speed"]) * int(skill["DurationMs"]), 0)
+        pack = recipes["2013"]
+        goal = quests[pack["RequiredQuest"]]
+        self.assertEqual((goal["Behavior"], goal["Material"]), ("Craft", "Plank"))
+        self.assertEqual((pack["Kind"], pack["Station"]), ("Craft", "Portable"))
+        rule = next(r for r in default_rules() if r["Key"] == pack["Product"])
+        self.assertEqual(int(rule["ExtraSlots"]), 6)
+        self.assertEqual(next(r for r in rows(DATA / "Items/Items.csv") if r["Id"] == rule["Id"])["bStarter"], "false")
+
     def test_first_voyage(self):
         starters = {r["Id"] for r in rows(DATA / "Items/Items.csv") if r["bStarter"] == "true"}
         self.assertTrue({"19", "40", "41"} <= starters)

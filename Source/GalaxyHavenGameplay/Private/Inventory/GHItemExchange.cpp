@@ -145,6 +145,7 @@ bool UGHInventoryComponent::TryDrop(int32 Index, int32 Count, int32 LayoutVersio
     if (bDiscard)
     {
         if (ChangeInventory([&]{ return Take(Snapshot, nullptr); }) != EChange::Success) return false;
+        if (!GH::Players::CommitCharacter(GetOwner())) return false;
         GetOwner()->ForceNetUpdate();
         return true;
     }
@@ -192,6 +193,7 @@ EGHResult UGHInventoryComponent::PickUp(AGHGroundItem* Item)
     auto& Stack = Item->Contents;
     const auto Changed = ChangeInventory([&]{ return Plan.Apply(Snapshot, Stack); });
     if (Changed != GH::Inventory::EChange::Success) return GH::Inventory::InventoryResult(Changed);
+    if (!GH::Players::CommitCharacter(GetOwner())) return EGHResult::Blocked;
     Stack.Count -= Plan.Count;
     GetOwner()->ForceNetUpdate();
     if (!Stack.Count) Item->Destroy();

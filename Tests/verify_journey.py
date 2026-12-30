@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -23,8 +24,8 @@ QUICK_CASES = ("Server", "JourneyIsolation", "Catalog", "TransactionReplay")
 JOURNEY = ("AirCombo", "HitFeedback", "HitControl", "HitRace", "MeleeInput", "MeleeCancel", "ArcheryInput", "Firearms", "ArcheryParty", "WildArchery", "ArcheryQuiver", "Archery", "ArcheryInterrupt", "WeaponArt", "PoseMix", "ProductionPose", "CraftAndWear", "HarvestRace", "FightAndLoot", "QuestTradeSkill", "TransactionReplay", "Mill", "BridgeWorkshop",
            "Actions", "Mount", "BeastAI", "PackHunt", "FieldHunt", "GatherQuest", "GatherOff", "WorkOrder", "Guard", "MultiHit", "JourneyIsolation", "Catalog", "CatalogReject")
 RECOVERY = ("FlightRecovery", "HomeTransfer")
-PUBLIC_CASES = ("PlanetTravel", "FlightRecovery", "HubProtection", "FieldProtection", "Plaza", "A2Restore")
-NETWORK_CASES = ("PlanetTravel", *RECOVERY, "PlayerSettings", "PoseFallback", "WorkPose", "ToolPose", "Traversal", "Gait", "Climb", "PackActions", "Terrain", "HomeReopen", "FieldPack", "Hotbar", "Wildlife")
+PUBLIC_CASES = ("Freight", "CharacterStore", "PlanetTravel", "FlightRecovery", "HubProtection", "FieldProtection", "Plaza", "A2Restore")
+NETWORK_CASES = ("Freight", "PlanetTravel", *RECOVERY, "PlayerSettings", "PoseFallback", "WorkPose", "ToolPose", "Traversal", "Gait", "Climb", "PackActions", "Terrain", "HomeReopen", "FieldPack", "Hotbar", "Wildlife")
 ITEM_RULES = ("Inventory.ItemCatalog", "Inventory.ItemReferences", "Inventory.EquipmentCraft")
 SERVER = (*ITEM_RULES, "Inventory.Layout", "Inventory.EquipmentSlots", "Server.Philox", "Server.PlanetTravel", "Server.TrainingFight", "Server.OrderLoss",
           "Server.ProductionPose", "Server.JourneyRoutes", "Journey.CatalogRules")
@@ -35,7 +36,8 @@ DEBUG_CASES = ("DebugSave", "HitDebug", "DebugAnimation", "DebugAnimationJoin", 
 
 
 SERVER_CASES = {
-    "HubProtection": ("Server.PlanetProtection",),
+    "HubProtection": ("Server.PlanetProtection", "Server.Growth"),
+    "CharacterStore": ("Server.CharacterStore",),
     "Plaza": ("Server.Plaza",),
     "FieldProtection": ("Server.PlanetProtection",),
     "Server": SERVER,
@@ -61,6 +63,14 @@ SERVER_CASES = {
 def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traffic=False, quick=False, baseline=None,
              following=()):
     args = (port, lag_ms, variance_ms, max_fps, build_traffic, quick, baseline)
+    if case == "CharacterStore":
+        run_id = secrets.token_hex(16).upper()
+        folder = ROOT / "Saved/Automation" / run_id
+        folder.mkdir(parents=True)
+        try:
+            return all(run_session(editor, case, *args, restart=(run_id, step)) for step in range(3))
+        finally:
+            shutil.rmtree(folder)
     if case == "A2Restore":
         from verify_planets import run as run_planet
         try:
@@ -144,7 +154,7 @@ def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traff
 def server_flags(case, automation, server_tests, build_traffic):
     # 旧建造、战斗样本保留在显式测试家园，公共流程使用正式默认入口。
     flags = []
-    if case == "FieldProtection":
+    if case in ("FieldProtection", "Freight"):
         flags.append("-GHPlanet=A1")
     elif case not in PUBLIC_CASES:
         flags.extend(["-GHTestHome", "-GHPlanet=H1"])
@@ -170,6 +180,8 @@ def server_flags(case, automation, server_tests, build_traffic):
         flags.extend(["-GHWildPeace", f"-ExecCmds={automation} ^GalaxyHaven.Server.FlightRecovery$"])
         if case == "HomeTransfer":
             flags.append("-GHPlanetTemplate=Arid")
+    if case == "Freight":
+        flags.extend(["-GHWildPeace", f"-ExecCmds={automation} ^GalaxyHaven.Server.Freight$"])
     if case == "PlanetTravel":
         flags.append(f"-ExecCmds={automation} ^GalaxyHaven.Server.FirstFlight$")
     if case == "ArcheryInterrupt":
@@ -237,7 +249,7 @@ def server_flags(case, automation, server_tests, build_traffic):
 
 
 def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic, quick=False, baseline=None,
-                profiles=None, tuning=None, settings=None, reload_settings=False, following=(), flight=None):
+                profiles=None, tuning=None, settings=None, reload_settings=False, following=(), flight=None, restart=None):
     if case == "DebugWorld":
         from verify_debug_bridge import verify_world
         return verify_world(editor, port)
@@ -256,10 +268,10 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
     ticket = secrets.token_hex(32) if effect_test or (case in DEBUG_CASES and case != "DebugDisabled") else None
     second = secrets.token_hex(32) if case == "DebugRace" else None
     server_tests = SERVER_CASES.get(case)
-    clients = () if server_tests else ("Client1",) if case in SINGLE_BUILDER else ("Client1", "Client2")
+    clients = () if server_tests else ("Client1",) if case in SINGLE_BUILDER or case == "Freight" else ("Client1", "Client2")
     if case == "FireArchery":
         clients += ("Client3",)
-    players = workspace.player_tickets(1 if case in RECOVERY else len(clients))
+    players = workspace.player_tickets(1 if case in RECOVERY or restart else len(clients))
     if case == "BridgeWorkshop":
         clients += ("Client1Return",)
     batch = [case, *following]
@@ -358,6 +370,10 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
                     other, automation, SERVER_CASES.get(other), build_traffic):
                 raise ValueError(f"启动参数不一致，无法共用进程 {case} / {other}")
         seed = 2026
+        if restart:
+            run_id, step = restart
+            names = "visitor+pilot" if not step else "pilot+visitor"
+            server_options.extend([f"-GHCharacters={names}", f"-GHSaveTest={run_id}", f"-GHSaveStep={step}", "-GHWildPeace"])
         if flight:
             seed, hub, hill = flight
             server_options.append(f"-GHPlanetDiameter={hub}")
@@ -366,6 +382,10 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
         server, log = start("Server", f"/Engine/Maps/Entry?GalaxySeed={seed}", "-server", "-nullrhi",
                             f"-port={port}", "-MULTIHOME=127.0.0.1", *server_options)
         address = workspace.wait_for_server(server, log)
+        if restart:
+            if step:
+                start("Client1", address, "-game", "-windowed", "-RenderOffscreen", "-ResX=1000", "-ResY=720")
+            return wait_for_tests([(log, "GalaxyHaven.Server.CharacterStore")], processes, timeout=180)
         if case in RECOVERY:
             # 延迟客户端确认，确保专服可在提交前和提交后落地前分别注入断线。
             for visit in range(1, 5):
@@ -385,7 +405,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
             tests = [(log, "GalaxyHaven." + t) for t in server_tests]
         else:
             test = "GalaxyHaven.Network." + case
-            server_case = {"PlanetTravel": "FirstFlight", "ArcheryInterrupt": "Archery", "ArcheryQuiver": "ArcheryQuiver",
+            server_case = {"PlanetTravel": "FirstFlight", "Freight": "Freight", "ArcheryInterrupt": "Archery", "ArcheryQuiver": "ArcheryQuiver",
                            "FieldHunt": "FieldHunt", "PackHunt": "PackHunt", "WorkOrder": "WorkBoard",
                            "HomeReopen": "HomeScene", "BridgeWorkshop": "BridgeWorkshop"}.get(case)
             tests = [(log, "GalaxyHaven.Server." + server_case)] if server_case else []
@@ -457,7 +477,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
                             return False
         if following:
             return run_batch(session, batch, clients, processes)
-        if not wait_for_tests(tests, processes, timeout=450 if case == "PlanetTravel" else 190):
+        if not wait_for_tests(tests, processes, timeout=450 if case in ("PlanetTravel", "Freight") else 190):
             return False
         if os.environ.get("GH_HIT_LOSS") == "1" and case in ("HitFeedback", "HitControl", "HitRace", "MeleeInput", "MeleeCancel"):
             for name in ("Server", *clients):

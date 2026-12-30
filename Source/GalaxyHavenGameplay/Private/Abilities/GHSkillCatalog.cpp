@@ -60,6 +60,8 @@ namespace GH::Skills::Catalog
         if (Row.Enabled != TEXT("On") && Row.Enabled != TEXT("Off")) return TEXT("Enabled");
         if (Row.Label.TrimStartAndEnd().IsEmpty() || Row.Label.Len() > 32) return TEXT("Label");
         Skill.Label = Row.Label;
+        if (Row.RequiredQuest < 0 || (Row.Id == DefaultDash && Row.RequiredQuest)) return TEXT("RequiredQuest");
+        Skill.RequiredQuest = Row.RequiredQuest;
         if (!Number(Row.LearnPrice, P::LearnPrice, Price, Skill.LearnPrice, Skill.Bindings)) return TEXT("LearnPrice");
 #if WITH_DEV_AUTOMATION_TESTS
         // 仅测试目录提供被动技能，不借用位移参数或消耗效果。
@@ -107,7 +109,7 @@ bool FGHSkillCatalog::CaptureValues(const UWorld* World)
         if (Entry.Bindings & Duration) Entry.DurationMs = int32(GH::Debug::Read(World, P::DashDurationMs));
         if (Entry.Bindings & Speed) Entry.Speed = GH::Debug::Read(World, P::DashSpeed);
         // 按编号排序后只对实际发布的字段计算版本，重排行或改用等值效果不影响报价。
-        const int32 Values[] = {Entry.Id, int32(Entry.Behavior), Entry.LearnPrice, Entry.Cost, Entry.CooldownMs, Entry.DurationMs};
+        const int32 Values[] = {Entry.Id, int32(Entry.Behavior), Entry.LearnPrice, Entry.Cost, Entry.CooldownMs, Entry.DurationMs, Entry.RequiredQuest};
         Hash = FCrc::MemCrc32(Values, sizeof(Values), Hash);
         Hash = FCrc::MemCrc32(&Entry.Speed, sizeof(Entry.Speed), Hash);
         Hash = FCrc::StrCrc32(*Entry.Label, Hash);

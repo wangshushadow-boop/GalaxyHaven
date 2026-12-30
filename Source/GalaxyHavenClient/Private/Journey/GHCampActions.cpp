@@ -1,5 +1,6 @@
 #include "Journey/GHCampActions.h"
 #include "Journey/GHJourneyPlans.h"
+#include "Quest/GHQuestPlans.h"
 #include "Players/GHProgressPlans.h"
 #include "Production/GHProductionPlans.h"
 #include "Combat/GHTrainingBeast.h"
@@ -81,6 +82,11 @@ namespace GH::Camp
         if (!World) return false;
         const auto Role = Planet::Role(*World);
         if (!Journey::StationAllows(Role, Command, Id)) return false;
+        if (Command == A::TurnIn)
+        {
+            const auto* Game = World->GetGameState<AGHGalaxyGameState>();
+            if (!Game || !Journal->State().Quest.Get(Id).CanDeliverAt(Game->GetChart().Generation.PlanetId)) return false;
+        }
         if (Command == A::StartRecipe || Command == A::Collect)
             return Preview && (Command == A::Collect || Id > 0) &&
                 Preview->Check(*Journal.Get(), Command, Id) == EGHResult::Success;
@@ -117,8 +123,16 @@ namespace GH::Camp
         if (!Game || CatalogVersion(A::Accept, Game) != Version) return EGHResult::Stale;
         const auto* Owner = Journal->GetOwner();
         const auto* Bag = Owner ? Owner->FindComponentByClass<UGHInventoryComponent>() : nullptr;
-        return Players::PlanAcceptance(Journal->State(), Game->Catalogs().Quests().Find(Id),
-            Bag ? &Bag->GetSnapshot() : nullptr);
+        const auto* Offer = Game->Catalogs().Quests().Find(Id);
+        if (Offer && Offer->Kind == EGHQuestKind::Freight)
+        {
+            if (!Bag) return EGHResult::NotReady;
+            auto Stock = Bag->GetSnapshot();
+            FGHQuestLog Next;
+            const auto Result = Quests::LoadFreight(Journal->State(), *Offer, Game->GetChart().Generation.PlanetId, Stock, Next);
+            return Result == EGHResult::Success ? Inventory::InventoryResult(Journal->State().PendingGrants().Check(Stock)) : Result;
+        }
+        return Players::PlanAcceptance(Journal->State(), Offer, Bag ? &Bag->GetSnapshot() : nullptr);
     }
 
     bool FEntryAction::Enabled(FWorkPreview* Preview) const
@@ -129,7 +143,12 @@ namespace GH::Camp
         const auto* World = Journal->GetWorld();
         const auto* Game = World->GetGameState<AGHGalaxyGameState>();
         if (!Game || CatalogVersion(Command, Game) != Version) return false;
-        if (Command == A::Learn || Command == A::Dash) return true;
+        if (Command == A::Learn)
+        {
+            const auto* Skill = Game->Catalogs().Skills().Find(Id);
+            return Skill && Journal->State().Quest.Unlocks(Skill->RequiredQuest);
+        }
+        if (Command == A::Dash) return true;
         return Offers::QuoteVersion(Command, World) == Quote;
     }
 

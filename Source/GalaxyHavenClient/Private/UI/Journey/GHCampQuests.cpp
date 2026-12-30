@@ -22,10 +22,12 @@ namespace GH::Camp
         return Monster ? Monster->Label : TEXT("目标");
     }
 
-    static FString QuestTarget(const UWorld* World, const auto& Quest)
+    static FString QuestTarget(const UWorld* World, const FGHQuestTerms& Quest)
     {
         if (Quest.Kind == EGHQuestKind::Gather)
             return FString(TEXT("采集")) + Inventory::MaterialName(Quest.Material);
+        if (Quest.Kind == EGHQuestKind::Craft)
+            return FString(TEXT("加工领取")) + Inventory::MaterialName(Quest.Material);
         const auto Name = MonsterName(World, Quest.MonsterId);
         return Quest.Kind == EGHQuestKind::FieldHunt ? TEXT("野外 · ") + Name : Name;
     }
@@ -45,7 +47,8 @@ namespace GH::Camp
             const auto* Hunt = Log.CampHunt(Id);
             return FText::FromString(TEXT("召唤") + MonsterName(World, Hunt ? Hunt->MonsterId : Monsters::DefaultMonster));
         }
-        if (Command == A::TurnIn) return FText::FromString(TEXT("交单  ") + Log.Get(Id).Label);
+        if (Command == A::TurnIn)
+            return FText::FromString((Log.Get(Id).ReturnDue() ? TEXT("退货  ") : TEXT("交单  ")) + Log.Get(Id).Label);
         const auto* Game = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
         const auto* Quest = Game ? Game->Catalogs().Quests().Find(Id) : nullptr;
         return Quest ? FText::FromString(TEXT("接取") + Quest->Label) : INVTEXT("委托目录已更新");
@@ -80,26 +83,45 @@ namespace GH::Camp
 
     TSharedRef<SWidget> QuestRow(TWeakObjectPtr<UGHJourney> Owner, const FGHQuestDefinition& Offer, int32 Version)
     {
-        const auto& Quest = Owner->State().Quest.Get(Offer.Id);
+        const auto& Log = Owner->State().Quest;
+        const auto& Quest = Log.Get(Offer.Id);
         const auto Stage = Quest.Stage;
         const bool bAccept = Stage == EGHQuest::Available;
         const auto Command = bAccept ? A::Accept : Stage == EGHQuest::Ready ? A::TurnIn : A::Hunt;
         const FEntryAction Entry{Owner, Command, Offer.Id, Version};
         const auto Role = Planet::Role(*Owner->GetWorld());
         const bool bLocal = Journey::StationAllows(Role, Command, Offer.Id);
-        FString Title = bAccept ?
-            FString::Printf(TEXT("接取%s   ·   %s ×%d   +%d 星币"), *Offer.Label,
-                *QuestTarget(Owner->GetWorld(), Offer), Offer.Target, Offer.Reward) :
-            Stage == EGHQuest::Claimed ? Quest.Label + TEXT("   ·   已领赏") :
-            FString::Printf(TEXT("%s%s   ·   %s %d/%d   +%d 星币"),
-                Stage == EGHQuest::Ready ? TEXT("交单 ") : Quest.CampHunt() && bLocal ? TEXT("召唤 ") : TEXT(""),
-                *Quest.Label, *QuestTarget(Owner->GetWorld(), Quest), Quest.Progress, Quest.Target, Quest.Reward);
-        if (Stage != EGHQuest::Claimed)
+        const FGHQuestTerms& Terms = bAccept ? static_cast<const FGHQuestTerms&>(Offer) : Quest;
+        FString Title;
+        if (Quest.Settled())
+            Title = Terms.Label + (Stage == EGHQuest::Returned ? TEXT("   ·   已退货") : TEXT("   ·   已领赏"));
+        else if (Terms.Kind == EGHQuestKind::Freight)
         {
-            if (Offer.Id == Quests::FirstVoyage)
+            Title = FString::Printf(TEXT("%s → %s   ·   %s ×%d"), *Terms.Origin, *Terms.Destination,
+                Inventory::MaterialName(Terms.Material), Terms.Target);
+            if (Quest.ReturnDue())
+                Title += TEXT("\n目的地已关闭 · 在中央主星退货，不发星币");
+            else
+                Title += FString::Printf(TEXT("\n%s   ·   总价 %d 星币"),
+                    bAccept ? TEXT("起点装货并扣除材料") : TEXT("已装货，终点交单"), Terms.Reward);
+        }
+        else
+        {
+            const auto Target = QuestTarget(Owner->GetWorld(), Terms);
+            Title = bAccept ? FString::Printf(TEXT("接取%s   ·   %s ×%d   +%d 星币"), *Terms.Label, *Target, Terms.Target, Terms.Reward) :
+                FString::Printf(TEXT("%s%s   ·   %s %d/%d   +%d 星币"),
+                    Stage == EGHQuest::Ready ? TEXT("交单 ") : Quest.CampHunt() && bLocal ? TEXT("召唤 ") : TEXT(""),
+                    *Terms.Label, *Target, Quest.Progress, Terms.Target, Terms.Reward);
+            if (Terms.Id == Quests::FirstVoyage)
                 Title += TEXT("\n推荐 A1 初林野外用钻机伐木 · 回 C 接交");
-            else if ((bAccept ? Offer.Kind : Quest.Kind) == EGHQuestKind::Defeat)
+            else if (Terms.Kind == EGHQuestKind::Defeat)
                 Title += TEXT("\n资源星训练场召唤 · 服务站交单");
+        }
+        if (bAccept && !Log.Unlocks(Offer.Prerequisite))
+        {
+            const auto* Game = Owner->GetWorld()->GetGameState<AGHGalaxyGameState>();
+            if (const auto* Previous = Game ? Game->Catalogs().Quests().Find(Offer.Prerequisite) : nullptr)
+                Title += TEXT("\n需先完成「") + Previous->Label + TEXT("」");
         }
         const auto Caption = FText::FromString(Title);
         // 列表追踪目录、任务和背包版本。每行只在刷新和真正点击时试算接单，避免逐帧复制任务日志。

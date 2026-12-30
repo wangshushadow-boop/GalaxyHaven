@@ -36,6 +36,7 @@ struct FGHRecipeRow : public FTableRowBase
     UPROPERTY() FString Product;
     UPROPERTY() FString Quantity;
     UPROPERTY() FString DurationMs;
+    UPROPERTY() int32 RequiredQuest = 0;
     UPROPERTY(VisibleAnywhere) FString Comment;
 };
 

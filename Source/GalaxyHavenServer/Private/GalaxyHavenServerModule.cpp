@@ -8,6 +8,9 @@
 #include "Combat/GHTrainingBeast.h"
 #include "Galaxy/GHPlayerIdentity.h"
 #include "Players/GHOnlineSession.h"
+#include "Players/GHCharacterRecord.h"
+#include "Players/GHCharacterStore.h"
+#include "Misc/CommandLine.h"
 #include "Journey/GHJourneyService.h"
 
 class FGalaxyHavenServerModule final : public IModuleInterface
@@ -15,6 +18,13 @@ class FGalaxyHavenServerModule final : public IModuleInterface
 public:
     virtual void StartupModule() override
     {
+        FString Characters;
+        if (IsRunningDedicatedServer() && FParse::Value(FCommandLine::Get(), TEXT("GHCharacters="), Characters))
+        {
+            Store = MakeUnique<FGHCharacterStore>(Characters);
+            FGHCharacterRecord::Read.BindRaw(Store.Get(), &FGHCharacterStore::Read);
+            FGHCharacterRecord::Write.BindRaw(Store.Get(), &FGHCharacterStore::Write);
+        }
         GH::Players::Identify.BindStatic(&GH::Players::IdentifyPlayer);
         GH::Debug::StartAuthority();
         UGHConstructionComponent::BuildAuthority.BindStatic(&FGHBuildAuthority::Decide);
@@ -27,6 +37,9 @@ public:
 
     virtual void ShutdownModule() override
     {
+        FGHCharacterRecord::Read.Unbind();
+        FGHCharacterRecord::Write.Unbind();
+        Store.Reset();
         GH::Players::Identify.Unbind();
         GH::Debug::StopAuthority();
         UGHConstructionComponent::BuildAuthority.Unbind();
@@ -37,6 +50,7 @@ public:
         FGHRewardQueue::Resume.Unbind();
     }
 private:
+    TUniquePtr<FGHCharacterStore> Store;
     FDelegateHandle HarvestHandle, DefeatHandle;
 };
 

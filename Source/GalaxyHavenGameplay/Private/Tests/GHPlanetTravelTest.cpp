@@ -79,7 +79,7 @@ bool FGHPlanetTravelTest::RunTest(const FString&)
     Mill.Order.Id = 6;
     Mill.Order.Stage = EGHOrder::Running;
     Data.Session.Production.Add(5).Remaining = 1.25f;
-    Queue.Grant(Site, 4, FGHRewardQueue::FDrop{1, 1, 1, 0, 2}, Journal.Loot);
+    Queue.Grant(Site, 4, FGHRewardDrop{1, 1, 1, 0, 2}, Journal.Loot);
 
     Slot.Arrive(Forest, Data);
     TestTrue(TEXT("随身库存及掉落跟随玩家，异地工单仅保留交付预算"),

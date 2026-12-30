@@ -67,7 +67,12 @@ bool FGHJourneyRoutesTest::RunTest(const FString&)
         Intent.Journal = 3;
         TestFalse(TEXT("工单阶段相同也不能悄悄切换工作地点"), JournalMatches(Intent, Journal));
         Intent.Journal = 4;
-        TestTrue(TEXT("刷新设施后任务和掉落变化不阻塞生产"), JournalMatches(Intent, Journal));
+        TestTrue(TEXT("与制造无关的任务和掉落变化不阻塞生产"), JournalMatches(Intent, Journal));
+        Journal.Quest.Entries.AddDefaulted_GetRef().Kind = EGHQuestKind::Craft;
+        TestFalse(TEXT("接到制造委托后旧工时或领取请求需要刷新"), JournalMatches(Intent, Journal));
+        Intent.Journal = 5;
+        TestTrue(TEXT("已同步制造进度可继续生产"), JournalMatches(Intent, Journal));
+        Journal.Quest.Entries.Reset();
     }
     return true;
 }

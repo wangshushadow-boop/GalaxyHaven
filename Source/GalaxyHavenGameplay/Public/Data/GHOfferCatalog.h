@@ -43,6 +43,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHOffer
     UPROPERTY() int32 FacilityId = 0;
     // 商品和配方发布物品目录中的稳定编号。设施没有产物。
     UPROPERTY() int32 ProductId = INDEX_NONE;
+    UPROPERTY() int32 RequiredQuest = 0;
     UPROPERTY() FGHOfferNumber Quantity;
     UPROPERTY() FGHOfferNumber UnitPrice;
     UPROPERTY() FGHOfferNumber DurationMs;

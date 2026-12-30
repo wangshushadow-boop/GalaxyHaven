@@ -1,4 +1,6 @@
-Name,Id,Enabled,Behavior,Label,LearnPrice,CostId,CooldownId,DurationMs,Speed,Comment
-Skill_3001,3001,On,Dash,疾步,Journey.LearnPrice,4001,4002,Dash.DurationMs,Dash.SpeedCmS,在营地付费学习，站在地面时可消耗体力冲刺
-Skill_3002,3002,On,Dash,碎步,6,4003,4004,150,1300,消耗较少体力的短距离位移，适合调整近战站位
-Skill_3003,3003,On,Dash,奔袭,20,4005,4006,350,1900,长距离冲刺，适合快速接近目标
+Name,Id,Enabled,Behavior,Label,LearnPrice,CostId,CooldownId,DurationMs,Speed,RequiredQuest,Comment
+Skill_3001,3001,On,Dash,疾步,Journey.LearnPrice,4001,4002,Dash.DurationMs,Dash.SpeedCmS,0,在营地付费学习，站在地面时可消耗体力冲刺
+Skill_3002,3002,On,Dash,碎步,6,4003,4004,150,1300,0,消耗较少体力的短距离位移，适合调整近战站位
+Skill_3003,3003,On,Dash,奔袭,20,4005,4006,350,1900,0,长距离冲刺，适合快速接近目标
+Skill_3004,3004,On,Dash,飞跃,18,4003,4006,400,2000,5012,伐木达人交单后可学习，低消耗长距离位移
+Skill_3005,3005,On,Dash,突阵,25,4001,4004,200,2400,5013,清理林地交单后可学习，快速接敌的短冷却位移

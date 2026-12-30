@@ -20,8 +20,8 @@ class _Suite(NamedTuple):
 SUITES = {
     "extensions": _Suite(
         ("Skill", "Equipment", "Inventory", "Crafting", "Economy", "Math", "Planet", "Terrain", "Voxel", "Quest", "Resource"),
-        ("SkillServer", "ItemServer", "QuestServer"),
-        ("SkillVariant", "CraftAndWear", "A2Restore", "GatherQuest", "GatherOff"),
+        ("SkillServer", "ItemServer", "QuestServer", "HubProtection"),
+        ("SkillVariant", "CraftAndWear", "A2Restore", "GatherQuest", "GatherOff", "CharacterStore", "Freight"),
         ("TransactionReplay", "ItemVariant", "PackActions", "FieldPack")),
     "building": _Suite(
         ("Building", "Destruction", "Math", "Voxel"),

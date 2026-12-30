@@ -56,18 +56,19 @@ public:
     void ReleasePlayer(FGHSessionSnapshot& Out);
     void EnterCamp(AGHFieldStation& Camp);
     bool IsBound() const { return bBound; }
+    int64 PlayedMs() const;
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
     const FGHJournal& State() const { return Journal; }
     const FGHRewardQueue& RewardQueue() const { return Rewards; }
     bool DeferReward(const FGHRewardQueue::FDefeat& Event);
     void ScheduleRewardRetry();
-    bool CommitReward(const FGHRewardQueue::FDefeat& Event, const TOptional<FGHRewardQueue::FDrop>& Drop);
+    bool CommitReward(const FGHRewardQueue::FDefeat& Event, const TOptional<FGHRewardDrop>& Drop);
 
     // 仅在专服完成校验和规划后提交。一次操作只发布一次版本。
-    void CommitWallet(FGHWallet Wallet);
-    void CommitLearning(FGHSkillBook&& Skills, FGHWallet Wallet);
-    void CommitQuest(FGHQuestLog&& Quest, FGHWallet Wallet);
+    void CommitWallet(const FGHWallet& Wallet);
+    void CommitLearning(FGHSkillBook&& Skills, const FGHWallet& Wallet);
+    void CommitQuest(FGHQuestLog&& Quest, const FGHWallet& Wallet);
     void CollectReward();
     void InventoryChanged() { ++Journal.Revision; }
     void CommitOrder(int32 PlaceId, FGHProductionOrder&& Order);
@@ -86,5 +87,6 @@ private:
     FTimerHandle RewardTimer;
     FGHProductionRuntime Work;
     void BindInventory();
+    double JoinedAt = 0.;
     bool bBound = false;
 };

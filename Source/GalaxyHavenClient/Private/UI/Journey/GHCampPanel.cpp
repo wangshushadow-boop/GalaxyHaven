@@ -148,6 +148,16 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
         ];
 
     auto Workshop = SNew(SVerticalBox)
+        + SVerticalBox::Slot().AutoHeight()
+        [
+            Line([Journal]{
+                if (!Journal.IsValid()) return FText::GetEmpty();
+                const auto& Log = Journal->State().Quest;
+                return FText::FromString(FString::Printf(TEXT("熟练度    探索 %d    讨伐 %d    制造 %d"),
+                    Log.Proficiency(EGHQuestKind::Gather), Log.Proficiency(EGHQuestKind::Defeat),
+                    Log.Proficiency(EGHQuestKind::Craft)));
+            },Gold)
+        ]
         + SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 2)
         [
             Line([Bag]{
@@ -210,8 +220,23 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
                             [
                                 SNew(STextBlock).ColorAndOpacity(Gold).Font(FCoreStyle::GetDefaultFontStyle("Bold",15))
                                 .Text_Lambda([Journal]{
-                                    return Journal.IsValid() ? FText::Format(INVTEXT("{0} 星币"),
-                                        FText::AsNumber(Journal->State().Wallet.Balance)) : FText::GetEmpty();
+                                    if (!Journal.IsValid()) return FText::GetEmpty();
+                                    const auto& Wallet = Journal->State().Wallet;
+                                    if (!Wallet.RentGoal) return INVTEXT("正在同步钱包");
+                                    return FText::Format(INVTEXT("{0} 星币  ·  首租目标 {1}"),
+                                        FText::AsNumber(Wallet.Balance), FText::AsNumber(Wallet.RentGoal));
+                                })
+                                .ToolTipText_Lambda([Journal]{
+                                    if (!Journal.IsValid()) return FText::GetEmpty();
+                                    const auto& Wallet = Journal->State().Wallet;
+                                    const auto Time = [](int64 Ms)
+                                    {
+                                        return Ms < 0 ? FString(TEXT("未达成")) :
+                                            FString::Printf(TEXT("%lld 分 %02lld 秒"), Ms / 60000, Ms / 1000 % 60);
+                                    };
+                                    return FText::FromString(FString::Printf(
+                                        TEXT("累计在线时长\n首笔收入    %s\n学会首个技能    %s\n首次攒够租金    %s"),
+                                        *Time(Wallet.FirstIncomeMs), *Time(Wallet.FirstSkillMs), *Time(Wallet.FirstRentMs)));
                                 })
                             ]
                             + SHorizontalBox::Slot().AutoWidth()

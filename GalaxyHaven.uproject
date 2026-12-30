@@ -4,6 +4,7 @@
     "Category": "Games",
     "Description": "GalaxyHaven",
     "Plugins": [
+        { "Name": "SQLiteCore", "Enabled": true, "TargetAllowList": ["Game", "Editor", "Server"] },
         { "Name": "GameplayAbilities", "Enabled": true },
         { "Name": "StateTree", "Enabled": true },
         { "Name": "SmartObjects", "Enabled": true }

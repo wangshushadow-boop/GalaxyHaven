@@ -447,6 +447,8 @@ class WorkspaceTest(unittest.TestCase):
         self.assertIn("/Engine/Maps/Entry?GalaxySeed=2026", host)
         for command in (host, player):
             self.assertEqual("-GHTestHome" in command, mode == "building")
+            self.assertEqual("-GHCharacters=local1+local2" in command,
+                             command is host and mode == "play" and not auto_open and not all_items)
             self.assertIn("-GHDebugTools", command)
             self.assertEqual("-GHDebugWindow" in command, auto_open and command is player)
             self.assertEqual("-GHCombatTraining" in command, auto_open and command is host)

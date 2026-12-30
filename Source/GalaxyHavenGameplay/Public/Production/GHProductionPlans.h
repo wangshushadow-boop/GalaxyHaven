@@ -5,11 +5,13 @@
 
 struct FGHInventorySnapshot;
 struct FGHOffer;
+struct FGHQuestLog;
 
 namespace GH::Production
 {
     // 即时制作一次提交原料和配方指定的装备，设施只扣除原料。
     GALAXYHAVENGAMEPLAY_API EGHResult Recipe(const FGHOffer* Line, FGHInventorySnapshot& Bag, const UWorld* World);
+    GALAXYHAVENGAMEPLAY_API int32 WorkDurationMs(int32 BaseMs, const FGHQuestLog& Quests);
     GALAXYHAVENGAMEPLAY_API bool IsOrderIdle(EGHOrder Stage);
     inline bool CanStartOrder(const FGHProductionOrder& Order)
     {

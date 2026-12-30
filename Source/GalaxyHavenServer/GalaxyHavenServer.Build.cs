@@ -6,7 +6,7 @@ public class GalaxyHavenServer : ModuleRules
     {
         PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
         PrivateDependencyModuleNames.AddRange(new string[] {
-            "Core", "CoreUObject", "Engine", "AIModule", "SmartObjectsModule", "GameplayTags", "GalaxyHavenGameplay"
+            "Core", "SQLiteCore", "CoreUObject", "Engine", "AIModule", "SmartObjectsModule", "GameplayTags", "GalaxyHavenGameplay"
         });
         PrivateIncludePaths.Add(System.IO.Path.Combine(ModuleDirectory, "../../BuildArtifacts/Random123/include"));
     }

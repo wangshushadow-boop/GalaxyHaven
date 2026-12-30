@@ -31,11 +31,11 @@ bool FGHSkillCatalogTest::RunTest(const FString&)
     FGHSkillBook Student;
     FGHWallet Wallet;
     Wallet.Balance = 9;
-    TestTrue(TEXT("学费不足不扣款也不授予"), GH::Players::Learn(Student, Wallet, Dash) == EGHResult::Funds &&
+    TestTrue(TEXT("学费不足不扣款也不授予"), GH::Players::Learn(Student, Wallet, Dash, {}) == EGHResult::Funds &&
         Wallet.Balance == 9 && !Student.Knows(DefaultDash));
     Wallet.Balance = 10;
-    TestTrue(TEXT("余额刚好够用，重复学习不再扣款"), GH::Players::Learn(Student, Wallet, Dash) == EGHResult::Success &&
-        Student.Knows(DefaultDash) && GH::Players::Learn(Student, Wallet, Dash) == EGHResult::Already && !Wallet.Balance);
+    TestTrue(TEXT("余额刚好够用，重复学习不再扣款"), GH::Players::Learn(Student, Wallet, Dash, {}) == EGHResult::Success &&
+        Student.Knows(DefaultDash) && GH::Players::Learn(Student, Wallet, Dash, {}) == EGHResult::Already && !Wallet.Balance);
     const int32 BaseVersion = Catalog.Version;
     const int32 Expected = Catalog.Entries.Num() + 2; // 保留轻步和被动技能。
     const int32 SkillCount = Rows.Skills.Num(), EffectCount = Rows.Effects.Num();
@@ -105,6 +105,7 @@ bool FGHSkillCatalogTest::RunTest(const FString&)
     Invalid(TEXT("Behavior"), [](auto& Bad){ Bad.Skills[1].Behavior = TEXT("Jump"); });
     Invalid(TEXT("Behavior"), [](auto& Bad){ Bad.Skills[3].bFromFixture = false; });
     Invalid(TEXT("TestPassive"), [](auto& Bad){ Bad.Skills[3].CostId = 4091; });
+    Invalid(TEXT("RequiredQuest"), [](auto& Bad){ Bad.Skills[1].RequiredQuest = -1; });
     Invalid(TEXT("LearnPrice"), [](auto& Bad){ Bad.Skills[1].LearnPrice = TEXT("Dash.Cost"); });
     Invalid(TEXT("LearnPrice"), [](auto& Bad){ Bad.Skills[1].LearnPrice = TEXT("1.5"); });
     Invalid(TEXT("CostId"), [](auto& Bad){ Bad.Skills[1].CostId = 4092; });

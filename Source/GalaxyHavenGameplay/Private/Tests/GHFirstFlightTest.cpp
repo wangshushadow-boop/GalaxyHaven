@@ -159,6 +159,11 @@ bool FGHFirstFlightTest::RunTest(const FString&)
                     {
                         UE_LOG(LogTemp, Display, TEXT("FirstFlight returned wood=%d coins=%lld copper=%d partner_wood=%d partner_coins=%lld"),
                             Wood, Journal.Wallet.Balance, Copper, Goods.Quantity(GH::Inventory::Wood), Account.Wallet.Balance);
+                        TestTrue(TEXT("首次收入和技能用时随人跨星，双方里程碑各自独立"),
+                            Journal.Wallet.FirstIncomeMs > 0 && Journal.Wallet.FirstSkillMs >= Journal.Wallet.FirstIncomeMs &&
+                            Journal.Wallet.FirstSkillMs <= Session->PlayedMs() && Account.Wallet.FirstIncomeMs > 0 &&
+                            Account.Wallet.FirstIncomeMs <= Book->PlayedMs() && Account.Wallet.FirstSkillMs == -1 &&
+                            Journal.Wallet.FirstRentMs == -1 && Account.Wallet.FirstRentMs == -1);
                         TestTrue(TEXT("双人返港落点分离，首航与讨伐收益归各自账户"),
                             Partner->GetWorld() == World && FVector::Dist(Partner->GetActorLocation(), Pawn->GetActorLocation()) > 100. &&
                             Copper == Run->Copper && Wood == 8 && Trip.Stage == EGHQuest::Claimed &&

@@ -89,7 +89,7 @@ void UGHPlanetTravel::Depart(const FString& Planet)
     if (const auto Error = Slot->CheckArrival(*Target, Planet, PC->Inventory->GetSnapshot(), PC->Session->State());
         !Error.IsEmpty()) return ClientRefused(FText::FromString(Error));
     // 发布换星许可前结束来源会话。复用离线快照冻结库存与任务，抵达前 Current 仍指向来源星。
-    Mode->Leave(*PC);
+    if (!Mode->Leave(*PC)) return PC->RejectLanding(INVTEXT("角色存档失败，已取消出航。"));
     Slot->Flight = {FGuid::NewGuid(), Planet, FPlatformTime::Seconds() + 60.};
     PC->UnPossess();
     Pawn->Destroy();

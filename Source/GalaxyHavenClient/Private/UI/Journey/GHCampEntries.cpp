@@ -114,7 +114,8 @@ namespace GH::Camp
             const int32 Current = CatalogVersion(Command, Game);
             const int64 CurrentQuote = bSkills || bQuests ? 0 : Offers::QuoteVersion(Command, World);
             const auto* Stock = Bag.IsValid() ? &Bag->GetSnapshot() : nullptr;
-            const FVersions Revisions{bQuests && Journal.IsValid() ? Journal->State().Revision : 0,
+            const bool bUsesProgress = bQuests || Command == A::CraftRecipe || Command == A::StartRecipe;
+            const FVersions Revisions{bUsesProgress && Journal.IsValid() ? Journal->State().Revision : 0,
                 Stock ? Stock->Revision : 0, bQuests && Stock ? Stock->Layout.Version : 0};
             if (Current == Version && CurrentQuote == Quote && Versions == Revisions) return;
             const auto Previous = Scroll.Pin();
@@ -151,7 +152,7 @@ namespace GH::Camp
                 auto Quests = Catalog.Entries;
                 // 下架不能使已接委托丢失交单入口，展示仍以接单快照为准。
                 for (const auto& Quest : Journal->State().Quest.Entries)
-                    if (!Catalog.Find(Quest.Id) && Quest.Stage != EGHQuest::Claimed)
+                    if (!Catalog.Find(Quest.Id) && !Quest.Settled())
                         Quests.AddDefaulted_GetRef().Id = Quest.Id;
                 const auto Guide = Quests.IndexOfByPredicate([](const auto& Q){ return Q.Id == GH::Quests::FirstVoyage; });
                 if (Guide > 0) Quests.Swap(0, Guide);

@@ -32,6 +32,7 @@ struct FGHSkillRow : public FTableRowBase
     UPROPERTY(EditAnywhere) int32 CooldownId = 0;
     UPROPERTY(EditAnywhere) FString DurationMs;
     UPROPERTY(EditAnywhere) FString Speed;
+    UPROPERTY(EditAnywhere) int32 RequiredQuest = 0;
     UPROPERTY(VisibleAnywhere) FString Comment;
 #if WITH_DEV_AUTOMATION_TESTS
     // 该标记只由附加测试表的读取过程设置，正式 CSV 没有对应列。
@@ -51,6 +52,9 @@ struct FGHQuestRow : public FTableRowBase
     UPROPERTY(EditAnywhere) FString Material = TEXT("-");
     UPROPERTY(EditAnywhere) FString Target;
     UPROPERTY(EditAnywhere) FString Reward;
+    UPROPERTY(EditAnywhere) FString Origin = TEXT("-");
+    UPROPERTY(EditAnywhere) FString Destination = TEXT("-");
+    UPROPERTY(EditAnywhere) int32 Prerequisite = 0;
     UPROPERTY(VisibleAnywhere) FString Comment;
 };
 

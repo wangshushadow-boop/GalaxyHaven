@@ -5,24 +5,20 @@
 #include "GHQuestProgress.generated.h"
 
 UENUM()
-enum class EGHQuest : uint8 { Available, Active, Ready, Claimed };
+enum class EGHQuest : uint8 { Available, Active, Ready, Claimed, Returned };
 
 // 接单锁定每份委托的目标和报酬，后续调参不追溯。
 USTRUCT()
-struct GALAXYHAVENGAMEPLAY_API FGHQuestProgress
+struct GALAXYHAVENGAMEPLAY_API FGHQuestProgress : public FGHQuestTerms
 {
     GENERATED_BODY()
     UPROPERTY() EGHQuest Stage = EGHQuest::Available;
-    UPROPERTY() int32 Id = 0;
-    UPROPERTY() EGHQuestKind Kind = EGHQuestKind::None;
-    UPROPERTY() int32 MonsterId = 0;
-    UPROPERTY() uint8 Material = GH::Inventory::ResourceCount;
     // 同一玩家的库存修订单调递增，重连沿用原进度和已经结算的修订。
     UPROPERTY(NotReplicated) int32 LastGatherOperation = 0;
-    UPROPERTY() FString Label;
-    UPROPERTY() int32 Target = 0;
     UPROPERTY() int32 Progress = 0;
-    UPROPERTY() int32 Reward = 0;
+    bool Settled() const { return Stage == EGHQuest::Claimed || Stage == EGHQuest::Returned; }
+    bool ReturnDue() const;
+    bool CanDeliverAt(const FString& PlanetId) const;
 
     bool TracksDefeat(EGHQuestKind Source, int32 Monster) const
     {
@@ -45,7 +41,11 @@ struct GALAXYHAVENGAMEPLAY_API FGHQuestLog
     GENERATED_BODY()
     UPROPERTY() TArray<FGHQuestProgress> Entries;
 
+    bool Valid(int32 InventoryRevision) const;
     const FGHQuestProgress& Get(int32 Id) const;
+    bool Completed(int32 Id) const { return Get(Id).Stage == EGHQuest::Claimed; }
+    bool Unlocks(int32 RequiredQuest) const { return !RequiredQuest || Completed(RequiredQuest); }
+    int32 Proficiency(EGHQuestKind Route) const;
     const FGHQuestProgress* CampHunt(int32 Id = 0) const;
     bool CanSummon() const;
     int32 MatchingDefeat(EGHQuestKind Kind, int32 MonsterId, int32 Accepted) const;

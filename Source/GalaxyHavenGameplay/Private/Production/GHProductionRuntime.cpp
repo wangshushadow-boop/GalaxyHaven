@@ -2,6 +2,7 @@
 #include "Players/GHPlayerSession.h"
 #include "Facility/GHFieldStation.h"
 #include "Production/GHOrderRules.h"
+#include "Quest/GHQuestPlans.h"
 #include "Engine/World.h"
 #include "TimerManager.h"
 
@@ -38,8 +39,15 @@ void UGHPlayerSession::CommitOrder(int32 PlaceId, FGHProductionOrder&& Order)
 {
     auto* Place = Journal.Production.Find(PlaceId);
     check(Place);
-    Place->Order = MoveTemp(Order);
     ++Journal.Revision;
+    if (Order.Stage == EGHOrder::Running)
+        Order.DurationMs = GH::Production::WorkDurationMs(Order.DurationMs, Journal.Quest);
+    // 仅领取成品的同一次库存提交推进制造委托。开工、完工通知、退料和读档均不计。
+    if (Place->Order.Stage == EGHOrder::Ready && Order.Stage == EGHOrder::Collected)
+        for (int32 Item = 0; Item < Order.Outputs.Num(); ++Item)
+            if (Order.Outputs[Item] > 0 && GH::Quests::CreditCraft(Journal.Quest, uint8(Item), Order.Outputs[Item]))
+                Journal.QuestChanged = Journal.Revision;
+    Place->Order = MoveTemp(Order);
     Work.Start(*this, *Place);
 }
 

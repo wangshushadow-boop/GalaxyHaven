@@ -34,6 +34,7 @@ namespace GH::Data
 
     FString BuildBusinessDefaults(TConstArrayView<FGHBusinessDefaultRow> Rows, TArray<double>& InOut)
     {
+        if (GetDefault<UGHOfferTuning>()->FirstRentGoal <= 0) return TEXT("FirstRentGoal 必须大于零");
         if (const auto& Error = Debug::BindingError(); !Error.IsEmpty()) return Error;
         const auto Definitions = Debug::Definitions();
         if (InOut.Num() != Definitions.Num()) return TEXT("Tuning/Business 参数数组长度与注册表不符");

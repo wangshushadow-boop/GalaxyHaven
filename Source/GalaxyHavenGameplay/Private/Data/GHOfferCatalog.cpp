@@ -115,6 +115,8 @@ namespace GH::Offers
             else if (Row.Kind == TEXT("Craft")) Entry.Kind = K::Craft;
             else return TEXT("Kind");
             const bool Work = Entry.Kind == K::Work;
+            if (Row.RequiredQuest < 0 || (Work && Row.RequiredQuest)) return TEXT("RequiredQuest");
+            Entry.RequiredQuest = Row.RequiredQuest;
             if (Work)
             {
                 if (Row.Station != TEXT("Mill") && !Data::ParseInteger(Row.Station, 1, MAX_int32, Entry.FacilityId))
@@ -187,6 +189,7 @@ namespace GH::Offers
                 Add(int32(Entry.Kind));
                 Add(Entry.FacilityId);
                 Add(Entry.ProductId);
+                if (Entry.Kind == K::Craft) Add(Entry.RequiredQuest);
                 Add(Entry.Label.Len());
                 Hash = FCrc::StrCrc32(*Entry.Label, Hash);
                 if (Entry.IsTrade()) Hash = FCrc::StrCrc32(*Entry.PlanetId, Hash);
@@ -263,12 +266,13 @@ namespace GH::Offers
         return {};
     }
 
-    FString BuildCatalog(const FCatalogRows& Rows, FGHOffers& Out)
+    FString BuildCatalog(const FCatalogRows& Rows, FGHOffers& Published)
     {
         if (Rows.Shops.IsEmpty() && Rows.Recipes.IsEmpty() && Rows.Facilities.IsEmpty() &&
             Rows.ShopError.IsEmpty() && Rows.RecipeError.IsEmpty() && Rows.FacilityError.IsEmpty())
             return TEXT("Shops、Recipes 和 Facilities 不能为空");
-        // 错误只阻止所属目录和真正引用失败设施的配方发布。
+        // 各域可以独立更新，但新旧条目组合也必须通过整条生产链的收支检查。
+        FGHOffers Out = Published;
         const FString Shops = Rows.ShopError.IsEmpty() ?
             BuildTable(Rows.Shops, TEXT("Shops"), {}, nullptr, Out.Shops) : Rows.ShopError;
         FGHOfferCatalog Stations;
@@ -285,6 +289,9 @@ namespace GH::Offers
         if (Facilities.IsEmpty() && !Out.Recipes.Entries.ContainsByPredicate([&Stations](const FGHOffer& Entry)
             { return Entry.FacilityId && !Stations.Find(Entry.FacilityId); }))
             Out.Facilities = MoveTemp(Stations);
+        const FMarket Market[] = {{&Out, Data::ParameterDefaults()}};
+        if (auto Error = CheckEconomy(Market); !Error.IsEmpty()) return Error;
+        Published = MoveTemp(Out);
         return Shops + Facilities + Recipes;
     }
 

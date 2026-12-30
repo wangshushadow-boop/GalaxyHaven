@@ -27,7 +27,7 @@ Workspace/
 
 ## 构建与运行
 
-双击根目录的 [运行游戏.bat](运行游戏.bat)。输入 **1** 或直接回车启动一个客户端，输入 **2** 后回车启动两个客户端。脚本依次增量编译本地 GameTools 和游戏模块，用已编译的 UE 启动仅监听本机的专用服务器，所有窗口自动连接并降落到中央主星。按 **Tab** 查看基础物品。关闭最后一个游戏窗口后本次专服随之结束，当前版本不保存本局进度。
+双击根目录的 [运行游戏.bat](运行游戏.bat)。输入 **1** 或直接回车启动一个客户端，输入 **2** 后回车启动两个客户端。脚本依次增量编译本地 GameTools 和游戏模块，用已编译的 UE 启动仅监听本机的专用服务器，所有窗口自动连接并降落到中央主星。按 **Tab** 查看基础物品。关闭最后一个游戏窗口后本次专服随之结束，下次用同一银河种子和角色编号启动即可继续。
 
 **全物品测试**　显式添加 `--all-items`。服务端按 [Items.csv](GameData/Items/Items.csv) 对应的已导入目录给每个玩家发放可用物品，保留初始穿戴，额外放入矿卫重剑、勘探背包等装备。每种原料发放容量的一半，至少 1 份。每档方材按[库存上限](Source/GalaxyHavenGameplay/Public/Inventory/GHStock.h)发满，需先消耗对应方材才能继续加工。该选项仅适用于开发环境的 `run play` 和 `run multiplayer`。要测试正常开局，在项目根目录运行 `python Scripts/workspace.py run play --seed 2026`，需要两个客户端时追加 `--clients 2`。
 
@@ -171,15 +171,30 @@ python Scripts/workspace.py galaxy --seed 2026 --homes 1
 
 [UE 世界子系统](Source/GalaxyHavenGameplay/Private/Galaxy/GHGalaxySubsystem.cpp)在服务端进入世界时生成公共星图。可用 `python Scripts/workspace.py run server --seed 3141` 或地图 URL 参数 `?GalaxySeed=3141` 指定种子。[GameState](Source/GalaxyHavenGameplay/Public/Galaxy/GHGalaxyGameState.h)向客户端同步公共星球和上游航线。客户端不重新抽样，日志中可搜索 `GalaxyHaven chart ready`。
 
+### 角色成长与货运
+
+- **探索与讨伐**　首次远行后接「伐木达人」，交单后可花 18 星币学习飞跃。完成「林地清障」再完成「清理林地」，可花 25 星币学习突阵。在 C 的服务站按 **J** 学习，从技能列表施放，**L** 仍为疾步。
+- **制造**　在任意公共服务站接「制板学徒」，用 2 木加工并领取 1 块板。交单后接「熟练木匠」，再领取 3 块板。前两级制造熟练度每级缩短新工单基准用时的 10%。交单后可用 3 板、2 金属制作远航背包，穿戴后扩容 6 格。
+- **货运**　在 A1 把 8 木分四次加工成 4 块板，选「初林板材货运」交出 3 块，背包保留 1 块。经 C 前往 B1 交货得 24 星币。运单每人一次。直接卖 3 板得 15，买 3 板再交货净亏 3。终点关闭后，持未结算运单在 C 一次性退货。
+- **储蓄**　首租目标在角色创建时锁定，默认 200 星币，暂不扣款。悬停服务站钱包查看首笔收入、首个技能和首次达标的累计在线用时。运行 `python Tests/test_economy.py` 查看基于当前表的路线试算，时间假设与实际游玩统计分开。
+
+### 角色存档
+
+从 `play`、`server` 或 `multiplayer` 走默认主星入口时，专服将角色存至 `Saved/Characters/<银河种子>.sqlite`。默认两个角色是 `local1,local2`，可在服务端启动时用 `--characters pilot,guest` 指定。角色顺序对应客户端槽位。重排后存档跟随角色编号。客户端只持有本次临时票，不能改存档键。同一种子同时只允许一个专服写入。
+
+专服用一条 SQLite 语句写入背包、装备、弹药、技能、钱包、任务快照、已领记录、待领掉落、工单及归属。异星工单暂停，重登按保存的剩余秒数恢复，交付预留从订单重建。离线不推进计时。星球下架时，未结工单的预留成品转到主星，可切换工位领取。交易在成功回执前提交，其他变更在当帧模拟结束后合并。空闲在线时每 15 秒保存累计用时。格式不匹配、内容损坏或存储不可写时拒绝继续，保留上次完整提交。
+
+同一进程内空服卸载不重置资源。专服重启后按种子重新生成公共地形、树木、矿物、怪物和站点，地面散落物与未结算的战斗现场不保留。H1、物品注入、训练、地貌覆盖和自动化使用独立测试环境。普通角色不会继承这些测试资产。
+
 ### 共享星球
 
 C 位于银河中心，全星保护。A1、A2、B1 各有直达 C 的免费双向航班，资源星之间经 C 中转。按 **M** 可在任意位置浏览星图，登船需要本人处于星港 2.5 米内且无遮挡。专服按需开启目标 UE 世界，只有乘客换星。H1 仅在显式开发会话显示，正式航班无法前往。
 
-换星沿用本机玩家凭据。背包、弹药、星币、技能、委托和待领掉落随玩家转移，箱子、设施、未决击败回执和暂停的加工计时留在原星球。工单交付预留跨星球生效。换星许可仅当次跳转有效，最多保留 60 秒。目标星站点就绪且双方核对天然地形后，专服才切换归属。同进程普通重登会撤销未提交的航班，提交前回到出发星，提交后回到目标星。进程退出后不保存现场，尚未接入私人归属与权限。
+换星沿用本机玩家凭据。背包、弹药、星币、技能、委托和待领掉落随玩家转移，箱子、设施、未决击败回执和暂停的加工计时留在原星球。工单交付预留跨星球生效。换星许可仅当次跳转有效，最多保留 60 秒。目标星站点就绪且双方核对天然地形后，专服才切换归属。同进程普通重登会撤销未提交的航班，提交前回到出发星，提交后回到目标星。重启后只恢复已提交地点。星球租赁和私人权限属于后续阶段。
 
 在星图比较木材产量、矿带、野外物种与本地收购。A1 初林和 A2 苔谷共用地貌，每株可采 5 份木材。苔谷只有荒原狼，营地每次收购 2 份石材，支付 2 星币。B1 铜丘有更丰富的天然铜矿和岩背狼，每株可采 3 份木材。公共商品在各星球都可交易。营地会列出异星收购价和地点，只能在收购星成交。
 
-[构建和启动脚本](Scripts/workspace.py)通过 UE 导入正式数据表和缺失的星球宿主地图。导入前验证 CSV 与调参索引，已有地图不会跳过数据核对。打包前执行 `python Scripts/workspace.py data` 和只读校验 `python Scripts/workspace.py data --check`。本机验收运行 `python Tests/verify_journey.py --quick Plaza HubProtection FieldProtection PlanetTravel FlightRecovery HomeTransfer QuestServer CatalogReject`。运行 `python Tests/verify_planets.py c800 c1000 c1200 c800-3141 c1000-3141 c1200-3141` 覆盖两组种子及三档主星和铜丘直径的往返。
+[构建和启动脚本](Scripts/workspace.py)通过 UE 导入正式数据表和缺失的星球宿主地图。导入前验证 CSV 与调参索引，已有地图不会跳过数据核对。打包前执行 `python Scripts/workspace.py data` 和只读校验 `python Scripts/workspace.py data --check`。本机验收运行 `python Tests/verify_journey.py --quick CharacterStore Freight Plaza HubProtection FieldProtection PlanetTravel FlightRecovery HomeTransfer QuestServer CatalogReject`。运行 `python Tests/verify_planets.py c800 c1000 c1200 c800-3141 c1000-3141 c1200-3141` 覆盖两组种子及三档主星和铜丘直径的往返。
 
 **落地与探索**　玩家从本星台地的空闲安全点进入，战败后在本星复活。资源星台地中心周围 9 米保护落点、公共站和星港。离开保护区后可伐木、开采矿洞和进行 PvE，训练场可召唤讨伐目标。公共星球均禁止私人建造和放置箱子。
 
@@ -400,7 +415,7 @@ python Tests/verify_journey.py PoseMix ProductionPose DebugAnimation --max-fps 6
 
 [星球实例](Source/GalaxyHavenGameplay/Public/Planet/GHPlanetInstance.h)随 GameState 存在。角色移动、攻击、建造、AI 与镜头共用[星球坐标](Source/GalaxyHavenGameplay/Public/Planet/GHPlanetFrame.h)，地表采样用星心局部米，UE 碰撞用世界厘米。角色预测和重力复制仍由 CharacterMovement 执行，野怪寻路的切面投影复用 GameTools。实例关联本星球的地形、植被和建筑，专服管理野怪群。
 
-最后一名玩家断开后，专服在下一帧确认空服并卸载[场景](Source/GalaxyHavenGameplay/Private/Planet/GHHomeScene.cpp)。[会话状态](Source/GalaxyHavenGameplay/Private/Planet/GHPlanetInstance.cpp)保留采样改动、回填材料、树号、建筑断口、待复核地基、落石和残件的运动状态。野怪转入休眠，清理旧玩家目标及寻路任务，保留巢位和本次生命。再次进入时从这些记录重建现场。关闭星图不会卸载场景。服务端进程重启后恢复初始星球，当前没有磁盘存档。
+最后一名玩家断开后，专服在下一帧确认空服并卸载[场景](Source/GalaxyHavenGameplay/Private/Planet/GHHomeScene.cpp)。[会话状态](Source/GalaxyHavenGameplay/Private/Planet/GHPlanetInstance.cpp)保留采样改动、回填材料、树号、建筑断口、待复核地基、落石和残件的运动状态。野怪转入休眠，清理旧玩家目标及寻路任务，保留巢位和本次生命。再次进入时从这些记录重建现场。关闭星图不会卸载场景。专服重启时按种子恢复公共地形与资源，玩家进度单独读档。
 
 [地表着色](Source/GalaxyHavenClient/Private/Planet/GHPlanetMesh.cpp)根据实体材料、当地径向坡度、土厚和湿度混合草皮、裸土、湿泥与岩壁，铜铁矿带保留独立颜色。地表和[远景外壳](Source/GalaxyHavenClient/Private/Planet/GHPlanetShell.cpp)共用以星心为原点的 `WorldAlignedTexture` 三向投影与场景方向光。动态网格保留 `NoTangents`，未使用法线贴图。粗面中心高差超过 0.5 米时补一个采样点，保留公共边。近景覆盖后再撤下对应粗面，回收时保留旧面到替换网格就绪。
 
@@ -477,7 +492,7 @@ StockHouse 检查普通开局两人各自在工作台加工并接力拖建。Sto
 
 拾取、开箱和工坊使用[相同的交互查询](Source/GalaxyHavenGameplay/Public/Interaction/GHInteraction.h)。按键或点击时重新选择可用目标，专服复核距离、遮挡、权限和当前状态。目标消失时拒绝原请求，不会自动拾取另一件物品。建箱结果直接显示在发起操作的背包页。重复建造不扣料。若拾取或取箱后无法再领取工单成品或退料，界面会提前提示，拾取时优先选择其他可用包裹。
 
-[营地请求处理](Source/GalaxyHavenGameplay/Private/Journey/GHJourney.cpp)按连接缓存最近 32 次操作结果，重放原请求不会再次扣料。采集点、设施与训练兽状态公开，钱包、工单和个人奖励只发给本人。重复请求、对同一工单再次领取、超出回执窗口分别检查。当前不含跨进程存档、旅途切服、购星、玩家市场或离线生产。
+[营地请求处理](Source/GalaxyHavenGameplay/Private/Journey/GHJourney.cpp)按连接缓存最近 32 次操作结果，重放原请求不会再次扣料。采集点、设施与训练兽状态公开，钱包、工单和个人奖励只发给本人。重复请求、对同一工单再次领取、超出回执窗口分别检查。当前不含跨服迁移、购星、玩家市场或离线生产。
 
 #### CSV 配置与 DataTable 导入
 
@@ -693,6 +708,9 @@ L0 至 L2 可加 `--changed-since building-p10`，覆盖暂存、未暂存和未
 
 | 选项 | 核对内容 |
 | --- | --- |
+| CharacterStore | 三次专服启动、换票换槽、交单前后中断、异星工单和重登 |
+| Freight | 四次加工、A1 装货、在 C 拒交、B1 结算和重放 |
+| HubProtection | 主星保护、公共加工隔离、熟练度解锁和装备提升 |
 | Server | 背包布局、装备、Philox 官方向量、GAS 战斗和锯木厂失去支撑 |
 | CraftAndWear、Mill | 满包待领、购买纤维、制作两款背包、剩一格时卸装与满包换装回滚、整理重试、建厂占地、加工中拆除拒绝 |
 | HarvestRace、TransactionReplay | 两人争抢、资源代次、重复回执、改参和过期报价 |
@@ -849,7 +867,7 @@ Item_129,129,练习头盔,Helmet,-,-,-,true,练习同槽换装
 
 瞄准时显示命中表面附近的材料，实际收益按整次挖掘或隧道内被移除的实体采样点统计，每点一份。插值带和坍塌掉落的岩块不额外产出。
 
-测试阶段，普通服和满材料服的地形填充都使用泥土，背包没有泥土或石材也能施工。填充不扣料，不改变库存版本。重新挖掘回填部分可采集泥土。普通服挖掘和开凿仍受背包容量约束，建造消耗方材，制作箱子使用原料。只有所属玩家收到[库存快照](Source/GalaxyHavenGameplay/Private/Inventory/GHInventoryComponent.cpp)。背包和私人箱子随控制器销毁，断线重连会重新初始化，当前没有跨会话存档。
+测试阶段，普通服和满材料服的地形填充都使用泥土，背包没有泥土或石材也能施工。填充不扣料，不改变库存版本。重新挖掘回填部分可采集泥土。普通服挖掘和开凿仍受背包容量约束，建造消耗方材，制作箱子使用原料。只有所属玩家收到[库存快照](Source/GalaxyHavenGameplay/Private/Inventory/GHInventoryComponent.cpp)。正式角色的背包随[角色存档](#角色存档)恢复。H1 建造测试中的私人箱子、建筑与地形改动只保留在本次专服进程中。
 
 `Automation RunTests GalaxyHaven.Chart.Materials` 验证矿脉种子、重复挖掘、混合回填与材料守恒。服务端的 `GalaxyHaven.Server.HomeScene` 另检查满背包、缺料和重复扣料。
 
@@ -922,7 +940,7 @@ flowchart TD
     S["GalaxyHavenServer · 权限与裁决"] --> G
     G --> U["Unreal · 场景、物理与复制"]
     G --> T["GameTools · 纯 C++ 计算"]
-    S -.-> P["跨进程存档 · 规划中"]
+    S --> P["SQLite 角色存档"]
 ```
 
 | 路径 | 职责 |

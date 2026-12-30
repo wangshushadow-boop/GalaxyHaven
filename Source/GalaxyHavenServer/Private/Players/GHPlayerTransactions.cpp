@@ -17,11 +17,16 @@ namespace GH::Players
         switch (Expected.Action)
         {
         // 拆厂时已完工单保留成品和阶段，仍须刷新后才能改在营地领取。
-        case A::StartRecipe: case A::Collect: Required = Journal.FacilityChanged; break;
-        case A::TurnIn: Required = FMath::Max(Journal.WalletChanged, Journal.QuestChanged); break;
-        case A::Accept: Required = Journal.QuestChanged; break;
+        case A::StartRecipe: case A::Collect:
+            Required = Journal.FacilityChanged;
+            // 制造委托还会改变新单工时和领取进度。无此路线时保留原有的并行生产。
+            if (Expected.Journal < Journal.QuestChanged && Journal.Quest.Entries.ContainsByPredicate(
+                [](const auto& Q){ return Q.Kind == EGHQuestKind::Craft; })) return false;
+            break;
+        case A::TurnIn: case A::Learn: Required = FMath::Max(Journal.WalletChanged, Journal.QuestChanged); break;
+        case A::Accept: case A::CraftRecipe: Required = Journal.QuestChanged; break;
         case A::Loot: Required = Journal.LootChanged; break;
-        case A::Learn: case A::Trade: Required = Journal.WalletChanged; break;
+        case A::Trade: Required = Journal.WalletChanged; break;
         default: return true;
         }
         return Expected.Journal >= Required && Expected.Journal <= Journal.Revision;

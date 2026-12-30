@@ -16,6 +16,7 @@ namespace GH::Players
         const FGHInventorySnapshot* Bag, FGHQuestLog* Out = nullptr);
 
     // 只组合两项已经验证的变更，任一项被拒绝时保留两边原值。
-    GALAXYHAVENGAMEPLAY_API EGHResult TurnIn(FGHQuestLog& Log, int32 Id, FGHWallet& Wallet);
-    GALAXYHAVENGAMEPLAY_API EGHResult Learn(FGHSkillBook& Skills, FGHWallet& Wallet, const FGHSkillDefinition* Skill);
+    GALAXYHAVENGAMEPLAY_API EGHResult TurnIn(FGHQuestLog& Log, int32 Id, FGHWallet& Wallet, const FString& PlanetId = {});
+    GALAXYHAVENGAMEPLAY_API EGHResult Learn(FGHSkillBook& Skills, FGHWallet& Wallet,
+        const FGHSkillDefinition* Skill, const FGHQuestLog& Quests);
 }

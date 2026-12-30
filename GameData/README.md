@@ -225,7 +225,7 @@ Loot_7003,7003,"铁背兽,矿物掉落"
 
 ### [Recipes.csv](Economy/Recipes.csv)　工位、产物、数量和耗时
 
-每行描述一份配方。根据 `Kind` 选择制作方式。
+`RequiredQuest` 填 0 表示无需前置委托，填已启用的委托编号表示交单后解锁。每行描述一份配方。根据 `Kind` 选择制作方式。
 
 | 字段 | `Work` 加工工单 | `Craft` 随身制作 |
 |---|---|---|
@@ -317,6 +317,7 @@ FireRedBrick_Wood,2003,Wood,1,每炉消耗一份木材
 
 | 字段 | 填写内容 | 奔袭 `3003` 的例子 |
 |---|---|---|
+| `RequiredQuest` | 前置委托编号，0 表示无前置 | `0` |
 | `LearnPrice` | 学习一次消耗的星币，0–100000 | `20` 星币 |
 | `CostId` | 指向 `StaminaCost` 类型的效果 | `4005` |
 | `CooldownId` | 指向 `Cooldown` 类型的效果 | `4006` |
@@ -384,12 +385,17 @@ LootEntries  TableId=7003 的三行   铁矿、铜矿、金属
 
 ### [Quests.csv](World/Quests.csv)　接什么委托、怎样完成、交单给多少星币
 
+- `Prerequisite` 是须先交单的任务编号，0 表示独立。禁止循环依赖。熟练度由已交单记录统计。
+- `Craft` 用材料键指定目标。领取成品时按实际份数推进，开工、退料和读档都不计数。
+- `Freight` 在 `Origin` 指定的服务站扣除 `Target` 份 `Material`，在 `Destination` 支付 `Reward` 星币总价。非货运委托两地均填 `-`。停运时先停用新单，已接运单继续按原快照结算。终点关闭后在 C 退货。
+- 游戏目录导入与调参时会校验各星购入、转售、加工和拆解的组合价格。首租目标在 `Config/DefaultGame.ini` 的 `FirstRentGoal` 设置，只影响新角色。
+
 - 「第一次远行」`5010` 仅在 C 的公共服务站接交。接单后带钻机前往资源星野外伐木，累计 5 份可交单领 10 星币，保留材料。A1 和 A2 每株 5 份，B1 每株 3 份。初始库存、买入和制作均不推进委托。
 - 讨伐委托可在公共服务站接交。召唤需前往资源星保护区外的训练场，靠近标牌按 **J** 选择目标。
 - 营地击败委托用 `Behavior=Defeat`，`MonsterId` 指向 `Site=Camp` 的目标。`FieldHunt` 指向 `Site=Field` 的野兽，目前只有开发服的 [`-GHFieldHunt` 测试配置](../Source/GalaxyHavenGameplay/Private/Data/GHProgressionRows.cpp)提供贡献规则。直接在正式表启用会被校验拒绝。
 - 击败类委托的 `Material` 填 `-`。采集委托填 `Behavior=Gather`、`MonsterId=0`，`Material` 填可采集的材料键 `Wood`、`Metal`、`Soil`、`Stone`、`IronOre` 或 `CopperOre`。
 - 开发服加 `-GHGatherQuest` 加载[备齐金属](../Tests/GameData/GatherQuest/Quests.csv)，停用时去掉参数或把该行的 `Enabled` 改成 `Off`。只累计接单后本人采集并入包的目标数量。交易、开箱和领取掉落不计入，交单保留材料。
-- `Target` 是完成所需的击败次数或采集份数，范围 1–100。`Reward` 是交单时发放的星币，范围 1–1000000。玩家接单时会保存目标和报酬。多个编号可以并行接取，同目标共享一次有效击败或采集进度，各自交单领奖。
+- `Target` 是完成所需的击败次数、采集、生产或运输份数，范围 1–100。`Reward` 是交单时发放的星币，范围 1–1000000。玩家接单时会保存目标和报酬。多个编号可以并行接取，同目标共享一次有效击败或采集进度，各自交单领奖。
 - 「矿道守卫」要求击败 1 只铁背兽，交单获得 160 星币。改成击败 2 只就把 `Target` 改为 `2`。若要调整击败时得到的矿石，去改 LootEntries。
 
 ### [Monsters.csv](World/Monsters.csv)　怪物的战斗数值、刷新与栖息偏好

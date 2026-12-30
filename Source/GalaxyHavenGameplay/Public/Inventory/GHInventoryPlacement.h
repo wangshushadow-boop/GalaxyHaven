@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Inventory/GHInventoryComponent.h"
+#include "Galaxy/GHPlayerIdentity.h"
 #include "Engine/World.h"
 #include "Planet/GHPlanetCharacter.h"
 
@@ -40,6 +41,11 @@ struct FGHInventoryPlacement
             return Status;
         }
         Bag.Snapshot = MoveTemp(Next);
+        if (!GH::Players::CommitCharacter(Bag.GetOwner()))
+        {
+            Pending->Destroy();
+            return R::Blocked;
+        }
         Bind(*Pending);
         Pending->FinishSpawning(Pose);
         Bag.GetOwner()->ForceNetUpdate();
