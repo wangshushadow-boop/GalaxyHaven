@@ -38,10 +38,18 @@ class ExtensionTest(unittest.TestCase):
         config = (ROOT / "Config/DefaultGame.ini").read_text(encoding="utf-8-sig")
         self.assertNotIn('Id="H1"', config)
         self.assertNotIn('Role=TestHome', config)
-        self.assertNotIn('Key="Compact"', config)
         profile = (ROOT / "Config/TestHome.ini").read_text(encoding="utf-8-sig")
         self.assertIn('Id="H1",Role=TestHome,HomeSlot=1,Templates=("Home","Arid")', profile)
         policies = re.findall(r'^\+Policies=\(Key="(\w+)"', config, re.M)
+        self.assertIn("Compact", policies)
+        self.assertIn('+DirectoriesToAlwaysCook=(Path="/Game/GalaxyHaven/PlanetHosts/Live")', config)
+        self.assertNotIn('+DirectoriesToAlwaysCook=(Path="/Game/GalaxyHaven/PlanetHosts")', config)
+        homes = re.findall(r'^\+Planets=\(Id="(H\d+)",Role=Home,HomeSlot=(\d+),(.+)\)$', config, re.M)
+        self.assertCountEqual([name for name, _, _ in homes], ["H2", "H3"])
+        for name, slot, definition in homes:
+            self.assertEqual(name, f"H{slot}")
+            self.assertIn('Templates=("Home","Arid")', definition)
+            self.assertIn('Streaming="Compact"', definition)
         sites = {}
         for name in ("A1", planet, "B1"):
             line, = re.findall(rf'^\+Planets=\(Id="{name}",(.+)\)$', config, re.M)

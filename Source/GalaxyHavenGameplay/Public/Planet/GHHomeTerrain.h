@@ -90,6 +90,7 @@ namespace GH::Planet
         double LengthM = Defaults::TerrainDepth;
         double StrengthPa = DefaultStrengthPa;
         int32 Harvest = Defaults::TerrainYield;
+        bool bPaidFill = false;
         GALAXYHAVENGAMEPLAY_API void Tune(const UWorld* World);
         // 地形沿法线判断是地面还是洞壁。只改变切削方向，沿用同一档半径。
         GALAXYHAVENGAMEPLAY_API void FitSurface(const FHitResult& Hit, FVector Aim);
@@ -137,6 +138,7 @@ namespace GH::Planet
 
     private:
         friend class ::AGHFallenRock;
+        friend class ::UGHPlanetInstance;
         friend class ::AGHHomeScene;
         mutable TOptional<FTransform> Pose;
         mutable FVector Velocity = FVector::ZeroVector;

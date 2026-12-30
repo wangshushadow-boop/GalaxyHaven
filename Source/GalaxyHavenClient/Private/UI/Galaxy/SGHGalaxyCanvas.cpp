@@ -245,9 +245,15 @@ FReply SGHGalaxyCanvas::CenterSelection()
 
 FReply SGHGalaxyCanvas::SelectHome()
 {
-    if (ActiveIndex != INDEX_NONE)
+    return SelectPlanet(Chart.Generation.PlanetId);
+}
+
+FReply SGHGalaxyCanvas::SelectPlanet(const FString& Id)
+{
+    const int32 Index = Chart.Planets.IndexOfByPredicate([&](const auto& P){ return P.Id == Id; });
+    if (Index != INDEX_NONE)
     {
-        View.Selected = ActiveIndex;
+        View.Selected = Index;
         SelectionChanged.ExecuteIfBound();
         ResetView();
     }

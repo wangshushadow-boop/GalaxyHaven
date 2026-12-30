@@ -30,17 +30,23 @@ void UGHBuildingState::CloseScene(const AGHHomeScene& Scene)
     {
         Part.Body.Reset();
         if (Part.bRemoved || !Part.GroupId || Part.Id != Part.GroupId) continue;
-        auto* Group = Scene.FindDebris(Part.GroupId);
-        if (!Group || !Group->IsActiveGroup()) continue;
-        auto* Body = CastChecked<UPrimitiveComponent>(Group->GetRootComponent());
-        Part.Motion = MakeShared<GH::Building::FMotion>();
-        Part.Motion->Pose = Group->GetActorTransform();
-        const auto Velocity = Group->Motion.Read(*Body);
-        Part.Motion->Velocity = Velocity.Linear;
-        Part.Motion->Spin = Velocity.Angular;
-        Part.Motion->bSleeping = !Group->IsWaitingForTerrain() && !Body->IsAnyRigidBodyAwake();
-        Part.Motion->bFromFire = Group->FromFire();
+        Part.Motion = ReadMotion(&Scene, Part);
     }
+}
+
+TSharedPtr<GH::Building::FMotion> UGHBuildingState::ReadMotion(const AGHHomeScene* Scene, const GH::Building::FPiece& Part)
+{
+    auto* Group = Scene ? Scene->FindDebris(Part.GroupId) : nullptr;
+    if (!Group || !Group->IsActiveGroup()) return Part.Motion;
+    auto* Body = CastChecked<UPrimitiveComponent>(Group->GetRootComponent());
+    auto Data = MakeShared<GH::Building::FMotion>();
+    Data->Pose = Group->GetActorTransform();
+    const auto Velocity = Group->Motion.Read(*Body);
+    Data->Velocity = Velocity.Linear;
+    Data->Spin = Velocity.Angular;
+    Data->bSleeping = !Group->IsWaitingForTerrain() && !Body->IsAnyRigidBodyAwake();
+    Data->bFromFire = Group->FromFire();
+    return Data;
 }
 
 const GH::Building::FBuildingGrid* UGHBuildingState::Grid() const

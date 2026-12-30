@@ -1,4 +1,5 @@
 #include "Planet/GHTerrainToolComponent.h"
+#include "Home/GHHome.h"
 #include "Planet/GHPlanetCatalog.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Interaction/GHSiteRay.h"
@@ -11,6 +12,7 @@
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
+#include "Galaxy/GHPlayerIdentity.h"
 #include "GameFramework/Controller.h"
 #include "Inventory/GHInventoryComponent.h"
 
@@ -217,6 +219,8 @@ void UGHTerrainToolComponent::ServerEditTerrain_Implementation(const FGHTerrainR
     // 同一角色上的可靠 RPC 按序到达。即使本次被拒绝，也不能在冷却结束或现场改变后重放。
     if (LastProcessed == MAX_int32 || Operation != LastProcessed + 1) return;
     LastProcessed = Operation;
+    if (!GH::Home::Allowed(Walker, Request.TargetPiece > 0 ? EGHHomeRight::Dismantle : EGHHomeRight::Build))
+        return ClientBrushResult(false, INVTEXT("需要家园协作权限。"));
 
     const auto Active = GH::Planet::TerrainTool(Walker.HeldItem());
     if (!Walker.Actions().Allows(EGHMotion::Tool))
@@ -249,8 +253,12 @@ void UGHTerrainToolComponent::ServerEditTerrain_Implementation(const FGHTerrainR
     if (Now < NextEditTime) return;
     const auto Applied = [&](FVector Point)
     {
+        // 家园采集与地表差量须在碰撞、树木及地基变更完成后一起写入，再通知成功。
+        if (State->Planet().Role() == EGHPlanetRole::Home && !GH::Players::CommitCharacter(Walker.GetController()))
+            return false;
         NextEditTime = Now + GH::Debug::Read(GetWorld(), EGHParam::TerrainInterval) / 1000.;
         Walker.Hands().StartUse(Point);
+        return true;
     };
     // 由角色和当前工具限定作用区。区外修改不影响射线，区内仍须重新瞄准。
     auto& Structures = State->Planet().Structures();
@@ -287,13 +295,13 @@ void UGHTerrainToolComponent::ServerEditTerrain_Implementation(const FGHTerrainR
             (Hit.GetComponent() || Stroke) &&
             FVector::DistSquared(Request.ImpactPoint,Hit.ImpactPoint) <= FMath::Square(MovingTarget ? 60. : 2.) &&
             DrillObject(Hit,Request,Brush,Feedback);
-        if (bApplied) Applied(Hit.ImpactPoint);
-        else if (Feedback.IsEmpty()) Feedback = INVTEXT("目标已变化，请重新瞄准");
+        if (bApplied && !Applied(Hit.ImpactPoint)) return;
+        if (!bApplied && Feedback.IsEmpty()) Feedback = INVTEXT("目标已变化，请重新瞄准");
         ClientBrushResult(bApplied,Feedback);
         return;
     }
     const auto* Inventory = InventoryOf(Walker);
-    if (!Inventory || (Brush.Tool != GH::Planet::ETool::Fill && !Inventory->GetSnapshot().bFreeTerrain &&
+    if (!Inventory || ((Brush.bPaidFill || Brush.Tool != GH::Planet::ETool::Fill) && !Inventory->GetSnapshot().bFreeTerrain &&
         (Request.InventoryRevision <= 0 || Inventory->GetSnapshot().Revision != Request.InventoryRevision)))
     {
         ClientBrushResult(false, NSLOCTEXT("GHPlanet", "StaleBag", "库存已变化，请重新瞄准施工"));
@@ -303,7 +311,7 @@ void UGHTerrainToolComponent::ServerEditTerrain_Implementation(const FGHTerrainR
     const bool bSuccess = !EditTerrain(Brush, Request.Eye, Request.Aim, &Request.ImpactPoint, &Message).IsEmpty();
     if (!bSuccess && Message.IsEmpty())
         Message = NSLOCTEXT("GHPlanet", "Rejected", "施工未生效，请检查目标与周围玩家后重试");
-    if (bSuccess) Applied(Request.ImpactPoint);
+    if (bSuccess && !Applied(Request.ImpactPoint)) return;
     ClientBrushResult(bSuccess, Message);
 }
 
@@ -343,15 +351,16 @@ TArray<FIntVector> UGHTerrainToolComponent::EditTerrain(GH::Planet::FTerrainBrus
     if (!Bag) return {};
     using namespace GH::Inventory;
     const int32 InventoryRevision = Bag->GetSnapshot().Revision;
-    // 测试阶段所有服都直接回填泥土。填土不读材料余额，不改背包或库存版本。
-    const bool bFreeFill = Tool == GH::Planet::ETool::Fill;
+    // 正式家园回填先用泥土，再用石材。原料不足整笔拒绝，挖回时按实际回填材料结算。
+    const bool bFill = Tool == GH::Planet::ETool::Fill;
+    const bool bFreeFill = bFill && !Brush.bPaidFill;
     const auto Plan = State->Planet().Terrain()->PlanBrush(Brush, State->Planet().Frame().ToLocal(Hit.ImpactPoint),
-        Aim, MAX_int32);
+        Aim, bFill && Brush.bPaidFill ? Bag->GetSnapshot().Quantity(Soil) : MAX_int32);
     // 游戏线程内同步结算。库存拒绝时不改密度、承重、碰撞或同步队列。
     FText Error;
     auto Dirty = State->Planet().CommitBrush(Plan, [&]
     {
-        return bFreeFill || Brush.Harvest <= 0 || Bag->ApplyMaterials(Plan.Amounts, InventoryRevision, Error, EGrant::Gather);
+        return bFreeFill || Bag->ApplyMaterials(Plan.Amounts, InventoryRevision, Error, bFill ? EGrant::Materials : EGrant::Gather);
     }, &Error);
     if (Dirty.IsEmpty())
     {

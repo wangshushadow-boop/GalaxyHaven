@@ -4,7 +4,7 @@
 #include "GHPlanetCatalog.generated.h"
 
 UENUM()
-enum class EGHPlanetRole : uint8 { Hub, Resource, TestHome };
+enum class EGHPlanetRole : uint8 { Hub, Resource, TestHome, Home };
 
 namespace GH::Planet
 {
@@ -15,7 +15,8 @@ namespace GH::Planet
     {
         return CrossesProtected(World, PointCm, PointCm, MarginCm);
     }
-    inline bool CanBuild(const UWorld& World) { return Role(World) == EGHPlanetRole::TestHome; }
+    inline bool IsHome(EGHPlanetRole Site) { return Site == EGHPlanetRole::Home || Site == EGHPlanetRole::TestHome; }
+    inline bool CanBuild(const UWorld& World) { return IsHome(Role(World)); }
 }
 
 // 单位为米。上限约束单个观察者的一次网格查询预算。
@@ -71,7 +72,12 @@ public:
     UPROPERTY(Config) TArray<FGHStreamingRadii> Policies;
     UPROPERTY(Config) TArray<FString> ResourceForests;
 
-    static FString WorldPackage(const FString& Id) { return TEXT("/Game/GalaxyHaven/PlanetHosts/GH_") + Id; }
+    // 测试入口在正式烘焙目录之外，开发联调留下的 H1 地图不随正式包分发。
+    static FString WorldPackage(const FString& Id)
+    {
+        return (Id == TEXT("H1") ? TEXT("/Game/GalaxyHaven/PlanetHosts/GH_") :
+            TEXT("/Game/GalaxyHaven/PlanetHosts/Live/GH_")) + Id;
+    }
     const FGHPlanetDefinition* Find(const FString& Id) const;
     bool CanFly(const FString& From, const FString& To, bool bTestHome = false) const;
     const FGHPlanetDefinition* StartSite(const FString& Requested, bool bPreset) const;

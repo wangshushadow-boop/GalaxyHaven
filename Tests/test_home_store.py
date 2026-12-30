@@ -1,0 +1,87 @@
+"""在真实 SQLite 连接上执行专服使用的语句，覆盖抢租、失败回滚、回收和再出租。"""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from pathlib import Path
+import re
+import sqlite3
+import tempfile
+import unittest
+
+PLAYERS = Path(__file__).resolve().parents[1] / "Source/GalaxyHavenServer/Private/Players"
+
+
+def sql(prefix):
+    for file in ("GHCharacterStore.cpp", "GHHomeStore.cpp"):
+        code = (PLAYERS / file).read_text(encoding="utf-8")
+        code = re.sub(r'"\)\s+TEXT\("', "", code)
+        for statement in re.findall(r'TEXT\("([^"]+)"\)', code):
+            if statement.startswith(prefix):
+                return statement
+    raise AssertionError(prefix)
+
+
+class HomeStoreTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / "world.sqlite"
+        self.db = sqlite3.connect(self.path, isolation_level=None)
+        self.addCleanup(self.db.close)
+        for table in ("Characters", "Homes"):
+            self.db.execute(sql("CREATE TABLE IF NOT EXISTS " + table))
+        self.deed = sql("INSERT INTO Homes")
+        self.world = sql("UPDATE Homes SET world")
+        self.read = sql("SELECT revision,owner")
+        self.persist = sql("INSERT INTO Characters")
+        self.change = sql("SELECT changes()")
+
+    def apply(self, db, stmt, fields, who, payload):
+        db.execute("BEGIN IMMEDIATE")
+        with db:
+            db.execute(stmt, fields)
+            if db.execute(self.change).fetchone()[0] != 1:
+                db.rollback()
+                return False
+            db.execute(self.persist, (who, 3, 0, payload))
+            return True
+
+    def test_race_and_replay(self):
+        def rent(who):
+            with closing(sqlite3.connect(self.path, isolation_level=None)) as db:
+                return self.apply(db, self.deed, ("H2", 1, who, "", 0, "Home", 99), who, b"paid")
+
+        with ThreadPoolExecutor(2) as pool:
+            self.assertEqual(sum(pool.map(rent, ("pilot", "guest"))), 1)
+        winner = self.db.execute(self.read, ("H2",)).fetchone()[1]
+        self.assertFalse(rent(winner))
+        self.assertEqual(self.db.execute("SELECT name,data FROM Characters").fetchall(), [(winner, b"paid")])
+
+    def test_rollback_and_recycle(self):
+        lease = ("H2", 1, "pilot", "", 0, "Home", 99)
+        def commit(stmt, fields, payload=b"paid"):
+            return self.apply(self.db, stmt, fields, "pilot", payload)
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            commit(self.deed, lease, None)
+        self.assertIsNone(self.db.execute(self.read, ("H2",)).fetchone())
+        self.assertTrue(commit(self.deed, lease))
+        self.assertTrue(commit(self.world, ("H2", 1, b"terrain", 42), b"built"))
+        with self.assertRaises(sqlite3.IntegrityError):
+            commit(self.world, ("H2", 1, b"unpaid", 43), None)
+        self.assertTrue(commit(self.deed, ("H2", 2, "pilot", "guest", 2, "Home", 100), b"renewed"))
+        self.assertFalse(commit(self.world, ("H2", 1, b"stale", 44)))
+        with closing(sqlite3.connect(self.path)) as other:
+            self.assertEqual(other.execute(sql("SELECT world IS NULL"), ("H2", 2, "pilot")).fetchone(), (0, 42, b"terrain"))
+            self.assertEqual(other.execute(sql("SELECT version,crc,data"), ("pilot",)).fetchone()[2], b"renewed")
+        closed = ("H2", 3, "", "", 0, "", 0)
+        with self.assertRaises(sqlite3.IntegrityError):
+            commit(self.deed, closed, None)
+        self.assertEqual(self.db.execute(self.read, ("H2",)).fetchone()[1], "pilot")
+        self.assertTrue(commit(self.deed, closed, b"recovered"))
+        self.assertFalse(commit(self.deed, closed, b"duplicate"))
+        self.assertFalse(commit(self.deed, lease))
+        self.assertFalse(commit(self.world, ("H2", 3, b"stale", 42)))
+        self.assertTrue(self.apply(self.db, self.deed, ("H2", 4, "guest", "", 0, "Arid", 0), "guest", b"bought"))
+        self.assertEqual(self.db.execute(sql("SELECT world IS NULL"), ("H2", 4, "guest")).fetchone(), (1, None, None))
+        self.assertEqual(self.db.execute(sql("SELECT version,crc,data"), ("pilot",)).fetchone()[2], b"recovered")
+        self.assertFalse(commit(self.deed, ("H3", 4, "pilot", "", 0, "Home", 0)))

@@ -1,5 +1,6 @@
 #include "UI/Inventory/SGHFieldPack.h"
 #include "Planet/GHPlanetCatalog.h"
+#include "Home/GHHome.h"
 #include "UI/Inventory/GHItemControls.h"
 #include "UI/Inventory/GHHotbar.h"
 #include "Inventory/GHInventoryComponent.h"
@@ -338,6 +339,11 @@ namespace GH::Pack
             if (!Planet::CanBuild(*Bag->GetWorld()))
             {
                 Notify(INVTEXT("公共星球不开放私人箱子"));
+                return Release;
+            }
+            if (!Home::Allowed(*Bag->GetOwner(), EGHHomeRight::Manage))
+            {
+                Notify(INVTEXT("只有家园主人可以放置或使用私人箱子"));
                 return Release;
             }
             const auto Option = Bag->ChestOption(&Chest);

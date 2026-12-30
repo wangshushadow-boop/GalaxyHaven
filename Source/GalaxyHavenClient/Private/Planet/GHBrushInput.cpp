@@ -182,7 +182,8 @@ void FBrushInput::Preview(AGHPlanetCharacter& Pawn, FVector Eye, FVector Aim,
     }
     const auto* Bag = Pawn.GetController() ? Pawn.GetController()->FindComponentByClass<UGHInventoryComponent>() : nullptr;
     const bool bFree = !bTree && Bag && Bag->GetSnapshot().bFreeTerrain;
-    if (!Bag || !Bag->GetSnapshot().Revision || (Tool != ETool::Fill && !bFree && Bag->IsPending()))
+    const bool bFreeFill = Tool == ETool::Fill && !Settings.bPaidFill;
+    if (!Bag || !Bag->GetSnapshot().Revision || (!bFreeFill && !bFree && Bag->IsPending()))
     {
         bCanBrush = false;
         BrushHint = LOCTEXT("WaitInventory","正在同步材料");
@@ -199,7 +200,8 @@ void FBrushInput::Preview(AGHPlanetCharacter& Pawn, FVector Eye, FVector Aim,
                              : LOCTEXT("WoodFull", "木材存放空间不足");
     }
     else if (Tool == ETool::Fill)
-        BrushHint = LOCTEXT("FreeFill","填充  ·  不消耗材料");
+        BrushHint = bFreeFill ? LOCTEXT("FreeFill","填充  ·  不消耗材料") :
+            LOCTEXT("PaidFill","填充  ·  每格消耗 1 份泥土，泥土不足时使用石材");
     else
     {
         const auto Item = BrushHit->Material;

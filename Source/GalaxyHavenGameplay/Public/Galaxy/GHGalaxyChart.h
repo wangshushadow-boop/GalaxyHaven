@@ -63,6 +63,8 @@ struct FGHGalaxyChart
     UPROPERTY()
     TArray<FGHChartPlanet> Homes;
 
+    bool HasTestHome() const { return Homes.ContainsByPredicate([](const auto& Node){ return Node.Id == TEXT("H1"); }); }
+
     UPROPERTY()
     FGHPlanetGeneration Generation;
 

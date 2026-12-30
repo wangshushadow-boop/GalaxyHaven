@@ -22,7 +22,7 @@ void UGHGalaxySubsystem::OnWorldBeginPlay(UWorld& InWorld)
         const auto* Child = Cast<UGHPlanetGameInstance>(InWorld.GetGameInstance());
         Host = Child ? Child->Host : MakeShared<FGHGalaxyHost>();
         State->PublishChart();
-        if (Host && PublicMap && State->Planet().Terrain())
+        if (Host && PublicMap && State->Planet().Terrain() && !State->GetChart().bFailed)
         {
             const FString& Id = State->GetChart().Generation.PlanetId;
             if (!Child)

@@ -150,20 +150,22 @@ FReply SGHPlanetView::SwitchBlueprintMode(bool bEntering)
 
 FReply SGHPlanetView::OpenBlueprints()
 {
-    if (!CanSwitchPanel() || !bNetworkPlayer || (!Modes.BagOpen() && !Modes.Building()) || !Walker.IsValid() || !Blueprints ||
-        !GH::Planet::CanBuild(*Walker->GetWorld()) || EntryDrag().Active() || Construction.Draft().Stroke || Placements.Pending()) return FReply::Handled();
+    if (!CanSwitchPanel() || !bNetworkPlayer || (!Modes.BagOpen() && !Modes.Building()) || !HasBuildAccess() ||
+        !Blueprints || EntryDrag().Active() || Construction.Draft().Stroke || Placements.Pending()) return FReply::Handled();
     return Blueprints->Open(true);
 }
 
 FReply SGHPlanetView::ToggleConstruction()
 {
     if (!CanSwitchPanel() || !bNetworkPlayer || !Walker.IsValid() || !Blueprints || EntryDrag().Active()) return FReply::Handled();
-    if (!GH::Planet::CanBuild(*Walker->GetWorld()))
+    if (BlueprintActive() && !Blueprints->Quick()) return Blueprints->Exit();
+    if (!HasBuildAccess())
     {
-        Walker->ShowToolFeedback(false, INVTEXT("公共星球不开放私人建造"), 1.5);
+        Walker->ShowToolFeedback(false, GH::Planet::CanBuild(*Walker->GetWorld()) ?
+            INVTEXT("访客需要协作权限才能建造") : INVTEXT("公共星球不开放私人建造"), 1.5);
         return FReply::Handled();
     }
-    return BlueprintActive() && !Blueprints->Quick() ? Blueprints->Exit() : Blueprints->Open();
+    return Blueprints->Open();
 }
 
 // 每次只撤销当前操作。全景和设置菜单在进入地表按键分派前已处理返回。

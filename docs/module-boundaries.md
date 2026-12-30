@@ -104,7 +104,8 @@ flowchart TD
 - **切换面板或失焦**　[地表视图](../Source/GalaxyHavenClient/Private/UI/Surface/GHSurfaceInput.cpp)协调模式、指针捕获和取消。[按键映射](../Source/GalaxyHavenClient/Private/Planet/GHPlanetInput.cpp)记录按下时的绑定。关面板不能撤销专服已经收到的施工。
 - **返回星图**　释放地表相机、输入和临时表现。联机角色与碰撞继续存在。[根布局](../Source/GalaxyHavenClient/Private/UI/SGHRootLayout.cpp)保留快捷栏和背包界面状态，重进时[重新装配外观](../Source/GalaxyHavenClient/Private/Planet/GHPlanetActors.cpp)。
 - **断线与空服**　同一专服进程内，每个玩家槽只有一个在线所有者。按凭据恢复库存、日志和待领队列。离线暂停工单，重连复核设施后续计时或按原阶段结算。游标、动作输入和回执随旧连接释放。仍有连接在分页时不能关闭场景。空服关闭前把活动残件的位姿、速度、角速度和休眠状态保存到组首件，同进程重开时恢复。
-- **专服进程退出**　当前没有跨进程世界存档或离线生产。本地设计文件与用户设置有各自的保存路径。将来若要求离线生产，先确定停服时间、身份和设施失稳如何影响工单。
+- **正式家园**　[产权规则](../Source/GalaxyHavenGameplay/Private/Home/GHHomeRules.cpp)按稳定角色名判定访问、建拆和管理权限。星位按银河种子与编号隔离。[专服事务](../Source/GalaxyHavenServer/Private/Players/GHHomeStore.cpp)校验产权版本，将角色与产权变更或世界快照一起写入。回收保留版本，旧请求不能改变新租户的权益。
+- **专服进程退出**　正式家园保留地表种子和版本、地形编辑、建筑与设施。箱内物资和工单按角色和星位恢复。租约按 UTC 继续计时，离线生产暂停。H1 开发场景不保存世界。
 
 <a id="flows"></a>
 

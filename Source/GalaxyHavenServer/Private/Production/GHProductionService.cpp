@@ -1,5 +1,6 @@
 #include "Production/GHProductionService.h"
 #include "Facility/GHFieldStation.h"
+#include "Home/GHHome.h"
 #include "Data/GHOfferCatalog.h"
 #include "Facility/GHMillPlacement.h"
 #include "Engine/World.h"
@@ -19,10 +20,11 @@ EGHResult FGHProductionService::CommitOrder(UGHPlayerSession& Session, UGHInvent
     const auto& J = Session.State();
     const auto* Place = J.Production.Find(PlaceId);
     if (!Place || Expected.OrderId != Place->Order.Id || Expected.OrderStage != Place->Order.Stage) return R::Stale;
-    // 撤星后主星代领的是本人已预留的成品。非零编号并不代表仍有可操作的私人设施。
+    if (!GH::Home::Allowed(*Session.GetOwner(), EGHHomeRight::Manage)) return R::Blocked;
+    // 撤星后主星只代领本人的成品或退料，不能借失厂工位开新单。
     if (PlaceId && !GH::Planet::CanBuild(*Actor.GetWorld()) &&
         !(GH::Planet::Role(*Actor.GetWorld()) == EGHPlanetRole::Hub && Place->bLost &&
-          Action == EGHAction::Collect && Place->Order.Stage == EGHOrder::Ready)) return R::Blocked;
+          Action == EGHAction::Collect && GH::Production::CanCollectOrder(Place->Order.Stage))) return R::Blocked;
     const auto Option = GH::Production::WorkOption(&Actor, J, Action, Recipe ? Recipe->FacilityId : 0, PlaceId);
     if (!Option.Available()) return Option.Status();
     const auto* Station = Option.Selected<AGHFieldStation>();
@@ -55,6 +57,7 @@ EGHResult FGHProductionService::Execute(UGHPlayerSession& Session, const GH::Jou
         return CommitOrder(Session, *Inventory, C.Player, Intent.PlaceId, Intent.Action, C.Selection.Line,
             {Intent.Journal, Intent.Inventory, Intent.Layout, Intent.OrderId, Intent.OrderStage});
 
+    if (!GH::Home::Allowed(*Session.GetOwner(), EGHHomeRight::Manage)) return R::Blocked;
     if (Intent.PlaceId || Intent.OrderId || Intent.OrderStage != EGHOrder::Idle) return R::Invalid;
     if (Intent.Building != C.State.Planet().Structures().Revision()) return R::Stale;
     const int32 Revision = J.Revision;
@@ -66,7 +69,7 @@ EGHResult FGHProductionService::Execute(UGHPlayerSession& Session, const GH::Jou
     if (Payment != R::Success) return Payment;
     return Plan.Commit<AGHFieldStation>(C.Player, Site.Transform, [&]
     {
-        return Session.IsBound() && J.Revision == Revision &&
+        return Session.IsBound() && J.Revision == Revision && GH::Home::Allowed(*Session.GetOwner(), EGHHomeRight::Manage) &&
             Intent.Building == C.State.Planet().Structures().Revision();
     }, [&](AGHFieldStation& Mill)
     {

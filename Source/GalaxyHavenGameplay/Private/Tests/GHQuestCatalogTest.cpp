@@ -247,8 +247,11 @@ bool FGHQuestCatalogTest::RunTest(const FString&)
         if (!TestTrue(TEXT("货运绑定初林、铜丘、三块板与二十四星币"), Contract && Offer && Offer->Kind == Kind::Freight &&
             Offer->Origin == TEXT("A1") && Offer->Destination == TEXT("B1") && Offer->Material == Plank &&
             Offer->Target == 3 && Offer->Reward == 24)) return false;
-        Contract->Destination = TEXT("H1");
-        TestTrue(TEXT("家园不能进入公共货运目录"), Publish().Contains(TEXT("Destination")));
+        for (const auto* Home : {TEXT("H1"), TEXT("H2"), TEXT("H3")})
+        {
+            Contract->Destination = Home;
+            TestTrue(TEXT("测试及私人家园不能进入公共货运目录"), Publish().Contains(TEXT("Destination")));
+        }
         Contract->Destination = TEXT("A2");
         TestTrue(TEXT("只改终点使旧报价失效"), Publish().IsEmpty() && Changed.Version != DefaultVersion);
         Contract->Enabled = TEXT("Off");
@@ -473,6 +476,10 @@ bool FGHQuestCatalogTest::RunTest(const FString&)
             !StationAllows(Role::Hub, Action::Hunt) && StationAllows(Role::Resource, Action::Hunt) &&
             !StationAllows(Role::Hub, Action::Harvest) && !StationAllows(Role::Resource, Action::Harvest) &&
             !StationAllows(Role::Resource, Action::BuildMill) && StationAllows(Role::TestHome, Action::BuildMill));
+        TestTrue(TEXT("正式家园保留生产与建造，不能调试采集、召怪或教学"),
+            StationAllows(Role::Home, Action::BuildMill) && StationAllows(Role::Home, Action::StockCraft) &&
+            !StationAllows(Role::Home, Action::Harvest) && !StationAllows(Role::Home, Action::Mine) &&
+            !StationAllows(Role::Home, Action::Hunt) && !StationAllows(Role::Home, Action::Learn));
 
         FGHJournal Journal;
         FGHInventorySnapshot Bag;

@@ -479,7 +479,7 @@ class WorkspaceTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp, patch.object(workspace, "ROOT", Path(temp)):
             (Path(temp) / "Config").mkdir()
             (Path(temp) / "Config/DefaultGame.ini").write_text(
-                '+Planets=(Id="H1",HomeSlot=1)\n+Planets=(Id="A1",Templates=("Forest"))\n')
+                '+Planets=(Id="H2",Role=Home,HomeSlot=2)\n+Planets=(Id="A1",Templates=("Forest"))\n')
             maps = Path(temp) / "Content/GalaxyHaven/PlanetHosts"
             maps.mkdir(parents=True)
             (maps / "GH_H1.umap").touch()
@@ -488,7 +488,9 @@ class WorkspaceTest(unittest.TestCase):
             self.assertIn("-run=GHImportData", run.call_args.args)
             self.assertNotIn("-CheckOnly", run.call_args.args)
             run.reset_mock()
-            (maps / "GH_A1.umap").touch()
+            (maps / "Live").mkdir()
+            (maps / "Live/GH_A1.umap").touch()
+            (maps / "Live/GH_H2.umap").touch()
             workspace.ensure_world_data("Editor")
             self.assertEqual(run.call_count, 2)
             self.assertIn("-run=GHImportData", run.call_args.args)

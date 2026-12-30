@@ -12,7 +12,7 @@
 
 namespace
 {
-    constexpr int32 SaveVersion = 2;
+    constexpr int32 SaveVersion = 3;
     constexpr int32 MaxRecordBytes = 16 * 1024 * 1024;
 
     // 正式角色只接受名单和主星入口。即使绕过启动器，开发预设、物资注入和自动化也不能打开正式库。
@@ -117,6 +117,11 @@ bool FGHCharacterStore::Read(uint32 Seed, int32 Slot, FGHCharacterRecord& Out)
 bool FGHCharacterStore::Write(uint32 Seed, int32 Slot, FGHCharacterRecord Record)
 {
     if (!Players.IsValidIndex(Slot) || !Galaxy || *Galaxy != Seed || !Record.Valid()) return false;
+    return WriteRow(Slot, Record);
+}
+
+bool FGHCharacterStore::WriteRow(int32 Slot, FGHCharacterRecord& Record)
+{
     TArray<uint8> Data;
     FMemoryWriter Stream(Data, true);
     SerializeCharacter(Stream, Record);

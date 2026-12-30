@@ -79,8 +79,8 @@ namespace GH::Planet
         const FVector Out = -Inward;
         Sites.Landing[0] = Sites.Plateau + Out * 4.8 - Side * 1.4;
         Sites.Landing[1] = Sites.Plateau + Out * 4.8 + Side * 1.4;
-        // 测试家园保留中央建造空地，工作台在两个落点的操作范围内。
-        const double ServiceX = Config.Role == EGHPlanetRole::TestHome ? -2.5 : 1.5;
+        // 家园保留中央建造空地，工作台在两个落点的操作范围内。
+        const double ServiceX = IsHome(Config.Role) ? -2.5 : 1.5;
         Sites.Service = Sites.Plateau + Inward * ServiceX - Side * 4.5;
         Sites.Port = Sites.Plateau + Inward * 1.5 + Side * 4.5;
         return true;

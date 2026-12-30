@@ -20,6 +20,8 @@ class UGHOfferTuning final : public UObject
     GENERATED_BODY()
 public:
     UPROPERTY(Config) int32 FirstRentGoal = 0;
+    UPROPERTY(Config) int32 HomePrice = 0;
+    UPROPERTY(Config) int32 RentDays = 0;
     UPROPERTY(Config) TArray<FGHOfferBinding> Bindings;
 };
 

@@ -1,5 +1,6 @@
 #include "Building/GHBuildAuthority.h"
 #include "Planet/GHPlanetCatalog.h"
+#include "Home/GHHome.h"
 #include "Debug/GHDebug.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Engine/World.h"
@@ -24,7 +25,9 @@ EPlacement FGHBuildAuthority::Decide(AGHPlanetCharacter& Player, const FGHBuildR
     if (!Request.Grip.Valid() || (Request.Grip != FGHGrip{} && Request.Action != EGHBuildAction::Place && !bBlueprint))
         return EPlacement::Invalid;
     // 始终允许松绳，其他施工动作要与战斗及骑乘互斥。
+    const bool bBuild = Request.Action == EGHBuildAction::Place || bBlueprint;
     if (Request.Action != EGHBuildAction::Release && (!GH::Planet::CanBuild(*Player.GetWorld()) ||
+        !GH::Home::Allowed(Player, bBuild ? EGHHomeRight::Build : EGHHomeRight::Dismantle) ||
         !Player.Actions().Allows(EGHMotion::Tool)))
         return EPlacement::Blocked;
     // 收绳和解除只依赖本人当前的绞盘，避免其他玩家施工导致无法松绳。

@@ -1,5 +1,7 @@
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Engine/World.h"
+#include "Galaxy/GHGalaxyHost.h"
+#include "Home/GHHomeWorld.h"
 #include "Net/UnrealNetwork.h"
 #include "Planet/GHPlanetCatalog.h"
 #include <gametools/math/space.hpp>
@@ -50,7 +52,20 @@ void AGHGalaxyGameState::PublishChart()
         Store->Changed.AddUObject(this, &ThisClass::OnTuned, Store);
     }
     Planet().Initialize(Chart, MoveTemp(Field));
-    if (!Planet().Terrain())
+    if (Planet().Role() == EGHPlanetRole::Home)
+    {
+        const auto* Host = FGHGalaxyHost::For(*GetWorld());
+        const auto* Site = Host ? Host->Homes.Find(Chart.Generation.PlanetId) : nullptr;
+        TArray<uint8> WorldData;
+        if (!Site || !GH::Home::LoadWorld.IsBound() ||
+            !GH::Home::LoadWorld.Execute(Host->Seed, *Site, WorldData) ||
+            !GH::Home::RestoreWorld(*GetWorld(), WorldData))
+        {
+            Planet().Fail(INVTEXT("家园存档与地形不一致，已停止登陆。"));
+            Chart.bFailed = true;
+        }
+    }
+    if (!Planet().Terrain() || Chart.bFailed)
     {
         Chart = {};
         Chart.bFailed = true;
@@ -74,7 +89,7 @@ void AGHGalaxyGameState::ConfigureRules(UGHDebugTuning& Store)
     Store.SetBaseline(P::SnapEnter, Placement.SnapEnterCm);
     Store.SetBaseline(P::SnapExit, Placement.SnapExitCm);
     // 下局预设只适用于独立家园。
-    if (!Chart.Homes.IsEmpty() && Chart.Generation.PlanetId == Chart.Homes[0].Id)
+    if (Chart.Generation.PlanetId == TEXT("H1"))
     {
         Store.SetBaseline(P::NewSeed, Chart.Generation.TerrainSeed);
         Store.SetBaseline(P::NewDiameter, Chart.Generation.DiameterM);

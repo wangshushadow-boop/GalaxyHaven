@@ -1,4 +1,5 @@
 #include "Building/GHConstructionComponent.h"
+#include "Home/GHHome.h"
 #include "Planet/GHPlanetCatalog.h"
 #include "Debug/GHDebug.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -26,7 +27,7 @@ void UGHConstructionComponent::SetBuildMode(bool bActive)
 
 void UGHConstructionComponent::ServerSetBuildMode_Implementation(bool bActive, uint32 Session)
 {
-    if (!bActive || !GH::Planet::CanBuild(*GetWorld()))
+    if (!bActive || !GH::Planet::CanBuild(*GetWorld()) || !GH::Home::Allowed(*GetOwner(), EGHHomeRight::Build))
     {
         BuildCenter.Reset();
         return;

@@ -4,6 +4,7 @@
 #include "Galaxy/GHGalaxySubsystem.h"
 #include "Debug/GHBusinessValidation.h"
 #include "Engine/Engine.h"
+#include "Containers/Ticker.h"
 #include "Engine/NetDriver.h"
 #include "Engine/World.h"
 #include "Misc/PackageName.h"
@@ -122,6 +123,7 @@ UWorld* UGHPlanetGameInstance::Launch(int32 Port)
 
 UWorld* FGHGalaxyHost::Open(const FString& Planet)
 {
+    if (FailedHomes.Contains(Planet)) return nullptr;
     if (auto* Existing = Worlds.FindRef(Planet).Get()) return Existing;
     auto* Root = Worlds.FindRef(Entry).Get();
     const auto* Catalog = GetDefault<UGHPlanetCatalog>();
@@ -133,4 +135,43 @@ UWorld* FGHGalaxyHost::Open(const FString& Planet)
     Instance->Host = Root->GetSubsystem<UGHGalaxySubsystem>()->Host;
     Instance->Planet = Planet;
     return Instance->Launch(BasePort + Offset);
+}
+
+bool FGHGalaxyHost::Vacant(const FString& Planet) const
+{
+    const auto* World = Worlds.FindRef(Planet).Get();
+    if (!World) return true;
+    for (const auto& Pair : Players)
+        if (const auto* PC = Pair.Value.Online.Get(); PC && PC->GetWorld() == World) return false;
+    return true;
+}
+
+void FGHGalaxyHost::Retire(const FString& Planet)
+{
+    // 撤销旧航班，离线访客不能随星位转移给下一户。
+    for (auto& Pair : Players)
+    {
+        auto& Slot = Pair.Value;
+        if (Slot.Flight.Destination == Planet) Slot.Flight = {};
+        if (Slot.Current == Planet && Slot.Offline) Slot.Arrive(Entry, *Slot.Offline);
+        if (!FailedHomes.Contains(Planet)) Slot.Holds.Remove(Planet);
+    }
+    TWeakObjectPtr<UWorld> Retired;
+    Worlds.RemoveAndCopyValue(Planet, Retired);
+    if (!Retired.IsValid()) return;
+    // 回收由主星 RPC 触发，等引擎退出世界遍历后再释放监听端口和地图。
+    FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Retired, Planet](float)
+    {
+        auto* World = Retired.Get();
+        auto* Instance = World ? Cast<UGHPlanetGameInstance>(World->GetGameInstance()) : nullptr;
+        if (!Instance) return false;
+        const auto Galaxy = Instance->Host;
+        Instance->Shutdown();
+        GEngine->ShutdownWorldNetDriver(World);
+        World->DestroyWorld(false);
+        GEngine->DestroyWorldContext(World);
+        GEngine->ForceGarbageCollection(true);
+        if (Galaxy) Galaxy->FailedHomes.Remove(Planet);
+        return false;
+    }));
 }

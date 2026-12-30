@@ -18,6 +18,12 @@ static bool CheckMap(std::uint32_t Seed)
     CHECK(Center.DiameterM >= 800 && Center.DiameterM <= 1200);
     for (auto Id : {"", "a1", "A0", "A9", "E1", "D07", "H1", "c"}) CHECK(!IsPublicSite(Id));
     const auto Public = *Map;
+    // 正式目录跳过测试星 H1，星位和地表种子仍按各自编号决定。
+    auto Live = Public;
+    CHECK(TryAddHome(Live, 2) && TryAddHome(Live, 3));
+    CHECK(Live.Planets[25].Id == "H2" && Live.Planets[26].Id == "H3");
+    CHECK(Live.Planets[25].TerrainSeed == Sample(Seed, "H2/surface"));
+    CHECK(Live.Planets[26].TerrainSeed == Sample(Seed, "H3/surface"));
     CHECK(TryAddHome(*Map, 1));
     CHECK(TryAddHome(*Map, 2));
     CHECK(TryAddHome(*Map, 3));

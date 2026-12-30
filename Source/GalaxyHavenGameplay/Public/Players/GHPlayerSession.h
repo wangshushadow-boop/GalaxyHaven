@@ -78,6 +78,7 @@ public:
 
 private:
     friend struct FGHProductionRuntime;
+    friend struct FGHPlayerSlot;
     friend class FGHOrderLossTest;
     friend class FGHMeleeContactTest;
     friend class FGHQuestRewardsTest;

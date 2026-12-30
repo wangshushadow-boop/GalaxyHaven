@@ -2,6 +2,7 @@
 #include "UI/Journey/GHCampWidgets.h"
 #include "UI/Journey/GHWorkPanel.h"
 #include "Debug/GHDebug.h"
+#include "Journey/GHJourneyPlans.h"
 #include "Engine/World.h"
 #include "UI/GHUIStyle.h"
 #include "GameFramework/PlayerController.h"
@@ -82,7 +83,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
     const TWeakObjectPtr<UGHJourney> Journal = Player->FindComponentByClass<UGHJourney>();
     const TWeakObjectPtr<UGHInventoryComponent> Bag = Player->FindComponentByClass<UGHInventoryComponent>();
     const auto Role = GH::Planet::Role(*Player->GetWorld());
-    const bool bHome = Role == EGHPlanetRole::TestHome;
+    const bool bHome = GH::Planet::IsHome(Role);
     const bool bHub = Role == EGHPlanetRole::Hub;
 
     const auto Line = [](auto Text, FLinearColor Color = GH::UIStyle::Light)
@@ -92,7 +93,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
     };
     const auto Work = MakeShared<FWorkPreview>();
     auto Resources = SNew(SVerticalBox);
-    if (bHome)
+    if (Role == EGHPlanetRole::TestHome)
     {
         FCampCommands Harvest;
         for (const auto& Source : GH::Resource::CampSources) Harvest.Add(Source.Action);
@@ -117,7 +118,8 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
     {
         Resources->AddSlot().AutoHeight().Padding(0,2,0,6)
         [
-            Line([this,bHub]{
+            Line([this,bHub,bHome]{
+                if (bHome) return INVTEXT("仅家园主人能放置箱子、建厂与操作工单。\n在星港按 M 选择中央主星 C 免费返程。");
                 return Preferences->Hint(bHub ? INVTEXT("星港按 M 选星，免费乘航班前往资源星。\n建议先接取「第一次远行」，也可直接出发。") :
                     INVTEXT("野外用钻机伐木，前往训练场召唤讨伐目标。\n在星港按 M 选择中央主星 C 免费返程。"),true);
             },Gold)
@@ -130,7 +132,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
     auto Encounter = SNew(SVerticalBox)
         + SVerticalBox::Slot().AutoHeight()[Line([Journal]{return QuestSummary(Journal);},Gold)]
         + SVerticalBox::Slot()[Entries(Journal, A::Accept)];
-    if (!bHub)
+    if (GH::Journey::StationAllows(Role, A::Hunt))
         Encounter->AddSlot().AutoHeight()[GH::Debug::Enabled() ?
             Commands(Journal,{A::Hunt,A::Guard,A::MultiHit}) : Commands(Journal,{A::Hunt})];
     Encounter->AddSlot().AutoHeight()[Line([Journal]{return EncounterHint(Journal);})];
@@ -185,7 +187,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
 
     auto Shop = SNew(SVerticalBox);
     Shop->AddSlot().AutoHeight()[Entries(Journal, A::Trade)];
-    if (bHome) Shop->AddSlot()[Entries(Journal, A::Learn)];
+    if (Role == EGHPlanetRole::TestHome) Shop->AddSlot()[Entries(Journal, A::Learn)];
 
     return SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
         .BorderBackgroundColor(Ink.CopyWithNewOpacity(.52f)).Padding(16).Cursor(EMouseCursor::Default)
@@ -275,14 +277,14 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
                         + SVerticalBox::Slot().FillHeight(1.18f)
                         [
                             SNew(SHorizontalBox)
-                            + SHorizontalBox::Slot().Padding(4)[Section(bHome ? INVTEXT("采集与加工") : INVTEXT("出行与加工"),Resources)]
+                            + SHorizontalBox::Slot().Padding(4)[Section(Role == EGHPlanetRole::TestHome ? INVTEXT("采集与加工") : INVTEXT("出行与加工"),Resources)]
                             + SHorizontalBox::Slot().Padding(4)[Section(INVTEXT("任务中心"),Encounter)]
                         ]
                         + SVerticalBox::Slot()
                         [
                             SNew(SHorizontalBox)
                             + SHorizontalBox::Slot().Padding(4)[Section(bHome ? INVTEXT("装备与建造") : INVTEXT("装备与技能"),Workshop)]
-                            + SHorizontalBox::Slot().Padding(4)[Section(bHome ? INVTEXT("商店与技能") : INVTEXT("商店 · 每批收支"),Shop)]
+                            + SHorizontalBox::Slot().Padding(4)[Section(Role == EGHPlanetRole::TestHome ? INVTEXT("商店与技能") : INVTEXT("商店 · 每批收支"),Shop)]
                         ]
                         + SVerticalBox::Slot().AutoHeight().Padding(6,8,6,4)
                         [

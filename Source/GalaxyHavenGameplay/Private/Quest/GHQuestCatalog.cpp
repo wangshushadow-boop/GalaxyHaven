@@ -16,7 +16,9 @@ const FGHQuestDefinition* FGHQuestCatalog::Find(int32 Id) const
 bool GH::Quests::FreightStop(const FString& PlanetId)
 {
     const auto* Sites = GetDefault<UGHPlanetCatalog>();
-    return PlanetId.Equals(Sites->DefaultId, ESearchCase::CaseSensitive) || Sites->CanFly(Sites->DefaultId, PlanetId);
+    const auto* Site = Sites->Find(PlanetId);
+    return Site && (Site->Role == EGHPlanetRole::Hub ||
+        (Site->Role == EGHPlanetRole::Resource && Sites->CanFly(Sites->DefaultId, PlanetId)));
 }
 
 namespace GH::Quests::Catalog

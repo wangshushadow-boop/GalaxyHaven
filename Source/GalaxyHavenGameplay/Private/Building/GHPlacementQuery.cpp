@@ -15,6 +15,17 @@ namespace GH::Building
         if (!Part.Fixed() || !ValidPlacement(Part)) return EPlacement::Invalid;
         // 首次选星使用独立的候选地表。正式场景须先补齐碰撞，避免把缺块判成空地。
         const auto* State = World.GetGameState<AGHGalaxyGameState>();
+        if (State && State->Planet().Role() == EGHPlanetRole::Home && State->Planet().Terrain())
+        {
+            // 按最终构件包围盒检查，避免用跨距或蓝图封死降落点与返程星港。
+            const auto& Planet = State->Planet();
+            const FVector Center = Planet.Frame().ToWorld(Planet.Terrain()->Landmarks().Plateau);
+            if (Part.WorldBounds().ComputeSquaredDistanceToPoint(Center) <= FMath::Square(GH::Planet::SafeRadiusCm))
+            {
+                if (Hint) *Hint = INVTEXT("请在星港保护区外建造");
+                return EPlacement::Blocked;
+            }
+        }
         if (auto* Scene = State ? State->Planet().Scene() : nullptr; Scene && !Module::EnsurePart(Scene,Part))
             return EPlacement::Pending;
         FCollisionObjectQueryParams Objects;

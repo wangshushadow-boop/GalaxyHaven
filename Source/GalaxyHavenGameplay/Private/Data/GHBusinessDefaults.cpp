@@ -34,7 +34,9 @@ namespace GH::Data
 
     FString BuildBusinessDefaults(TConstArrayView<FGHBusinessDefaultRow> Rows, TArray<double>& InOut)
     {
-        if (GetDefault<UGHOfferTuning>()->FirstRentGoal <= 0) return TEXT("FirstRentGoal 必须大于零");
+        const auto* Offers = GetDefault<UGHOfferTuning>();
+        if (Offers->FirstRentGoal <= 0 || Offers->HomePrice <= 0 || Offers->RentDays <= 0 || Offers->RentDays > 3650)
+            return TEXT("家园租金和售价须为正，租期须为 1 至 3650 天");
         if (const auto& Error = Debug::BindingError(); !Error.IsEmpty()) return Error;
         const auto Definitions = Debug::Definitions();
         if (InOut.Num() != Definitions.Num()) return TEXT("Tuning/Business 参数数组长度与注册表不符");

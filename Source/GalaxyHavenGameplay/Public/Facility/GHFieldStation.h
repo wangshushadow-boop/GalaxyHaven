@@ -53,6 +53,10 @@ public:
     // 选址只产生候选台面。施工和服役都需要校验整个足迹的实际接地覆盖。
     static TOptional<FTransform> MillPose(const GH::Building::FPiece& Base);
     static bool MillSupport(const FTransform& Pose, TConstArrayView<GH::Building::FPiece> Parts, TArray<int32>& Supports);
+    // 私人工位的持久编号由专服分配，重启后用其绑定当前操作者，绝不保存连接指针。
+    int32 WorkplaceId = 0;
+    bool SerializeMill(FArchive& Archive);
+    const FTransform& MountPose() const { return MillMount; }
     void SetMillFloor(UGHPlayerSession& Session, int32 Id, int32 DefinitionId, TArray<int32> Supports);
     bool IsAreaActive() const { return Presence->IsPresent(); }
     EGHResult SummonBeast(AGHPlanetCharacter& Player, int32 MonsterId);

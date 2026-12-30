@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Engine/GameInstance.h"
+#include "Home/GHHomeStore.h"
 #include "Galaxy/GHInventoryGameMode.h"
 #include "GHGalaxyHost.generated.h"
 
@@ -36,6 +37,8 @@ struct FGHPlayerSlot
     FFlight Flight;
 
     void Restore(FGHCharacterRecord&& Record, const FString& Entry);
+    bool RestoreHome(UWorld& World, const FString& Planet);
+    void FinishRecovery(const FString& Id, UGHPlayerSession& Session, FGHCharacterRecord&& Saved);
     FGHCharacterRecord Capture(const UGHPlayerSession& Session, const FGHInventorySnapshot& Bag,
         const FGHAmmunition& Ammo, const FGHJournal& Journal) const;
     ELogin Admit(const FString& Planet, const FString& Entry, FGuid FlightId, double Now);
@@ -47,6 +50,10 @@ struct FGHPlayerSlot
 // 一个专服进程的星球目录。每个世界独立运行 UE 物理、复制、区域和定时器。
 struct FGHGalaxyHost
 {
+    GH::Home::FRegistry Homes;
+    TSet<FString> FailedHomes;
+    bool Vacant(const FString& Planet) const;
+    void Retire(const FString& Planet);
     uint32 Seed = 0;
     FString Entry;
     int32 BasePort = 0;

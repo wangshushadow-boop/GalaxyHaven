@@ -8,6 +8,7 @@
 #include "Planet/GHPlanetCharacter.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
+#include "Galaxy/GHPlayerIdentity.h"
 
 FText GH::Building::PlacementMessage(EPlacement Result)
 {
@@ -226,6 +227,8 @@ void UGHConstructionComponent::ServerBuild_Implementation(const FGHBuildRequest&
             (!Request.IsBlueprintAction() && !Sync->Covers(FBox(Request.Hit,Request.Hit), 1.))))
             Reply.Result = GH::Building::EPlacement::Stale;
         else if (BuildAuthority.IsBound()) Reply.Result = BuildAuthority.Execute(Pawn, Request, Reply.PieceId);
+        if (Reply.Result == GH::Building::EPlacement::Ready && State && State->Planet().Role() == EGHPlanetRole::Home &&
+            !GH::Players::CommitCharacter(Pawn.GetController())) return;
 #if WITH_DEV_AUTOMATION_TESTS
         const double Duration = FPlatformTime::Seconds()-Start;
         if (Inventory) Sample.AfterStock = GH::Building::Baseline::InventoryDigest(Inventory->GetSnapshot());

@@ -1,5 +1,6 @@
 #include "Planet/GHHomeTerrain.h"
 #include "Planet/GHPlanetSpace.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "Planet/GHHomeScene.h"
 #include "Debug/GHDebug.h"
 #include "Engine/HitResult.h"
@@ -71,11 +72,9 @@ namespace GH::Planet
     void FTerrainBrush::Tune(const UWorld* World)
     {
         const auto* Store = World ? World->GetSubsystem<UGHDebugTuning>() : nullptr;
-        if (!Store)
-        {
-            *this = FTerrainBrush(Tool, HalfMeters);
-            return;
-        }
+        if (!Store) *this = FTerrainBrush(Tool, HalfMeters);
+        bPaidFill = World && Role(*World) == EGHPlanetRole::Home;
+        if (!Store) return;
         using P = EGHParam;
         Revision = Store->Revision(P::TerrainReach);
         RangeCm = Store->Get(P::TerrainReach);
@@ -154,7 +153,9 @@ namespace GH::Planet
             if (Old < 0 && Value >= 0)
             {
                 Plan.Cut.Add(Key);
-                Plan.Amounts[MaterialAt(Key)] += Settings.Harvest;
+                // 调高天然采集倍率也不能靠反复挖取回填格复制材料。
+                const int32 Yield = Settings.bPaidFill && Placed.Contains(Key) ? FMath::Min(1, Settings.Harvest) : Settings.Harvest;
+                Plan.Amounts[MaterialAt(Key)] += Yield;
             }
             else if (Old >= 0 && Value < 0)
             {

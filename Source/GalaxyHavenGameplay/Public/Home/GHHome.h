@@ -1,0 +1,55 @@
+#pragma once
+
+#include "Components/ActorComponent.h"
+#include "GHHome.generated.h"
+
+UENUM()
+enum class EGHHomeAccess : uint8 { None, Visitor, Builder };
+UENUM()
+enum class EGHHomeAction : uint8 { Rent, Buy, Renew, Release, Invite, Collaborate, Revoke, Recover };
+enum class EGHHomeRight : uint8 { Visit, Build, Dismantle, Manage };
+
+// 只把与本角色有关的权限和报价复制给本人。
+USTRUCT()
+struct GALAXYHAVENGAMEPLAY_API FGHHomeView
+{
+    GENERATED_BODY()
+    UPROPERTY() FString Id;
+    UPROPERTY() FString TemplateId;
+    UPROPERTY() FString Peer;
+    UPROPERTY() int64 Revision = 0;
+    UPROPERTY() int64 Until = 0;
+    UPROPERTY() int32 Rent = 0;
+    UPROPERTY() int32 Price = 0;
+    UPROPERTY() int32 Days = 0;
+    UPROPERTY() EGHHomeAccess Access = EGHHomeAccess::None;
+    UPROPERTY() bool bOwner = false;
+    UPROPERTY() bool bExpired = false;
+    UPROPERTY() bool bFree = true;
+    UPROPERTY() bool bCanVisit = false;
+};
+
+UCLASS()
+class GALAXYHAVENGAMEPLAY_API UGHHomeComponent final : public UActorComponent
+{
+    GENERATED_BODY()
+public:
+    UGHHomeComponent();
+    UPROPERTY(Replicated) TArray<FGHHomeView> Homes;
+    FText Feedback;
+    const FGHHomeView* Find(const FString& Id) const;
+    void Request(const FString& Id, EGHHomeAction Action, const FString& TemplateId = {});
+    virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
+    void Refresh();
+private:
+    UFUNCTION(Server, Reliable)
+    void ServerRequest(const FString& Id, EGHHomeAction Action, const FString& TemplateId, int64 Revision, int32 Journal);
+    UFUNCTION(Client, Reliable)
+    void ClientResult(const FText& Result);
+};
+
+namespace GH::Home
+{
+    GALAXYHAVENGAMEPLAY_API bool Allowed(const AActor& Actor, EGHHomeRight Right);
+    GALAXYHAVENGAMEPLAY_API FString TemplateFor(const UWorld& World, const FString& PlanetId);
+}

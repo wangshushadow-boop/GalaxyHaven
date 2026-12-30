@@ -1,4 +1,5 @@
 #include "Journey/GHCampActions.h"
+#include "Home/GHHome.h"
 #include "Journey/GHJourneyPlans.h"
 #include "Quest/GHQuestPlans.h"
 #include "Players/GHProgressPlans.h"
@@ -82,6 +83,8 @@ namespace GH::Camp
         if (!World) return false;
         const auto Role = Planet::Role(*World);
         if (!Journey::StationAllows(Role, Command, Id)) return false;
+        if ((Command == A::BuildMill || Command == A::StartRecipe || Command == A::Collect) &&
+            !Home::Allowed(*Journal->GetOwner(), EGHHomeRight::Manage)) return false;
         if (Command == A::TurnIn)
         {
             const auto* Game = World->GetGameState<AGHGalaxyGameState>();

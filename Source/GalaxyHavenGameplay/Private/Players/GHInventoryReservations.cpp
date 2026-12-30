@@ -38,8 +38,9 @@ EGHResult UGHPlayerSession::CommitHarvest(const FGHInventorySnapshot& Before, co
             Candidate.QuestChanged = ++Candidate.Revision;
         }
     }
-    // 只有存档成功后，库存提交才可发布本次收益并消耗世界资源。
-    if (!GH::Players::SaveCandidate(GetOwner(), Next, Candidate)) return EGHResult::Blocked;
+    // 公共资源先持久化收益。家园在施工完成后把地形、物品和进度一起提交。
+    if (GH::Planet::Role(*GetWorld()) != EGHPlanetRole::Home &&
+        !GH::Players::SaveCandidate(GetOwner(), Next, Candidate)) return EGHResult::Blocked;
     Journal = MoveTemp(Candidate);
     return EGHResult::Success;
 }

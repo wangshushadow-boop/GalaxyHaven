@@ -1,6 +1,7 @@
 #include "UI/Galaxy/SGHGalaxyMap.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Galaxy/GHPlanetTravel.h"
+#include "Home/GHHome.h"
 #include "UI/Galaxy/SGHGalaxyCanvas.h"
 #include "UI/GHUIStyle.h"
 #include "UI/SGHMovableWindow.h"
@@ -34,7 +35,17 @@ void SGHGalaxyMap::Tick(const FGeometry&, double, float)
 {
     using namespace GH::UIStyle;
     // 本地控制器可能早于 GameState 和首个网络快照就绪。
-    if (!Player.IsValid() || Canvas.IsValid()) return;
+    if (!Player.IsValid()) return;
+    if (Canvas)
+    {
+        if (Canvas->HasSelection() && Canvas->Selected().bHome)
+        {
+            const auto* Homes = Player->FindComponentByClass<UGHHomeComponent>();
+            const auto* View = Homes ? Homes->Find(Canvas->Selected().Id) : nullptr;
+            if (View && (HomeRevision != View->Revision || bHomeExpired != View->bExpired)) UpdateDetails();
+        }
+        return;
+    }
     auto* State = Player->GetWorld()->GetGameState<AGHGalaxyGameState>();
     if (!State) return;
     if (State->GetChart().bFailed || !State->Planet().Error().IsEmpty())
@@ -111,11 +122,19 @@ void SGHGalaxyMap::Tick(const FGeometry&, double, float)
                     [
                         SNew(SButton).ButtonStyle(Button()).TextStyle(Action()).HAlign(HAlign_Center).ContentPadding(FMargin(10, 12))
                         .Tag(TEXT("EnterHome"))
-                        .Visibility_Lambda([Weak = Canvas.ToWeakPtr()]
+                        .Visibility_Lambda([Weak = Canvas.ToWeakPtr(), PC = Player]
                         {
-                            auto Map = Weak.Pin();
-                            return Map && Map->HasSelection() && GetDefault<UGHPlanetCatalog>()->Find(Map->Selected().Id)
-                                ? EVisibility::Visible : EVisibility::Collapsed;
+                            const auto Map = Weak.Pin();
+                            const auto* Site = Map && Map->HasSelection() ? GetDefault<UGHPlanetCatalog>()->Find(Map->Selected().Id) : nullptr;
+                            if (!Site) return EVisibility::Collapsed;
+                            if (!Map->IsActiveSelected() && Site->Role == EGHPlanetRole::Home)
+                            {
+                                const auto* Homes = PC.IsValid() ? PC->FindComponentByClass<UGHHomeComponent>() : nullptr;
+                                const auto* View = Homes ? Homes->Find(Site->Id) : nullptr;
+                                if (!View || !View->bCanVisit || GH::Planet::Role(*PC->GetWorld()) != EGHPlanetRole::Hub)
+                                    return EVisibility::Collapsed;
+                            }
+                            return EVisibility::Visible;
                         })
                         .ButtonColorAndOpacity(Cyan).ForegroundColor(Ink)
                         .Text_Lambda([Weak = Canvas.ToWeakPtr()]
@@ -170,6 +189,14 @@ void SGHGalaxyMap::UpdateDetails()
     using namespace GH::UIStyle;
     const auto& P = Canvas->Selected();
     const bool bCenter = P.Previous == INDEX_NONE;
+    const auto* State = Player.IsValid() ? Player->GetWorld()->GetGameState<AGHGalaxyGameState>() : nullptr;
+    const auto* Catalog = GetDefault<UGHPlanetCatalog>();
+    const auto* Site = Catalog->Find(P.Id);
+    if (Site && Site->Role == EGHPlanetRole::Home)
+    {
+        Details->SetContent(HomeOptions(P.Id));
+        return;
+    }
     const auto Accent = GH::StarArt::Tint(P);
     const auto Stack = SNew(SVerticalBox);
     Stack->AddSlot().HAlign(HAlign_Center).AutoHeight().Padding(0, 8)
@@ -190,10 +217,9 @@ void SGHGalaxyMap::UpdateDetails()
         Stack->AddSlot().AutoHeight()[Content];
     };
     AddInfo(TEXT("星球直径"), FString::Printf(TEXT("%d m"), P.DiameterM));
-    if (Canvas->IsActiveSelected() && Player.IsValid())
+    if (Canvas->IsActiveSelected() && State)
     {
-        const auto* State = Player->GetWorld()->GetGameState<AGHGalaxyGameState>();
-        if (const auto Terrain = State ? State->Planet().Terrain() : nullptr)
+        if (const auto Terrain = State->Planet().Terrain())
         {
             TArray<FString> Trails;
             for (const auto& Path : Terrain->Routes())
@@ -203,11 +229,22 @@ void SGHGalaxyMap::UpdateDetails()
         }
     }
     if (!P.Resources.IsEmpty()) AddInfo(bCenter ? TEXT("公共设施") : TEXT("物产与营地"), P.Resources);
-    const auto* State = Player.IsValid() ? Player->GetWorld()->GetGameState<AGHGalaxyGameState>() : nullptr;
-    const auto* Catalog = GetDefault<UGHPlanetCatalog>();
-    if (!Catalog->Find(P.Id)) AddInfo(TEXT("通行规则"), TEXT("尚未开放"));
+    if (bCenter && State && !State->GetChart().HasTestHome())
+    {
+        for (const auto& Home : State->GetChart().Homes)
+            Stack->AddSlot().AutoHeight().Padding(0, 6, 0, 0)
+            [
+                ActionButton(FName(*(TEXT("Select") + Home.Id)), FText::FromString(Home.Name + TEXT("    ·    租购与访问")),
+                    [Weak = Canvas.ToWeakPtr(), Id = Home.Id]
+                    {
+                        const auto Map = Weak.Pin();
+                        return Map ? Map->SelectPlanet(Id) : FReply::Handled();
+                    })
+            ];
+    }
+    if (!Site) AddInfo(TEXT("通行规则"), TEXT("尚未开放"));
     else if (Canvas->IsActiveSelected()) AddInfo(TEXT("公共航班"), TEXT("在星港登船区选择目的地，往返免费。"));
-    else if (State && Catalog->CanFly(State->GetChart().Generation.PlanetId, P.Id, !State->GetChart().Homes.IsEmpty()))
+    else if (State && Catalog->CanFly(State->GetChart().Generation.PlanetId, P.Id, State->GetChart().HasTestHome()))
         AddInfo(TEXT("公共航班"), bCenter ? TEXT("免费直达中央主星") : TEXT("免费直达 · 可从当地星港返回"));
     else AddInfo(TEXT("公共航班"), TEXT("请先返回中央主星中转。"));
     if (!bCenter) AddInfo(TEXT("星图位置"), Canvas->Route());

@@ -40,13 +40,14 @@ struct FGHInventoryPlacement
             Pending->Destroy();
             return Status;
         }
+        // 保存的是扣料、工位和实体同一时刻的状态。失败时销毁尚未发布的实体。
         Bag.Snapshot = MoveTemp(Next);
+        Bind(*Pending);
         if (!GH::Players::CommitCharacter(Bag.GetOwner()))
         {
             Pending->Destroy();
             return R::Blocked;
         }
-        Bind(*Pending);
         Pending->FinishSpawning(Pose);
         Bag.GetOwner()->ForceNetUpdate();
         return R::Success;

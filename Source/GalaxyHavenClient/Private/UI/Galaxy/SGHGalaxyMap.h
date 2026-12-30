@@ -21,6 +21,9 @@ public:
 
 private:
     void UpdateDetails();
+    TSharedRef<SWidget> HomeOptions(const FString& Id);
+    int64 HomeRevision = -1;
+    bool bHomeExpired = false;
     FReply EnterSelected();
     void VisitHome(bool bLand);
     FOnVisit OnVisit;

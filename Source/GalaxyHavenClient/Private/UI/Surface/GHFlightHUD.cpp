@@ -1,5 +1,4 @@
 #include "UI/Surface/SGHPlanetView.h"
-#include "Planet/GHPlanetCatalog.h"
 #include "UI/Building/GHBuildText.h"
 #include "Planet/GHGunPresentation.h"
 #include "UI/Building/SGHBlueprintPanel.h"
@@ -273,8 +272,8 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home,
         + SHorizontalBox::Slot().AutoWidth().Padding(0,0,7,0)
         [
             SNew(SButton).Tag("OpenBuild").ButtonStyle(Button()).TextStyle(Action()).ContentPadding(FMargin(12,10))
-            .Visibility_Lambda([this] { return Camera.OnSurface() && bNetworkPlayer && Walker.IsValid() &&
-                GH::Planet::CanBuild(*Walker->GetWorld()) ? EVisibility::Visible : EVisibility::Collapsed; })
+            .Visibility_Lambda([this] { return Camera.OnSurface() && bNetworkPlayer && HasBuildAccess() ?
+                EVisibility::Visible : EVisibility::Collapsed; })
             .IsFocusable(false).ButtonColorAndOpacity(Panel).ForegroundColor(Cyan)
             .Text_Lambda([this]
             {

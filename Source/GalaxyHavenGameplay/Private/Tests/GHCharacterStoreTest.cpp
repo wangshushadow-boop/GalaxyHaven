@@ -8,10 +8,44 @@
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Galaxy/GHGalaxyHost.h"
+#include "EngineUtils.h"
+#include "Home/GHHomeFixtures.h"
 #include "Misc/CommandLine.h"
+#include "Misc/ScopeExit.h"
+#include "Serialization/MemoryReader.h"
+#include "Serialization/MemoryWriter.h"
 #include "Players/GHProgressPlans.h"
 #include "Quest/GHQuestPlans.h"
 #include "Tests/AutomationCommon.h"
+
+// 放置事务在 FinishSpawning 之前保存。直接复核候选实体是否出现在存档、下次开星能否原样重建。
+static bool RoundTripHomeFixtures()
+{
+    auto* Source = UWorld::CreateWorld(EWorldType::Game, false);
+    auto* Target = UWorld::CreateWorld(EWorldType::Game, false);
+    ON_SCOPE_EXIT { Target->DestroyWorld(false); Source->DestroyWorld(false); };
+    const FTransform Pose(FVector(1000., 250., 180.));
+    auto* Chest = Source->SpawnActorDeferred<AGHStorageChest>(AGHStorageChest::StaticClass(), Pose);
+    auto* Mill = Source->SpawnActorDeferred<AGHFieldStation>(AGHFieldStation::StaticClass(), FTransform::Identity);
+    if (!Chest || !Mill) return false;
+    auto* Session = NewObject<UGHPlayerSession>(Mill);
+    Mill->SetMillFloor(*Session, 14, 8001, {14, 18});
+    Session->InstallMill(*Mill);
+    Mill->BindOperator(*Session, true);
+    TArray<uint8> Buffer;
+    FMemoryWriter Writer(Buffer, true);
+    const bool bSaved = GH::Home::SerializeFixtures(*Source, Writer);
+    Chest->FinishSpawning(Pose);
+    Mill->FinishSpawning(FTransform::Identity);
+    FMemoryReader Reader(Buffer, true);
+    if (!bSaved || !GH::Home::SerializeFixtures(*Target, Reader) || !Reader.AtEnd()) return false;
+    bool bChest = false, bMill = false;
+    for (auto* Item : TActorRange<AGHStorageChest>(Target)) bChest = Item->GetActorTransform().Equals(Pose);
+    for (auto* Item : TActorRange<AGHFieldStation>(Target))
+        bMill = Item->WorkplaceId == Mill->WorkplaceId && Item->FloorId == 14 && Item->FacilityId == 8001 &&
+            Item->ProtectedSupports().Num() == 2;
+    return bChest && bMill;
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHCharacterStoreTest, "GalaxyHaven.Server.CharacterStore",
     EAutomationTestFlags::ServerContext | EAutomationTestFlags::EngineFilter)
@@ -27,7 +61,10 @@ bool FGHCharacterStoreTest::RunTest(const FString&)
     FGHGalaxyHost* Host = nullptr;
     for (const auto& C : GEngine->GetWorldContexts())
         if (C.World() && C.World()->GetNetMode() == NM_DedicatedServer && (Host = FGHGalaxyHost::For(*C.World()))) break;
-    if (!Host) return false;
+    // 首轮没有客户端，主动读取专服登记表，后两轮也独立核对数据库中的角色名。
+    GH::Home::FRegistry Registry;
+    if (!Host || !GH::Home::Save.IsBound() || !GH::Home::LoadRegistry.IsBound() ||
+        !GH::Home::LoadRegistry.Execute(Host->Seed, Registry) || Registry.Names.Num() != 2) return false;
 
     constexpr int32 Cargo = 5011;
     FGHCharacterRecord Visitor;
@@ -35,6 +72,7 @@ bool FGHCharacterStoreTest::RunTest(const FString&)
         Host->Seed, Step ? 1 : 0, Visitor) && Visitor.Planet.IsEmpty())) return false;
     if (!Step)
     {
+        if (!TestTrue(TEXT("家园箱子、工位和占用支撑重建"), RoundTripHomeFixtures())) return false;
         // 首次用位置 1 持久化。模拟在 B1 结算前进程中断，只有在途订单可见。
         FGHCharacterRecord Record;
         Record.Planet = TEXT("B1");
@@ -53,7 +91,9 @@ bool FGHCharacterStoreTest::RunTest(const FString&)
         Bag.Layout.Initialize(Materials);
         Record.Ammo.Spent.Init(0, Pack::MagazineCount());
         Record.Ammo.Arrows = 7;
-        auto& Work = Record.Orders.Add(TEXT("A1"));
+        auto& Forest = Record.Assets.Add(TEXT("A1"));
+        Forest.Chest = Bag.Chest;
+        auto& Work = Forest.Places.AddDefaulted_GetRef().Order;
         Work.Id = 7;
         Work.DefinitionId = 2001;
         Work.DurationMs = 3000;
@@ -70,7 +110,55 @@ bool FGHCharacterStoreTest::RunTest(const FString&)
         if (!TestTrue(TEXT("三板只扣一次"), Offer && Quests::LoadFreight(Record.Journal, *Offer,
             TEXT("A1"), Bag, Next) == EGHResult::Success && Bag.Quantity(Inventory::Plank) == 1)) return false;
         Record.Journal.Quest = MoveTemp(Next);
-        if (!TestTrue(TEXT("入库运单和异星计时"), FGHCharacterRecord::Write.Execute(Host->Seed, 1, Record))) return false;
+
+        // 在独立测试库真实往返一次。原料、成品、已领单和货运不会互相覆盖。
+        auto Owner = Record;
+        Owner.Planet = Host->Entry;
+        auto& Home = Owner.Assets.Add(TEXT("H2"));
+        Home.Chest = Bag.Chest;
+        Home.Chest[Inventory::Wood] = 7;
+        Home.Places.AddDefaulted();
+        for (EGHOrder Stage : {EGHOrder::Running, EGHOrder::Ready, EGHOrder::Collected})
+        {
+            auto& Site = Home.Places.AddDefaulted_GetRef();
+            Site.Id = Home.Places.Num() + 10;
+            Site.Order = Work;
+            Site.Order.FacilityId = 8001;
+            Site.Order.Stage = Stage;
+            if (Stage != EGHOrder::Running) Site.Order.EndTime = 0.;
+        }
+        FGHCharacterRecord Restored;
+        if (!TestTrue(TEXT("保存家园箱子和多个私人工位"), FGHCharacterRecord::Write.Execute(Host->Seed, 1, Owner) &&
+            FGHCharacterRecord::Read.Execute(Host->Seed, 1, Restored) && Restored.Assets.Contains(TEXT("H2"))))
+            return false;
+        FGHPlayerSlot Rejoined;
+        Rejoined.Restore(MoveTemp(Restored), Host->Entry);
+        const auto* Base = Rejoined.Holds.Find(TEXT("H2"));
+        if (!TestTrue(TEXT("主星与异星物资隔离，工单按原工位和剩余时间重建"), Base &&
+            Base->Chest[Inventory::Wood] == 7 && !Rejoined.Offline->Inventory.Snapshot.Chest[Inventory::Wood] &&
+            Base->Work.FindRef(12).Remaining == 1.25f && Base->Production.Places.Num() == 4 &&
+            Rejoined.Offline->Session.Journal.PendingGrants().Orders.Num() == 3)) return false;
+        if (!TestTrue(TEXT("退租重试不会重复派发物资或工单"), Owner.RecoverHome(TEXT("H2")) &&
+            Owner.RecoverHome(TEXT("H2")) && Owner.Valid() && !Owner.Assets.Contains(TEXT("H2")) &&
+            Owner.Assets.Contains(TEXT("A1")) && Owner.Drops.Num() == 2 && Owner.Drops.Last().Amount == 7 &&
+            Owner.Drops.Last().Material == Inventory::Wood && Owner.Assets.Contains(Host->Entry))) return false;
+        const auto& Claims = Owner.Assets.FindChecked(Host->Entry).Places;
+        if (!TestTrue(TEXT("在制退料、完工交付、已领不再发放"), Claims.Num() == 3 &&
+            Claims[1].bLost && Claims[1].Order.Stage == EGHOrder::Refund && Claims[1].Order.Consumed(Inventory::Wood) == 2 &&
+            Claims[2].bLost && Claims[2].Order.Stage == EGHOrder::Ready && Claims[2].Order.Produced(Inventory::Plank) == 1))
+            return false;
+        GH::Home::FDeed Deed;
+        Deed.Id = TEXT("H3");
+        Deed.Owner = Registry.Names[1];
+        Deed.Guest = Registry.Names[0];
+        Deed.Access = EGHHomeAccess::Visitor;
+        Deed.TemplateId = TEXT("Arid");
+        Deed.Revision = 1;
+        if (!TestTrue(TEXT("产权、运单和异星计时共同入库"),
+            GH::Home::Save.Execute(Host->Seed, 1, Record, GH::Home::FCommit{Deed}))) return false;
+        Swap(Deed.Owner, Deed.Guest);
+        if (!TestFalse(TEXT("抢租失败不能写入第二个角色"),
+            GH::Home::Save.Execute(Host->Seed, 0, Record, GH::Home::FCommit{Deed}))) return false;
         FGHCharacterRecord Retired = Record;
         Retired.Journal.Skills.RecordLearning(3100);
         TestTrue(TEXT("未在售的技能仍可存档"), Retired.Valid());
@@ -78,8 +166,8 @@ bool FGHCharacterStoreTest::RunTest(const FString&)
         TestFalse(TEXT("重复学习记录拒绝写入"), Retired.Valid());
         Retired.Journal.Skills = Record.Journal.Skills;
         Retired.Planet = TEXT("Closed");
-        Retired.Orders.Reset();
-        Retired.Orders.Add(Retired.Planet, Work);
+        Retired.Assets.Reset();
+        Retired.Assets.Add(Retired.Planet, Record.Assets.FindChecked(TEXT("A1")));
         FGHPlayerSlot Reopened;
         Reopened.Restore(MoveTemp(Retired), Host->Entry);
         const auto& Local = Reopened.Offline->Session.Journal.Production;
@@ -92,6 +180,11 @@ bool FGHCharacterStoreTest::RunTest(const FString&)
         Record.Bag.Revision = 0;
         return TestFalse(TEXT("无效写入不覆盖完整档"), FGHCharacterRecord::Write.Execute(Host->Seed, 1, Record));
     }
+
+    const auto* Deed = Registry.Find(TEXT("H3"));
+    if (!TestTrue(TEXT("重启换槽后产权与访客权限跟随角色"), Deed && Deed->Owner == Registry.Names[0] &&
+        Deed->Guest == Registry.Names[1] && Deed->TemplateId == TEXT("Arid") &&
+        Registry.CanEnter(1, Deed->Id) && !Deed->Allows(Deed->Guest, EGHHomeRight::Manage, 1))) return false;
 
     const double Start = FPlatformTime::Seconds();
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Host, Step, Start]

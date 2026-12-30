@@ -125,6 +125,8 @@ private:
     TSet<FIntVector> PendingReleaseChunks;
     FTimerHandle FootingRetryTimer;
     void RetryFootings();
+    bool SerializeStructures(FArchive& Ar);
+    static TSharedPtr<GH::Building::FMotion> ReadMotion(const AGHHomeScene* Scene, const GH::Building::FPiece& Part);
     TMap<int32, TArray<int32>> DebrisIndices;
     bool SyncActiveBuildings(AGHHomeScene& Scene, TConstArrayView<FIntVector> ChangedKeys);
     bool SyncBuildings(AGHHomeScene& Scene, TConstArrayView<int32> Changed);

@@ -53,6 +53,22 @@ bool FGHPlanetEditTest::RunTest(const FString&)
     for (const auto& Chunk : BuildChunks(*Field, Dirty))
         TestTrue(TEXT("八块各自生成空洞边界"), Chunk.Mesh.TriangleCount() > 0);
 
+    // 同一批泥土和石材按库存顺序回填，挖回时不享受天然采集倍率。
+    const FVector Sky(0., 0., 160.);
+    const auto Paid = Field->PlanBrush(ETool::Fill, Sky, FVector::UpVector, 1);
+    if (!TestTrue(TEXT("先扣一份泥土，其余消耗石材"), Paid.Filled.Num() > 1 && Paid.Amounts[Soil] == -1 &&
+        Paid.Amounts[Stone] == 1 - Paid.Filled.Num())) return false;
+    auto Temporary = Field->GeometrySnapshot(ESurfaceSource::Natural);
+    TSet<FIntVector> Changed;
+    Temporary.CommitBrush(Paid, Changed);
+    FTerrainBrush Dig(ETool::Dig, 6);
+    Dig.Harvest = 10;
+    TestTrue(TEXT("公共星保留原采集倍率"), Temporary.PlanBrush(Dig, Sky, FVector::UpVector, 0).Amounts[Soil] == 10);
+    Dig.bPaidFill = true;
+    const auto Recovered = Temporary.PlanBrush(Dig, Sky, FVector::UpVector, 0);
+    TestTrue(TEXT("重复挖取不会放大回填收益"), Recovered.Amounts[Soil] == 1 &&
+        Recovered.Amounts[Stone] == -Paid.Amounts[Stone]);
+
     // 与接收端一致，遇到坏包丢弃整批暂存，只有收齐且合法的包才发布。
     Head.Base = Tail.Base = 5;
     Head.Revision = Tail.Revision = 6;

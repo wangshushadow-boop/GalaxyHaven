@@ -123,13 +123,9 @@ bool GH::Planet::FTerrainInbox::Append(const FGHTerrainPage& Page, int32 Current
     for (const auto& Sample : Page.Samples)
     {
         const auto Material = Sample.FillMaterial;
-        if (!FMath::IsFinite(Sample.Density) || FVector(Sample.Point).GetAbsMax() > 1.e6 + 32. ||
-            Values.Contains(Sample.Point)) return false;
+        if (!Sample.Valid() || Values.Contains(Sample.Point)) return false;
         if (Material != Inventory::ResourceCount)
-        {
-            if (Sample.Density >= 0 || (Material != Inventory::Soil && Material != Inventory::Stone)) return false;
             Fills.Add(Sample.Point, static_cast<Inventory::EResource>(Material));
-        }
         Values.Add(Sample.Point, Sample.Density);
     }
     for (int32 Group : Page.Groups)

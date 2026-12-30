@@ -1,4 +1,5 @@
 #include "Building/GHWinchComponent.h"
+#include "Home/GHHome.h"
 #include "Debug/GHDebug.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Net/UnrealNetwork.h"
@@ -245,7 +246,8 @@ bool UGHWinchComponent::Step(const AGHGalaxyGameState& WorldState, double Second
     if (!Winch.B.Id) return false;
     FCableEnd A, B;
     const auto* Pawn = CastChecked<AGHPlanetCharacter>(GetOwner());
-    if (!Pawn->IsPlayerControlled() || !A.Resolve(WorldState, Winch.A) || !B.Resolve(WorldState, Winch.B))
+    if (!Pawn->IsPlayerControlled() || !GH::Home::Allowed(*Pawn, EGHHomeRight::Dismantle) ||
+        !A.Resolve(WorldState, Winch.A) || !B.Resolve(WorldState, Winch.B))
     {
         Release(TEXT("invalid body"));
         return false;

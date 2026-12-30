@@ -29,6 +29,13 @@ struct FGHTerrainSample
     UPROPERTY() FIntVector Point = FIntVector::ZeroValue;
     UPROPERTY() float Density = 0;
     UPROPERTY() uint8 FillMaterial = GH::Inventory::ResourceCount;
+
+    bool Valid() const
+    {
+        using namespace GH::Inventory;
+        return FMath::IsFinite(Density) && FVector(Point).GetAbsMax() <= 1.e6 + 32. &&
+            (FillMaterial == ResourceCount || (Density < 0 && (FillMaterial == Soil || FillMaterial == Stone)));
+    }
 };
 
 // 范围差量、树号和样本共用分页预算，空块也要发送进入和释放记录。

@@ -105,7 +105,8 @@ namespace GH::Camp
         case A::Remove: return INVTEXT("卸下");
         case A::Guard: return INVTEXT("举盾");
         case A::MultiHit: return INVTEXT("双段攻击");
-        case A::Loot: return INVTEXT("领取战利品");
+        case A::Loot: return Journal.State().Loot.Pending && !Journal.State().Loot.TableId ?
+            INVTEXT("取回家园物资") : INVTEXT("领取战利品");
         case A::Charge: return INVTEXT("蓄力");
         case A::ReleaseCharge: return INVTEXT("近战出手");
         case A::CancelCharge: return INVTEXT("取消蓄力");

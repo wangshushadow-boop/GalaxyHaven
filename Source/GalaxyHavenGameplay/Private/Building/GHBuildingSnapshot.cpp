@@ -320,3 +320,58 @@ bool UGHBuildingState::ReplaySkippedBuildDeltaForTest()
     return Result == GH::Building::EApply::Ignored;
 }
 #endif
+
+// 以无前置版本的完整分包保存结构，和联机基线共用接头、断口、体素及支撑校验。
+bool UGHBuildingState::SerializeStructures(FArchive& Ar)
+{
+    using namespace GH::Building;
+    if (bCommitting || !IsReady() || HomePieces.Num() != Buildings.Num()) return false;
+    if (Ar.IsSaving())
+    {
+        auto Batch = EncodeBuildings(INDEX_NONE, BuildRevision, Buildings, {});
+        int32 Count = Batch->Packets.Num();
+        Ar << BuildRevision << Count;
+        for (auto& Packet : Batch->Packets) Ar << Packet.Bytes;
+    }
+    else
+    {
+        int32 Revision = 0, Count = 0;
+        Ar << Revision << Count;
+        if (Ar.IsError() || Count < 1 || !HomePieces.IsEmpty()) return false;
+        FInbox Inbox;
+        for (int32 I = 0; I < Count; ++I)
+        {
+            TArray<uint8> Packet;
+            Ar << Packet;
+            const auto Expected = I + 1 == Count ? EPage::Complete : EPage::More;
+            if (Ar.IsError() || DecodeBuildings(Inbox, INDEX_NONE, Revision, Packet, {}) != Expected) return false;
+        }
+        TArray<FGHPlacedPart> Records;
+        int32 Previous = INDEX_NONE;
+        if (ApplyRecords(Records, Previous, INDEX_NONE, Revision, Inbox.Records) != EApply::Applied) return false;
+        BuildRevision = Revision;
+        TArray<int32> All;
+        for (const auto& Record : Records) All.Add(HomePieces.Add(FPiece{Record}));
+        // 重启后没有旧连接，所有区块都以本次修订作为增量同步起点。
+        UpdateBuildingGrid({});
+        if (!All.IsEmpty()) RecordDelta(All);
+    }
+    Ar << PendingFootings << PendingReleaseChunks;
+    if (Ar.IsError()) return false;
+    // 移动残件按组存一份刚体。普通存档只读现场，不能像卸载场景那样移交碰撞和计时器。
+    for (auto& Part : HomePieces)
+    {
+        if (!Part.GroupId || Part.Id != Part.GroupId) continue;
+        TSharedPtr<FMotion> Data;
+        if (Ar.IsSaving()) Data = ReadMotion(ActiveScene(), Part);
+        else
+        {
+            Data = MakeShared<FMotion>();
+            Part.Motion = Data;
+        }
+        if (!Data) return false;
+        Ar << Data->Pose << Data->Velocity << Data->Spin << Data->bSleeping << Data->bFromFire;
+        if (Ar.IsError() || !Data->Pose.IsValid() || Data->Velocity.ContainsNaN() || Data->Spin.ContainsNaN()) return false;
+    }
+    return !Ar.IsError();
+}

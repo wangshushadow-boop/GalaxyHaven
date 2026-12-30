@@ -2,6 +2,8 @@
 #include "Galaxy/GHGalaxySubsystem.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Galaxy/GHGalaxyHost.h"
+#include "Home/GHHome.h"
+#include "Home/GHHomeStore.h"
 #include "Galaxy/GHWorldCatalogs.h"
 #include "Data/GHPlanetRows.h"
 #include "Inventory/GHMaterials.h"
@@ -28,7 +30,7 @@ TSharedPtr<GH::Planet::FHomeTerrain> FGHGalaxyChart::Generate(const UWorld& Worl
     const bool bSeed = FParse::Value(Args, TEXT("GHDebugTerrainSeed="), PresetSeed);
     const bool bSize = FParse::Value(Args, TEXT("GHDebugDiameter="), PresetDiameter);
     const bool bPreset = bSeed || bSize;
-    const auto* Definition = Catalog->StartSite(Child ? Child->Planet : Requested, bPreset);
+    const auto* Definition = Child ? Catalog->Find(Child->Planet) : Catalog->StartSite(Requested, bPreset);
     if (!Definition || (bPlanet && Requested.IsEmpty()) || (bTemplate && TemplateId.IsEmpty()) ||
         (bPreset && (!GH::Debug::Enabled() || bDiameter || bTemplate)))
     {
@@ -36,7 +38,12 @@ TSharedPtr<GH::Planet::FHomeTerrain> FGHGalaxyChart::Generate(const UWorld& Worl
         return nullptr;
     }
     const FString& Id = Definition->Id;
-    if (TemplateId.IsEmpty()) TemplateId = Definition->Templates[0];
+    if (Definition->Role == EGHPlanetRole::Home)
+    {
+        TemplateId = GH::Home::TemplateFor(World, Id);
+        if (TemplateId.IsEmpty()) return nullptr;
+    }
+    else if (TemplateId.IsEmpty()) TemplateId = Definition->Templates[0];
 
     Seed = Map->Seed;
     const auto ToString = [](std::string_view Value)
@@ -69,20 +76,24 @@ TSharedPtr<GH::Planet::FHomeTerrain> FGHGalaxyChart::Generate(const UWorld& Worl
         Destination.bFree = Link.Access == GH::Galaxy::EAccess::Free;
     }
 
-    // 公共星位沿用星图参数，家园独立采样，允许下局预设覆盖。
+    // 临时会话不发布私人星位，测试家园的预设不影响正式星位和地表。
     const bool bHome = Definition->HomeSlot > 0;
     uint32 TerrainSeed = 0;
     int32 DiameterM;
     auto LocalMap = *Map;
     for (const auto& Site : Catalog->Planets)
     {
-        if (Site.Role != EGHPlanetRole::TestHome ||
-            Site.Id != (Child && Child->Host ? Child->Host->Entry : Id)) continue;
+        const bool bTest = Site.Role == EGHPlanetRole::TestHome;
+        if (bTest)
+        {
+            if (Site.Id != (Child && Child->Host ? Child->Host->Entry : Id)) continue;
+        }
+        else if (Site.Role != EGHPlanetRole::Home || !GH::Home::LoadRegistry.IsBound()) continue;
         if (!GH::Galaxy::TryAddHome(LocalMap, Site.HomeSlot)) return nullptr;
         const auto& Source = LocalMap.Planets.back();
         auto& Home = Homes.AddDefaulted_GetRef();
         Home.Id = Site.Id;
-        Home.Name = TEXT("测试家园");
+        Home.Name = bTest ? TEXT("测试家园") : TEXT("家园 ") + Site.Id;
         Home.Previous = 0;
         Home.bHome = true;
         Home.Position = FVector2f(Source.X, Source.Y) / float(GH::Galaxy::DiskRadius);
@@ -92,7 +103,7 @@ TSharedPtr<GH::Planet::FHomeTerrain> FGHGalaxyChart::Generate(const UWorld& Worl
     if (bHome)
     {
         DiameterM = Definition->DiameterFor(Seed);
-        if (const auto* Tuning = World.GetSubsystem<UGHDebugTuning>())
+        if (const auto* Tuning = World.GetSubsystem<UGHDebugTuning>(); Tuning && Definition->Role == EGHPlanetRole::TestHome)
         {
             TerrainSeed = Tuning->Configured(EGHParam::NewSeed, TerrainSeed);
             DiameterM = Tuning->Configured(EGHParam::NewDiameter, DiameterM);
@@ -160,6 +171,8 @@ void FGHGalaxyChart::DescribeSites(const UGHWorldCatalogs& Catalogs)
         const auto* Selected = Node.Id == Generation.PlanetId ? &Generation :
             State ? &State->GetChart().Generation : nullptr;
         if (Selected) Node.DiameterM = Selected->DiameterM;
+        // 私人地貌由本人的产权快照展示，回收前后的星图不能复用上户预览。
+        if (Site->Role == EGHPlanetRole::Home) return;
         if (Site->Role == EGHPlanetRole::Hub)
         {
             Node.Resources = TEXT("公共安全区 · 任务中心、商店、技能中心与星港");

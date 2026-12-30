@@ -1,4 +1,5 @@
 #include "UI/Surface/SGHPlanetView.h"
+#include "Home/GHHome.h"
 #include "Planet/GHPlanetCatalog.h"
 #include "UI/Building/GHBuildText.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -9,10 +10,15 @@
 #include "UI/Inventory/SGHHotbar.h"
 #include "GameFramework/PlayerController.h"
 
-bool SGHPlanetView::CanBuild() const
+bool SGHPlanetView::HasBuildAccess() const
 {
     return Walker.IsValid() && Walker->IsLocallyControlled() && GH::Planet::CanBuild(*Walker->GetWorld()) &&
-        Walker->Actions().Allows(EGHMotion::Tool);
+        GH::Home::Allowed(*Walker.Get(), EGHHomeRight::Build);
+}
+
+bool SGHPlanetView::CanBuild() const
+{
+    return HasBuildAccess() && Walker->Actions().Allows(EGHMotion::Tool);
 }
 
 bool SGHPlanetView::CanUseEntry(GH::Pack::EEntry Entry) const
@@ -20,6 +26,7 @@ bool SGHPlanetView::CanUseEntry(GH::Pack::EEntry Entry) const
     using namespace GH::Pack;
     if (!Walker.IsValid() || !Walker->IsLocallyControlled()) return false;
     if (Entry == EEntry::Empty) return true;
+    if (Entry == EEntry::Chest && !GH::Home::Allowed(*Walker.Get(), EGHHomeRight::Manage)) return false;
     if (Entry == EEntry::Stock) return CanBuild();
     if (Entry == EEntry::Soil) Entry = EEntry::Fill;
     const auto* Bag = Player.IsValid() ? Player->FindComponentByClass<UGHInventoryComponent>() : nullptr;

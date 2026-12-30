@@ -2,6 +2,7 @@
 #include "Data/GHOfferCatalog.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Quest/GHQuestCatalog.h"
+#include "Planet/GHPlanetCatalog.h"
 
 namespace GH::Journey
 {
@@ -12,9 +13,11 @@ namespace GH::Journey
         {
         case A::Accept: case A::TurnIn:
             return Id != Quests::FirstVoyage || Site == EGHPlanetRole::Hub;
-        case A::Hunt: case A::Guard: case A::MultiHit: return Site != EGHPlanetRole::Hub;
-        case A::Learn: return Site != EGHPlanetRole::Resource;
-        case A::Harvest: case A::Mine: case A::BuildMill: case A::StockCraft: return Site == EGHPlanetRole::TestHome;
+        case A::Hunt: case A::Guard: case A::MultiHit:
+            return Site == EGHPlanetRole::Resource || Site == EGHPlanetRole::TestHome;
+        case A::Learn: return Site == EGHPlanetRole::Hub || Site == EGHPlanetRole::TestHome;
+        case A::Harvest: case A::Mine: return Site == EGHPlanetRole::TestHome;
+        case A::BuildMill: case A::StockCraft: return Planet::IsHome(Site);
         default: return true;
         }
     }

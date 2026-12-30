@@ -20,21 +20,15 @@ void UGHPlanetCatalog::PostInitProperties()
         !(FParse::Value(Args, TEXT("GHPlanet="), Entry) && Entry == TEXT("H1"))) return;
     FConfigFile Profile;
     Profile.Read(FPaths::ProjectConfigDir() / TEXT("TestHome.ini"));
-    const auto Read = [&](const TCHAR* Key, auto& Out)
-    {
-        FString Value;
-        return Profile.GetString(TEXT("TestHome"), Key, Value) &&
-            Out.StaticStruct()->ImportText(*Value, &Out, this, PPF_None, GWarn, Key);
-    };
-    FGHStreamingRadii Radii;
+    FString Value;
     FGHPlanetDefinition Home;
-    if (!Read(TEXT("Policy"), Radii) || !Read(TEXT("Definition"), Home) ||
-        Home.Role != EGHPlanetRole::TestHome || Home.Streaming != Radii.Key)
+    if (!Profile.GetString(TEXT("TestHome"), TEXT("Definition"), Value) ||
+        !FGHPlanetDefinition::StaticStruct()->ImportText(*Value, &Home, this, PPF_None, GWarn, TEXT("Definition")) ||
+        Home.Role != EGHPlanetRole::TestHome || !Policy(Home.Streaming))
     {
         UE_LOG(LogTemp, Error, TEXT("Config/TestHome.ini 中的测试家园定义无效"));
         return;
     }
-    Policies.Add(MoveTemp(Radii));
     Planets.Add(MoveTemp(Home));
 #endif
 }
@@ -48,6 +42,8 @@ int32 FGHPlanetDefinition::DiameterFor(uint32 GalaxySeed) const
 const FGHPlanetDefinition* UGHPlanetCatalog::StartSite(const FString& Requested, bool bPreset) const
 {
     const auto* Site = Find(Requested.IsEmpty() ? DefaultId : Requested);
+    // 私人星仅能由已核验权限的主星进程按需创建，禁止从命令行直接开服。
+    if (Site && Site->Role == EGHPlanetRole::Home) return nullptr;
 #if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
     if (!bPreset) return Site;
     if (!Requested.IsEmpty()) return nullptr;
@@ -63,6 +59,7 @@ bool UGHPlanetCatalog::CanFly(const FString& From, const FString& To, bool bTest
     const auto* A = Find(From);
     const auto* B = Find(To);
     if (!A || !B || A == B) return false;
+    if (bTestHome && (A->Role == EGHPlanetRole::Home || B->Role == EGHPlanetRole::Home)) return false;
     if (A->Role == EGHPlanetRole::TestHome || B->Role == EGHPlanetRole::TestHome) return bTestHome;
     return A->Role == EGHPlanetRole::Hub || B->Role == EGHPlanetRole::Hub;
 }
@@ -88,7 +85,8 @@ const FGHPlanetDefinition* UGHPlanetCatalog::Find(const FString& Id) const
         ? !D->Id.Equals(TEXT("H") + LexToString(D->HomeSlot), ESearchCase::CaseSensitive)
         : !GH::Galaxy::IsPublicSite(TCHAR_TO_UTF8(*D->Id)))) return nullptr;
     const bool bCenter = D->Id.Equals(UTF8_TO_TCHAR(GH::Galaxy::CentralId), ESearchCase::CaseSensitive);
-    if ((D->Role == EGHPlanetRole::Hub) != bCenter || (D->Role == EGHPlanetRole::TestHome) != (D->HomeSlot > 0) ||
+    if ((D->Role == EGHPlanetRole::Hub) != bCenter || GH::Planet::IsHome(D->Role) != (D->HomeSlot > 0) ||
+        (D->Role == EGHPlanetRole::TestHome) != (D->HomeSlot == 1) ||
         (bCenter && !D->WildMonsterIds.IsEmpty())) return nullptr;
     const auto* Radii = Policy(D->Streaming);
     return Radii && Radii->Valid() ? D : nullptr;
@@ -148,7 +146,7 @@ namespace GH::Planet
     bool CrossesProtected(const UWorld& World, FVector FromCm, FVector ToCm, double MarginCm)
     {
         const auto Kind = Role(World);
-        if (Kind != EGHPlanetRole::Resource) return Kind == EGHPlanetRole::Hub;
+        if (Kind != EGHPlanetRole::Resource && Kind != EGHPlanetRole::Home) return Kind == EGHPlanetRole::Hub;
         const auto& Planet = World.GetGameState<AGHGalaxyGameState>()->Planet();
         const auto Terrain = Planet.Terrain();
         if (!Terrain || FromCm.ContainsNaN() || ToCm.ContainsNaN() || !FMath::IsFinite(MarginCm)) return true;

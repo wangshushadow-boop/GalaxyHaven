@@ -21,7 +21,7 @@ void UGHPlanetTravel::Visit(const FString& Planet)
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     if (!PC || !PC->GetPawn() || !State) return;
     const auto& Chart = State->GetChart();
-    if (!GetDefault<UGHPlanetCatalog>()->CanFly(Chart.Generation.PlanetId, Planet, !Chart.Homes.IsEmpty()))
+    if (!GetDefault<UGHPlanetCatalog>()->CanFly(Chart.Generation.PlanetId, Planet, Chart.HasTestHome()))
     {
         Feedback = INVTEXT("没有直达航班，请经中央主星中转。");
         return;
@@ -79,6 +79,7 @@ void UGHPlanetTravel::Depart(const FString& Planet)
         !Catalog->CanFly(Slot->Current, Planet, Entry->Role == EGHPlanetRole::TestHome))
         return ClientRefused(INVTEXT("航线不可用，请经中央主星中转。"));
     if (!AGHFieldStation::AtPort(*Pawn)) return ClientRefused(INVTEXT("请在星港登船区出发。"));
+    if (!Host->Homes.CanEnter(PC->PlayerSlot, Planet)) return ClientRefused(INVTEXT("没有该家园的访问权。"));
     UWorld* Target = Host->Open(Planet);
     const int32 Port = Target ? FGHGalaxyHost::ListeningPort(*Target) : 0;
     const auto* State = Target ? Target->GetGameState<AGHGalaxyGameState>() : nullptr;

@@ -1,4 +1,5 @@
 #include "Building/GHBuildingState.h"
+#include "Home/GHHome.h"
 #include "Planet/GHPlanetCatalog.h"
 #include "Algo/BinarySearch.h"
 #include "Building/GHBlockMaterial.h"
@@ -48,6 +49,7 @@ bool UGHBuildingState::CanBurn(const FPiece& Part, const FGHArrowSource& Shooter
     const auto* Scene = ActiveScene();
     if (GetNetMode() != NM_DedicatedServer || !GetOwner()->HasAuthority() || !IsReady() ||
         !Controller || Controller->GetPawn() != Player || Player->GetWorld() != GetWorld() ||
+        !GH::Home::Allowed(*Player, EGHHomeRight::Dismantle) ||
         !Scene || !Scene->IsReady() || !Part.Fixed() || Part.Kind != EPart::Module ||
         !Part.Body.IsValid() || Part.Body->GetOwner() != Scene || !Block::IsWood(Part.Spec.Material) ||
         Power <= Block::DamageReduction(Part.Spec.Material) ||

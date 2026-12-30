@@ -1,5 +1,6 @@
 #include "Players/GHCharacterRecord.h"
 #include "Galaxy/GHGalaxyHost.h"
+#include "Home/GHHomeWorld.h"
 #include "Galaxy/GHPlayerIdentity.h"
 #include "Production/GHOrderRules.h"
 #include "Combat/GHRangedWeapons.h"
@@ -26,22 +27,37 @@ bool FGHCharacterRecord::Valid() const
         if (Id <= 0 || Id > GH::Skills::MaxId || Learned.Contains(Id)) return false;
         Learned.Add(Id);
     }
-    const auto ValidOrder = [](const FGHProductionOrder& Order)
+    // 箱内物资只认星位记录。工位零属于当前角色，其他工位以安装时的流水号区分。
+    const auto Amounts = [](const TArray<int32>& Values)
     {
-        return Order.Id > 0 && FMath::IsFinite(Order.EndTime) && Order.EndTime >= 0. &&
-            Order.Stage > EGHOrder::Idle && Order.Stage <= EGHOrder::Collected &&
-            Order.Outputs.Num() == MaterialCount() && Order.Inputs.Num() == MaterialCount();
+        return Values.Num() == MaterialCount() && !Values.ContainsByPredicate([](int32 Count){ return Count < 0; });
     };
-    for (const auto& Pair : Orders)
-        if (Pair.Key.IsEmpty() || !ValidOrder(Pair.Value)) return false;
-    for (const auto& Order : Unclaimed)
-        if (!ValidOrder(Order) || Order.Stage != EGHOrder::Ready) return false;
+    if (Bag.Chest.ContainsByPredicate([](int32 N){ return N != 0; })) return false;
+    for (const auto& [Id, Local] : Assets)
+    {
+        if (Id.IsEmpty() || !Amounts(Local.Chest) || Local.Places.IsEmpty() || Local.Places[0].Id) return false;
+        TSet<int32> Seen;
+        for (const auto& Place : Local.Places)
+        {
+            if (Place.Id < 0 || Seen.Contains(Place.Id) || Place.Station || (!Place.Id && Place.bLost)) return false;
+            Seen.Add(Place.Id);
+            const auto& Order = Place.Order;
+            if (Order.Stage == EGHOrder::Idle)
+            {
+                if (Order.Id || Place.bLost) return false;
+                continue;
+            }
+            if (Order.Id <= 0 || Order.Stage > EGHOrder::Collected || !FMath::IsFinite(Order.EndTime) ||
+                Order.EndTime < 0. || Order.EndTime > MAX_flt || !Amounts(Order.Inputs) || !Amounts(Order.Outputs) ||
+                (Place.bLost && !GH::Production::CanCollectOrder(Order.Stage))) return false;
+        }
+    }
     for (const auto& Drop : Drops)
         if (Drop.Material < 0 || Drop.Material >= MaterialCount() || Drop.Amount <= 0) return false;
     return true;
 }
 
-// 正式星球只有个人公共工位。工单在一处保存，跨星预留在恢复时由工单重建。
+// 当前星和离星资产共用一种格式。跨星预留由工单重建，不保存 Actor 或世界时钟。
 FGHCharacterRecord FGHPlayerSlot::Capture(const UGHPlayerSession& Session, const FGHInventorySnapshot& Bag,
     const FGHAmmunition& Ammo, const FGHJournal& Journal) const
 {
@@ -57,20 +73,84 @@ FGHCharacterRecord FGHPlayerSlot::Capture(const UGHPlayerSession& Session, const
     const auto& Rewards = Session.RewardQueue();
     if (Rewards.Drops.Num() > Rewards.HeadIndex)
         Out.Drops.Append(Rewards.Drops.GetData() + Rewards.HeadIndex, Rewards.Drops.Num() - Rewards.HeadIndex);
-    const auto SaveOrder = [&](const FString& Planet, const FGHProductionState& Work, double Remaining)
+    Out.Bag.Chest.Init(0, GH::Inventory::MaterialCount());
+    const auto SaveSite = [&](const FString& Id, const TArray<int32>& Chest, const FGHProductionState& Work,
+        const TMap<int32, FGHPausedWork>* Paused)
     {
+        if (Work.Places.Num() == 1 && Work.Places[0].Order.Stage == EGHOrder::Idle &&
+            !Chest.ContainsByPredicate([](int32 N){ return N != 0; })) return;
+        auto& Site = Out.Assets.Add(Id);
+        Site.Chest = Chest;
         for (const auto& Place : Work.Places)
-            if (Place.bLost && Place.Order.Stage == EGHOrder::Ready) Out.Unclaimed.Add(Place.Order);
-        const auto& Order = Work.Places[0].Order;
-        if (Order.Stage == EGHOrder::Idle) return;
-        auto& Saved = Out.Orders.Add(Planet, Order);
-        Saved.EndTime = Order.Stage == EGHOrder::Running ? FMath::Max(0., Remaining) : 0.;
+        {
+            if (!Place.Selectable()) continue;
+            auto& Saved = Site.Places.Add_GetRef(Place);
+            Saved.Station = nullptr;
+            auto& Job = Saved.Order;
+            if (Job.Stage == EGHOrder::Running)
+                Job.EndTime = Paused ? Paused->FindRef(Place.Id).Remaining :
+                    FMath::Max(0., Job.EndTime - Session.GetWorld()->GetTimeSeconds());
+        }
     };
-    const auto& Local = Journal.Production;
-    SaveOrder(Current, Local, Local.Places[0].Order.EndTime - Session.GetWorld()->GetTimeSeconds());
+    SaveSite(Current, Bag.Chest, Journal.Production, nullptr);
     for (const auto& Pair : Holds)
-        SaveOrder(Pair.Key, Pair.Value.Production, Pair.Value.Work.FindRef(0).Remaining);
+        SaveSite(Pair.Key, Pair.Value.Chest, Pair.Value.Production, &Pair.Value.Work);
     return Out;
+}
+
+// 退租与撤星使用同一套代领规则。物资取回沿用个人待领队列，工单沿用营地交付预留。
+bool FGHCharacterRecord::RecoverHome(const FString& Id)
+{
+    const FString& Hub = GetDefault<UGHPlanetCatalog>()->DefaultId;
+    if (Id.IsEmpty() || Id == Hub) return false;
+    FGHPlanetAssets Closed;
+    if (!Assets.RemoveAndCopyValue(Id, Closed)) return true;
+    if (Journal.Revision < MAX_int32) ++Journal.Revision;
+    Journal.FacilityChanged = Journal.LootChanged = Journal.Revision;
+    for (int32 I = 0; I < Closed.Chest.Num(); ++I)
+        if (Closed.Chest[I]) Drops.Add(FGHRewardDrop{0, 0, 0, I, Closed.Chest[I]});
+    for (auto& Place : Closed.Places)
+    {
+        auto& Job = Place.Order;
+        // 公共工单只预留成品；私人工厂停产退原料，已完工工单始终保留成品。
+        if (Job.Stage == EGHOrder::Running) Job.Stage = GH::Production::FinishOrder(Job.Stage, !Place.Id);
+        if (!GH::Production::CanCollectOrder(Job.Stage)) continue;
+        auto& Local = Assets.FindOrAdd(Hub);
+        if (Local.Places.IsEmpty())
+        {
+            Local.Chest.Init(0, GH::Inventory::MaterialCount());
+            Local.Places.AddDefaulted();
+        }
+        auto& Claim = Local.Places.AddDefaulted_GetRef();
+        Claim.bLost = true;
+        Claim.Order = MoveTemp(Job);
+        Claim.Order.EndTime = 0.;
+    }
+    if (auto* Local = Assets.Find(Hub))
+        for (int32 I = 1; I < Local->Places.Num(); ++I) Local->Places[I].Id = I;
+    return true;
+}
+
+void FGHPlayerSlot::FinishRecovery(const FString& Id, UGHPlayerSession& Session, FGHCharacterRecord&& Saved)
+{
+    // 数据库已提交。保留主星原有公共工位的实体和定时器，只刷新代领单及异地预留。
+    Holds.Remove(Id);
+    auto& J = Session.Journal;
+    auto& Local = J.Production;
+    Local.Places.SetNum(1);
+    if (auto* Hub = Saved.Assets.Find(Current))
+        for (auto& Site : Hub->Places)
+            if (Site.bLost) Local.Places.Add(MoveTemp(Site));
+    Local.ClearAway();
+    for (const auto& Pair : Holds)
+        for (const auto& Place : Pair.Value.Production.Places) Local.AddAway(Place);
+    Session.Rewards.Drops = MoveTemp(Saved.Drops);
+    Session.Rewards.HeadIndex = 0;
+    Session.Rewards.Refresh(J.Loot);
+    J.Revision = Saved.Journal.Revision;
+    J.FacilityChanged = Saved.Journal.FacilityChanged;
+    J.LootChanged = Saved.Journal.LootChanged;
+    Session.GetOwner()->ForceNetUpdate();
 }
 
 void FGHPlayerSlot::Restore(FGHCharacterRecord&& Record, const FString& Entry)
@@ -81,48 +161,33 @@ void FGHPlayerSlot::Restore(FGHCharacterRecord&& Record, const FString& Entry)
         return Site && Site->Role != EGHPlanetRole::TestHome;
     };
     Current = Open(Record.Planet) ? Record.Planet : Entry;
+    TArray<FString> Planets;
+    Record.Assets.GetKeys(Planets);
+    for (const auto& Id : Planets)
+        if (!Open(Id)) Record.RecoverHome(Id);
     auto& Data = Offline.Emplace();
     Data.Inventory.Snapshot = MoveTemp(Record.Bag);
     Data.Inventory.Ammo = MoveTemp(Record.Ammo);
     Data.Session.Journal = MoveTemp(Record.Journal);
     Data.Session.Rewards.Drops = MoveTemp(Record.Drops);
     auto& Work = Data.Session.Journal.Production;
-    for (auto& Pair : Record.Orders)
+    for (auto& [Id, Local] : Record.Assets)
     {
-        const double Remaining = Pair.Value.EndTime;
-        Pair.Value.EndTime = 0.;
-        if (!Open(Pair.Key))
+        auto* Hold = Id == Current ? nullptr : &Holds.Add(Id);
+        auto& Jobs = Hold ? Hold->Work : Data.Session.Production;
+        auto& Places = Hold ? Hold->Production.Places : Work.Places;
+        (Hold ? Hold->Chest : Data.Inventory.Snapshot.Chest) = MoveTemp(Local.Chest);
+        Places = MoveTemp(Local.Places);
+        for (auto& Place : Places)
         {
-            // 撤星只交付已预留的成品，沿用失厂工单的营地领取流程。
-            if (Pair.Value.Stage == EGHOrder::Running) Pair.Value.Stage = GH::Production::FinishOrder(Pair.Value.Stage, true);
-            if (Pair.Value.Stage == EGHOrder::Ready) Record.Unclaimed.Add(MoveTemp(Pair.Value));
-        }
-        else if (Pair.Key == Current)
-        {
-            Data.Session.Production.Add(0).Remaining = float(Remaining);
-            Work.Places[0].Order = MoveTemp(Pair.Value);
-        }
-        else
-        {
-            auto& Hold = Holds.Add(Pair.Key);
-            Hold.Chest.Init(0, GH::Inventory::MaterialCount());
-            Hold.Work.Add(0).Remaining = float(Remaining);
-            auto& Place = Hold.Production.Places[0];
-            Place.Order = MoveTemp(Pair.Value);
-            Work.AddAway(Place);
+            if (Place.Order.Stage == EGHOrder::Running)
+            {
+                Jobs.Add(Place.Id).Remaining = float(Place.Order.EndTime);
+                Place.Order.EndTime = 0.;
+            }
+            if (Hold) Work.AddAway(Place);
         }
     }
-    for (auto& Order : Record.Unclaimed)
-    {
-        auto& Places = Current == Entry ? Work.Places : Holds.FindOrAdd(Entry).Production.Places;
-        auto& Site = Places.AddDefaulted_GetRef();
-        Site.bLost = true;
-        Site.Id = Places.Num() - 1;
-        Site.Order = MoveTemp(Order);
-        if (Current != Entry) Work.AddAway(Site);
-    }
-    if (auto* Hub = Holds.Find(Entry); Hub && Hub->Chest.IsEmpty())
-        Hub->Chest.Init(0, GH::Inventory::MaterialCount());
 }
 
 bool GH::Players::SaveCandidate(AActor* Owner, const FGHInventorySnapshot& Bag, const FGHJournal& Journal)
@@ -143,8 +208,14 @@ bool GH::Players::CommitCharacter(AActor* Owner)
 // 换装、弹药消耗及计时完工在本帧模拟结束后合并写入。
 void AGHInventoryPlayerController::AfterSimulation(UWorld* World, ELevelTick, float)
 {
-    if (World == GetWorld() && !SaveCharacter())
-        RejectLanding(INVTEXT("角色保存失败，已断开连接。请检查存档空间后重试。"));
+    if (World != GetWorld() || !Session->IsBound()) return;
+    if (!SaveCharacter()) return RejectLanding(INVTEXT("角色保存失败，已断开连接。请检查存档空间后重试。"));
+    const double Now = FPlatformTime::Seconds();
+    if (NextHomeCheck > Now) return;
+    NextHomeCheck = Now + 1.;
+    FindComponentByClass<UGHHomeComponent>()->Refresh();
+    if (GH::Home::Allowed(*this, EGHHomeRight::Visit)) return;
+    ReturnToHub();
 }
 
 bool AGHInventoryPlayerController::SaveCharacter(bool bForce)
@@ -153,7 +224,8 @@ bool AGHInventoryPlayerController::SaveCharacter(bool bForce)
     if (!FGHCharacterRecord::Write.IsBound() || !Session->IsBound()) return true;
     const auto& Bag = Inventory->GetSnapshot();
     const auto& Journal = Session->State();
-    if (!bForce && NextClockSave > FPlatformTime::Seconds() && SavedJournal == Journal.Revision &&
+    const bool bHome = GH::Planet::Role(*GetWorld()) == EGHPlanetRole::Home;
+    if (!bForce && (!bHome || SavedWorld == GH::Home::WorldVersion(*GetWorld())) && NextClockSave > FPlatformTime::Seconds() && SavedJournal == Journal.Revision &&
         SavedBag == Bag.Revision && SavedLayout == Bag.Layout.Version && SavedAmmo == Inventory->Ammunition()) return true;
     bWriteFailed = !WriteCharacter(Bag, Journal);
     return !bWriteFailed;
@@ -162,12 +234,26 @@ bool AGHInventoryPlayerController::SaveCharacter(bool bForce)
 bool AGHInventoryPlayerController::WriteCharacter(const FGHInventorySnapshot& Bag, const FGHJournal& Journal)
 {
     if (bWriteFailed || !Session->IsBound()) return false;
-    const auto* Host = FGHGalaxyHost::For(*GetWorld());
+    auto* Host = FGHGalaxyHost::For(*GetWorld());
     const auto* Slot = Host ? Host->Players.Find(PlayerSlot) : nullptr;
+    if (!Slot || Slot->Online.Get(true) != this) return false;
     const auto& Ammo = Inventory->Ammunition();
-    if (!Slot || Slot->Online.Get(true) != this ||
-        !FGHCharacterRecord::Write.Execute(Host->Seed, PlayerSlot, Slot->Capture(*Session, Bag, Ammo, Journal)))
-        return false;
+    auto Record = Slot->Capture(*Session, Bag, Ammo, Journal);
+    if (GH::Planet::Role(*GetWorld()) == EGHPlanetRole::Home)
+    {
+        const auto* Site = Host->Homes.Find(Slot->Current);
+        TArray<uint8> Bytes;
+        if (!Site || Host->FailedHomes.Contains(Slot->Current) || !GH::Home::Save.IsBound() ||
+            !GH::Home::CaptureWorld(*GetWorld(), Bytes) ||
+            !GH::Home::Save.Execute(Host->Seed, PlayerSlot, Record, GH::Home::FCommit{*Site, &Bytes}))
+        {
+            // 现场已变更但事务失败。隔离整颗星，不能由另一个玩家把未扣料的世界写回。
+            Host->FailedHomes.Add(Slot->Current);
+            return false;
+        }
+        SavedWorld = GH::Home::WorldVersion(*GetWorld());
+    }
+    else if (!FGHCharacterRecord::Write.Execute(Host->Seed, PlayerSlot, MoveTemp(Record))) return false;
 
     SavedJournal = Journal.Revision;
     SavedBag = Bag.Revision;

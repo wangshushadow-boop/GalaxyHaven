@@ -46,7 +46,7 @@ bool FGHDataTablesTest::RunTest(const FString&)
     PrivateSaw->RequiredQuest = 5015;
     TestTrue(TEXT("工单不可依赖尚待完成的制造委托"), ValidateCandidates(Batch).Contains(TEXT("RequiredQuest")));
     Recipes.Reset(OfficialRecipes.Get());
-    // 主星不生成矿洞，资源星和测试家园仍须按各自的采集规则校验。
+    // 主星不生成矿洞，资源星和家园仍须按各自的采集规则校验。
     auto& Templates = Batch[TEXT("World/PlanetTemplates")];
     const TStrongObjectPtr<UDataTable> OfficialTemplates(Templates.Get());
     Templates.Reset(DuplicateObject<UDataTable>(OfficialTemplates.Get(), GetTransientPackage()));
@@ -75,10 +75,7 @@ bool FGHDataTablesTest::RunTest(const FString&)
     TestTrue(TEXT("资源林模板引用区分大小写"), ValidateCandidates(Batch).Contains(TEXT("资源林")));
     *Forest = Wet;
     Arid->TemplateId = TEXT("arid");
-    if (GetDefault<UGHPlanetCatalog>()->Find(TEXT("H1")))
-        TestTrue(TEXT("非默认模板引用也区分大小写"), ValidateCandidates(Batch).Contains(TEXT("模板缺失")));
-    else
-        TestTrue(TEXT("正式目录不依赖开发家园模板"), ValidateCandidates(Batch).IsEmpty());
+    TestTrue(TEXT("正式家园的可选地貌也区分大小写"), ValidateCandidates(Batch).Contains(TEXT("模板缺失")));
     Templates.Reset(OfficialTemplates.Get());
     TestTrue(TEXT("拒绝后正式星球模板仍然有效"), ValidateCandidates(Batch).IsEmpty());
 

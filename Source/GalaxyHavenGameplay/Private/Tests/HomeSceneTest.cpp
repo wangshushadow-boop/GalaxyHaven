@@ -26,6 +26,8 @@
 #include "Misc/AutomationTest.h"
 #include "Misc/CommandLine.h"
 #include "Misc/ScopeExit.h"
+#include "Serialization/MemoryReader.h"
+#include "Serialization/MemoryWriter.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Building/GHBuildingSync.h"
 #include "Planet/GHHomeLayout.h"
@@ -1009,6 +1011,34 @@ bool FGHHomeSceneTest::RunTest(const FString&)
             const auto TerrainRev = State->Planet().TerrainRevision;
             const auto CRC = Scene->PlateauCRC();
             const auto Edits = Checks::EditDigest(*State->Planet().Terrain());
+            // 在线存档不能中断当前模拟。另起无场景的星球组件，从天然地形和空结构恢复。
+            TArray<uint8> Data;
+            FMemoryWriter Writer(Data, true);
+            if (!TestTrue(TEXT("存档期间保留现场碰撞和残件"), State->Planet().SerializeChanges(Writer) &&
+                Group->IsActiveGroup() && Scene->IsReady())) return true;
+            auto* Loaded = NewObject<UGHPlanetInstance>(State);
+            Loaded->BuildingState = NewObject<UGHBuildingState>(State);
+            Loaded->HomeTerrain = MakeShared<FHomeTerrain>(State->Planet().Terrain()->GeometrySnapshot(ESurfaceSource::Natural));
+            FMemoryReader Reader(Data, true);
+            if (!TestTrue(TEXT("运行中禁止覆盖现场"), !State->Planet().SerializeChanges(Reader) && Reader.Tell() == 0))
+                return true;
+            const auto* Tree = Checks::ReopenTree(*Loaded->Terrain());
+            if (!TestTrue(TEXT("存档还原样本、树木、岩块、构件与运动"),
+                Loaded->SerializeChanges(Reader) && Reader.AtEnd() && Loaded->Revision() == TerrainRev &&
+                Loaded->Structures().Revision() == BuildRev && Loaded->Structures().Grid() &&
+                Checks::EditDigest(*Loaded->Terrain()) == Edits && Tree && Loaded->Terrain()->TreeRemoved(Tree->Id) &&
+                Loaded->Terrain()->Rocks().Num() == State->Planet().Terrain()->Rocks().Num() &&
+                Loaded->Structures().Pieces().Num() == InitialCount && Loaded->Structures().Pieces()[Floor].Motion &&
+                Loaded->Structures().Pieces()[Floor].Motion->Pose.Equals(Pose, .01) &&
+                Loaded->Structures().Pieces()[Floor].Motion->Velocity.Equals(Up * 50, .01) &&
+                Loaded->Structures().Pieces()[Floor + 1].ModuleDamage == Damage)) return true;
+            TSet<FIntVector> EditedKeys, SavedPoints;
+            for (const auto& Pair : Loaded->GroundChunks) EditedKeys.Add(Pair.Key);
+            TArray<int32> SavedTrees;
+            TArray<FIntVector> Replaced;
+            Loaded->CollectTerrain(EditedKeys, {}, INDEX_NONE, Replaced, SavedPoints, SavedTrees);
+            if (!TestTrue(TEXT("新连接可订阅全部存档差量"), Replaced.IsEmpty() && SavedTrees.Contains(Tree->Id) &&
+                SavedPoints.Num() == State->Planet().Terrain()->GetChanges().Num())) return true;
             // 在下一次物理积分前核对，避免帧长影响速度和姿态断言。
             Visit->Ready = State->Planet().OnGenerated.AddLambda(
                 [this, State, Visit, Id, Pose, Relative, BuildRev, TerrainRev, CRC, Edits, Floor, Damage, Up]

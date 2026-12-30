@@ -39,6 +39,7 @@ public:
     AGHHomeScene* Scene() const;
     AGHHomeScene* Open();
     void Close();
+    bool SerializeChanges(FArchive& Ar);
     // 仅允许跳过能证明与本次操作无交集的变更。
     bool IsCurrentSite(int32 Terrain, int32 Building, const FBox& Area) const;
     TArray<FIntVector> CommitBrush(const GH::Planet::FBrushPlan& Plan, TFunctionRef<bool()> Charge, FText* Feedback = nullptr);

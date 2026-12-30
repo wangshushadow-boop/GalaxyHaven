@@ -32,6 +32,23 @@ bool FGHPlanetCatalogTest::RunTest(const FString&)
         Home->Role == EGHPlanetRole::TestHome && Published->CanFly(Hub->Id, Home->Id, true) :
         !Published->StartSite(TEXT("H1"), false) && !Published->CanFly(Hub->Id, TEXT("H1"), true));
 
+    for (const auto* Id : {TEXT("H2"), TEXT("H3")})
+    {
+        const auto* Private = Published->Find(Id);
+        TestTrue(TEXT("正式家园可选两种地貌，仅准从主星乘船，不得用启动参数或测试星绕行"),
+            Private && Private->Role == EGHPlanetRole::Home && Private->Allows(TEXT("Home"), 200) &&
+            Private->Allows(TEXT("Arid"), 200) && !Private->Allows(TEXT("Forest"), 200) &&
+            !Published->StartSite(Id, false) && !Published->StartSite(Id, true) &&
+            Published->CanFly(Hub->Id, Id) && Published->CanFly(Id, Hub->Id) &&
+            !Published->CanFly(Site->Id, Id) && !Published->CanFly(Id, TEXT("H1"), true) &&
+            !Published->CanFly(Hub->Id, Id, true));
+    }
+    TestFalse(TEXT("私人星之间须经主星"), Published->CanFly(TEXT("H2"), TEXT("H3")));
+    TestTrue(TEXT("正式家园和资源星纳入烘焙，排除 H1"),
+        UGHPlanetCatalog::WorldPackage(TEXT("H2")).EndsWith(TEXT("/Live/GH_H2")) &&
+        UGHPlanetCatalog::WorldPackage(TEXT("A1")).EndsWith(TEXT("/Live/GH_A1")) &&
+        !UGHPlanetCatalog::WorldPackage(TEXT("H1")).Contains(TEXT("/Live/")));
+
     // 用局部副本检查非默认节点，避免更改已加载的正式目录。
     auto* Draft = NewObject<UGHPlanetCatalog>();
     Draft->Policies = Published->Policies;

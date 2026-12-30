@@ -1,0 +1,192 @@
+#include "Home/GHHome.h"
+#include "Home/GHHomeRules.h"
+#include "Data/GHBusinessDefaults.h"
+#include "Engine/World.h"
+#include "Galaxy/GHGalaxyGameState.h"
+#include "Galaxy/GHGalaxyHost.h"
+#include "Net/UnrealNetwork.h"
+#include "Players/GHCharacterRecord.h"
+#include "Planet/GHPlanetCharacter.h"
+
+namespace GH::Home
+{
+    FLoadRegistry LoadRegistry;
+    FLoadWorld LoadWorld;
+    FSave Save;
+
+    bool FRegistry::CanEnter(int32 Slot, const FString& Id) const
+    {
+        const auto* Definition = GetDefault<UGHPlanetCatalog>()->Find(Id);
+        if (!Definition || Definition->Role != EGHPlanetRole::Home) return Definition != nullptr;
+        const auto* Site = Find(Id);
+        return Names.IsValidIndex(Slot) && Site &&
+            Site->Allows(Names[Slot], EGHHomeRight::Visit, FDateTime::UtcNow().ToUnixTimestamp());
+    }
+
+    FString TemplateFor(const UWorld& World, const FString& PlanetId)
+    {
+        const auto* Host = FGHGalaxyHost::For(World);
+        const auto* Site = Host ? Host->Homes.Find(PlanetId) : nullptr;
+        return Site ? Site->TemplateId : FString();
+    }
+
+    bool Allowed(const AActor& Actor, EGHHomeRight Right)
+    {
+        const auto* World = Actor.GetWorld();
+        if (!World) return false;
+        if (Planet::Role(*World) != EGHPlanetRole::Home) return true;
+        const auto* Pawn = Cast<APawn>(&Actor);
+        const auto* PC = Pawn ? Cast<AGHInventoryPlayerController>(Pawn->GetController()) :
+            Cast<AGHInventoryPlayerController>(&Actor);
+        const auto* State = World->GetGameState<AGHGalaxyGameState>();
+        if (!State || !PC || (Pawn && PC->GetPawn() != Pawn)) return false;
+        const auto& Id = State->GetChart().Generation.PlanetId;
+        if (World->GetNetMode() == NM_Client)
+        {
+            const auto* Component = PC->FindComponentByClass<UGHHomeComponent>();
+            const auto* Site = Component ? Component->Find(Id) : nullptr;
+            return Site && Site->bCanVisit && Permits(Site->bOwner, Site->Access, Right);
+        }
+        const auto* Host = FGHGalaxyHost::For(*World);
+        const int32 Slot = PC->AuthenticatedSlot();
+        if (!Host || Host->FailedHomes.Contains(Id) || !Host->Homes.Names.IsValidIndex(Slot)) return false;
+        const auto* Player = Host->Players.Find(Slot);
+        const auto* Site = Host->Homes.Find(Id);
+        return Site && Player && Player->Online.Get() == PC &&
+            Site->Allows(Host->Homes.Names[Slot], Right, FDateTime::UtcNow().ToUnixTimestamp());
+    }
+
+    // 已授权的角色按名字保留。即便重启换了同伴，撤权前也不能把旧授权转给新角色。
+    static FString PeerFor(const FRegistry& Registry, const FDeed& Site, int32 Slot)
+    {
+        if (!Site.Guest.IsEmpty()) return Site.Guest;
+        return Registry.Names.Num() == 2 ? Registry.Names[1 - Slot] : FString();
+    }
+
+    static FOffer Offer()
+    {
+        const auto& Tuning = *GetDefault<UGHOfferTuning>();
+        return {Tuning.FirstRentGoal, Tuning.HomePrice, Tuning.RentDays};
+    }
+}
+
+UGHHomeComponent::UGHHomeComponent()
+{
+    SetIsReplicatedByDefault(true);
+}
+
+void UGHHomeComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const
+{
+    Super::GetLifetimeReplicatedProps(Out);
+    DOREPLIFETIME_CONDITION(UGHHomeComponent, Homes, COND_OwnerOnly);
+}
+
+const FGHHomeView* UGHHomeComponent::Find(const FString& Id) const
+{
+    return Homes.FindByPredicate([&](const auto& View){ return View.Id == Id; });
+}
+
+void UGHHomeComponent::Refresh()
+{
+    const auto* PC = Cast<AGHInventoryPlayerController>(GetOwner());
+    const auto* Host = FGHGalaxyHost::For(*GetWorld());
+    if (!PC || !Host || !Host->Homes.Names.IsValidIndex(PC->PlayerSlot)) return;
+    const auto& Names = Host->Homes.Names;
+    const auto& Me = Names[PC->PlayerSlot];
+    const int64 Now = FDateTime::UtcNow().ToUnixTimestamp();
+    const auto Terms = GH::Home::Offer();
+    Homes.SetNum(Host->Homes.Sites.Num());
+    for (int32 I = 0; I < Homes.Num(); ++I)
+    {
+        auto& View = Homes[I];
+        const auto& Site = Host->Homes.Sites[I];
+        if (!View.Id.IsEmpty() && View.Revision == Site.Revision && View.bExpired == Site.Expired(Now)) continue;
+        View.Id = Site.Id;
+        View.TemplateId = Site.TemplateId;
+        View.Revision = Site.Revision;
+        View.Until = Site.Until;
+        View.Rent = Terms.Rent;
+        View.Price = Terms.Price;
+        View.Days = Terms.Days;
+        View.bOwner = Site.Owner == Me;
+        View.bFree = Site.Owner.IsEmpty();
+        View.bExpired = Site.Expired(Now);
+        View.bCanVisit = Site.Allows(Me, EGHHomeRight::Visit, Now);
+        View.Access = View.bOwner || Site.Guest == Me ? Site.Access : EGHHomeAccess::None;
+        View.Peer = View.bOwner ? GH::Home::PeerFor(Host->Homes, Site, PC->PlayerSlot) : FString();
+    }
+}
+
+void UGHHomeComponent::Request(const FString& Id, EGHHomeAction Action, const FString& TemplateId)
+{
+    const auto* View = Find(Id);
+    const auto* Session = GetOwner()->FindComponentByClass<UGHPlayerSession>();
+    if (!View || !Session || GetNetMode() != NM_Client) return;
+    Feedback = INVTEXT("正在提交家园申请…");
+    ServerRequest(Id, Action, TemplateId, View->Revision, Session->State().Revision);
+}
+
+void UGHHomeComponent::ClientResult_Implementation(const FText& Result)
+{
+    Feedback = Result;
+}
+
+void UGHHomeComponent::ServerRequest_Implementation(const FString& Id, EGHHomeAction Action,
+    const FString& TemplateId, int64 Revision, int32 Journal)
+{
+    using namespace GH::Home;
+    auto* PC = Cast<AGHInventoryPlayerController>(GetOwner());
+    auto* Host = FGHGalaxyHost::For(*GetWorld());
+    if (!Host || !PC || !PC->Session->IsBound() || !PC->GetPawn() || GetNetMode() != NM_DedicatedServer ||
+        !Host->Homes.Names.IsValidIndex(PC->PlayerSlot) || !Save.IsBound()) return;
+    auto* Slot = Host->Players.Find(PC->PlayerSlot);
+    const auto* Definition = GetDefault<UGHPlanetCatalog>()->Find(Id);
+    auto* Site = Host->Homes.Sites.FindByPredicate([&](const auto& Row){ return Row.Id == Id; });
+    const auto& State = PC->Session->State();
+    if (!Slot || Slot->Online.Get() != PC || Slot->Current != Host->Entry ||
+        GH::Planet::Role(*GetWorld()) != EGHPlanetRole::Hub || !Site || !Definition ||
+        Revision != Site->Revision || Journal != State.Revision || !State.CanAdvance())
+    {
+        Refresh();
+        return ClientResult(INVTEXT("请在主星查看最新产权与余额后重试。"));
+    }
+
+    const auto& Names = Host->Homes.Names;
+    const auto& Name = Names[PC->PlayerSlot];
+    const FString Peer = PeerFor(Host->Homes, *Site, PC->PlayerSlot);
+    auto Next = *Site;
+    auto Wallet = State.Wallet;
+    if (!Plan(Next, Wallet.Balance, Offer(), Name, Peer, Action, TemplateId, *Definition,
+        FDateTime::UtcNow().ToUnixTimestamp()))
+        return ClientResult(INVTEXT("请检查余额、地貌、授权对象及租约状态。"));
+    const bool bRecover = Action == EGHHomeAction::Recover;
+    if (bRecover && !Host->Vacant(Id)) return ClientResult(INVTEXT("正在送离访客，请稍后取回。"));
+
+    auto Candidate = State;
+    const bool bPaid = Wallet.Balance != State.Wallet.Balance;
+    if (bPaid)
+    {
+        Candidate.Wallet.Settle(Wallet.Balance, !State.Skills.Learned.IsEmpty(), PC->Session->PlayedMs());
+        Candidate.WalletChanged = ++Candidate.Revision;
+    }
+    auto Record = Slot->Capture(*PC->Session, PC->Inventory->GetSnapshot(), PC->Inventory->Ammunition(), Candidate);
+    if (bRecover && !Record.RecoverHome(Id))
+        return ClientResult(INVTEXT("暂时无法完整转回物资，请先清理待领工单。"));
+    if (!Save.Execute(Host->Seed, PC->PlayerSlot, Record, FCommit{Next}))
+        return ClientResult(INVTEXT("产权与角色保存失败，未扣费。"));
+    *Site = MoveTemp(Next);
+    if (bPaid) PC->Session->CommitWallet(Wallet);
+    if (bRecover)
+    {
+        Slot->FinishRecovery(Id, *PC->Session, MoveTemp(Record));
+        Host->Retire(Id);
+    }
+    for (const auto& Pair : Host->Players)
+        if (auto* Online = Pair.Value.Online.Get())
+        {
+            Online->FindComponentByClass<UGHHomeComponent>()->Refresh();
+            Online->ForceNetUpdate();
+        }
+    ClientResult(FText::Format(bRecover ? INVTEXT("{0} 已回收，请在主星服务站领取物资和工单。") :
+        INVTEXT("{0} 家园权益已更新。"), FText::FromString(Id)));
+}

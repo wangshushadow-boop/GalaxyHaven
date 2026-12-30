@@ -117,7 +117,8 @@ void AGHFieldStation::BindOperator(UGHPlayerSession& Session, bool bProtected)
 void AGHFieldStation::ReleaseOperator(UGHPlayerSession& Session)
 {
     if (!Operator.HasSameIndexAndSerialNumber(TWeakObjectPtr<UGHPlayerSession>(&Session))) return;
-    SetInUse(false);
+    // 正式家园即使主人离线，协作者也不能拆除在制或待领工单的支撑。
+    if (Session.IsBound() || GH::Planet::Role(*GetWorld()) != EGHPlanetRole::Home) SetInUse(false);
     Operator.Reset();
 }
 

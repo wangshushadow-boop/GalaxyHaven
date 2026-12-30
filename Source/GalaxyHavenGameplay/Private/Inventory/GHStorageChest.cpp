@@ -1,6 +1,7 @@
 #include "Inventory/GHStorageChest.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Planet/GHHomeScene.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Components/BoxComponent.h"
 #include "Engine/World.h"
@@ -54,6 +55,7 @@ TOptional<FTransform> AGHStorageChest::FindSite(AGHPlanetCharacter& Builder)
             FVector::DistSquared(Hit.ImpactPoint,Origin) > Reach*Reach) continue;
         const auto Pose = FRotationMatrix::MakeFromZX(Hit.ImpactNormal,Forward).ToQuat();
         const FVector Center = Hit.ImpactPoint + Hit.ImpactNormal * Lift;
+        if (GH::Planet::Protected(*World, Center, Half.Size())) continue;
         FCollisionObjectQueryParams Obstructions(ECC_WorldDynamic);
         Obstructions.AddObjectTypesToQuery(ECC_PhysicsBody);
         Obstructions.AddObjectTypesToQuery(ECC_Pawn);

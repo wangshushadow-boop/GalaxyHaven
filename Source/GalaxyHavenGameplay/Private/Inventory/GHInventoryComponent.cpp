@@ -1,6 +1,7 @@
 #include "Inventory/GHInventoryComponent.h"
 #include "Planet/GHPlanetCatalog.h"
 #include "Inventory/GHInventoryPlacement.h"
+#include "Home/GHHome.h"
 #include "Combat/GHRangedWeapons.h"
 #include "Inventory/WoodTransfer.h"
 #include "Debug/GHDebug.h"
@@ -372,6 +373,7 @@ GH::Interaction::FOption UGHInventoryComponent::ChestOption(FGHChestPreview* Out
     if (const auto* Pawn = OwnerCharacter(); Pawn && GH::Planet::CanBuild(*GetWorld()))
         Option.Consider(*Pawn, Storage.Get(), {EGHParam::ChestReach}, [&]
         {
+            if (!GH::Home::Allowed(*GetOwner(), EGHHomeRight::Manage)) return EGHResult::Blocked;
             if (Storage->GetOwner() != GetOwner()) return EGHResult::Stale;
             return Storage->IsAreaActive() ? EGHResult::Success : EGHResult::NotReady;
         });
@@ -429,7 +431,8 @@ EGHResult UGHInventoryComponent::BuildChest(int32 ExpectedRevision, int32 Expect
     using R = EGHResult;
     auto* Pawn = OwnerCharacter();
     if (!Pawn || ExpectedRevision != Snapshot.Revision || ExpectedWoodCost != ChestCost()) return R::Stale;
-    if (!GH::Planet::CanBuild(*GetWorld())) return R::Blocked;
+    if (!GH::Planet::CanBuild(*GetWorld()) || !GH::Home::Allowed(*GetOwner(), EGHHomeRight::Manage))
+        return R::Blocked;
     if (HasChest()) return R::Already;
     FGHInventoryPlacement Plan(*this);
     FAmounts Cost{};
@@ -437,7 +440,11 @@ EGHResult UGHInventoryComponent::BuildChest(int32 ExpectedRevision, int32 Expect
     if (auto Result = Plan.Next.PlanMaterials(Cost); Result != EChange::Success) return InventoryResult(Result);
     const auto Site = AGHStorageChest::FindSite(*Pawn);
     if (!Site) return R::Blocked;
-    return Plan.Commit<AGHStorageChest>(*Pawn, *Site, [&]{ return !HasChest() && ChestCost() == ExpectedWoodCost; },
+    return Plan.Commit<AGHStorageChest>(*Pawn, *Site, [&]
+        {
+            return !HasChest() && ChestCost() == ExpectedWoodCost &&
+                GH::Home::Allowed(*GetOwner(), EGHHomeRight::Manage);
+        },
         [&](AGHStorageChest& Chest)
         {
             Storage = &Chest;
@@ -481,7 +488,11 @@ void UGHInventoryComponent::ServerTransfer_Implementation(uint8 Item, bool bToCh
         {
             return ApplyTransfer(Snapshot, *Totals, Item, bToChest, TransferLimit(GetWorld(), Item), ExpectedRevision, Moved);
         }));
-        if (Result == EGHResult::Success) GetOwner()->ForceNetUpdate();
+        if (Result == EGHResult::Success)
+        {
+            if (!GH::Players::CommitCharacter(GetOwner())) return;
+            GetOwner()->ForceNetUpdate();
+        }
         else Moved = 0;
     }
     if (!Moved && Result == EGHResult::Success) Result = EGHResult::Stale;

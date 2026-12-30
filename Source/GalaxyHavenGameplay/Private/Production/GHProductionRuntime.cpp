@@ -57,7 +57,7 @@ void UGHPlayerSession::InstallMill(AGHFieldStation& Mill)
     Places.RemoveAll([](const auto& P){ return !P.Selectable(); });
     auto& Place = Places.AddDefaulted_GetRef();
     Place.Station = &Mill;
-    Place.Id = Journal.FacilityChanged = ++Journal.Revision;
+    Mill.WorkplaceId = Place.Id = Journal.FacilityChanged = ++Journal.Revision;
 }
 
 void UGHPlayerSession::OnFacilityRemoved(const AGHFieldStation& Station)
