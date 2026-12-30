@@ -1,4 +1,5 @@
 #include "UI/Surface/SGHPlanetView.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "UI/Building/GHBuildText.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "UI/Building/SGHBlueprintPanel.h"
@@ -10,7 +11,8 @@
 
 bool SGHPlanetView::CanBuild() const
 {
-    return Walker.IsValid() && Walker->IsLocallyControlled() && Walker->Actions().Allows(EGHMotion::Tool);
+    return Walker.IsValid() && Walker->IsLocallyControlled() && GH::Planet::CanBuild(*Walker->GetWorld()) &&
+        Walker->Actions().Allows(EGHMotion::Tool);
 }
 
 bool SGHPlanetView::CanUseEntry(GH::Pack::EEntry Entry) const

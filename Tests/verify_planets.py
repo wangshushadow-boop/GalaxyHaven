@@ -23,6 +23,7 @@ PLANET_TIMEOUT = 330
 # 两个银河种子使用相同的星位和尺度，另测干旱家园。
 CASES = {"home": ("H1", 200, "Home", 2026), "arid": ("H1", 240, "Arid", 3141),
          "a2": ("A2", 500, "Forest", 2026),
+         **{f"c{d}": ("C", d, "Hub", 2026) for d in (800, 1000, 1200)},
          **{str(d): ("A1", d, "Forest", 2026) for d in (400, 500, 600)},
          **{f"b{d}": ("B1", d, "CopperHill", 2026) for d in (400, 500, 600)}}
 CASES.update({f"{key}-3141": (planet, size, template, 3141)
@@ -90,15 +91,21 @@ def check_landings(logs, seed):
 
 
 def check_population(text, planet):
+    rows = re.findall(r"\bWildPopulation [^\r\n]+", text)
+    if planet == "C":
+        require(not rows, "主星不应启动野怪布群")
+        return
     expected = {"A2": {"6101"}, "B1": {"6102"}}.get(planet, {"6101", "6102"})
-    populated = False
-    for row in re.findall(r"\bWildPopulation [^\r\n]+", text):
+    require(rows, f"{planet} 没有野外种群记录")
+    for row in rows:
         counts = dict(re.findall(r" species(\d+)=(\d+)", row))
-        present = int(one(row, r" present=(\d+)"))
+        target, present, missing = (int(one(row, rf" {key}=(\d+)")) for key in ("target", "present", "missing"))
         require(f" planet={planet} " in row and set(counts) == expected and
-                sum(map(int, counts.values())) == present, f"{planet} 野外物种或数量不符 {row}")
-        populated |= present > 0
-    require(populated, f"{planet} 没有野外种群记录")
+                sum(map(int, counts.values())) == present and present + missing == target,
+                f"{planet} 野外物种或数量不符 {row}")
+    # 最后一轮以已登记的全量种群为准，不能用当前视野内的活跃 Actor 数代替。
+    require(target > 0 and missing == 0 and all(int(n) > 0 for n in counts.values()),
+            f"{planet} 布群未完成或有物种缺失 {rows[-1]}")
 
 
 def collect(folder, names, case, serial):
@@ -161,6 +168,11 @@ def collect(folder, names, case, serial):
 
 def run(editor, case, port, *, restore=False, serial=False):
     planet, size, template, seed = CASES[case]
+    if planet == "C":
+        from verify_journey import run_session
+        require(run_session(editor, "PlanetTravel", port, 0, 0, 60, False, quick=True,
+                            flight=(seed, size, size // 2)), f"{case} 首航未通过")
+        return
     folder = Path(tempfile.mkdtemp(prefix=f"Planet-{case}-", dir=workspace.log_directory()))
     print(folder, flush=True)
     processes = {}

@@ -1,4 +1,5 @@
 #include "Action/GHMotionCommands.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "Journey/GHJourneyHandlers.h"
 #include "Combat/GHMonsterCatalog.h"
 #include "Combat/GHTrainingBeast.h"
@@ -16,7 +17,7 @@ namespace GH::Combat
         if (C.Player.Ranged().DrawingBow()) return R::Blocked;
         if (!IsValid(Camp)) return R::NotReady;
         if (!C.Player.Actions().Allows(EGHMotion::Interact)) return R::Blocked;
-        if (!Camp->InReach(C.Player)) return R::TooFar;
+        if (!AGHFieldStation::AtTraining(C.Player)) return R::TooFar;
         if (C.Intent.Journal < C.Journal.QuestChanged || C.Intent.Journal > C.Journal.Revision) return R::Stale;
         if (!C.Journal.Quest.CanSummon()) return R::Blocked;
         // 空营地只接受遭遇号为 0 的召唤，旧的换种请求不能触发重召。
@@ -50,7 +51,8 @@ namespace GH::Combat
             Request.Stock != FGHStockCraftIntent{}) return Reject(R::Invalid);
         if (Request.Action == A::CancelCharge)
             return Moves.CancelPress(Intent.ChargeId) ? R::Success : R::NotReady;
-        if (Player.Ranged().DrawingBow()) return Reject(R::Blocked);
+        if (Player.Ranged().DrawingBow() || GH::Planet::Protected(*Player.GetWorld(), Player.GetActorLocation()))
+            return Reject(R::Blocked);
 
         auto* Target = Intent.Target.Get();
         const auto* Receiver = Eligible(Target, Player);
@@ -69,7 +71,8 @@ namespace GH::Combat
     EGHResult HandleTraining(AGHPlanetCharacter& Player, EGHAction Action, const FGHMotionIntent& Intent, AGHFieldStation* Camp)
     {
         if (PrepareSight(*Player.GetWorld()) && !IsValid(&Player)) return R::Stale;
-        if (Player.Ranged().DrawingBow()) return R::Blocked;
+        if (Player.Ranged().DrawingBow() || GH::Planet::Protected(*Player.GetWorld(), Player.GetActorLocation()))
+            return R::Blocked;
         if (!IsValid(Camp)) return R::NotReady;
         if (!UGHTrainingRules::PracticeEnabled()) return R::Invalid;
         if (!IsValid(Camp->Beast) || !Camp->Beast->Health()) return R::NoTarget;

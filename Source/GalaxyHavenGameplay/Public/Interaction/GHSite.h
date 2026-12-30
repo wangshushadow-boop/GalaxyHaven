@@ -4,7 +4,7 @@
 
 namespace GH::Interaction
 {
-    enum class ESiteResult { Ready, Miss, TooFar, Overlap, Blocked, Pending };
+    enum class ESiteResult { Ready, Miss, TooFar, Overlap, Blocked, Pending, Protected };
 
     // 观察视点可以在操作球外，球心与半径由各工具决定。
     struct FSiteArea

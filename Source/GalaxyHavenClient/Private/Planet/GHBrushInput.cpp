@@ -1,4 +1,5 @@
 #include "Planet/GHBrushInput.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "Building/GHBuildingDebris.h"
 #include "Camera/GHCamera.h"
 #include "Debug/GHDebug.h"
@@ -84,6 +85,12 @@ void FBrushInput::Preview(AGHPlanetCharacter& Pawn, FVector Eye, FVector Aim,
         BrushHint = INVTEXT("正在同步施工现场");
         return;
     }
+    if (Protected(*Pawn.GetWorld(), Pawn.GetActorLocation()))
+    {
+        bCanBrush = false;
+        BrushHint = INVTEXT("保护区禁止采集或地形编辑");
+        return;
+    }
     FHitResult Hit;
     const auto Terrain = State->Planet().Terrain();
     const ESiteResult Result = Trace(Pawn, Eye, Aim, Settings, *Terrain, Hit);
@@ -111,6 +118,7 @@ void FBrushInput::Preview(AGHPlanetCharacter& Pawn, FVector Eye, FVector Aim,
     case ESiteResult::Overlap: BrushHint = LOCTEXT("Overlap", "填土会覆盖角色、树干、岩块或建筑，请调整位置"); return;
     case ESiteResult::Blocked: BrushHint = LOCTEXT("Blocked", "前方有遮挡，请调整位置"); return;
     case ESiteResult::Pending: BrushHint = LOCTEXT("Pending", "施工区域正在加载，请稍后再试"); return;
+    case ESiteResult::Protected: BrushHint = INVTEXT("保护区禁止采集或地形编辑"); return;
     case ESiteResult::Ready: break;
     }
     if (!BrushHit) { bCanBrush = false; return; }

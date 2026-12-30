@@ -1,4 +1,5 @@
 #include "UI/Surface/SGHPlanetView.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "Combat/GHImpactRouter.h"
 #include "Combat/GHMeleeContact.h"
 #include "Combat/GHCombatTarget.h"
@@ -20,6 +21,13 @@ void SGHPlanetView::BeginAttack()
     if (Melee.PendingRelease()) UpdateMelee();
     if (Melee.HasRequest() || Walker->Health() <= 0 || Walker->GetTraversal() != EGHTraversal::None)
         return;
+    const auto& World = *Walker->GetWorld();
+    if (GH::Planet::Protected(World, Walker->GetActorLocation()) ||
+        (Walker->HeldItem() == EGHHeldItem::BlockGun && !GH::Planet::CanBuild(World)))
+    {
+        Walker->ShowToolFeedback(false, INVTEXT("此处不能攻击或破坏"), 1.5);
+        return;
+    }
     // 试射枪由建筑射线采样世界点，随构件编号提交 Request.Hit，专服再复核遮挡和版本。
     if (Walker->HeldItem() == EGHHeldItem::BlockGun)
     {

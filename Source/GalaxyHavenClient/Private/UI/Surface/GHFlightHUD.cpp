@@ -1,4 +1,5 @@
 #include "UI/Surface/SGHPlanetView.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "UI/Building/GHBuildText.h"
 #include "Planet/GHGunPresentation.h"
 #include "UI/Building/SGHBlueprintPanel.h"
@@ -13,6 +14,7 @@
 #include "GameFramework/PlayerState.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Planet/GHPlanetCharacter.h"
+#include "Planet/GHHomeTerrain.h"
 #include "UI/GHUIDrawing.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Layout/SBorder.h"
@@ -271,7 +273,8 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home,
         + SHorizontalBox::Slot().AutoWidth().Padding(0,0,7,0)
         [
             SNew(SButton).Tag("OpenBuild").ButtonStyle(Button()).TextStyle(Action()).ContentPadding(FMargin(12,10))
-            .Visibility_Lambda([this] { return Camera.OnSurface() && bNetworkPlayer ? EVisibility::Visible : EVisibility::Collapsed; })
+            .Visibility_Lambda([this] { return Camera.OnSurface() && bNetworkPlayer && Walker.IsValid() &&
+                GH::Planet::CanBuild(*Walker->GetWorld()) ? EVisibility::Visible : EVisibility::Collapsed; })
             .IsFocusable(false).ButtonColorAndOpacity(Panel).ForegroundColor(Cyan)
             .Text_Lambda([this]
             {
@@ -321,11 +324,13 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home,
         .Visibility_Lambda([this] { return !Camera.OnSurface() && Camera.Actor() ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed; })
         + SHorizontalBox::Slot().AutoWidth()
         [
-            SNew(SButton).Tag(TEXT("CaveView")).ButtonStyle(Button()).TextStyle(Action()).ContentPadding(FMargin(20,11))
-            .Text(LOCTEXT("Cave","近看铜矿洞")).ForegroundColor(Ink).ButtonColorAndOpacity(Cyan)
+            SNew(SButton).Tag(TEXT("LandmarkView")).ButtonStyle(Button()).TextStyle(Action()).ContentPadding(FMargin(20,11))
+            .Text_Lambda([this] { return Terrain && !Terrain->Landmarks().Mouth.IsZero() ?
+                LOCTEXT("Cave","近看铜矿洞") : LOCTEXT("Plaza","近看服务广场"); })
+            .ForegroundColor(Ink).ButtonColorAndOpacity(Cyan)
             .OnClicked_Lambda([this]
             {
-                Camera.FocusCave();
+                Camera.FocusLandmark();
                 return FReply::Handled();
             })
         ]

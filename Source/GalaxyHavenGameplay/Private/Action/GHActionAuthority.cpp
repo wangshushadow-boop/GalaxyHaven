@@ -1,4 +1,5 @@
 #include "Action/GHActions.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "Action/GHActionRules.h"
 #include "Abilities/GHAbilities.h"
 #include "Combat/GHCombatTarget.h"
@@ -202,7 +203,7 @@ void UGHActions::AdvanceMeleeInputs(int64 Time)
         GH::Combat::PrepareSight(*GetWorld()) && (!IsValid(this) || !IsValid(&Pawn))) return;
     auto Frame = Authoritative;
     const bool Valid = HasSession() && Pawn.Health() > 0 && GH::Planet::CanMelee(Pawn.HeldItem()) &&
-        !Pawn.Mount().IsMounted() && Pawn.GetTraversal() == EGHTraversal::None;
+        !GH::Planet::Protected(*GetWorld(), Pawn.GetActorLocation()) && !Pawn.Mount().IsMounted() && Pawn.GetTraversal() == EGHTraversal::None;
     // 预输入与下一次按压可以指向不同目标，分别核对实体与代次。
     const auto Live = [&](AActor* Target, const FGHPressRules& Rules) -> int32
     {

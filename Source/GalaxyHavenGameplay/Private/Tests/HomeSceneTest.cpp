@@ -16,6 +16,7 @@
 #include "Galaxy/GalaxyMap.h"
 #include "PhysicsEngine/BodySetup.h"
 #include "Engine/Engine.h"
+#include "Facility/GHFieldStation.h"
 #include "Galaxy/GHInventoryGameMode.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Inventory/GHItemCatalog.h"
@@ -708,6 +709,7 @@ bool FGHHomeSceneTest::RunTest(const FString&)
     struct FVisit
     {
         TWeakObjectPtr<AGHInventoryPlayerController> FailedPlayer;
+        TWeakObjectPtr<AGHFieldStation> Service, Port;
         TWeakObjectPtr<AGHBuildingDebris> OldGroup;
         TWeakObjectPtr<UGHRegionPresence> Presence;
         TArray<EGHRegionState> Events;
@@ -735,14 +737,20 @@ bool FGHHomeSceneTest::RunTest(const FString&)
         if (!bMissingBag && FGHBuildingFireTest::Enabled() && GH::Archery::TimeMs(*State->GetWorld()) < 4000 &&
             FPlatformTime::Seconds() - Visit->Start < 40) return false;
         if (Scene->IsLoading() && FPlatformTime::Seconds() - Visit->Start < 40) return false;
-        if (!TestTrue(TEXT("无客户端时地形碰撞就绪"), Scene->IsReady()))
+        auto& VisitWorld = *State->GetWorld();
+        if (!TestTrue(TEXT("无客户端时地形碰撞与公共站点就绪"), Scene->IsReady() && AGHFieldStation::Ready(VisitWorld)))
         {
             State->Planet().Close();
             return true;
         }
-        // 先等树根与岩柱周围的实际碰撞就绪，再同帧施工。
-        if (!bMissingBag)
+        if (bMissingBag)
         {
+            Visit->Service = AGHFieldStation::StationAt(VisitWorld, EGHStationSite::Service);
+            Visit->Port = AGHFieldStation::StationAt(VisitWorld, EGHStationSite::Port);
+        }
+        else
+        {
+            // 先等树根与岩柱周围的实际碰撞就绪，再同帧施工。
             const auto Field = State->Planet().Terrain();
             const FVector Base = PillarBase(*Field);
             const FVector Foot = State->Planet().Frame().ToWorld(Base);
@@ -753,6 +761,9 @@ bool FGHHomeSceneTest::RunTest(const FString&)
                 bLoaded &= Scene->EnsureMovement(Root, Root, 1200.);
             }
             if (!bLoaded && FPlatformTime::Seconds() - Visit->Start < 40.) return false;
+            TestTrue(TEXT("空服重开复用两座固定站点"),
+                Visit->Service.Get() == AGHFieldStation::StationAt(VisitWorld, EGHStationSite::Service) &&
+                Visit->Port.Get() == AGHFieldStation::StationAt(VisitWorld, EGHStationSite::Port));
             if (!TestTrue(TEXT("树根和岩柱区域可施工"), bLoaded))
             {
                 State->Planet().Close();
@@ -1023,6 +1034,8 @@ bool FGHHomeSceneTest::RunTest(const FString&)
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, Visit]
     {
         TestTrue(TEXT("缺库存早退已同时清理控制器和家园"), !Visit->FailedPlayer.IsValid() && !State->Planet().Scene());
+        TestFalse(TEXT("关闭现场后站点停止服务"), AGHFieldStation::Ready(*State->GetWorld()));
+        GEngine->ForceGarbageCollection(true);
         const auto& Home = State->Planet();
         const FVector Center = Home.Frame().ToWorld(Home.Terrain()->Landmarks().Plateau);
         Visit->Presence = NewObject<UGHRegionPresence>(State);
@@ -1050,7 +1063,9 @@ bool FGHHomeSceneTest::RunTest(const FString&)
         TestTrue(TEXT("台地订阅只在进入、退出和恢复时各切换一次"),
             Visit->Presence.IsValid() && Visit->Presence->IsPresent() && Visit->Events == Expected);
         if (Visit->Presence.IsValid()) Visit->Presence->DestroyComponent();
-        if (TestTrue(TEXT("重开家园就绪"), Reopened && Visit->bRestored))
+        if (TestTrue(TEXT("重开家园就绪"), Reopened && Visit->bRestored && AGHFieldStation::Ready(*State->GetWorld()) &&
+            Visit->Service.Get() == AGHFieldStation::StationAt(*State->GetWorld(), EGHStationSite::Service) &&
+            Visit->Port.Get() == AGHFieldStation::StationAt(*State->GetWorld(), EGHStationSite::Port)))
         {
             if (!HasAnyErrors() && FParse::Param(FCommandLine::Get(), TEXT("GHKeepReopenedHome")))
             {

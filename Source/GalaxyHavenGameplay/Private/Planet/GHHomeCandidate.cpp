@@ -44,7 +44,8 @@ namespace GH::Planet
         }
 
         // 逐米找真实地面，并用角色默认胶囊扫过相邻落脚点，防止只检查端点漏掉悬崖或洞顶。
-        bool Walk(const UWorld& World, TConstArrayView<FVector> Path, double MinUp = .8, TArray<FVector>* Samples = nullptr)
+        bool Walk(const UWorld& World, TConstArrayView<FVector> Path, double MinUp = .8,
+            TArray<FVector>* Samples = nullptr, const FHomeTerrain* DryGround = nullptr)
         {
             const auto Coordinates = FrameFor(&World);
             const auto* Capsule = GetDefault<AGHPlanetCharacter>()->GetCapsuleComponent();
@@ -58,6 +59,7 @@ namespace GH::Planet
                 {
                     const double T = double(J) / N;
                     const FVector Up = FMath::Lerp(A, B, T).GetSafeNormal();
+                    if (DryGround && DryGround->Environment(Up).WaterBed()) return false;
                     const FVector Ground = Coordinates.ToWorld(Up * FMath::Lerp(A.Size(), B.Size(), T));
                     FHitResult Hit;
                     if (!Trace(World, Ground + Up * 110., Ground - Up * 100., Hit, Up, MinUp)) return false;
@@ -74,6 +76,22 @@ namespace GH::Planet
                 }
             }
             return true;
+        }
+
+        bool CheckPlaza(const UWorld& World, const FHomeTerrain& Field, const FHomeLandmarks& Sites)
+        {
+            const auto Frame = FrameFor(&World);
+            const auto Eye = [&](FVector P) { return Frame.ToWorld(P) + P.GetSafeNormal() * 140.; };
+            const FCollisionQueryParams Query(SCENE_QUERY_STAT(PlazaSight), true);
+            for (FVector Slot : Sites.Landing)
+            for (FVector Target : {Sites.Service, Sites.Port})
+            {
+                const FVector Path[] = {Slot, Target};
+                if (!Walk(World, Path, LandingMinUp, nullptr, &Field) ||
+                    World.LineTraceTestByChannel(Eye(Slot), Eye(Target), ECC_Visibility, Query)) return false;
+            }
+            const FVector Road[] = {Sites.Service, Sites.Plateau, Sites.Port};
+            return Walk(World, Road, LandingMinUp, nullptr, &Field);
         }
 
         bool CheckShortcut(const UWorld& World, const FHomeLayout& Layout)
@@ -222,8 +240,10 @@ namespace GH::Planet
         for (const FVector Slot : Layout.Sites.Landing)
         {
             const FVector Path[] = {Slot, Layout.Sites.Plateau};
-            if (!Walk(World, Path, LandingMinUp)) return TEXT("台地双人落地或通往空地的净空不足");
+            if (!Walk(World, Path, LandingMinUp, nullptr, &Field)) return TEXT("落地通道坡度、积水或净空不合格");
         }
+        if (!CheckPlaza(World, Field, Layout.Sites)) return TEXT("服务站或星港通道坡度、积水、净空或视线不合格");
+        if (Config.Role == EGHPlanetRole::Hub) return {};
         if (!Building::CheckHomeFootprint(World, Layout.Sites.Plateau)) return TEXT("空地不平或方材地基不稳");
         if (!Walk(World, Layout.Trail)) return TEXT("山口通路受阻");
         if (!Walk(World, Layout.MineFloor)) return TEXT("铜矿洞入口或洞道受阻");

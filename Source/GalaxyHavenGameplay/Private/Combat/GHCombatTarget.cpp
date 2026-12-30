@@ -1,4 +1,5 @@
 #include "Combat/GHCombatTarget.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "Combat/GHCombatTargets.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -56,7 +57,8 @@ static bool Accepts(const AActor& Actor, const IGHCombatTarget& Target, const AG
     const FGHTargetScope* Scope)
 {
     return IsValid(&Pawn) && &Actor != &Pawn && Actor.GetWorld() == Pawn.GetWorld() &&
-        Target.Health() > 0 && Target.Encounter() > 0 && Target.AllowsTarget(Pawn, Scope);
+        Target.Health() > 0 && Target.Encounter() > 0 && Target.AllowsTarget(Pawn, Scope) &&
+        !GH::Planet::Protected(*Actor.GetWorld(), Actor.GetActorLocation());
 }
 
 void GH::Combat::VisitEligible(const AGHPlanetCharacter& Pawn, const FGHTargetScope* Scope,

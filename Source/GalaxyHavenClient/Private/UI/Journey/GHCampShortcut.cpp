@@ -4,6 +4,7 @@
 #include "Combat/GHTrainingBeast.h"
 #include "GameFramework/PlayerController.h"
 #include "Planet/GHPlanetCharacter.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "UI/GHUIStyle.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/SBoxPanel.h"
@@ -25,7 +26,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampShortcut()
             [
                 SAssignNew(CampButton,SButton).Tag("CampOpen").ButtonStyle(Button()).TextStyle(Action()).IsFocusable(false)
                 .Cursor(EMouseCursor::Hand)
-                .Text_Lambda([this]{return Preferences->Hint(INVTEXT("J   营地"),true);}).ButtonColorAndOpacity(Cyan).ForegroundColor(Ink)
+                .Text_Lambda([this]{return Preferences->Hint(INVTEXT("J   服务站"),true);}).ButtonColorAndOpacity(Cyan).ForegroundColor(Ink)
                 .ContentPadding(FMargin(12,6)).OnClicked(this,&SGHPlanetView::ToggleCamp)
             ]
             + SHorizontalBox::Slot().AutoWidth().Padding(9,0).VAlign(VAlign_Center)
@@ -51,8 +52,21 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampShortcut()
                 const bool Bow = Walker->HeldItem() == EGHHeldItem::Bow;
                 if (Riding && !Bow) return Preferences->Hint(INVTEXT("独轮车    H  下车"));
                 const auto View = Walker->Actions().View();
+                const auto& World = *Walker->GetWorld();
+                const auto* Port = AGHFieldStation::StationAt(World, EGHStationSite::Port);
+                const auto* Service = AGHFieldStation::StationAt(World, EGHStationSite::Service);
+                const auto* Field = AGHFieldStation::StationAt(World, EGHStationSite::Training);
                 FString Hint = Riding ? TEXT("独轮车    H  下车") :
-                    IsValid(State.Camp) ? TEXT("H  骑乘") : TEXT("连接营地后可召唤独轮车");
+                    Port && Port->InRange(*Walker.Get()) ? TEXT("M  选择目的地 · 免费乘航班") :
+                    Field && Field->InRange(*Walker.Get()) ? TEXT("J  训练场 · 召唤讨伐目标") :
+                    Service && Service->InRange(*Walker.Get()) ? TEXT("J  打开服务站    H  骑乘") :
+                    Port ? TEXT("星港 ") + GH::Camp::Distance(*Walker.Get(), *Port) + TEXT("    M  查看星图") : FString();
+                const auto& Guide = State.Quest.Get(GH::Quests::FirstVoyage);
+                if (Guide.Stage == EGHQuest::Active)
+                    Hint += FString::Printf(TEXT("\n%s  %d/%d    资源星野外 · 钻机伐木"), *Guide.Label, Guide.Progress, Guide.Target);
+                else if (Guide.Stage == EGHQuest::Ready) Hint += TEXT("\n第一次远行已完成 · 回 C 服务站交单");
+                else if (!Guide.Id && GH::Planet::Role(World) == EGHPlanetRole::Hub && Service)
+                    Hint += TEXT("\nJ  任务中心 ") + GH::Camp::Distance(*Walker.Get(), *Service) + TEXT("    接取「第一次远行」");
                 if (IsValid(Beast))
                 {
                     if (!Bow)

@@ -1,4 +1,5 @@
 #include "Planet/GHWildlife.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
@@ -69,7 +70,12 @@ void UGHWildlife::PrepareBatch(FPlacementBatch& Batch, double Now)
     Batch.Seed = Field->WildlifeSeed();
     Batch.RadiusM = Field->Radius();
     Batch.DetectionCm = HomeDetectionCm();
-    const auto Samples = Field->BuildSurfaceSites();
+    auto Samples = Field->BuildSurfaceSites();
+    if (GH::Planet::Role(*GetWorld()) == EGHPlanetRole::Resource)
+        Samples.RemoveAll([&](const FSurfaceSite& Site)
+        {
+            return GH::Planet::Protected(*GetWorld(), Habitat->Frame().ToWorld(Site.FootM), GH::AI::WildClearance);
+        });
     Batch.Candidates = Samples.Num();
     if (!Samples.IsEmpty())
         Batch.Orders = GH::AI::BuildOrders(GH::AI::BuildHabitats(*Field, Samples, &Batch.Stats.Habitat),

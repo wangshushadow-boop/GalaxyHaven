@@ -1,4 +1,5 @@
 #include "UI/Inventory/SGHFieldPack.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "UI/Inventory/GHItemControls.h"
 #include "UI/Inventory/GHHotbar.h"
 #include "Inventory/GHInventoryComponent.h"
@@ -334,6 +335,11 @@ namespace GH::Pack
         }
         if (Item == EEntry::Chest)
         {
+            if (!Planet::CanBuild(*Bag->GetWorld()))
+            {
+                Notify(INVTEXT("公共星球不开放私人箱子"));
+                return Release;
+            }
             const auto Option = Bag->ChestOption(&Chest);
             if (Option.Available())
             {

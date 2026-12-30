@@ -1,4 +1,5 @@
 #include "Building/GHConstructionComponent.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "Debug/GHDebug.h"
 #include "Planet/GHPlanetCharacter.h"
 
@@ -16,7 +17,8 @@ AGHPlanetCharacter& UGHConstructionComponent::Character() const
 
 void UGHConstructionComponent::SetBuildMode(bool bActive)
 {
-    if (BuildCenter.IsSet() == bActive || !Character().IsLocallyControlled()) return;
+    if (BuildCenter.IsSet() == bActive || !Character().IsLocallyControlled() ||
+        (bActive && !GH::Planet::CanBuild(*GetWorld()))) return;
     if (bActive) BuildCenter = GetOwner()->GetActorLocation();
     else BuildCenter.Reset();
     if (!GetOwner()->HasAuthority()) ServerSetBuildMode(bActive, ++BuildSession);
@@ -24,7 +26,7 @@ void UGHConstructionComponent::SetBuildMode(bool bActive)
 
 void UGHConstructionComponent::ServerSetBuildMode_Implementation(bool bActive, uint32 Session)
 {
-    if (!bActive)
+    if (!bActive || !GH::Planet::CanBuild(*GetWorld()))
     {
         BuildCenter.Reset();
         return;

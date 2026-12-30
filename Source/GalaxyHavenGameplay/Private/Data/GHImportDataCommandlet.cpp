@@ -9,6 +9,7 @@
 #include "Planet/GHPlanetCatalog.h"
 #include "Engine/World.h"
 #include "UObject/Package.h"
+#include "UObject/UnrealType.h"
 #include "UObject/SavePackage.h"
 
 namespace GH::Data
@@ -75,17 +76,22 @@ namespace GH::Data
         return ValidateCandidates(Tables);
     }
 
-    static bool Matches(const UDataTable& Table, const UDataTable& Source)
+    static FString Difference(const UDataTable& Table, const UDataTable& Source)
     {
         if (Table.GetRowStruct() != Source.GetRowStruct() ||
-            Table.bStripFromClientBuilds != Source.bStripFromClientBuilds ||
-            Table.GetRowNames() != Source.GetRowNames()) return false;
+            Table.bStripFromClientBuilds != Source.bStripFromClientBuilds) return TEXT("表结构或客户端裁剪设置");
         for (const auto& Row : Source.GetRowMap())
         {
             const uint8* Saved = Table.FindRowUnchecked(Row.Key);
-            if (!Saved || !Source.GetRowStruct()->CompareScriptStruct(Saved, Row.Value, 0)) return false;
+            if (!Saved) return TEXT("缺少行 ") + Row.Key.ToString();
+            for (TFieldIterator<FProperty> Field(Source.GetRowStruct()); Field; ++Field)
+                if (!Field->Identical_InContainer(Saved, Row.Value))
+                    return Row.Key.ToString() + TEXT(".") + Field->GetName();
         }
-        return true;
+        for (const auto& Row : Table.GetRowMap())
+            if (!Source.FindRowUnchecked(Row.Key)) return TEXT("多余行 ") + Row.Key.ToString();
+        if (Table.GetRowNames() != Source.GetRowNames()) return TEXT("行顺序不一致");
+        return {};
     }
 
     static FString UpdateAsset(const FString& Path, const UDataTable& Source, bool CheckOnly, int32& Changed)
@@ -97,9 +103,11 @@ namespace GH::Data
         {
             Asset = LoadObject<UDataTable>(nullptr, *(PackagePath + TEXT(".") + FPaths::GetCleanFilename(Path)));
             if (!Asset) return TEXT("无法读取已有资产 ") + File;
-            if (Matches(*Asset, Source)) return {};
+            const auto Diff = Difference(*Asset, Source);
+            if (Diff.IsEmpty()) return {};
+            if (CheckOnly) return Path + TEXT(" 资产与源表不一致 ") + Diff;
         }
-        if (CheckOnly) return TEXT("资产缺失或与 CSV 不一致，请执行 workspace.py data 更新 ") + Path;
+        if (CheckOnly) return TEXT("资产缺失，请执行 workspace.py data 更新 ") + Path;
         if (!Asset)
         {
             UPackage* Package = CreatePackage(*PackagePath);

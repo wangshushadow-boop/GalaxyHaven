@@ -124,7 +124,6 @@ private:
     double TransferUntil = 0.;
     uint32 TransferId = 0;
     bool bTransferReady = false;
-    bool bReturnNearby = false;
     UFUNCTION(Client, Reliable)
     void ClientPrepareTransfer(uint32 Id, FVector Min, FVector Max);
     UFUNCTION(Server, Reliable)

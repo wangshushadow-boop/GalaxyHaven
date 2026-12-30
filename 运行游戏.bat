@@ -8,7 +8,7 @@ if not defined UE_ROOT (
 set "PYTHONUTF8=1"
 for %%P in (python3.14.exe py.exe python.exe) do (
     if exist "%%~$PATH:P" (
-        "%%~$PATH:P" "%~dp0Scripts\workspace.py" run play --build-if-needed --all-items --clients ask --seed 2026
+        "%%~$PATH:P" "%~dp0Scripts\workspace.py" run play --build-if-needed --clients ask --seed 2026
         if not errorlevel 1 exit /b 0
         pause
         exit /b 1

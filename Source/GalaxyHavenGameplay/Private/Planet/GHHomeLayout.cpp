@@ -79,15 +79,22 @@ namespace GH::Planet
         const FVector Out = -Inward;
         Sites.Landing[0] = Sites.Plateau + Out * 4.8 - Side * 1.4;
         Sites.Landing[1] = Sites.Plateau + Out * 4.8 + Side * 1.4;
+        // 测试家园保留中央建造空地，工作台在两个落点的操作范围内。
+        const double ServiceX = Config.Role == EGHPlanetRole::TestHome ? -2.5 : 1.5;
+        Sites.Service = Sites.Plateau + Inward * ServiceX - Side * 4.5;
+        Sites.Port = Sites.Plateau + Inward * 1.5 + Side * 4.5;
         return true;
     }
 
     bool FHomeLayout::Build(uint32 Seed, const FLandform& Land, const FGHPlanetTemplateRow& Config)
     {
+        Sites = {};
         Caves = {};
+        Trail.Reset();
         MineFloor.Reset();
         R = Land.Radius;
         if (!Place(Seed, Land, Config)) return false;
+        if (Config.Role == EGHPlanetRole::Hub) return true;
         // 山口取两侧较低的鞍部，岔口仍对准平硐。转弯提前切角，通路与净空共用折线。
         const double Offset = Config.PassOffsetM + int32(Galaxy::Sample(Seed, "pass/offset") % 5) - 2;
         const auto HeightAt = [&](double X, double Y)
@@ -102,6 +109,7 @@ namespace GH::Planet
         Trail = {Sites.Plateau, At(-JunctionX, 0, Base), At(-JunctionX, TurnY, Base),
                  At(-JunctionX + 5., PassY, Base), Sites.Pass, At(JunctionX - 5., PassY, Base),
                  At(JunctionX, TurnY, Base), At(JunctionX, 0, Base), Sites.Mouth};
+        Sites.Training = Trail[2];
 
         // 山腹固定覆盖薄壁，两端沿天然地势偏转，贯通同一条球面脊线。
         const auto Shoulder = [&](double Y)
@@ -208,6 +216,7 @@ namespace GH::Planet
 
     double FHomeLayout::Shape(FVector Unit, double Natural, const FGHPlanetTemplateRow& Config) const
     {
+        if (Config.Role == EGHPlanetRole::Hub) return PadHeight(Unit, Natural, Config.PlateauRadiusM);
         // 先排除远离本组地标的方向。地表只沿方向采样，地下材料的埋深也取同一结果。
         const double Z = Unit.Dot(Up);
         const double Lateral = Unit.Dot(Side);
@@ -245,16 +254,18 @@ namespace GH::Planet
             }
         }
 
-        // 切平面只延伸到建造区外几米，避免在小星球上把长过渡带翘成一圈陡坡。
-        const double Distance = FVector::Dist(Ground, Sites.Plateau.GetSafeNormal() * R);
-        const double Flat = Blend(Distance, Config.PlateauRadiusM, 16.);
-        if (Flat > 0.)
-        {
-            const double Plane = *MapSphere::tangent_height(ToPointM(Unit), ToPointM(Sites.Plateau), R);
-            const double Pad = FMath::Lerp(Base, Plane, Blend(Distance, Config.PlateauRadiusM, 6.));
-            H = FMath::Lerp(H, Pad, Flat);
-        }
-        return H;
+        return PadHeight(Unit, H, Config.PlateauRadiusM);
+    }
+
+    double FHomeLayout::PadHeight(FVector Unit, double Height, double Radius) const
+    {
+        // 切平面只延伸到台地外几米，避免在小星球上把长过渡带翘成一圈陡坡。
+        const double D2 = FVector::DistSquared(Unit * R, Sites.Plateau.GetSafeNormal() * R);
+        if (D2 >= FMath::Square(Radius + 16.)) return Height;
+        const double Distance = FMath::Sqrt(D2);
+        const double Plane = *MapSphere::tangent_height(ToPointM(Unit), ToPointM(Sites.Plateau), R);
+        const double Pad = FMath::Lerp(Base, Plane, Blend(Distance, Radius, 6.));
+        return FMath::Lerp(Height, Pad, Blend(Distance, Radius, 16.));
     }
 
     double FHomeLayout::ProtectionDistance(FVector Unit, double PlateauRadius) const
@@ -262,6 +273,7 @@ namespace GH::Planet
         // 只在建粗网时查询。按基准球上的地表投影保护整个洞顶，包含平硐之间的薄壁。
         const FVector P = Unit * R;
         const double Pad = FVector::Dist(P, Sites.Plateau.GetSafeNormal() * R) - PlateauRadius;
+        if (Trail.IsEmpty()) return Pad;
         const double Road = TrailDistance(Unit * (R + Base)) * R / (R + Base) - 5.;
         const double Wall = FMath::PointDistToSegment(P, AditFloor[0].GetSafeNormal() * R,
             AditFloor[1].GetSafeNormal() * R) - AditRadius;
@@ -273,7 +285,7 @@ namespace GH::Planet
     bool FHomeLayout::Reserved(FVector P, double PlateauRadius) const
     {
         if (FVector::Dist(P, Sites.Plateau) <= PlateauRadius + 3.) return true;
-        return TrailDistance(P) < 5. || Caves.Intersects(FBox(P, P));
+        return !Trail.IsEmpty() && (TrailDistance(P) < 5. || Caves.Intersects(FBox(P, P)));
     }
 
     uint32 FHomeLayout::Fingerprint(TConstArrayView<FResourceRoute> Routes) const
@@ -284,7 +296,12 @@ namespace GH::Planet
             const FIntVector Key = Millimeters(P);
             Hash = FCrc::MemCrc32(&Key, sizeof(Key), Hash);
         };
+        Add(Sites.Plateau);
         for (FVector P : Sites.Landing) Add(P);
+        Add(Sites.Service);
+        Add(Sites.Port);
+        if (Trail.IsEmpty()) return Hash;
+        Add(Sites.Training);
         for (FVector P : Trail) Add(P);
         for (auto P : Ridge) Add(FromPointM(P));
         for (const auto& Section : Caves.Sections())

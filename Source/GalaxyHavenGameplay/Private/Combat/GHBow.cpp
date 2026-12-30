@@ -1,4 +1,5 @@
 #include "Combat/GHRangedComponent.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "Combat/GHArrow.h"
 #include "Combat/GHRangedWeapons.h"
 #include "Debug/GHDebug.h"
@@ -85,7 +86,8 @@ FText UGHRangedComponent::BowNotice() const
 EGHBowBlock UGHRangedComponent::DrawBlock(FVector Direction) const
 {
     const auto& Pawn = Character();
-    if (Pawn.HeldItem() != EGHHeldItem::Bow || Direction.ContainsNaN() || !Direction.IsNormalized() ||
+    if (GH::Planet::Protected(*GetWorld(), Pawn.GetActorLocation()) ||
+        Pawn.HeldItem() != EGHHeldItem::Bow || Direction.ContainsNaN() || !Direction.IsNormalized() ||
         !Pawn.IsPlayerControlled() || !IsValid(&Pawn.Mount()) || Pawn.Health() <= 0 ||
         Pawn.GetTraversal() != EGHTraversal::None || Pawn.Hands().IsCarrying()) return EGHBowBlock::Busy;
     // 客户端到点才能按下。专服允许提前一个采样周期收到按压，抖动不能提前蓄力或发射。

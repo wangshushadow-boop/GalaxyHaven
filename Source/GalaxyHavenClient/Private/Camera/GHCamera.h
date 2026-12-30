@@ -49,7 +49,7 @@ public:
     FGHCameraProjection RenderProjection(const FGeometry& Geometry) const;
 
     TOptional<FVector> OrbitEye() const;
-    void FocusCave();
+    void FocusLandmark();
     void ResetOrbit();
     enum class EMode : uint8 { Orbit, Follow };
     void SetMode(EMode Next, AActor& Walker);

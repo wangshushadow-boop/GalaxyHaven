@@ -1,4 +1,5 @@
 #include "Journey/GHCampActions.h"
+#include "Journey/GHJourneyPlans.h"
 #include "Players/GHProgressPlans.h"
 #include "Production/GHProductionPlans.h"
 #include "Combat/GHTrainingBeast.h"
@@ -73,17 +74,29 @@ namespace GH::Camp
             Inventory::InventoryResult(State.PendingGrants(&Candidate).Check(Bag)) : Result);
     }
 
-    bool CanCommand(TWeakObjectPtr<UGHJourney> Journal, A Command, FWorkPreview* Preview, int32 RecipeId)
+    bool CanCommand(TWeakObjectPtr<UGHJourney> Journal, A Command, FWorkPreview* Preview, int32 Id)
     {
         if (!Journal.IsValid() || Journal->LastRequest().Id > Journal->Last().Id) return false;
+        const auto* World = Journal->GetWorld();
+        if (!World) return false;
+        const auto Role = Planet::Role(*World);
+        if (!Journey::StationAllows(Role, Command, Id)) return false;
         if (Command == A::StartRecipe || Command == A::Collect)
-            return Preview && (Command == A::Collect || RecipeId > 0) &&
-                Preview->Check(*Journal.Get(), Command, RecipeId) == EGHResult::Success;
+            return Preview && (Command == A::Collect || Id > 0) &&
+                Preview->Check(*Journal.Get(), Command, Id) == EGHResult::Success;
         if (Command == A::StockCraft) return Journal->State().CanAdvance(Command);
-        if (Command == A::Hunt) return Journal->State().Quest.CanSummon();
-        if (Command != A::Guard && Command != A::MultiHit) return true;
+        if (Command == A::Dash || Command == A::Open || Command == A::BuildMill) return true;
         const auto* Camp = Journal->State().Camp.Get();
-        return IsValid(Camp) && IsValid(Camp->Beast) && Camp->Beast->Health() > 0;
+        if (!IsValid(Camp)) return false;
+        if (Command == A::Guard || Command == A::MultiHit)
+            return IsValid(Camp->Beast) && Camp->Beast->Health() > 0;
+        const auto* PC = Cast<APlayerController>(Journal->GetOwner());
+        const auto* Pawn = PC ? PC->GetPawn() : nullptr;
+        if (!Pawn) return false;
+        if (Command != A::Hunt) return Camp->InRange(*Pawn);
+        const auto* Site = Role == EGHPlanetRole::Resource ? AGHFieldStation::StationAt(*World, EGHStationSite::Training) : Camp;
+        return Site && Site->InRange(*Pawn) && !Planet::Protected(*World, Pawn->GetActorLocation()) &&
+            Journal->State().Quest.CanSummon();
     }
 
     int32 CatalogVersion(A Command, const AGHGalaxyGameState* Game)

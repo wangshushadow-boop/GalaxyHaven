@@ -134,12 +134,13 @@ namespace GH::Quests
         return bChanged;
     }
 
-    bool CreditGather(FGHQuestLog& Log, const Inventory::FAmounts& Amounts, int32 Operation)
+    bool CreditGather(FGHQuestLog& Log, const Inventory::FAmounts& Amounts, int32 Operation, EGHPlanetRole Site)
     {
         if (Operation <= 0) return false;
         bool bChanged = false;
         for (auto& Quest : Log.Entries)
         {
+            if (Quest.Id == FirstVoyage && Site != EGHPlanetRole::Resource) continue;
             if (Quest.Id <= 0 || !Quest.RemainingGather() || Quest.Material >= Amounts.size() ||
                 Quest.LastGatherOperation <= 0 || Amounts[Quest.Material] <= 0) continue;
             const auto Plan = quest::credit_once(Quest.Target, {quest::Stage::Active, Quest.Progress},

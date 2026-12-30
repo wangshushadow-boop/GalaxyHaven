@@ -21,18 +21,23 @@ bool FGHPlanetCatalogTest::RunTest(const FString&)
     const auto* Home = Published->Find(TEXT("H1"));
     const auto* Site = Published->Find(TEXT("A2"));
     const auto* Hill = Published->Find(TEXT("B1"));
-    if (!TestTrue(TEXT("正式家园和公共星均可用"), Home && Site && Hill)) return false;
+    const auto* Hub = Published->StartSite({}, false);
+    if (!TestTrue(TEXT("正式入口为中央主星"), Hub && Hub->Id == TEXT("C") &&
+        Hub->Role == EGHPlanetRole::Hub && Home && Home->Role == EGHPlanetRole::TestHome && Site && Hill)) return false;
+    TestTrue(TEXT("基础航班双向免费，旋臂拓扑不限制从主星直达"), Published->CanFly(Hub->Id, Site->Id) &&
+        Published->CanFly(Site->Id, Hub->Id) && !Published->CanFly(Site->Id, Hill->Id) &&
+        !Published->CanFly(Hub->Id, Home->Id) && !Published->CanFly(Hub->Id, Hub->Id) &&
+        !Published->CanFly(Hub->Id, TEXT("C1")) && Published->CanFly(Hub->Id, Home->Id, true));
 
     // 用局部副本检查非默认节点，避免更改已加载的正式目录。
     auto* Draft = NewObject<UGHPlanetCatalog>();
     Draft->Policies = Published->Policies;
-    Draft->Planets = {*Home, *Site};
-    Draft->DefaultId = Site->Id;
-    Draft->PresetHomeId = Home->Id;
+    Draft->Planets = {*Home, *Site, *Hub};
+    Draft->DefaultId = Hub->Id;
     Draft->ResourceForests = {TEXT("Forest"), TEXT("CopperHill")};
-    const TSet<FString> Names{TEXT("Home"), TEXT("Arid"), TEXT("Forest"), TEXT("CopperHill")};
-    TestTrue(TEXT("公共星可作默认星球，预设独立指向家园"), Draft->Validate(Names).IsEmpty() &&
-        Draft->StartSite({}, false) == &Draft->Planets[1] && Draft->StartSite({}, true) == &Draft->Planets[0]);
+    const TSet<FString> Names{TEXT("Hub"), TEXT("Home"), TEXT("Arid"), TEXT("Forest"), TEXT("CopperHill")};
+    TestTrue(TEXT("主星为默认星球，调试预设独立指向家园"), Draft->Validate(Names).IsEmpty() &&
+        Draft->StartSite({}, false) == &Draft->Planets[2] && Draft->StartSite({}, true) == &Draft->Planets[0]);
     TestNull(TEXT("预设不允许同时指定公共星"), Draft->StartSite(TEXT("A2"), true));
     Draft->Planets.Add(*Hill);
     auto& Extra = Draft->Planets.Last();
@@ -45,17 +50,18 @@ bool FGHPlanetCatalogTest::RunTest(const FString&)
     auto& PublicSite = Draft->Planets[1];
     PublicSite.Id = Draft->DefaultId = TEXT("A9");
     TestTrue(TEXT("公共节点不存在时目录预检失败"), !Draft->StartSite({}, false) && !Draft->Validate(Names).IsEmpty());
-    PublicSite.Id = Draft->DefaultId = Site->Id;
+    PublicSite.Id = Site->Id;
+    Draft->DefaultId = Hub->Id;
     TestTrue(TEXT("苔谷默认直径与原星图一致"), PublicSite.DiameterFor(2026) == 535);
     PublicSite.MinDiameterM = PublicSite.MaxDiameterM = 500;
     TestTrue(TEXT("固定直径不受银河种子影响"), Draft->Validate(Names).IsEmpty() &&
         PublicSite.DiameterFor(2026) == 500 && PublicSite.DiameterFor(0) == 500 && PublicSite.DiameterFor(MAX_uint32) == 500);
-    Draft->PresetHomeId = Site->Id;
-    TestFalse(TEXT("拒绝把公共星登记为预设家园"), Draft->Validate(Names).IsEmpty());
-    Draft->PresetHomeId = TEXT("H9");
-    TestFalse(TEXT("拒绝未登记的预设家园"), Draft->Validate(Names).IsEmpty());
-    Draft->PresetHomeId.Reset();
-    TestTrue(TEXT("允许不启用预设家园"), Draft->Validate(Names).IsEmpty() && !Draft->StartSite({}, true));
+    Draft->DefaultId = Site->Id;
+    TestFalse(TEXT("资源星不能充当主星"), Draft->Validate(Names).IsEmpty());
+    Draft->DefaultId = Hub->Id;
+    PublicSite.Role = EGHPlanetRole::Hub;
+    TestFalse(TEXT("旋臂不能冒用主星角色"), Draft->Validate(Names).IsEmpty());
+    PublicSite.Role = EGHPlanetRole::Resource;
     Draft->ResourceForests.Add(TEXT("Forest"));
     TestFalse(TEXT("拒绝资源林模板重复登记"), Draft->Validate(Names).IsEmpty());
     Draft->ResourceForests.Pop();
@@ -158,7 +164,7 @@ bool FGHPlanetSamplingTest::RunTest(const FString&)
     const auto First = FHomeTerrain::Create(*G);
     const auto Again = FHomeTerrain::Create(*G);
     // 没有专服游戏状态时，全部候选都无法完成碰撞复核，不得发布最后一次尝试。
-    AddExpectedError(TEXT("H1 生成失败 seed=0 candidates=8"), EAutomationExpectedErrorFlags::Contains, 1);
+    AddExpectedError(TEXT("H1 生成失败 seed=0 diameter_m=200 candidates=8"), EAutomationExpectedErrorFlags::Contains, 1);
     auto Description = *G;
     const auto Rejected = FHomeTerrain::SelectPlanet(*GetDefault<UWorld>(), TEXT("H1"), 200, 0, TEXT("Home"), Description);
     TestTrue(TEXT("候选耗尽拒绝发布且不改描述"), !Rejected && Description == *G);
@@ -335,6 +341,9 @@ bool FGHPlanetEcologyTest::RunTest(const FString&)
         }
 
         const auto& Sites = Field->Landmarks();
+        TestTrue(TEXT("训练场沿已验收的山口通路布置，位于航站保护区外"),
+            Field->ApproachTrail().Contains(Sites.Training) &&
+            FVector::Dist(Sites.Training, Sites.Plateau) * 100. > SafeRadiusCm);
         const auto Routes = Field->Routes();
         const auto* Wood = Routes.FindByPredicate([](const auto& R){ return R.Kind == EResourceRoute::Wood; });
         const auto* Copper = Routes.FindByPredicate([](const auto& R){ return R.Kind == EResourceRoute::Copper; });
@@ -365,6 +374,53 @@ bool FGHPlanetEcologyTest::RunTest(const FString&)
         }
         TestTrue(TEXT("岸边四米内有树，十四米内至少两棵，清单无遗漏或虚构"), Field->Environment(End).Bank > 0. &&
             bNear && Expected.Num() >= 2 && Expected == Wood->TreeIds);
+    }
+    return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHPlanetHubTest, "GalaxyHaven.Chart.Generation.Hub",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+
+bool FGHPlanetHubTest::RunTest(const FString&)
+{
+    using namespace GH::Planet;
+    FGHPlanetTemplateRow Config;
+    if (!TestTrue(TEXT("主星独立模板不含采集产出"), GH::Data::ReadPlanetTemplate(TEXT("Hub"), Config).IsEmpty() &&
+        Config.Role == EGHPlanetRole::Hub && !Config.bResourceForest && !Config.MinCopper &&
+        !Config.MinStone && !Config.TreeWood)) return false;
+    for (int32 D : {799, 1201})
+        TestFalse(TEXT("拒绝主星直径越界"), DescribePlanet(TEXT("C"), D, 1, 0, TEXT("Hub")).IsSet());
+    for (uint32 Seed : {2026u, 3141u})
+    for (int32 Diameter : {800, 1000, 1200})
+    {
+        AddInfo(FString::Printf(TEXT("C seed=%u diameter=%d"), Seed, Diameter));
+        TSharedPtr<FHomeTerrain> Field, Copy;
+        for (int32 I = 0; I < Config.CandidateLimit; ++I)
+        {
+            const auto G = DescribePlanet(TEXT("C"), Diameter, GH::Galaxy::Sample(Seed, "C/surface"), I, TEXT("Hub"));
+            if (!G) return false;
+            Field = FHomeTerrain::Create(*G);
+            if (!Field) continue;
+            Copy = FHomeTerrain::Create(*G);
+            break;
+        }
+        if (!TestTrue(TEXT("合法尺寸可重复生成"), Field && Copy && Field->Radius() == Diameter * .5)) return false;
+        const auto& Sites = Field->Landmarks();
+        TestTrue(TEXT("独立重建环境、材料和站点一致"), Field->EnvironmentCRC() == Copy->EnvironmentCRC() &&
+            Field->MaterialCRC() == Copy->MaterialCRC() && Field->LandmarkCRC() == Copy->LandmarkCRC());
+        TestTrue(TEXT("主星无需矿洞、训练场或采集路线"), Sites.Mouth.IsZero() && Sites.Mine.IsZero() &&
+            Sites.Pass.IsZero() && Sites.Training.IsZero() && Field->ApproachTrail().IsEmpty() &&
+            Field->Routes().IsEmpty() && Sites.OrbitFocus() == Sites.Plateau);
+        TestTrue(TEXT("站点互不重叠，双人落点错开"), FVector::Dist(Sites.Service, Sites.Port) > 8. &&
+            FVector::Dist(Sites.Landing[0], Sites.Landing[1]) > 2.);
+        for (FVector P : {Sites.Landing[0], Sites.Landing[1], Sites.Plateau, Sites.Service, Sites.Port})
+        {
+            TestTrue(TEXT("落点和站点位于干燥平坦的台地内"), FVector::Dist(P, Sites.Plateau) <= Config.PlateauRadiusM &&
+                !Field->Environment(P).WaterBed() && FMath::Abs(P.Size() - Field->Radius() - Field->SurfaceHeight(P)) <= .002);
+        }
+        TestTrue(TEXT("装饰树木不超过同步上限"), Field->Trees().Num() <= MaxHomeTrees && !Field->TreeWood());
+        for (const auto& Tree : Field->Trees())
+            if (!TestFalse(TEXT("装饰树不侵入广场"), Field->IsReserved(Tree.RootM))) return false;
     }
     return !HasAnyErrors();
 }

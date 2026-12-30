@@ -31,14 +31,21 @@ bool FGHDataTablesTest::RunTest(const FString&)
     for (const auto& Entry : Registry.Types)
         Batch.Add(Entry.Key, TStrongObjectPtr<UDataTable>(FindTable(*Entry.Key)));
     TestTrue(TEXT("整批正式数据通过校验"), ValidateCandidates(Batch).IsEmpty());
-    // 默认星球仍选家园时，候选表里的资源林和备选模板也要通过整批校验。
+    // 主星不生成矿洞，资源星和测试家园仍须按各自的采集规则校验。
     auto& Templates = Batch[TEXT("World/PlanetTemplates")];
     const TStrongObjectPtr<UDataTable> OfficialTemplates(Templates.Get());
     Templates.Reset(DuplicateObject<UDataTable>(OfficialTemplates.Get(), GetTransientPackage()));
     auto* Forest = Templates->FindRow<FGHPlanetTemplateRow>(TEXT("Planet_Forest"), TEXT("资源林"));
     auto* Arid = Templates->FindRow<FGHPlanetTemplateRow>(TEXT("Planet_Arid"), TEXT("干旱家园"));
-    if (!Forest || !Arid) return false;
+    auto* Hub = Templates->FindRow<FGHPlanetTemplateRow>(TEXT("Planet_Hub"), TEXT("中央主星"));
+    if (!Forest || !Arid || !Hub) return false;
     const auto Wet = *Forest;
+    Hub->TreeWood = 1;
+    TestTrue(TEXT("主星拒绝采集产出"), ValidateCandidates(Batch).Contains(TEXT("主星")));
+    Hub->TreeWood = 0;
+    Forest->MinCopper = 0;
+    TestTrue(TEXT("资源星必须保留矿洞保障"), ValidateCandidates(Batch).Contains(TEXT("铜矿")));
+    *Forest = Wet;
     for (int32 Grade : {-10001, 1200})
     {
         Forest->CopperMaxGrade = Grade;

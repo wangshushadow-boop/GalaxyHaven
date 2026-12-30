@@ -53,7 +53,7 @@ namespace GH::Planet
         const auto Priority = [&](FChunkKey Key)
         {
             const auto Box = FHomeTerrain::ChunkBoundsM(Key);
-            if (Box.ComputeSquaredDistanceToPoint(Field.Landmarks().Mouth) <= FMath::Square(12.)) return 0;
+            if (Box.ComputeSquaredDistanceToPoint(Field.Landmarks().OrbitFocus()) <= FMath::Square(12.)) return 0;
             return Field.IsEdited(Key) ? 1 : 2;
         };
         // 同级沿用由近到远的顺序，尽快让真实洞壁替换洞口处的粗地表。

@@ -1,5 +1,6 @@
 #include "Galaxy/GHGalaxyChart.h"
 #include "Galaxy/GHGalaxySubsystem.h"
+#include "Galaxy/GHGalaxyGameState.h"
 #include "Galaxy/GHGalaxyHost.h"
 #include "Galaxy/GHWorldCatalogs.h"
 #include "Data/GHPlanetRows.h"
@@ -75,29 +76,23 @@ TSharedPtr<GH::Planet::FHomeTerrain> FGHGalaxyChart::Generate(const UWorld& Worl
     auto LocalMap = *Map;
     for (const auto& Site : Catalog->Planets)
     {
-        if (Site.HomeSlot <= 0) continue;
+        if (Site.Role != EGHPlanetRole::TestHome ||
+            Site.Id != (Child && Child->Host ? Child->Host->Entry : Id)) continue;
         if (!GH::Galaxy::TryAddHome(LocalMap, Site.HomeSlot)) return nullptr;
         const auto& Source = LocalMap.Planets.back();
         auto& Home = Homes.AddDefaulted_GetRef();
         Home.Id = Site.Id;
-        Home.Name = TEXT("共享星球");
+        Home.Name = TEXT("测试家园");
         Home.Previous = 0;
         Home.bHome = true;
         Home.Position = FVector2f(Source.X, Source.Y) / float(GH::Galaxy::DiskRadius);
         Home.DiameterM = Site.DiameterFor(Seed);
         if (Site.Id == Id) TerrainSeed = Source.TerrainSeed;
     }
-    if (Child && Child->Host)
-    {
-        const auto& Host = *Child->Host;
-        if (const auto* Index = Indices.Find(Host.Entry)) Planets[*Index].DiameterM = Host.EntryDiameterM;
-        else for (auto& Home : Homes) if (Home.Id == Host.Entry) Home.DiameterM = Host.EntryDiameterM;
-    }
     if (bHome)
     {
         DiameterM = Definition->DiameterFor(Seed);
-        if (const auto* Tuning = World.GetSubsystem<UGHDebugTuning>(); Tuning &&
-            Id.Equals(Catalog->PresetHomeId, ESearchCase::CaseSensitive))
+        if (const auto* Tuning = World.GetSubsystem<UGHDebugTuning>())
         {
             TerrainSeed = Tuning->Configured(EGHParam::NewSeed, TerrainSeed);
             DiameterM = Tuning->Configured(EGHParam::NewDiameter, DiameterM);
@@ -122,6 +117,11 @@ TSharedPtr<GH::Planet::FHomeTerrain> FGHGalaxyChart::Generate(const UWorld& Worl
     if ((bSeed && !ReadNumber(PresetSeed, TerrainSeed)) ||
         (bSize && !ReadNumber(PresetDiameter, DiameterM)) ||
         (bDiameter && !ReadNumber(Diameter, DiameterM))) return nullptr;
+#if WITH_DEV_AUTOMATION_TESTS
+    // 矩阵验收可为按需开启的目的地指定边界尺寸，仍走目录范围与生成摘要校验。
+    if (Child && FParse::Value(FCommandLine::Get(), *FString::Printf(TEXT("GHTestDiameter%s="), *Id), Diameter) &&
+        !ReadNumber(Diameter, DiameterM)) return nullptr;
+#endif
     auto Field = GH::Planet::FHomeTerrain::SelectPlanet(World, Id, DiameterM, TerrainSeed, TemplateId, Generation);
     if (!Field) return nullptr;
     if (!bHome) Planets[Indices.FindChecked(Id)].DiameterM = DiameterM;
@@ -145,16 +145,31 @@ void FGHGalaxyChart::DescribeSites(const UGHWorldCatalogs& Catalogs)
     {
         return Rows.FindByPredicate([&](const auto& R){ return R.TemplateId.Equals(Id, ESearchCase::CaseSensitive); });
     };
-    const auto* Home = Catalog->Find(Catalog->PresetHomeId);
-    const auto* Baseline = Home ? TemplateFor(Home->Templates[0]) : nullptr;
+    const auto* Host = FGHGalaxyHost::For(*Catalogs.GetWorld());
+    int32 MinGrade = MAX_int32;
+    for (const auto& Site : Catalog->Planets)
+        if (Site.Role == EGHPlanetRole::Resource)
+            for (const auto& Id : Site.Templates)
+                if (const auto* Row = TemplateFor(Id)) MinGrade = FMath::Min(MinGrade, Row->CopperMaxGrade);
     const auto Describe = [&](FGHChartPlanet& Node)
     {
         const auto* Site = Catalog->Find(Node.Id);
         if (!Site) return;
-        const auto* Row = TemplateFor(Node.Id == Generation.PlanetId ? Generation.TemplateId : Site->Templates[0]);
+        const auto* Open = Host ? Host->Worlds.FindRef(Node.Id).Get() : nullptr;
+        const auto* State = Open ? Open->GetGameState<AGHGalaxyGameState>() : nullptr;
+        const auto* Selected = Node.Id == Generation.PlanetId ? &Generation :
+            State ? &State->GetChart().Generation : nullptr;
+        if (Selected) Node.DiameterM = Selected->DiameterM;
+        if (Site->Role == EGHPlanetRole::Hub)
+        {
+            Node.Resources = TEXT("公共安全区 · 任务中心、商店、技能中心与星港");
+            return;
+        }
+        const auto* Row = TemplateFor(Selected ? Selected->TemplateId : Site->Templates[0]);
         if (!Row) return;
-        const bool bRich = Baseline && Row->CopperMaxGrade > Baseline->CopperMaxGrade;
+        const bool bRich = Row->CopperMaxGrade > MinGrade;
         Node.Resources = FString::Printf(TEXT("木材 %d 份/株 · %s、铁矿"), Row->TreeWood, bRich ? TEXT("富铜矿带") : TEXT("铜矿"));
+        if (!Selected) Node.Resources = TEXT("预览 · ") + Node.Resources;
         TArray<FString> Species, Purchases;
         for (int32 Id : Monsters.ResolveWildMonsterIds(Site->WildMonsterIds))
             Species.Add(Monsters.Find(Id)->Label);

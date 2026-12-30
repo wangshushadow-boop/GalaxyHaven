@@ -153,13 +153,18 @@ namespace GH::Camp
                 for (const auto& Quest : Journal->State().Quest.Entries)
                     if (!Catalog.Find(Quest.Id) && Quest.Stage != EGHQuest::Claimed)
                         Quests.AddDefaulted_GetRef().Id = Quest.Id;
+                const auto Guide = Quests.IndexOfByPredicate([](const auto& Q){ return Q.Id == GH::Quests::FirstVoyage; });
+                if (Guide > 0) Quests.Swap(0, Guide);
                 return SingleColumn(Quests, QuestRow, FMargin(3, 1), INVTEXT("暂无可接委托"));
             }
             if (bSkills)
                 return SingleColumn(Game->Catalogs().Skills().Entries, SkillRow, FMargin(0), INVTEXT("暂无可用技能"));
             TArray<const FGHOffer*> Entries;
             for (const auto& Entry : Game->Catalogs().Offers().For(Command).Entries)
+            {
+                if (Command == A::StartRecipe && Entry.FacilityId && !Planet::CanBuild(*World)) continue;
                 if (Offers::MatchesAction(Command, Entry, Game->GetChart().Generation.PlanetId)) Entries.Add(&Entry);
+            }
             const auto Held = Stock ? Stock->Layout.Materials() : TOptional<Inventory::FAmounts>{};
             const int32 Begin = First(Entries.Num());
             TSharedPtr<SHorizontalBox> Row;
@@ -180,7 +185,8 @@ namespace GH::Camp
                 ChildSlot[SNew(STextBlock).ColorAndOpacity(Muted).Text(INVTEXT("暂无可用条目"))];
                 return;
             }
-            Display(SNew(SBox).MaxDesiredHeight(Trade ? 106.f : 78.f)[List], Entries.Num());
+            const float Height = Trade ? (Planet::CanBuild(*World) ? 106.f : 196.f) : 78.f;
+            Display(SNew(SBox).MaxDesiredHeight(Height)[List], Entries.Num());
         }
     };
 

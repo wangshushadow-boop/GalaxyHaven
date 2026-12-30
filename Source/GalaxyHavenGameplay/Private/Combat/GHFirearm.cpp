@@ -1,4 +1,5 @@
 #include "Combat/GHRangedComponent.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "Combat/GHArrow.h"
 #include "Combat/GHCombatTarget.h"
 #include "Combat/GHRangedWeapons.h"
@@ -103,7 +104,8 @@ void UGHRangedComponent::ServerFirearm_Implementation(uint8 Entry, int32 Life, u
     if (bReload) return StartReload(*Gun,Entry,Life);
     // 客户端只指定瞄准点。射向、有效射程和沿途首个命中由专服从当前枪口复核。
     const FVector Ray = ShotDirection(TargetPoint);
-    if (!AllowsShot(Ray,Gun)) return ClientRejectFirearm(Request);
+    if (!AllowsShot(Ray,Gun) || GH::Planet::Protected(*GetWorld(), Pawn.GetActorLocation()))
+        return ClientRejectFirearm(Request);
     const FVector Origin = ShotOrigin(Gun);
     const double Range = Gun->RangeCm.Get(GetWorld());
     const double Radius = Gun->RadiusCm.Get(GetWorld());
@@ -213,6 +215,7 @@ void UGHRangedComponent::ClientRejectFirearm_Implementation(uint32 Request)
     {
         Firearm.bReload = false;
         LocalStart = -1.;
+        NextFire = 0.;
     }
 }
 

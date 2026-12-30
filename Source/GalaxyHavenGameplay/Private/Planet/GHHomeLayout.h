@@ -32,6 +32,7 @@ namespace GH::Planet
         bool BuildMine(uint32 Seed, const FGHPlanetTemplateRow& Config);
         bool ClearsRoute(FVector A, FVector B, double Radius, double PlateauRadius) const;
         FVector At(double X, double Y, double Height) const;
+        double PadHeight(FVector Unit, double Height, double Radius) const;
         double TrailDistance(FVector P) const;
     };
 

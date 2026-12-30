@@ -31,6 +31,8 @@ namespace
     struct FStationModel
     {
         bool bMill, bWood, bMetal;
+        EGHStationSite Site = EGHStationSite::Private;
+        bool HasWheel() const { return Site != EGHStationSite::Port && Site != EGHStationSite::Training; }
         FVector WheelMount() const { return bMill ? FVector(15,-11,90) : FVector(0,22,135); }
     };
 
@@ -65,6 +67,27 @@ namespace
         };
 
         const FColor Steel(48,65,74), Wood(196,126,68), Edge(247,181,74), Jade(35,134,123), Ice(162,235,237);
+        if (Station.Site == EGHStationSite::Port)
+        {
+            for (double X : {-65.,65.})
+            {
+                Beam({X,0,70},{9,10,87},Steel);
+                Beam({X,-11,79},{4,2,66},Ice);
+                Beam({X,0,5},{11,30,10},Jade);
+            }
+            Beam({0,0,158},{76,13,9},Jade);
+            for (double Sign : {-1.,1.}) Beam({Sign*12,-14,158},{14,2,3},Ice,-24*Sign);
+            return Mesh;
+        }
+        if (Station.Site == EGHStationSite::Training)
+        {
+            Beam({0,0,52},{8,8,69},Wood);
+            Beam({0,0,120},{35,7,35},Steel,45.);
+            Beam({0,-8,120},{25,2,25},Edge,45.);
+            Beam({0,-11,120},{14,2,14},Steel,45.);
+            Beam({0,-14,120},{6,2,6},Edge,45.);
+            return Mesh;
+        }
         if (bWheel)
         {
             if (Station.bMill)
@@ -115,13 +138,15 @@ void GH::Camp::DrawStation(AGHFieldStation& Station, bool bOperationOnly)
         return;
     }
     // 采集点只在首次显示或余量变化时重建。运转切换只改变锯片或营地指示轮的本地转速。
-    const FStationModel Parts{Station.FloorId != 0, Station.Remaining(EGHAction::Harvest) != 0, Station.Remaining(EGHAction::Mine) != 0};
+    const FStationModel Parts{Station.FloorId != 0, Station.Remaining(EGHAction::Harvest) != 0,
+        Station.Remaining(EGHAction::Mine) != 0, Station.Site()};
     auto* Model = Station.FindComponentByTag<UDynamicMeshComponent>(TEXT("StationBase"));
     if (!Model || !bOperationOnly)
     {
         if (!Model) Model = AddStationPart(Station, TEXT("StationBase"));
         Model->SetMesh(BuildStationPart(Parts, false));
     }
+    if (!Parts.HasWheel()) return;
     auto* Wheel = Station.FindComponentByTag<UDynamicMeshComponent>(TEXT("StationWheel"));
     if (!Wheel) Wheel = AddStationPart(Station, TEXT("StationWheel"));
     // 安装面可晚于区域激活到达。复用已有组件，按最终的设施类型校正轮子。
@@ -157,19 +182,20 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHStationBoundsTest, "GalaxyHaven.Planet.Stati
 bool FGHStationBoundsTest::RunTest(const FString&)
 {
     const FBox Region = AGHFieldStation::LocalRegionBounds();
-    for (bool bMill : {false, true})
+    for (auto Site : {EGHStationSite::Service, EGHStationSite::Port, EGHStationSite::Training, EGHStationSite::Private})
     {
-        const FStationModel Parts{bMill, true, true};
+        const FStationModel Parts{Site == EGHStationSite::Private, true, true, Site};
         const auto Base = BuildStationPart(Parts, false);
         FBox Bounds(ForceInit);
         for (int32 Id : Base.VertexIndicesItr()) Bounds += Base.GetVertex(Id);
-        const auto Wheel = BuildStationPart(Parts, true);
-        for (int32 Id : Wheel.VertexIndicesItr())
+        if (Parts.HasWheel())
         {
+            const auto Wheel = BuildStationPart(Parts, true);
             // 以安装点为球心，覆盖任意转角。
-            Bounds += FBox::BuildAABB(Parts.WheelMount(), FVector(Wheel.GetVertex(Id).Size()));
+            for (int32 Id : Wheel.VertexIndicesItr())
+                Bounds += FBox::BuildAABB(Parts.WheelMount(), FVector(Wheel.GetVertex(Id).Size()));
         }
-        TestTrue(bMill ? TEXT("工坊整机范围") : TEXT("营地含棚顶和台脚"),
+        TestTrue(TEXT("公共站点及私人设施均在区块订阅范围内"),
             Region.IsInsideOrOn(Bounds.Min) && Region.IsInsideOrOn(Bounds.Max));
     }
     return !HasAnyErrors();

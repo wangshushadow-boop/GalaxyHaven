@@ -1,7 +1,9 @@
 #include "UI/Surface/SGHPlanetView.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "GameFramework/PlayerController.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Journey/GHJourney.h"
+#include "Facility/GHFieldStation.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "UI/Building/SGHBlueprintPanel.h"
 #include "UI/Inventory/SGHFieldPack.h"
@@ -120,7 +122,13 @@ FReply SGHPlanetView::ToggleCamp()
     if (Modes.CampOpen()) return ClosePanel();
     if (!CanSwitchPanel() || Modes.PanelOpen() || !bNetworkPlayer || !Player.IsValid()) return FReply::Handled();
     auto* Journey = Player->FindComponentByClass<UGHJourney>();
-    if (!Journey) return FReply::Handled();
+    if (!Journey || !Walker.IsValid()) return FReply::Handled();
+    if (!AGHFieldStation::Nearby(*Walker.Get()))
+    {
+        Walker->ShowToolFeedback(false, GH::Planet::Role(*Walker->GetWorld()) == EGHPlanetRole::Resource ?
+            INVTEXT("请靠近服务站或训练场，并避开遮挡") : INVTEXT("请靠近公共服务站，并避开遮挡"), 1.5);
+        return FReply::Handled();
+    }
     OpenPanel(FSurfaceInteraction::EPanel::Camp);
     if (!IsValid(Journey->State().Camp)) Journey->Send(EGHAction::Open);
     return MouseLook(false, true);
@@ -143,13 +151,18 @@ FReply SGHPlanetView::SwitchBlueprintMode(bool bEntering)
 FReply SGHPlanetView::OpenBlueprints()
 {
     if (!CanSwitchPanel() || !bNetworkPlayer || (!Modes.BagOpen() && !Modes.Building()) || !Walker.IsValid() || !Blueprints ||
-        EntryDrag().Active() || Construction.Draft().Stroke || Placements.Pending()) return FReply::Handled();
+        !GH::Planet::CanBuild(*Walker->GetWorld()) || EntryDrag().Active() || Construction.Draft().Stroke || Placements.Pending()) return FReply::Handled();
     return Blueprints->Open(true);
 }
 
 FReply SGHPlanetView::ToggleConstruction()
 {
     if (!CanSwitchPanel() || !bNetworkPlayer || !Walker.IsValid() || !Blueprints || EntryDrag().Active()) return FReply::Handled();
+    if (!GH::Planet::CanBuild(*Walker->GetWorld()))
+    {
+        Walker->ShowToolFeedback(false, INVTEXT("公共星球不开放私人建造"), 1.5);
+        return FReply::Handled();
+    }
     return BlueprintActive() && !Blueprints->Quick() ? Blueprints->Exit() : Blueprints->Open();
 }
 

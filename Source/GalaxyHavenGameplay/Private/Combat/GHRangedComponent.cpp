@@ -1,4 +1,5 @@
 #include "Combat/GHRangedComponent.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "Combat/GHArrow.h"
 #include "Combat/GHRangedWeapons.h"
 #include "Debug/GHDebug.h"
@@ -85,6 +86,7 @@ TOptional<FVector> UGHRangedComponent::ResolveSightPoint(FVector Eye, FVector Ai
     const FVector Point = Start + Aim*Distance;
     const FVector Direction = (Point-Origin).GetSafeNormal();
     if (!Direction.IsNormalized()) return {};
+    if (GH::Planet::CrossesProtected(*GetWorld(), Origin, Origin + Direction * Range, Radius)) return {};
     if (OutHit) *OutHit = GH::Archery::Trace(Pawn,Origin,Direction,Range,Radius,Distance);
     return Point;
 }

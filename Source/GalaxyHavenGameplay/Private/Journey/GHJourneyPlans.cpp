@@ -1,9 +1,24 @@
 #include "Journey/GHJourneyPlans.h"
 #include "Data/GHOfferCatalog.h"
 #include "Galaxy/GHGalaxyGameState.h"
+#include "Quest/GHQuestCatalog.h"
 
 namespace GH::Journey
 {
+    bool StationAllows(EGHPlanetRole Site, EGHAction Action, int32 Id)
+    {
+        using A = EGHAction;
+        switch (Action)
+        {
+        case A::Accept: case A::TurnIn:
+            return Id != Quests::FirstVoyage || Site == EGHPlanetRole::Hub;
+        case A::Hunt: case A::Guard: case A::MultiHit: return Site != EGHPlanetRole::Hub;
+        case A::Learn: return Site != EGHPlanetRole::Resource;
+        case A::Harvest: case A::Mine: case A::BuildMill: case A::StockCraft: return Site == EGHPlanetRole::TestHome;
+        default: return true;
+        }
+    }
+
     FSelection SelectDefinition(const AGHGalaxyGameState& State, EGHAction Action, int32 Id,
         TOptional<int32> ExpectedVersion)
     {

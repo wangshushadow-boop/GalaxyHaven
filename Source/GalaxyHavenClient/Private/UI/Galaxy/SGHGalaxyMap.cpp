@@ -121,7 +121,8 @@ void SGHGalaxyMap::Tick(const FGeometry&, double, float)
                         .Text_Lambda([Weak = Canvas.ToWeakPtr()]
                         {
                             auto Map = Weak.Pin();
-                            return Map && Map->HasSelection() ? FText::Format(LOCTEXT("Visit", "进入{0}"), FText::FromString(Map->Selected().Name)) : FText();
+                            if (!Map || !Map->HasSelection()) return FText();
+                            return Map->IsActiveSelected() ? LOCTEXT("Current", "回到当前星球") : LOCTEXT("Visit", "免费乘航班");
                         })
                         .OnClicked(this, &SGHGalaxyMap::EnterSelected)
                     ]
@@ -178,7 +179,7 @@ void SGHGalaxyMap::UpdateDetails()
         ]
     ];
     Stack->AddSlot().AutoHeight()[MakeCaption(FText::FromString(P.Id + TEXT("   /   ") +
-        (P.bHome ? FString(TEXT("共享星球")) : bCenter ? FString(TEXT("中央主星")) : P.Arm + TEXT("臂 · 资源星球"))), 11, Accent)];
+        (P.bHome ? FString(TEXT("测试家园")) : bCenter ? FString(TEXT("中央主星")) : P.Arm + TEXT("臂 · 资源星球"))), 11, Accent)];
     Stack->AddSlot().AutoHeight().Padding(0, 5, 0, 2)[MakeCaption(FText::FromString(P.Name), 22, FLinearColor::White)];
     const auto AddInfo = [&](const TCHAR* Key, const FString& Value)
     {
@@ -200,18 +201,15 @@ void SGHGalaxyMap::UpdateDetails()
             if (!Trails.IsEmpty()) AddInfo(TEXT("从台地出发采集"), FString::Join(Trails, TEXT("   /   ")));
         }
     }
-    if (!bCenter && !P.Resources.IsEmpty()) AddInfo(TEXT("物产与营地"), P.Resources);
-    if (P.bHome)
-    {
-        AddInfo(TEXT("地貌"), TEXT("山脊、平原、岩洞"));
-        AddInfo(TEXT("通行规则"), TEXT("联调星球 · 共同探索"));
-    }
-    else
-    {
-        if (bCenter) AddInfo(TEXT("公共设施"), TEXT("任务大厅、商店、家园登记处"));
-        AddInfo(TEXT("通行规则"), bCenter ? TEXT("公共安全区") : P.bFree ? TEXT("免费往返") : TEXT("普通航线"));
-    }
-    if (!bCenter) AddInfo(TEXT("从主星出发"), Canvas->Route());
+    if (!P.Resources.IsEmpty()) AddInfo(bCenter ? TEXT("公共设施") : TEXT("物产与营地"), P.Resources);
+    const auto* State = Player.IsValid() ? Player->GetWorld()->GetGameState<AGHGalaxyGameState>() : nullptr;
+    const auto* Catalog = GetDefault<UGHPlanetCatalog>();
+    if (!Catalog->Find(P.Id)) AddInfo(TEXT("通行规则"), TEXT("尚未开放"));
+    else if (Canvas->IsActiveSelected()) AddInfo(TEXT("公共航班"), TEXT("在星港登船区选择目的地，往返免费。"));
+    else if (State && Catalog->CanFly(State->GetChart().Generation.PlanetId, P.Id, !State->GetChart().Homes.IsEmpty()))
+        AddInfo(TEXT("公共航班"), bCenter ? TEXT("免费直达中央主星") : TEXT("免费直达 · 可从当地星港返回"));
+    else AddInfo(TEXT("公共航班"), TEXT("请先返回中央主星中转。"));
+    if (!bCenter) AddInfo(TEXT("星图位置"), Canvas->Route());
     Details->SetContent(Stack);
 }
 

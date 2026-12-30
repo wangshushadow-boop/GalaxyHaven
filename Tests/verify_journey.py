@@ -33,6 +33,8 @@ DEBUG_CASES = ("DebugSave", "HitDebug", "DebugAnimation", "DebugAnimationJoin", 
 
 
 SERVER_CASES = {
+    "HubProtection": ("Server.PlanetProtection",),
+    "FieldProtection": ("Server.PlanetProtection",),
     "Server": SERVER,
     "DebugServer": ("Data.Tables", "Data.BusinessDefaults", "Debug.Contract", "Server.DebugAuthority",
                     "Debug.Movement", "Debug.CombatRules", "Debug.JourneyRules", "Debug.Structure",
@@ -137,7 +139,9 @@ def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traff
 
 
 def server_flags(case, automation, server_tests, build_traffic):
-    flags = []
+    # 旧建造、战斗样本保留在显式测试家园，公共流程使用正式默认入口。
+    flags = [] if case in ("PlanetTravel", "HubProtection") else [
+        "-GHPlanet=A1" if case == "FieldProtection" else "-GHPlanet=H1"]
     if build_traffic and case in BUILDING:
         flags.append("-LogCmds=LogNetTraffic Log")
     if case in ("SkillServer", "SkillVariant"):
@@ -156,6 +160,8 @@ def server_flags(case, automation, server_tests, build_traffic):
         flags.extend(["-GHFacilityVariantTest", "-GHJourneyTest", "-GHWildPeace"])
     if case in JOURNEY or case in ("CatalogLateJoin", "SkillVariant", "QuestVariant", "PoisonArchery"):
         flags.append("-GHJourneyTest")
+    if case == "PlanetTravel":
+        flags.append(f"-ExecCmds={automation} ^GalaxyHaven.Server.FirstFlight$")
     if case == "ArcheryInterrupt":
         flags.append(f"-ExecCmds={automation} ^GalaxyHaven.Server.Archery$")
     if case == "ArcheryParty":
@@ -209,8 +215,10 @@ def server_flags(case, automation, server_tests, build_traffic):
                       f"-ExecCmds={automation} ^GalaxyHaven.Server.HomeScene$"])
     if case in ("FieldPack", "Hotbar", "PlayerSettings"):
         flags.append("-GHFullBag")
+    if case in ("AllItems", "Firearms"):
+        flags.append("-GHAllItems")
     if case == "AllItems":
-        flags.extend(["-GHAllItems", "-GHWildPeace"])
+        flags.append("-GHWildPeace")
     if case in ("Mill", "FacilityVariant"):
         flags.append("-GHPlatformStock")
     if server_tests:
@@ -219,7 +227,7 @@ def server_flags(case, automation, server_tests, build_traffic):
 
 
 def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic, quick=False, baseline=None,
-                profiles=None, tuning=None, settings=None, reload_settings=False, following=()):
+                profiles=None, tuning=None, settings=None, reload_settings=False, following=(), flight=None):
     if case == "DebugWorld":
         from verify_debug_bridge import verify_world
         return verify_world(editor, port)
@@ -336,7 +344,11 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
             if (other in SINGLE_BUILDER) != (case in SINGLE_BUILDER) or flags != server_flags(
                     other, automation, SERVER_CASES.get(other), build_traffic):
                 raise ValueError(f"启动参数不一致，无法共用进程 {case} / {other}")
-        server, log = start("Server", "/Engine/Maps/Entry?GalaxySeed=2026", "-server", "-nullrhi",
+        seed = 2026
+        if flight:
+            seed, hub, hill = flight
+            flags.extend([f"-GHPlanetDiameter={hub}", f"-GHTestDiameterB1={hill}"])
+        server, log = start("Server", f"/Engine/Maps/Entry?GalaxySeed={seed}", "-server", "-nullrhi",
                             f"-port={port}", "-MULTIHOME=127.0.0.1", *flags)
         address = workspace.wait_for_server(server, log)
         if case == "HomeReopen" and not wait_for_marker(log, "ServerReopen ready", processes):
@@ -345,7 +357,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
             tests = [(log, "GalaxyHaven." + t) for t in server_tests]
         else:
             test = "GalaxyHaven.Network." + case
-            server_case = {"ArcheryInterrupt": "Archery", "ArcheryQuiver": "ArcheryQuiver",
+            server_case = {"PlanetTravel": "FirstFlight", "ArcheryInterrupt": "Archery", "ArcheryQuiver": "ArcheryQuiver",
                            "FieldHunt": "FieldHunt", "PackHunt": "PackHunt", "WorkOrder": "WorkBoard",
                            "HomeReopen": "HomeScene", "BridgeWorkshop": "BridgeWorkshop"}.get(case)
             tests = [(log, "GalaxyHaven.Server." + server_case)] if server_case else []
@@ -417,7 +429,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
                             return False
         if following:
             return run_batch(session, batch, clients, processes)
-        if not wait_for_tests(tests, processes, timeout=330 if case == "PlanetTravel" else 190):
+        if not wait_for_tests(tests, processes, timeout=450 if case == "PlanetTravel" else 190):
             return False
         if os.environ.get("GH_HIT_LOSS") == "1" and case in ("HitFeedback", "HitControl", "HitRace", "MeleeInput", "MeleeCancel"):
             for name in ("Server", *clients):
@@ -436,6 +448,14 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
                     print(path.name, "未确认延迟模拟已启用")
                     return False
             print(f"专用服和客户端均已启用发包延迟 {lag_ms} 毫秒", flush=True)
+        if flight:
+            server_text = read_log(log)
+            for planet, diameter in (("C", hub), ("B1", hill)):
+                if not re.search(rf"GalaxyHaven planet id={planet} .*? diameter={diameter} ", server_text):
+                    print("首航尺寸不匹配", planet, diameter)
+                    return False
+            if re.search(r"WildPopulation .* planet=C ", server_text):
+                return False
         if not verify_results(session, case, clients, ticket=ticket, second=second, build_traffic=build_traffic):
             return False
         if baseline:
@@ -503,7 +523,7 @@ if __name__ == "__main__":
     local = ROOT.parent / "ThirdPart/UnrealEngine"
     if not os.environ.get("UE_ROOT") and not (root / "Engine").is_dir() and (local / "Engine").is_dir():
         root = local
-    scenarios = ("Server", "ContactServer", "TrainingServer", "WildServer", "FieldHuntServer", "WildCombat", *JOURNEY, *EFFECT_CASES, *NETWORK_CASES)
+    scenarios = ("Server", "HubProtection", "FieldProtection", "ContactServer", "TrainingServer", "WildServer", "FieldHuntServer", "WildCombat", *JOURNEY, *EFFECT_CASES, *NETWORK_CASES)
     if args.suite:
         try:
             cases = select_cases(args.suite, args.level, args.changed_since, ROOT, tools)

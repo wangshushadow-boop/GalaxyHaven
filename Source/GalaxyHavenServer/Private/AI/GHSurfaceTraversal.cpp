@@ -1,4 +1,5 @@
 #include "AI/GHSurfaceTraversal.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "AI/GHWildCost.h"
 #include "CollisionQueryParams.h"
 #include "Components/PrimitiveComponent.h"
@@ -44,6 +45,7 @@ namespace GH::AI
 
     static bool SurfaceBlocked(const FTraversalContext& Context, const FVector& Start, const FVector& End, bool bPlan)
     {
+        if (Planet::CrossesProtected(Context.World, Start, End, Context.ClearanceCm)) return true;
         if (Context.Cost) ++Context.Cost->Sweeps;
         return Context.World.SweepTestByChannel(Start, End, FQuat::Identity, ECC_Pawn,
             FCollisionShape::MakeSphere(Context.ClearanceCm), FCollisionQueryParams(SCENE_QUERY_STAT(WildStep), true),

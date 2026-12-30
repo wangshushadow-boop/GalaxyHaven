@@ -303,6 +303,9 @@ bool FGHItemCatalogTest::RunTest(const FString&)
     {
         for (const auto& Pair : ItemCatalog().Items)
             TestTrue(TEXT("普通开局仅发放配置的随身物品"), Bag.Has(Pair.Key) == Pair.Value.bStarter);
+        TestTrue(TEXT("首航可采木、讨伐，默认不开测试武器变体"), Bag.Has(EEntry::Tunnel) &&
+            Bag.Has(EEntry::Sword) && Bag.Has(EEntry::Bow) && Bag.FreeSlot() != INDEX_NONE &&
+            !Bag.Has(EEntry(140)) && !Bag.Has(EEntry(142)) && !Bag.Has(EEntry(143)) && !Bag.Has(EEntry(144)));
         return true;
     }
     TestTrue(TEXT("测试场景使用完整独立样例"), ItemCatalogVersion() == Version &&

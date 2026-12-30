@@ -1,4 +1,5 @@
 #include "Action/GHActions.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "Combat/GHCombatTarget.h"
 #include "Engine/World.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -72,6 +73,7 @@ void UGHActions::AdvanceSwing()
     {
         if (!IsValid(this) || !IsValid(&Pawn) || Swing.Serial != Serial) return false;
         if (Authoritative.Motion == EGHMotion::MultiHit && Authoritative.Serial == Serial &&
+            !GH::Planet::Protected(*GetWorld(), Pawn.GetActorLocation()) &&
             LifeId == Swing.Life && Pawn.IsPlayerControlled() && Pawn.Health() > 0 &&
             Pawn.GetTraversal() == EGHTraversal::None && !Pawn.Mount().IsMounted() &&
             Pawn.HeldItem() == EGHHeldItem::Empty) return true;

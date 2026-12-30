@@ -30,9 +30,9 @@ TOptional<FVector> FGHCamera::OrbitEye() const
     return Camera->GetActorLocation();
 }
 
-void FGHCamera::FocusCave()
+void FGHCamera::FocusLandmark()
 {
-    if (Active() && !OnSurface()) SetOrbit(Terrain->Landmarks().Mouth.Rotation(), 44.);
+    if (Active() && !OnSurface()) SetOrbit(Terrain->Landmarks().OrbitFocus().Rotation(), 44.);
 }
 
 void FGHCamera::ResetOrbit()
@@ -65,7 +65,7 @@ void FGHCamera::UpdateOrbit(double ZoomDelta)
     double Minimum = OrbitClearanceM;
     FHitResult Hit;
     if (Camera->GetWorld()->LineTraceSingleByChannel(Hit,
-        Frame.ToWorld(Direction * 500.), Frame.CenterCm, ECC_Visibility,
+        Frame.ToWorld(Direction * (Terrain->OuterRadius() + 200.)), Frame.CenterCm, ECC_Visibility,
         FCollisionQueryParams(SCENE_QUERY_STAT(HomeOrbit), true, Subject.Get())))
     {
         Minimum += FMath::Max(0., Frame.ToLocal(Hit.ImpactPoint).Size() - Surface);

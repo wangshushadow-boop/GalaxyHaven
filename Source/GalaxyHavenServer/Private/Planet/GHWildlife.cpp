@@ -1,4 +1,5 @@
 #include "Planet/GHWildlife.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
@@ -47,7 +48,7 @@ void UGHWildlife::Start()
     auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     if (!State || Habitat.Get() != &State->Planet()) return;
     auto* Home = Habitat->Scene();
-    if (!Home || !Home->IsReady() || Scene.IsValid()) return;
+    if (!Home || !Home->IsReady() || Scene.IsValid() || GH::Planet::Role(*GetWorld()) == EGHPlanetRole::Hub) return;
     const int32 SpeciesCount = State->Catalogs().Monsters().WildMonsterIds.Num();
     if (!SpeciesCount) return;
     FieldHunt.Start(State->Catalogs().Quests().FieldRules);

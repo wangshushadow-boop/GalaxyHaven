@@ -96,8 +96,8 @@ bool FGHConcurrentQuestsTest::RunTest(const FString&)
     Inventory::FAmounts Amounts{};
     Amounts[Inventory::Metal] = 4;
     Amounts[Inventory::Wood] = 1;
-    TestTrue(TEXT("同一笔多材料提交对每份委托只结算一次"), CreditGather(Log, Amounts, 11) &&
-        !CreditGather(Log, Amounts, 11) && Log.Get(3).Stage == EGHQuest::Ready &&
+    TestTrue(TEXT("同一笔多材料提交对每份委托只结算一次"), CreditGather(Log, Amounts, 11, EGHPlanetRole::Resource) &&
+        !CreditGather(Log, Amounts, 11, EGHPlanetRole::Resource) && Log.Get(3).Stage == EGHQuest::Ready &&
         Log.Get(4).Progress == 4 && Log.Get(5).Progress == 1 && Log.ReservedRevisions() == 5);
     return true;
 }

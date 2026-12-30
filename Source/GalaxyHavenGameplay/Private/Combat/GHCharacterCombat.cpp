@@ -1,4 +1,5 @@
 #include "Planet/GHPlanetCharacter.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "Abilities/GHAbilities.h"
 #include "AbilitySystemComponent.h"
 #include "Combat/GHCombatTarget.h"
@@ -50,7 +51,8 @@ EGHDefenseOutcome AGHPlanetCharacter::ReceiveCounterattack(const AActor& Attacke
     if (!HasAuthority() || Health() <= 0) return EGHDefenseOutcome::Inactive;
     if (GH::Debug::Enabled() && Actions().InvincibleLife == Actions().Life()) return EGHDefenseOutcome::Inactive;
     const auto* Source = IsValid(&Attacker) ? Cast<IGHCombatTarget>(&Attacker) : nullptr;
-    if (!Source || Attacker.GetWorld() != GetWorld() || Source->Health() <= 0 || Source->Encounter() <= 0)
+    if (!Source || Attacker.GetWorld() != GetWorld() || Source->Health() <= 0 || Source->Encounter() <= 0 ||
+        GH::Planet::CrossesProtected(*GetWorld(), Attacker.GetActorLocation(), GetActorLocation()))
         return EGHDefenseOutcome::Inactive;
     const bool bPractice = Rules.PracticeArmor.IsSet();
     const int32 GearDefense = bPractice && *Rules.PracticeArmor >= 0 ? *Rules.PracticeArmor : GH::Defaults::ArmorDefense;
@@ -140,13 +142,8 @@ void AGHPlanetCharacter::ReturnToLanding()
 {
     if (!HasAuthority() || Health() || Actions().LifeId == MAX_int32) return;
     using namespace GH::Planet;
-    // 目标区未就绪时保持倒地和原生命代次。原落点确已封死才尝试倒地处附近。
-    auto Transfer = bReturnNearby ? EGroundTransfer::Blocked : TransferToGround(*this, LandingPose, true);
-    if (Transfer == EGroundTransfer::Blocked)
-    {
-        Transfer = TransferToGround(*this, GetActorTransform(), true);
-        bReturnNearby = Transfer == EGroundTransfer::Waiting;
-    }
+    // 只在本星台地及两圈备用点复活。拥堵或区块尚未追平时保留倒地状态和生命代次。
+    const auto Transfer = TransferToGround(*this, LandingPose, true);
     if (Transfer != EGroundTransfer::Moved)
     {
         GetWorldTimerManager().SetTimer(ReturnTimer, this, &AGHPlanetCharacter::ReturnToLanding,

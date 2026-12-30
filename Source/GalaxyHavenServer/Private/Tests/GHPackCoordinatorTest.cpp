@@ -8,6 +8,7 @@
 #include "Misc/ScopeExit.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
+#include "Tests/GHPlanetTestStage.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHPackCoordinatorTest, "GalaxyHaven.Server.PackCoordinator",
     EAutomationTestFlags::ServerContext | EAutomationTestFlags::EngineFilter)
@@ -21,7 +22,9 @@ bool FGHPackCoordinatorTest::RunTest(const FString&)
         if (Context.World() && Context.World()->GetNetMode() == NM_DedicatedServer) World = Context.World();
     if (!TestNotNull(TEXT("专用服世界"), World)) return false;
 
-    const FVector Origin = GH::Planet::FrameFor(World).ToWorld(FVector(0,0,300));
+    const auto* Game = World->GetGameState<AGHGalaxyGameState>();
+    if (!TestTrue(TEXT("专服地形就绪"), Game && Game->Planet().Terrain())) return false;
+    const FVector Origin = GH::PlanetTests::StageOrigin(Game->Planet(), 300.);
     auto* Scene = World->SpawnActor<AGHHomeScene>();
     auto* Controller = World->SpawnActor<APlayerController>();
     auto* OtherController = World->SpawnActor<APlayerController>();

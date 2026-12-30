@@ -9,9 +9,13 @@
 
 class AGHPlanetCharacter;
 class AGHTrainingBeast;
+class AGameStateBase;
 class UGHPlayerSession;
 struct FGHJournal;
 namespace GH::Building { struct FPiece; }
+
+UENUM()
+enum class EGHStationSite : uint8 { Private, Service, Port, Training };
 
 // 同一地表的公共营地与个人设施。库存、工单明细和掉落不在公共 Actor 上。
 UCLASS()
@@ -20,6 +24,15 @@ class GALAXYHAVENGAMEPLAY_API AGHFieldStation : public AActor
     GENERATED_BODY()
 public:
     AGHFieldStation();
+    static bool Prepare(UWorld& World);
+    static bool Ready(UWorld& World);
+    static AGHFieldStation* StationAt(const UWorld& World, EGHStationSite Site);
+    static bool AtPort(const APawn& Player);
+    static bool AtTraining(const APawn& Player);
+    static AGHFieldStation* Nearby(const APawn& Player);
+    EGHStationSite Site() const { return SiteId; }
+    double ReachCm() const;
+    bool InRange(const APawn& Player) const;
     DECLARE_DELEGATE_TwoParams(FOnDisplay, AGHFieldStation&, bool /*只更新运转*/);
     FOnDisplay Display;
     virtual void BeginPlay() override;
@@ -67,6 +80,8 @@ public:
     }
     uint64 SessionSeed = 0;
 private:
+    UPROPERTY(Replicated) EGHStationSite SiteId = EGHStationSite::Private;
+    void RegisterStation(AGameStateBase* State);
     int32 LastBeastEncounter = 0;
     UFUNCTION() void OnBeastDestroyed(AActor* DestroyedBeast);
     TWeakObjectPtr<UGHPlayerSession> Operator;

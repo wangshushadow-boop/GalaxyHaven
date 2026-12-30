@@ -11,6 +11,23 @@ VARIANT = ROOT / "Tests/GameData/ItemVariant"
 
 
 class ItemDefinitionsTest(unittest.TestCase):
+    def test_first_voyage(self):
+        starters = {r["Id"] for r in rows(DATA / "Items/Items.csv") if r["bStarter"] == "true"}
+        self.assertTrue({"19", "40", "41"} <= starters)
+        self.assertFalse({"140", "141", "142", "143", "144"} & starters)
+        guide, = [r for r in rows(DATA / "World/Quests.csv") if r["Id"] == "5010"]
+        self.assertEqual(tuple(guide[k] for k in ("Enabled", "Behavior", "Material", "Target", "Reward")),
+                         ("On", "Gather", "Wood", "5", "10"))
+        wood = {r["TemplateId"]: int(r["TreeWood"]) for r in rows(DATA / "World/PlanetTemplates.csv")}
+        self.assertEqual((wood["Hub"], wood["Forest"], wood["CopperHill"]), (0, 5, 3))
+        defaults = business_defaults()
+        dash, = [r for r in rows(DATA / "Combat/Skills.csv") if r["Id"] == "3001"]
+        sale, = [r for r in rows(DATA / "Economy/Shops.csv") if r["Id"] == "1002"]
+        self.assertEqual((sale["Kind"], sale["Item"], sale["PlanetId"]), ("Sell", "Wood", ""))
+        self.assertEqual(int(defaults[dash["LearnPrice"]]), int(guide["Reward"]))
+        batch = int(defaults[sale["Quantity"]])
+        self.assertEqual((5 + wood["Forest"] - batch, batch * int(defaults[sale["UnitPrice"]])), (8, 4))
+
     def catalog(self, items, rules):
         slots = {int(row["Id"]): row["Slot"] for row in items}
         guns = {int(row["Id"]) for row in items if row["Hand"] == "Firearm"}

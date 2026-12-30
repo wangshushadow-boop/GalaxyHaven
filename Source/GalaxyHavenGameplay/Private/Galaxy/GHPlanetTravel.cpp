@@ -1,6 +1,8 @@
 #include "Galaxy/GHPlanetTravel.h"
 #include "Containers/Ticker.h"
 #include "Engine/World.h"
+#include "Facility/GHFieldStation.h"
+#include "TimerManager.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Planet/GHPlanetCatalog.h"
 #include "Galaxy/GHGalaxyHost.h"
@@ -15,6 +17,24 @@ UGHPlanetTravel::UGHPlanetTravel()
 void UGHPlanetTravel::Visit(const FString& Planet)
 {
     if (bWaiting || GetNetMode() != NM_Client || !GetDefault<UGHPlanetCatalog>()->Find(Planet)) return;
+    const auto* PC = Cast<APlayerController>(GetOwner());
+    const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
+    if (!PC || !PC->GetPawn() || !State) return;
+    const auto& Chart = State->GetChart();
+    if (!GetDefault<UGHPlanetCatalog>()->CanFly(Chart.Generation.PlanetId, Planet, !Chart.Homes.IsEmpty()))
+    {
+        Feedback = INVTEXT("没有直达航班，请经中央主星中转。");
+        return;
+    }
+    if (!AGHFieldStation::AtPort(*PC->GetPawn()))
+    {
+        const auto& Local = State->Planet();
+        const auto Terrain = Local.Terrain();
+        const double Meters = Terrain ? FVector::Distance(PC->GetPawn()->GetActorLocation(),
+            Local.Frame().ToWorld(Terrain->Landmarks().Port)) * .01 : 0.;
+        Feedback = FText::FromString(FString::Printf(TEXT("请靠近星港登船区，距星港 %.1f 米。"), Meters));
+        return;
+    }
     bWaiting = true;
     Feedback = INVTEXT("正在准备目标星球…");
     ServerVisit(Planet);
@@ -47,19 +67,34 @@ void UGHPlanetTravel::Depart(const FString& Planet)
     auto* PC = Cast<AGHInventoryPlayerController>(GetOwner());
     auto* Host = PC ? FGHGalaxyHost::For(*PC->GetWorld()) : nullptr;
     auto* Slot = Host ? Host->Players.Find(PC->PlayerSlot) : nullptr;
-    const auto* Pawn = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
-    if (!Slot || Slot->Online.Get() != PC || !PC->Session->IsBound() || !Pawn || Pawn->Health() <= 0 ||
+    auto* Mode = GetWorld()->GetAuthGameMode<AGHInventoryGameMode>();
+    auto* Pawn = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
+    if (!Mode || !Slot || Slot->Online.Get() != PC || !PC->Session->IsBound() || !Pawn || Pawn->Health() <= 0 ||
         !Pawn->Actions().Allows(EGHMotion::Interact) || !GH::Players::IsLoopback(PC->GetNetConnection()))
         return ClientRefused(INVTEXT("当前无法离开星球"));
     if (FPlatformTime::Seconds() < Slot->Deadline) return ClientRefused(INVTEXT("正在换星，请稍候"));
+    const auto* Catalog = GetDefault<UGHPlanetCatalog>();
+    const auto* Entry = Catalog->Find(Host->Entry);
+    if (!Entry || Host->Worlds.FindRef(Slot->Current).Get() != GetWorld() ||
+        !Catalog->CanFly(Slot->Current, Planet, Entry->Role == EGHPlanetRole::TestHome))
+        return ClientRefused(INVTEXT("航线不可用，请经中央主星中转。"));
+    if (!AGHFieldStation::AtPort(*Pawn)) return ClientRefused(INVTEXT("请在星港登船区出发。"));
     UWorld* Target = Host->Open(Planet);
     const int32 Port = Target ? FGHGalaxyHost::ListeningPort(*Target) : 0;
-    if (!Port)
+    const auto* State = Target ? Target->GetGameState<AGHGalaxyGameState>() : nullptr;
+    if (!Port || !State || !State->Planet().Terrain() || !State->Planet().Error().IsEmpty() ||
+        State->GetChart().Generation.PlanetId != Planet)
         return ClientRefused(INVTEXT("目标星球未就绪，请检查地图和监听端口"));
     if (const auto Error = Slot->CheckArrival(*Target, Planet, PC->Inventory->GetSnapshot(), PC->Session->State());
         !Error.IsEmpty()) return ClientRefused(FText::FromString(Error));
     Slot->Destination = Planet;
     Slot->Deadline = FPlatformTime::Seconds() + 60.;
+    // 发布换星许可前结束来源会话。复用离线快照冻结库存与任务，抵达前 Current 仍指向来源星。
+    Mode->Leave(*PC);
+    PC->UnPossess();
+    Pawn->Destroy();
+    FTimerHandle DepartureTimeout;
+    GetWorld()->GetTimerManager().SetTimer(DepartureTimeout, PC, &AGHInventoryPlayerController::Disconnect, 60.f, false);
     // 与本机登录策略一致。目的地由专服确定，票据仅经目标控制器的登录 RPC 发送。
     PC->ClientTravel(FString::Printf(TEXT("127.0.0.1:%d"), Port), TRAVEL_Absolute);
 }

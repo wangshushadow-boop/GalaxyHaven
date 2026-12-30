@@ -9,6 +9,7 @@
 #include "Inventory/GHInventoryComponent.h"
 #include "Inventory/GHItemCatalog.h"
 #include "Planet/GHPlanetCharacter.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
@@ -80,6 +81,9 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
     using namespace GH::UIStyle;
     const TWeakObjectPtr<UGHJourney> Journal = Player->FindComponentByClass<UGHJourney>();
     const TWeakObjectPtr<UGHInventoryComponent> Bag = Player->FindComponentByClass<UGHInventoryComponent>();
+    const auto Role = GH::Planet::Role(*Player->GetWorld());
+    const bool bHome = Role == EGHPlanetRole::TestHome;
+    const bool bHub = Role == EGHPlanetRole::Hub;
 
     const auto Line = [](auto Text, FLinearColor Color = GH::UIStyle::Light)
     {
@@ -87,11 +91,13 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
             .Text_Lambda(Text);
     };
     const auto Work = MakeShared<FWorkPreview>();
-    FCampCommands Harvest;
-    for (const auto& Source : GH::Resource::CampSources) Harvest.Add(Source.Action);
-    Harvest.Add(A::Open);
-    auto Resources = SNew(SVerticalBox)
-        + SVerticalBox::Slot().VAlign(VAlign_Center)
+    auto Resources = SNew(SVerticalBox);
+    if (bHome)
+    {
+        FCampCommands Harvest;
+        for (const auto& Source : GH::Resource::CampSources) Harvest.Add(Source.Action);
+        Harvest.Add(A::Open);
+        Resources->AddSlot().VAlign(VAlign_Center)
         [
             Line([Journal]{
                 const auto* Camp = Journal.IsValid() ? Journal->State().Camp.Get() : nullptr;
@@ -104,22 +110,32 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
                 return FText::Format(INVTEXT("{0}     下次耗尽 {1} 秒后刷新"), FText::Join(INVTEXT("     "), Stock),
                     GH::Debug::Read(Camp->GetWorld(),EGHParam::ResourceCooldownMs)/1000.);
             })
-        ]
-        + SVerticalBox::Slot().AutoHeight()[Commands(Journal,Harvest)]
-        + SVerticalBox::Slot().VAlign(VAlign_Center)[WorkStatus(Journal, Work)]
-        + SVerticalBox::Slot().AutoHeight()[Entries(Journal, A::StartRecipe, Work)]
-        + SVerticalBox::Slot().AutoHeight()[WorkControls(Journal, Work)];
+        ];
+        Resources->AddSlot().AutoHeight()[Commands(Journal, Harvest)];
+    }
+    else
+    {
+        Resources->AddSlot().AutoHeight().Padding(0,2,0,6)
+        [
+            Line([this,bHub]{
+                return Preferences->Hint(bHub ? INVTEXT("星港按 M 选星，免费乘航班前往资源星。\n建议先接取「第一次远行」，也可直接出发。") :
+                    INVTEXT("野外用钻机伐木，前往训练场召唤讨伐目标。\n在星港按 M 选择中央主星 C 免费返程。"),true);
+            },Gold)
+        ];
+    }
+    Resources->AddSlot().VAlign(VAlign_Center)[WorkStatus(Journal, Work)];
+    Resources->AddSlot().AutoHeight()[Entries(Journal, A::StartRecipe, Work)];
+    Resources->AddSlot().AutoHeight()[WorkControls(Journal, Work)];
 
     auto Encounter = SNew(SVerticalBox)
         + SVerticalBox::Slot().AutoHeight()[Line([Journal]{return QuestSummary(Journal);},Gold)]
-        + SVerticalBox::Slot()[Entries(Journal, A::Accept)]
-        + SVerticalBox::Slot().AutoHeight()
-        [
-            GH::Debug::Enabled() ? Commands(Journal,{A::Hunt,A::Guard,A::MultiHit}) : Commands(Journal,{A::Hunt})
-        ]
-        + SVerticalBox::Slot().AutoHeight()[Line([Journal]{return EncounterHint(Journal);})]
-        + SVerticalBox::Slot().AutoHeight()[Commands(Journal,{A::Loot})]
-        + SVerticalBox::Slot().AutoHeight()
+        + SVerticalBox::Slot()[Entries(Journal, A::Accept)];
+    if (!bHub)
+        Encounter->AddSlot().AutoHeight()[GH::Debug::Enabled() ?
+            Commands(Journal,{A::Hunt,A::Guard,A::MultiHit}) : Commands(Journal,{A::Hunt})];
+    Encounter->AddSlot().AutoHeight()[Line([Journal]{return EncounterHint(Journal);})];
+    Encounter->AddSlot().AutoHeight()[Commands(Journal,{A::Loot})];
+    Encounter->AddSlot().AutoHeight()
         [
             Line([Journal]{
                 if (!Journal.IsValid()) return FText::GetEmpty();
@@ -142,14 +158,24 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
                     FText::Format(INVTEXT("背包容量 {0} 格"), Layout.Capacity());
             })
         ]
-        + SVerticalBox::Slot().AutoHeight()[Entries(Journal, A::CraftRecipe)]
-        + SVerticalBox::Slot().AutoHeight()
-        [Line([]{return INVTEXT("在已接地的水平平台上建造设施");},Muted)]
-        + SVerticalBox::Slot()[Entries(Journal, A::BuildMill)];
+        + SVerticalBox::Slot().AutoHeight()[Entries(Journal, A::CraftRecipe)];
+    if (bHome)
+    {
+        Workshop->AddSlot().AutoHeight()[Line([]{return INVTEXT("在已接地的水平平台上建造设施");},Muted)];
+        Workshop->AddSlot()[Entries(Journal, A::BuildMill)];
+    }
+    else
+    {
+        Workshop->AddSlot().AutoHeight().Padding(0,8,0,3)[Line([this,bHub]{
+            return bHub ? Preferences->Hint(INVTEXT("技能中心    ·    学会疾步后按 L 施放"),true) :
+                INVTEXT("技能    ·    前往 C 学习新技能");
+        },Cyan)];
+        Workshop->AddSlot()[Entries(Journal, A::Learn)];
+    }
 
-    auto Shop = SNew(SVerticalBox)
-        + SVerticalBox::Slot().AutoHeight()[Entries(Journal, A::Trade)]
-        + SVerticalBox::Slot()[Entries(Journal, A::Learn)];
+    auto Shop = SNew(SVerticalBox);
+    Shop->AddSlot().AutoHeight()[Entries(Journal, A::Trade)];
+    if (bHome) Shop->AddSlot()[Entries(Journal, A::Learn)];
 
     return SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
         .BorderBackgroundColor(Ink.CopyWithNewOpacity(.52f)).Padding(16).Cursor(EMouseCursor::Default)
@@ -166,15 +192,18 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
                         [
                             SNew(SHorizontalBox)
                             + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-                            [SNew(STextBlock).Text(INVTEXT("地表营地")).ColorAndOpacity(Light)
+                            [SNew(STextBlock).Text(bHub ? INVTEXT("中央主星 · 公共服务站") : INVTEXT("地表服务站")).ColorAndOpacity(Light)
                                 .Font(FCoreStyle::GetDefaultFontStyle("Bold",20))]
                             + SHorizontalBox::Slot().VAlign(VAlign_Center).Padding(18,0)
                             [
                                 Line([this,Journal]{
                                     const auto* Camp = Journal.IsValid() ? Journal->State().Camp.Get() : nullptr;
                                     if (!IsValid(Camp) || !Walker.IsValid()) return INVTEXT("尚未连接");
+                                    if (const auto* Field = AGHFieldStation::StationAt(*Camp->GetWorld(), EGHStationSite::Training);
+                                        Field && Field->InRange(*Walker.Get()))
+                                        return INVTEXT("训练场    ·    交易、领货与交单请回服务站");
                                     return FText::FromString(Distance(*Walker.Get(),*Camp) +
-                                        FString::Printf(TEXT("    ·    %g 米内可交互"),GH::Debug::Read(Camp->GetWorld(),EGHParam::CampReach)/100.));
+                                        FString::Printf(TEXT("    ·    %g 米内可交互"),Camp->ReachCm()/100.));
                                 },Cyan)
                             ]
                             + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(12,0)
@@ -216,18 +245,19 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
                                 })
                             ]
                         ]
-                        + SVerticalBox::Slot().AutoHeight().Padding(6,0,6,5)[StockBench(Journal,Bag)]
+                        + SVerticalBox::Slot().AutoHeight().Padding(6,0,6,5)
+                        [SNew(SBox).Visibility(bHome ? EVisibility::Visible : EVisibility::Collapsed)[StockBench(Journal,Bag)]]
                         + SVerticalBox::Slot().FillHeight(1.18f)
                         [
                             SNew(SHorizontalBox)
-                            + SHorizontalBox::Slot().Padding(4)[Section(INVTEXT("采集与加工"),Resources)]
-                            + SHorizontalBox::Slot().Padding(4)[Section(INVTEXT("协作委托"),Encounter)]
+                            + SHorizontalBox::Slot().Padding(4)[Section(bHome ? INVTEXT("采集与加工") : INVTEXT("出行与加工"),Resources)]
+                            + SHorizontalBox::Slot().Padding(4)[Section(INVTEXT("任务中心"),Encounter)]
                         ]
                         + SVerticalBox::Slot()
                         [
                             SNew(SHorizontalBox)
-                            + SHorizontalBox::Slot().Padding(4)[Section(INVTEXT("装备与建造"),Workshop)]
-                            + SHorizontalBox::Slot().Padding(4)[Section(INVTEXT("商店与技能"),Shop)]
+                            + SHorizontalBox::Slot().Padding(4)[Section(bHome ? INVTEXT("装备与建造") : INVTEXT("装备与技能"),Workshop)]
+                            + SHorizontalBox::Slot().Padding(4)[Section(bHome ? INVTEXT("商店与技能") : INVTEXT("商店 · 每批收支"),Shop)]
                         ]
                         + SVerticalBox::Slot().AutoHeight().Padding(6,8,6,4)
                         [

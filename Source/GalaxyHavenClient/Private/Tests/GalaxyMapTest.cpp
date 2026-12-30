@@ -1341,6 +1341,9 @@ bool FGHHomeTest::RunTest(const FString&)
     TestEqual(TEXT("星图显示获选星球"), Home->Id, Generation.PlanetId);
     TestEqual(TEXT("星图直径与生成描述一致"), Home->DiameterM, Generation.DiameterM);
     TestEqual(TEXT("地形半径与生成描述一致"), Terrain->Radius(), Generation.DiameterM * .5);
+    const auto& Sites = Terrain->Landmarks();
+    TestTrue(TEXT("轨道近景对准本星地标"), Sites.OrbitFocus() ==
+        (State->Planet().Role() == EGHPlanetRole::Hub ? Sites.Plateau : Sites.Mouth));
     if (World->GetNetMode() != NM_Standalone) return !HasAnyErrors();
     if (PlanetView() && !ClickButton(TEXT("LeaveHome"))) return false;
     auto Canvas = FindChart(FSlateApplication::Get().GetGameViewport().ToSharedRef());
@@ -1386,7 +1389,7 @@ bool FGHHomeTest::RunTest(const FString&)
     ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(2));
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([] { CaptureHome(TEXT("HomeOrbit")); return true; }));
     ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(.5f));
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, PC, Cave = Terrain->Landmarks().Mouth.GetSafeNormal()]
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, PC, Focus = Sites.OrbitFocus().GetSafeNormal()]
     {
         const FVector Before = PC->GetViewTarget()->GetActorLocation();
         if (auto* Surface = HomeSurface(PC))
@@ -1395,10 +1398,10 @@ bool FGHHomeTest::RunTest(const FString&)
             TestTrue(TEXT("相机向球心的射线命中岩土"), PC->GetWorld()->LineTraceSingleByChannel(Hit, Before,
                 Surface->GetComponentLocation(), ECC_Visibility, FCollisionQueryParams(SCENE_QUERY_STAT(HomeTerrain), true)));
         }
-        TestTrue(TEXT("点击岩洞视角"), ClickButton(TEXT("CaveView")));
+        TestTrue(TEXT("点击地标视角"), ClickButton(TEXT("LandmarkView")));
         TestTrue(TEXT("观察距离变化"), FVector::Dist(Before, PC->GetViewTarget()->GetActorLocation()) > 10000);
         const auto Direction = GH::Planet::FrameFor(PC->GetWorld()).UpAt(PC->GetViewTarget()->GetActorLocation());
-        TestTrue(TEXT("镜头位于本局洞口上方"), Direction.Dot(Cave) > .999);
+        TestTrue(TEXT("镜头位于本局地标上方"), Direction.Dot(Focus) > .999);
         return true;
     }));
     ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(.8f));

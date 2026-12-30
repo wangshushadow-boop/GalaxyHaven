@@ -1,7 +1,5 @@
 #include "Journey/GHJourneyHandlers.h"
-#include "EngineUtils.h"
 #include "Facility/GHFieldStation.h"
-#include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
 
 namespace GH::Journey::Server
@@ -31,33 +29,11 @@ namespace GH::Journey::Server
         }
     }
 
-    static AGHFieldStation* OpenCamp(AGHPlanetCharacter& Player)
-    {
-        UWorld* World = Player.GetWorld();
-        for (auto* Station : TActorRange<AGHFieldStation>(World))
-            if (!Station->FloorId) return Station;
-
-        const FVector Up = Player.GetActorUpVector();
-        const FCollisionQueryParams Query(SCENE_QUERY_STAT(CampGround), true, &Player);
-        for (int32 I = 0; I < 8; ++I)
-        {
-            const FVector P = Player.GetActorLocation() + Player.GetActorRightVector().RotateAngleAxis(45 * I, Up) * 200;
-            FHitResult Hit;
-            if (!Planet::TraceGround(*World, Hit, P + Up * 150, P - Up * 400, Query, Up, .8)) continue;
-            auto* Camp = World->SpawnActor<AGHFieldStation>(Hit.ImpactPoint, Player.GetActorRotation());
-            if (!Camp) return nullptr;
-            const FGuid Seed = FGuid::NewGuid();
-            Camp->SessionSeed = (uint64(Seed.A) << 32) | Seed.B;
-            return Camp;
-        }
-        return nullptr;
-    }
-
     R CampAction(const FContext& C, AGHFieldStation*& Opened)
     {
-        if (IsValid(C.Journal.Camp)) return R::Success;
-        if (!C.Journal.CanAdvance(A::Open)) return R::Stale;
-        Opened = OpenCamp(C.Player);
-        return Opened ? R::Success : R::NoFloor;
+        if (C.Player.Ranged().DrawingBow() || !C.Player.Actions().Allows(EGHMotion::Interact)) return R::Blocked;
+        Opened = AGHFieldStation::Nearby(C.Player);
+        if (!Opened) return R::TooFar;
+        return C.Journal.Camp == Opened || C.Journal.CanAdvance(A::Open) ? R::Success : R::Stale;
     }
 }

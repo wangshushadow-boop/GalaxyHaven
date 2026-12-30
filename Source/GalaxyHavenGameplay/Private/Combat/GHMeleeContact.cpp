@@ -1,4 +1,5 @@
 #include "Combat/GHMeleeContact.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "Abilities/GHAbilities.h"
 #include "Combat/GHHitProfile.h"
 #include "Action/GHActionRules.h"
@@ -281,6 +282,7 @@ void UGHActions::AdvanceMelee(int64 Time, bool bInterrupt)
         const bool bTargetValid = Active.Shape.bSword || (Receiver && Active.Target.Get() == Locked &&
             Receiver->Encounter() == Active.Encounter && GH::Combat::Eligible(Locked, Pawn));
         if (bTargetValid && Frame.Instance == Instance && LifeId == Active.Life && Pawn.IsPlayerControlled() &&
+            !GH::Planet::Protected(*GetWorld(), Pawn.GetActorLocation()) &&
             Pawn.Health() > 0 && !Pawn.Mount().IsMounted() && Pawn.GetTraversal() == EGHTraversal::None &&
             Active.Shape.Matches(Pawn)) return true;
         CancelMelee(EGHMissReason::Invalid);

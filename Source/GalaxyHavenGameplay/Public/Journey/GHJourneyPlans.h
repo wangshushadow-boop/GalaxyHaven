@@ -5,9 +5,12 @@ class AGHGalaxyGameState;
 struct FGHOffer;
 struct FGHSkillDefinition;
 struct FGHQuestDefinition;
+enum class EGHPlanetRole : uint8;
 
 namespace GH::Journey
 {
+    GALAXYHAVENGAMEPLAY_API bool StationAllows(EGHPlanetRole Site, EGHAction Action, int32 Id = 0);
+
     // 两端按同一规则选择目录。条目只在本次查询和结算中借用。
     struct FSelection
     {

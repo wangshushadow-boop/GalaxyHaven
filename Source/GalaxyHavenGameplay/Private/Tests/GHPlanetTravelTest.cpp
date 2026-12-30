@@ -9,6 +9,22 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHPlanetTravelTest, "GalaxyHaven.Server.Planet
 
 bool FGHPlanetTravelTest::RunTest(const FString&)
 {
+    // 交接中断按最后一次 Arrive 恢复，过期票据与重复请求都不能改变归属。
+    const FString Hub = TEXT("C"), Hill = TEXT("B1");
+    FGHPlayerSlot Flight;
+    FGHOfflinePlayer Snapshot;
+    Flight.Arrive(Hub, Snapshot);
+    Flight.Destination = Hill;
+    Flight.Deadline = 60.;
+    TestTrue(TEXT("提交前掉线仍可回主星，过期不能登上目标星"),
+        Flight.Current == Hub && Flight.Admits(Hub, Hub, 59.) && !Flight.Admits(Hill, Hub, 60.));
+    Flight.Arrive(Hub, Snapshot);
+    TestFalse(TEXT("来源重连后取消旧许可"), Flight.Admits(Hill, Hub, 59.));
+    Flight.Arrive(Hill, Snapshot);
+    TestTrue(TEXT("提交后落地中断保留目标星，入口仅用于重连重定向"),
+        Flight.Current == Hill && Flight.Admits(Hill, Hub, 61.) && Flight.Admits(Hub, Hub, 61.) &&
+        !Flight.Admits(TEXT("H1"), Hub, 61.) && !Flight.Admits(TEXT("A1"), Hub, 61.));
+
     const FString Entry = TEXT("H1"), Forest = TEXT("A1"), Valley = TEXT("A2");
     FGHPlayerSlot Slot;
     FGHOfflinePlayer Data;

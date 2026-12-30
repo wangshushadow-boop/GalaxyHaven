@@ -72,6 +72,17 @@ class JourneyResultsTest(unittest.TestCase):
         self.write("Server", edits + edits)
         self.assertFalse(self.check("Terrain"))
 
+    def test_public_flight_isolated_from_home_fixtures(self):
+        def flags(case):
+            return server_flags(case, "Automation Now;RunTests", SERVER_CASES.get(case), False)
+        travel = flags("PlanetTravel")
+        self.assertIn("-ExecCmds=Automation Now;RunTests ^GalaxyHaven.Server.FirstFlight$", travel)
+        self.assertFalse(any(x.startswith(("-GHPlanet=", "-GHAllItems", "-GHFullBag")) for x in travel))
+        self.assertIn("-GHPlanet=H1", flags("HomeReopen"))
+        self.assertIn("-GHPlanet=A1", flags("FieldProtection"))
+        self.assertIn("-GHAllItems", flags("Firearms"))
+        self.assertNotIn("-GHPlanet=H1", flags("HubProtection"))
+
     def test_reopen_schedule(self):
         full = select_cases("building", 3, None, ROOT, ROOT.parent / "GameTools")
         self.assertEqual(full.count("HomeReopen"), 1)

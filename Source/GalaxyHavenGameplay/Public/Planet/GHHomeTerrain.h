@@ -54,10 +54,14 @@ namespace GH::Planet
         TConstArrayView<TSharedRef<const FFallenRock>> Rocks;
     };
 
-    // 初始地标使用星心局部米制坐标。台地中心留给建造，两处落点靠近外沿。
+    // 星心局部米。两个落点、服务站与星港共用台地，训练场沿资源星步道布置。
     struct FHomeLandmarks
     {
-        FVector Plateau, Landing[2], Pass, Mouth, Mine;
+        FVector Plateau, Landing[2], Service, Port;
+        FVector Training = FVector::ZeroVector, Pass = FVector::ZeroVector;
+        FVector Mouth = FVector::ZeroVector, Mine = FVector::ZeroVector;
+
+        FVector OrbitFocus() const { return Mouth.IsZero() ? Plateau : Mouth; }
     };
     enum class ETool : uint8 { Dig, Fill, Tunnel };
 

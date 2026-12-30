@@ -28,7 +28,7 @@ namespace GH::Camp
     };
 
     bool CanCommand(TWeakObjectPtr<UGHJourney> Journal, EGHAction Command,
-        FWorkPreview* Preview = nullptr, int32 RecipeId = 0);
+        FWorkPreview* Preview = nullptr, int32 Id = 0);
     int32 CatalogVersion(EGHAction Command, const AGHGalaxyGameState* Game);
 
     // 只保留展示时的编号和版本。目录刷新后，旧按钮不能用新报价成交。

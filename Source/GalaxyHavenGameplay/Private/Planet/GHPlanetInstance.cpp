@@ -1,4 +1,5 @@
 #include "Planet/GHPlanetInstance.h"
+#include "Algo/BinarySearch.h"
 #include "Building/GHHomeBuilding.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
@@ -47,6 +48,7 @@ void UGHPlanetInstance::Initialize(const FGHGalaxyChart& Chart, TSharedPtr<GH::P
     }
 #endif
     ActiveNode = Node;
+    SiteRole = Definition->Role;
     StreamingRadii = *Catalog->Policy(Definition->Streaming);
     HomeTerrain = MoveTemp(Field);
     UE_LOG(LogTemp, Display, TEXT("GalaxyHaven planet perf field id=%s diameter_m=%d seed=%u side=%s field_ms=%.3f"),
@@ -113,6 +115,18 @@ TArray<FIntVector> UGHPlanetInstance::CommitBrush(const GH::Planet::FBrushPlan& 
     TArray<GH::Planet::FChunkMesh> Built;
     auto Dirty = HomeTerrain->CommitBrush(Plan, Points, [&](const GH::Planet::FChunkEdit& Edit)
     {
+        // 坍塌可能超出笔刷半径。最终改动只要触及保护区就整笔拒绝。
+        if (Role() != EGHPlanetRole::TestHome)
+        {
+            const auto& Center = HomeTerrain->Landmarks().Plateau;
+            const double RadiusSq = FMath::Square(GH::Planet::SafeRadiusCm * .01);
+            for (const auto& Change : Edit.Samples)
+                if (Role() == EGHPlanetRole::Hub || FVector::DistSquared(FVector(Change.Key), Center) <= RadiusSq)
+                {
+                    if (Feedback) *Feedback = INVTEXT("地形变化会影响保护区");
+                    return false;
+                }
+        }
         // 在扣料和修改权威状态前完成本批构网。失败不撤下旧碰撞，也不触发地基复核。
         bool bReady = HomeScene->RequireEdit(Edit.Keys);
         bReady &= HomeScene->PrepareTrees(Edit.Samples, Roots);
@@ -176,6 +190,9 @@ bool UGHPlanetInstance::ChopTree(int32 TreeId, TFunctionRef<bool()> Charge)
     auto* Buildings = EditableStructures();
     if (!Buildings || TerrainRevision == MAX_int32 || !HomeScene->IsTreeActive(TreeId) ||
         HomeTerrain->TreeRemoved(TreeId)) return false;
+    const auto Trees = HomeTerrain->Trees();
+    const int32 Slot = Algo::BinarySearchBy(Trees, TreeId, &GH::Planet::FTree::Id);
+    if (Slot == INDEX_NONE || GH::Planet::Protected(*GetWorld(), Frame().ToWorld(Trees[Slot].RootM))) return false;
     TGuardValue<bool> Lock(Buildings->bCommitting, true);
     if (!Charge()) return false;
     ++TerrainRevision;
@@ -190,7 +207,8 @@ bool UGHPlanetInstance::ChopTree(int32 TreeId, TFunctionRef<bool()> Charge)
 bool UGHPlanetInstance::ChipRock(AGHFallenRock& Rock, FVector Point, double Radius)
 {
     auto* Buildings = EditableStructures();
-    if (!Buildings || TerrainRevision == MAX_int32 || !Rock.HasAuthority() || Point.ContainsNaN()) return false;
+    if (!Buildings || TerrainRevision == MAX_int32 || !Rock.HasAuthority() || Point.ContainsNaN() ||
+        GH::Planet::Protected(*GetWorld(), Point, Radius)) return false;
     TGuardValue<bool> Lock(Buildings->bCommitting, true);
     auto& Actors = HomeScene->Rocks;
     auto& Fallen = HomeTerrain->Fallen;

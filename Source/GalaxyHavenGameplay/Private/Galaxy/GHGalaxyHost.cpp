@@ -21,19 +21,21 @@ void FGHPlanetHold::Exchange(FGHOfflinePlayer& Data)
 
 bool FGHPlayerSlot::Admits(const FString& Planet, const FString& Entry, double Now) const
 {
-    // 落地连接仍需通过票据验证。只允许已授权的目标世界顶替尚未注销的原连接。
-    if (Planet.IsEmpty()) return false;
-    if (Destination == Planet && Now < Deadline) return true;
-    return Online.IsExplicitlyNull() && (Planet == Entry || Planet == Current);
+    // 只有来源会话已释放、票据匹配时，才允许接管同一份快照。
+    return !Planet.IsEmpty() && Online.IsExplicitlyNull() &&
+        (Planet == Entry || Planet == Current || (Destination == Planet && Now < Deadline));
 }
 
 FString FGHPlayerSlot::CheckArrival(const UWorld& World, const FString& Planet, const FGHInventorySnapshot& Bag,
     const FGHJournal& Journal) const
 {
-    if (Current == Planet || !Bag.Revision) return {};
+    if (!Bag.Revision) return TEXT("背包尚未就绪");
     auto Next = Bag;
-    if (const auto* Local = Holds.Find(Planet)) Next.Chest = Local->Chest;
-    else Next.Chest.Init(0, GH::Inventory::MaterialCount());
+    if (Current != Planet)
+    {
+        if (const auto* Local = Holds.Find(Planet)) Next.Chest = Local->Chest;
+        else Next.Chest.Init(0, GH::Inventory::MaterialCount());
+    }
     return GH::Debug::ValidateLimits(Next, Journal, int32(GH::Debug::Read(&World, EGHParam::WoodLimit)),
         int32(GH::Debug::Read(&World, EGHParam::MaterialLimit)));
 }

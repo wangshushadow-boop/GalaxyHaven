@@ -14,6 +14,7 @@
 #include "Players/GHPlayerSession.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "StateTree.h"
 #include "StateTreeExecutionContext.h"
 #include <gametools/combat/contribution.hpp>
@@ -67,6 +68,7 @@ EGHResult AGHTrainingBeast::SpawnNear(AGHPlanetCharacter& Character, int32 Id, i
     auto* Scene = Planet.Scene();
     if (!Scene || !Scene->IsReady()) return EGHResult::NotReady;
     const FVector Start = Character.GetActorLocation();
+    if (GH::Planet::Protected(*World, Start)) return EGHResult::Blocked;
     const auto& Coordinates = Planet.Frame();
     const FVector Up = Coordinates.UpAt(Start);
     const FCollisionQueryParams Query(SCENE_QUERY_STAT(TrainingLanding), true, &Character);
@@ -85,6 +87,7 @@ EGHResult AGHTrainingBeast::SpawnNear(AGHPlanetCharacter& Character, int32 Id, i
         if (!Scene->EnsureSight(Top, Bottom, 1.) || !GH::Planet::TraceGround(*World, Ground, Top, Bottom, Query, Up, .8)) continue;
         const FVector Normal = Coordinates.UpAt(Ground.ImpactPoint);
         const FVector Position = Ground.ImpactPoint + Normal * 85.;
+        if (GH::Planet::CrossesProtected(*World, Start, Position, 85.)) continue;
         if (!GH::Combat::HasSightLine(*World, GH::Combat::PlayerEye(Start, Up), Position, Query)) continue;
         const FRotator Facing = FRotationMatrix::MakeFromZX(Normal, Start - Position).Rotator();
         const FTransform Transform(Facing, Position);

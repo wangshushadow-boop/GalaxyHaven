@@ -1,4 +1,5 @@
 #include "Inventory/GHInventoryComponent.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "Inventory/GHInventoryPlacement.h"
 #include "Combat/GHRangedWeapons.h"
 #include "Inventory/WoodTransfer.h"
@@ -362,7 +363,7 @@ GH::Interaction::FOption UGHInventoryComponent::ChestOption(FGHChestPreview* Out
 {
     using namespace GH::Inventory;
     GH::Interaction::FOption Option(GH::Interaction::EVerb::OpenChest);
-    if (const auto* Pawn = OwnerCharacter())
+    if (const auto* Pawn = OwnerCharacter(); Pawn && GH::Planet::CanBuild(*GetWorld()))
         Option.Consider(*Pawn, Storage.Get(), {EGHParam::ChestReach}, [&]
         {
             if (Storage->GetOwner() != GetOwner()) return EGHResult::Stale;
@@ -422,6 +423,7 @@ EGHResult UGHInventoryComponent::BuildChest(int32 ExpectedRevision, int32 Expect
     using R = EGHResult;
     auto* Pawn = OwnerCharacter();
     if (!Pawn || ExpectedRevision != Snapshot.Revision || ExpectedWoodCost != ChestCost()) return R::Stale;
+    if (!GH::Planet::CanBuild(*GetWorld())) return R::Blocked;
     if (HasChest()) return R::Already;
     FGHInventoryPlacement Plan(*this);
     FAmounts Cost{};

@@ -22,7 +22,7 @@ namespace GH::Planet
         namespace Terrain = gametools::terrain;
 
         // 算法、坐标约定和量化规则随地表版本更新，独立于星图版本。
-        constexpr int32 SurfaceVersion = 13;
+        constexpr int32 SurfaceVersion = 14;
 
         TOptional<FGHPlanetGeneration> Describe(const FString& Id, int32 Diameter, uint32 Seed,
             int32 Candidate, const FString& TemplateId, FGHPlanetTemplateRow& Config)
@@ -36,10 +36,11 @@ namespace GH::Planet
                 return {};
             }
             if (Candidate >= Config.CandidateLimit) return {};
+            Config.Role = Definition->Role;
             // 只按固定顺序摘要生成参数，排除备注和结构体填充字节。
             const auto& Radii = *Catalog->Policy(Definition->Streaming);
             FString Values = Id + TEXT("|") + Config.TemplateId + TEXT("|") + Radii.Key;
-            for (int32 Value : {Definition->HomeSlot, Definition->MinDiameterM, Definition->MaxDiameterM, Definition->DefaultDiameterM,
+            for (int32 Value : {int32(Definition->Role), Definition->HomeSlot, Definition->MinDiameterM, Definition->MaxDiameterM, Definition->DefaultDiameterM,
                 Radii.CoreM, Radii.ActiveM, Radii.PreloadM, Radii.CacheM, int32(Config.bResourceForest),
                 Config.ReliefM, Config.RegionScaleM, Config.RidgeHeightM, Config.RidgeHalfWidthM,
                 Config.CaveRadiusM, Config.CaveDepthM, Config.SoilDepthM, Config.PlateauRadiusM, Config.PassOffsetM,
@@ -95,6 +96,7 @@ namespace GH::Planet
             if (!Climate.Build(Seed, Land.Radius, Config, Layout, [this](FVector Unit) { return BaseHeight(Unit); }))
                 return TEXT("土层或水文生成无效");
             Forest = GrowForest(Field, Climate, Config, Galaxy::Sample(Seed, "trees"));
+            if (Forest.Num() > MaxHomeTrees) return TEXT("树木数量超过同步上限");
             if (Config.bResourceForest)
             {
                 Routes = PlanResourceRoutes(Field, Climate, Layout);
@@ -155,6 +157,7 @@ namespace GH::Planet
             const auto Ground = Surface(*Sphere::radial_direction(P));
             const double Buried = QuantizeM(Land.Radius + Ground.HeightM - Position.Size());
             if (Ground.SoilDepthM > 0. && Buried < Ground.SoilDepthM) return Soil;
+            if (Config.Role == EGHPlanetRole::Hub) return Stone;
             if (Layout.Caves.CopperSeam(Position)) return CopperOre;
             return Veins.Material(P, Buried, Config.CopperMaxGrade);
         }
@@ -185,9 +188,11 @@ namespace GH::Planet
                 OutGeneration = *G;
                 return Field;
             }
-            UE_LOG(LogTemp, Display, TEXT("%s 拒绝候选 seed=%u candidate=%d rule=%s"), *PlanetId, TerrainSeed, G->Candidate, *Reason);
+            UE_LOG(LogTemp, Display, TEXT("%s 拒绝候选 seed=%u diameter_m=%d candidate=%d rule=%s"),
+                *PlanetId, TerrainSeed, DiameterM, G->Candidate, *Reason);
         }
-        UE_LOG(LogTemp, Error, TEXT("%s 生成失败 seed=%u candidates=%d"), *PlanetId, TerrainSeed, Config.CandidateLimit);
+        UE_LOG(LogTemp, Error, TEXT("%s 生成失败 seed=%u diameter_m=%d candidates=%d"),
+            *PlanetId, TerrainSeed, DiameterM, Config.CandidateLimit);
         return {};
     }
 

@@ -51,6 +51,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHQuestCatalog
 namespace GH::Quests
 {
     inline constexpr int32 DefaultQuest = 5001;
+    inline constexpr int32 FirstVoyage = 5010;
 
     // 目录校验和击败结算共用地点映射，切换战术不影响委托资格。
     constexpr EGHQuestKind KindForSite(EGHMonsterSite Site)

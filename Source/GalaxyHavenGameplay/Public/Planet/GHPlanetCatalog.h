@@ -3,6 +3,21 @@
 #include "CoreMinimal.h"
 #include "GHPlanetCatalog.generated.h"
 
+UENUM()
+enum class EGHPlanetRole : uint8 { Hub, Resource, TestHome };
+
+namespace GH::Planet
+{
+    inline constexpr double SafeRadiusCm = 900.;
+    GALAXYHAVENGAMEPLAY_API EGHPlanetRole Role(const UWorld& World);
+    GALAXYHAVENGAMEPLAY_API bool CrossesProtected(const UWorld& World, FVector FromCm, FVector ToCm, double MarginCm = 0.);
+    inline bool Protected(const UWorld& World, FVector PointCm, double MarginCm = 0.)
+    {
+        return CrossesProtected(World, PointCm, PointCm, MarginCm);
+    }
+    inline bool CanBuild(const UWorld& World) { return Role(World) == EGHPlanetRole::TestHome; }
+}
+
 // 单位为米。上限约束单个观察者的一次网格查询预算。
 USTRUCT()
 struct FGHStreamingRadii
@@ -25,6 +40,7 @@ struct FGHPlanetDefinition
     GENERATED_BODY()
 
     UPROPERTY() FString Id;
+    UPROPERTY() EGHPlanetRole Role = EGHPlanetRole::Resource;
     UPROPERTY() int32 HomeSlot = 0; // 零为现有公共节点，正数为追加的家园编号。
     UPROPERTY() TArray<FString> Templates;
     UPROPERTY() int32 MinDiameterM = 0;
@@ -50,13 +66,13 @@ class GALAXYHAVENGAMEPLAY_API UGHPlanetCatalog : public UObject
     GENERATED_BODY()
 public:
     UPROPERTY(Config) FString DefaultId;
-    UPROPERTY(Config) FString PresetHomeId;
     UPROPERTY(Config) TArray<FGHPlanetDefinition> Planets;
     UPROPERTY(Config) TArray<FGHStreamingRadii> Policies;
     UPROPERTY(Config) TArray<FString> ResourceForests;
 
     static FString WorldPackage(const FString& Id) { return TEXT("/Game/GalaxyHaven/PlanetHosts/GH_") + Id; }
     const FGHPlanetDefinition* Find(const FString& Id) const;
+    bool CanFly(const FString& From, const FString& To, bool bTestHome = false) const;
     const FGHPlanetDefinition* StartSite(const FString& Requested, bool bPreset) const;
     const FGHStreamingRadii* Policy(const FString& Key) const;
     FString Validate(const TSet<FString>& TemplateIds) const;

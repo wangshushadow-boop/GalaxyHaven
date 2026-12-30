@@ -25,7 +25,8 @@ namespace GH::Camp
             const FString Trade = FString::Printf(TEXT("%s%s"), Offer->Quantity > 0 ? TEXT("买入") : TEXT("出售"), Item);
             FString Text = FString::Printf(TEXT("%s ×%d   %s%lld 星币"),
                 *Trade, FMath::Abs(Offer->Quantity), Offer->Coins > 0 ? TEXT("+") : TEXT(""), Offer->Coins);
-            if (!Entry.PlanetId.IsEmpty()) Text += Offer->Quantity < 0 ? TEXT("\n本地收购") : TEXT("\n本地供应");
+            if (!Entry.PlanetId.IsEmpty())
+                Text += TEXT("\n") + Entry.PlanetId + (Offer->Quantity < 0 ? TEXT(" 限定收购") : TEXT(" 限定供应"));
             if (Entry.Label != Trade && Entry.Label != Item) Text += TEXT("\n") + Entry.Label;
             return FText::FromString(Text);
         }

@@ -1,4 +1,5 @@
 #include "Combat/GHArrow.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "Building/GHBuildingState.h"
 #include "Combat/GHCombatTarget.h"
 #include "Components/SceneComponent.h"
@@ -15,7 +16,8 @@ bool GH::Archery::EnsureShot(const UWorld& World, FVector Start, FVector Directi
 {
     const auto* Game = World.GetGameState<AGHGalaxyGameState>();
     auto* Scene = Game ? Game->Planet().Scene() : nullptr;
-    return Scene && Scene->EnsureSight(Start, Start + Direction * Length, Radius);
+    const FVector End = Start + Direction * Length;
+    return Scene && !GH::Planet::CrossesProtected(World, Start, End, Radius) && Scene->EnsureSight(Start, End, Radius);
 }
 
 static AActor* TraceArrowSegment(const AGHPlanetCharacter& Shooter, const FGHTargetScope* Scope, FVector Start,

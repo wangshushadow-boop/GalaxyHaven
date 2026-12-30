@@ -1,4 +1,5 @@
 #include "Building/GHBuildingState.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "Algo/BinarySearch.h"
 #include "Building/GHBlockMaterial.h"
 #include "Building/GHBuildingLoad.h"
@@ -41,7 +42,7 @@ static bool IsolatedFloor(const UGHBuildingState& State)
 
 bool UGHBuildingState::CanBurn(const FPiece& Part, const FGHArrowSource& Shooter, int32 Power) const
 {
-    if (!FireFloor() || Part.FloorId != FireFloor()) return false;
+    if (!FireFloor() || Part.FloorId != FireFloor() || !GH::Planet::CanBuild(*GetWorld())) return false;
     const auto* Player = Shooter.Get();
     const auto* Controller = Player ? Cast<APlayerController>(Player->GetController()) : nullptr;
     const auto* Scene = ActiveScene();

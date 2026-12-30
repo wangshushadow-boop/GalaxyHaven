@@ -47,7 +47,7 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
     {
         const auto* Local = ResolveDefinition(A::Trade, 1012, Catalog, TEXT("A2"));
         if (!TestTrue(TEXT("本地收购限于指定星球，公共商品不受影响"),
-            Local && !ResolveDefinition(A::Trade, 1012, Catalog, TEXT("A1")) &&
+            Local && !ResolveDefinition(A::Trade, 1012, Catalog, TEXT("C")) && !ResolveDefinition(A::Trade, 1012, Catalog, TEXT("A1")) &&
             !ResolveDefinition(A::Trade, 1012, Catalog) && ResolveDefinition(A::Trade, 1002, Catalog, TEXT("A2"))))
             return false;
         FAmounts StoneStock{};

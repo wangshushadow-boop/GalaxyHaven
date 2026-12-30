@@ -43,7 +43,6 @@ void AGHGalaxyGameState::PublishChart()
     }
     Chart = MoveTemp(Next);
     WorldCatalogs->Publish(Chart.Generation.PlanetId);
-    Chart.DescribeSites(*WorldCatalogs);
     if (auto* Store = GetWorld()->GetSubsystem<UGHDebugTuning>())
     {
         ConfigureRules(*Store);
@@ -75,7 +74,7 @@ void AGHGalaxyGameState::ConfigureRules(UGHDebugTuning& Store)
     Store.SetBaseline(P::SnapEnter, Placement.SnapEnterCm);
     Store.SetBaseline(P::SnapExit, Placement.SnapExitCm);
     // 下局预设只适用于独立家园。
-    if (Chart.Generation.PlanetId.Equals(GetDefault<UGHPlanetCatalog>()->PresetHomeId, ESearchCase::CaseSensitive))
+    if (!Chart.Homes.IsEmpty() && Chart.Generation.PlanetId == Chart.Homes[0].Id)
     {
         Store.SetBaseline(P::NewSeed, Chart.Generation.TerrainSeed);
         Store.SetBaseline(P::NewDiameter, Chart.Generation.DiameterM);

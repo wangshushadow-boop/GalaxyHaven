@@ -125,7 +125,7 @@ Loot_7003,7003,"铁背兽,矿物掉落"
 
 ### [Items.csv](Items/Items.csv)　物品身份、装备位置和初始发放
 
-**测试时注意**　双击 [运行游戏.bat](../运行游戏.bat) 默认启用 `--all-items`，会补发矿卫重剑、勘探背包等可用物品。验证 `bStarter` 时请在项目根目录运行 `python Scripts/workspace.py run play --seed 2026`，使用正常开局。
+**测试时注意**　双击 [运行游戏.bat](../运行游戏.bat) 使用普通开局。仅在显式测试全部物品时运行 `python Scripts/workspace.py run play --seed 2026 --all-items`。首航验收请保留普通开局的钻机、基础武器和 5 份木材。
 
 每行定义一种物品。先在这里找物品的 `Id` 和 `Label`，再根据需要调整以下字段。
 
@@ -137,7 +137,7 @@ Loot_7003,7003,"铁背兽,矿物掉落"
 | `Visual` | 剑和弓的外观键，指向 WeaponVisuals 的 `Key`，且两边的 `Hand` 必须相符。其他类型填 `-` |
 | `bStarter` | 小写 `true` 表示初始化装备时发放，`false` 表示不自动发放。材料和扩容背包填 `false` |
 
-自行增加手持变体时，使用 `Hand` 槽，行为选 `Sword` 或 [`Firearm`](#firearms)。新增穿戴件复用已有穿戴槽。初始发放的变体数加上材料种类数不能超过 24。当前八种材料可配 16 件初始变体，巡林短剑 `140` 和下列三把枪已占用 4 个名额。矿卫重剑 `141` 默认关闭初始发放，若要让玩家在开局时拿到它，可把该行的 `bStarter` 改为 `true`。
+自行增加手持变体时，使用 `Hand` 槽，行为选 `Sword` 或 [`Firearm`](#firearms)。新增穿戴件复用已有穿戴槽。初始发放的变体数加上材料种类数不能超过 24。当前八种材料可配 16 件初始变体。普通开局保留骑士长剑与长弓，巡林短剑、矿卫重剑与三种枪械变体默认不发放。
 
 ### 物品规则、堆叠与扩容
 
@@ -262,6 +262,8 @@ FireRedBrick_Wood,2003,Wood,1,每炉消耗一份木材
 <a id="building"></a>
 ## 5. Building　方材与生产设施
 
+私人建筑、方材加工和个人工坊在 P1 仅开放给显式开发测试家园 H1。公共服务站支持通用锯木工单，正式玩家可在公共星球体验采集、交易与随身制作。
+
 ### [Facilities.csv](Building/Facilities.csv)　可以建造哪些生产设施
 
 每行定义一种生产设施。`Station=Foundation` 是设施表中的安装位置标记，`Behavior=Mill` 表示使用通用生产工单。先将七根 2 m 方材横放在地上，紧贴并排拼出 2 m × 1.4 m 的平台，在附近按 **J** 建厂。平台须有接地支撑，顶面齐平、连续覆盖 1.4 m × 1.1 m 的安装范围，且上方空间没有遮挡。工单加工和待领取期间，覆盖安装范围的所有方材均受保护。
@@ -311,7 +313,7 @@ FireRedBrick_Wood,2003,Wood,1,每炉消耗一份木材
 
 ### [Skills.csv](Combat/Skills.csv)　玩家能学什么技能、如何移动
 
-当前 `Behavior` 支持 `Dash` 位移。按 **J** 在营地学习技能，默认疾步 `3001` 绑定 **L**，同类技能可从面板施放。新增一行可以配置不同的位移距离、时长和代价。新增治疗、召唤等其他行为需要先在游戏代码中实现。
+当前 `Behavior` 支持 `Dash` 位移。靠近中央主星的服务站按 **J** 学习技能，默认疾步 `3001` 绑定 **L**，同类技能可从面板施放。新增一行可以配置不同的位移距离、时长和代价。新增治疗、召唤等其他行为需要先在游戏代码中实现。
 
 | 字段 | 填写内容 | 奔袭 `3003` 的例子 |
 |---|---|---|
@@ -382,6 +384,8 @@ LootEntries  TableId=7003 的三行   铁矿、铜矿、金属
 
 ### [Quests.csv](World/Quests.csv)　接什么委托、怎样完成、交单给多少星币
 
+- 「第一次远行」`5010` 仅在 C 的公共服务站接交。接单后带钻机前往资源星野外伐木，累计 5 份可交单领 10 星币，保留材料。A1 和 A2 每株 5 份，B1 每株 3 份。初始库存、买入和制作均不推进委托。
+- 讨伐委托可在公共服务站接交。召唤需前往资源星保护区外的训练场，靠近标牌按 **J** 选择目标。
 - 营地击败委托用 `Behavior=Defeat`，`MonsterId` 指向 `Site=Camp` 的目标。`FieldHunt` 指向 `Site=Field` 的野兽，目前只有开发服的 [`-GHFieldHunt` 测试配置](../Source/GalaxyHavenGameplay/Private/Data/GHProgressionRows.cpp)提供贡献规则。直接在正式表启用会被校验拒绝。
 - 击败类委托的 `Material` 填 `-`。采集委托填 `Behavior=Gather`、`MonsterId=0`，`Material` 填可采集的材料键 `Wood`、`Metal`、`Soil`、`Stone`、`IronOre` 或 `CopperOre`。
 - 开发服加 `-GHGatherQuest` 加载[备齐金属](../Tests/GameData/GatherQuest/Quests.csv)，停用时去掉参数或把该行的 `Enabled` 改成 `Off`。只累计接单后本人采集并入包的目标数量。交易、开箱和领取掉落不计入，交单保留材料。
@@ -390,7 +394,7 @@ LootEntries  TableId=7003 的三行   铁矿、铜矿、金属
 
 ### [Monsters.csv](World/Monsters.csv)　怪物的战斗数值、刷新与栖息偏好
 
-在 [登陆目录](../Config/DefaultGame.ini) 的星位行设置 `WildMonsterIds`。省略或留空列表时使用全部 `Site=Field` 物种。A2 选用 `(6101)`，B1 选用 `(6102)`。重复、未知或营地物种编号会使目录校验失败。建群、选巢和复活沿用本星列表，掉落仍按物种的 `TableId` 查询。
+在 [登陆目录](../Config/DefaultGame.ini) 的资源星行设置 `WildMonsterIds`。省略或留空列表时使用全部 `Site=Field` 物种。A2 选用 `(6101)`，B1 选用 `(6102)`。重复、未知或营地物种编号会使目录校验失败。建群、选巢和复活沿用本星列表，掉落仍按物种的 `TableId` 查询。中央主星按用途禁止生成野怪。
 
 | 字段 | 含义 | 铁背兽 `6003` 的例子 |
 |---|---|---|

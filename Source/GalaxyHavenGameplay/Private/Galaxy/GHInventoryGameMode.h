@@ -33,19 +33,17 @@ private:
     UPROPERTY() TObjectPtr<UGHInventoryComponent> Inventory;
     UPROPERTY() TObjectPtr<UGHPlayerSession> Session;
 
-    void ChooseLanding(bool bTryPeer);
+    void ChooseLanding();
     void BeginRegion(int32 InRegion, FVector FocusCm);
     void PollLanding();
     void ReleaseRegion();
     void StopSync();
-    bool LostLandingPeer() const;
 
     // 区域由专服指定。换区只重置两次区域确认，已追平的世界数据可以继续用。
     int32 LandingRegion = 0;
     int32 LastRegion = 0;
     FVector LandingFocus = FVector::ZeroVector;
     TWeakObjectPtr<class AGHHomeScene> LandingScene;
-    TWeakObjectPtr<class AGHPlanetCharacter> LandingPeer;
     FTimerHandle LandingTimer;
     TOptional<uint32> NaturalCRC;
     bool bNaturalVerified = false;
@@ -95,6 +93,7 @@ public:
 
 private:
     friend class AGHInventoryPlayerController;
+    friend class UGHPlanetTravel;
     bool Join(AGHInventoryPlayerController& Player, const FString& Ticket);
     void Leave(AGHInventoryPlayerController& Player);
 };

@@ -57,7 +57,7 @@ namespace GH::Camp
         case EGHResult::Cooldown: return TEXT("请等待冷却或当前动作结束");
         case EGHResult::Exhausted: return TEXT("体力不足");
         case EGHResult::NoTarget: return Command == A::Hunt ? TEXT("附近没有合适的空地") : TEXT("没有可攻击的目标");
-        case EGHResult::NoFloor: return Command == A::Open ? TEXT("请移至平坦空地重新连接") : TEXT("请靠近有连续水平支撑面的平台，并确保能看到台面");
+        case EGHResult::NoFloor: return TEXT("请靠近有连续水平支撑面的平台，并确保能看到台面");
         case EGHResult::Blocked:
             if (Command == A::Wear || Command == A::Remove) return TEXT("当前无法换装，请先收弓、下车或结束动作");
             if (Command == A::Mount) return TEXT("收起工具和绞盘，站在平地上再试");
@@ -98,7 +98,7 @@ namespace GH::Camp
                 return FText::Format(INVTEXT("采{0} ×{1}"), Pack::Label(Pack::MaterialEntries()[Source.Item]), Source.Quantity(World));
         switch (Command)
         {
-        case A::Open: return INVTEXT("连接营地");
+        case A::Open: return INVTEXT("连接服务站");
         case A::StockCraft: return INVTEXT("加工方材");
         case A::Collect: return INVTEXT("领取工单");
         case A::Wear: return INVTEXT("穿戴");
@@ -120,7 +120,7 @@ namespace GH::Camp
         const auto& Reply = Journal.Last();
         const auto& Request = Journal.LastRequest();
         if (Request.Id > Reply.Id) return FText::Format(INVTEXT("{0}    ·    等待确认"),Label(Request.Action,Journal,Request.DefinitionId));
-        if (!Reply.Id) return INVTEXT("靠近公共营地进行采集、交易和交单");
+        if (!Reply.Id) return INVTEXT("请靠近公共服务站进行交易和交单");
         const bool bWork = Reply.Action == A::StartRecipe || Reply.Action == A::Collect;
         const auto Message = bWork && Reply.Result != EGHResult::Success ?
             Interaction::Failure(Production::WorkVerb(Reply.Action), Reply.Result) :

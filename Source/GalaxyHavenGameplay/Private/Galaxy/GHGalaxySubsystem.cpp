@@ -30,10 +30,19 @@ void UGHGalaxySubsystem::OnWorldBeginPlay(UWorld& InWorld)
                 Host->Seed = *Seed;
                 Host->Entry = Id;
                 Host->BasePort = FGHGalaxyHost::ListeningPort(InWorld);
-                Host->EntryDiameterM = State->GetChart().Generation.DiameterM;
             }
             if (Host->Seed == *Seed && (!Child || Child->Planet == Id))
+            {
                 Host->Worlds.Add(Id, &InWorld);
+                // 开星时刷新已发布的预览，所选模板与直径始终取自真实世界。
+                for (const auto& Pair : Host->Worlds)
+                    if (const auto* World = Pair.Value.Get())
+                        if (auto* Game = World->GetGameState<AGHGalaxyGameState>())
+                        {
+                            Game->Chart.DescribeSites(Game->Catalogs());
+                            Game->ForceNetUpdate();
+                        }
+            }
         }
     }
     if (!PublicMap)

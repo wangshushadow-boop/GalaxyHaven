@@ -2198,8 +2198,8 @@
       "definition": "GHJourneyParams.inl",
       "scenario": "TransactionReplay",
       "consumers": [
-        "GalaxyHavenClient/Private/UI/Journey/GHCampPanel.cpp",
-        "GalaxyHavenGameplay/Private/Facility/GHFieldStation.cpp"
+        "GalaxyHavenGameplay/Private/Facility/GHFieldStation.cpp",
+        "GalaxyHavenGameplay/Private/Facility/GHPublicStations.cpp"
       ]
     },
     {

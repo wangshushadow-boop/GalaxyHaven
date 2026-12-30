@@ -1,5 +1,7 @@
 #include "Planet/GHPlanetCatalog.h"
 #include "Galaxy/GalaxyMap.h"
+#include "Galaxy/GHGalaxyGameState.h"
+#include "Engine/World.h"
 #include <gametools/voxel/demand.hpp>
 
 int32 FGHPlanetDefinition::DiameterFor(uint32 GalaxySeed) const
@@ -10,11 +12,24 @@ int32 FGHPlanetDefinition::DiameterFor(uint32 GalaxySeed) const
 
 const FGHPlanetDefinition* UGHPlanetCatalog::StartSite(const FString& Requested, bool bPreset) const
 {
-    if (!bPreset) return Find(Requested.IsEmpty() ? DefaultId : Requested);
-    // 预设只应用于明确登记的家园，不能把种子单独套到公共星位。
-    if (!Requested.IsEmpty() || PresetHomeId.IsEmpty()) return nullptr;
-    const auto* Home = Find(PresetHomeId);
-    return Home && Home->HomeSlot > 0 ? Home : nullptr;
+    const auto* Site = Find(Requested.IsEmpty() ? DefaultId : Requested);
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+    if (!bPreset) return Site;
+    if (!Requested.IsEmpty()) return nullptr;
+    const auto* Home = Planets.FindByPredicate([](const auto& P){ return P.Role == EGHPlanetRole::TestHome; });
+    return Home ? Find(Home->Id) : nullptr;
+#else
+    return !bPreset && Site && Site->Role != EGHPlanetRole::TestHome ? Site : nullptr;
+#endif
+}
+
+bool UGHPlanetCatalog::CanFly(const FString& From, const FString& To, bool bTestHome) const
+{
+    const auto* A = Find(From);
+    const auto* B = Find(To);
+    if (!A || !B || A == B) return false;
+    if (A->Role == EGHPlanetRole::TestHome || B->Role == EGHPlanetRole::TestHome) return bTestHome;
+    return A->Role == EGHPlanetRole::Hub || B->Role == EGHPlanetRole::Hub;
 }
 
 bool FGHStreamingRadii::Valid() const
@@ -37,6 +52,9 @@ const FGHPlanetDefinition* UGHPlanetCatalog::Find(const FString& Id) const
     if (D->HomeSlot < 0 || (D->HomeSlot
         ? !D->Id.Equals(TEXT("H") + LexToString(D->HomeSlot), ESearchCase::CaseSensitive)
         : !GH::Galaxy::IsPublicSite(TCHAR_TO_UTF8(*D->Id)))) return nullptr;
+    const bool bCenter = D->Id.Equals(UTF8_TO_TCHAR(GH::Galaxy::CentralId), ESearchCase::CaseSensitive);
+    if ((D->Role == EGHPlanetRole::Hub) != bCenter || (D->Role == EGHPlanetRole::TestHome) != (D->HomeSlot > 0) ||
+        (bCenter && !D->WildMonsterIds.IsEmpty())) return nullptr;
     const auto* Radii = Policy(D->Streaming);
     return Radii && Radii->Valid() ? D : nullptr;
 }
@@ -61,13 +79,17 @@ FString UGHPlanetCatalog::Validate(const TSet<FString>& TemplateIds) const
         if (!HasTemplate(Name) || Keys.Contains(Name)) return TEXT("资源林模板缺失或重复 ") + Name;
         Keys.Add(Name);
     }
-    if (!Find(DefaultId)) return TEXT("默认星球无效 ") + DefaultId;
-    if (!PresetHomeId.IsEmpty() && !StartSite({}, true)) return TEXT("预设目标须为已登记的家园 ") + PresetHomeId;
+    const auto* Hub = Find(DefaultId);
+    if (!Hub || Hub->Role != EGHPlanetRole::Hub) return TEXT("默认入口须为中央主星 ") + DefaultId;
+    bool bResource = false, bHome = false;
     Keys.Reset();
     for (const auto& D : Planets)
     {
         if (Keys.Contains(D.Id) || !Find(D.Id))
             return TEXT("登陆定义无效或重复 ") + D.Id;
+        if (bHome && D.Role == EGHPlanetRole::TestHome) return TEXT("测试家园重复 ") + D.Id;
+        bHome |= D.Role == EGHPlanetRole::TestHome;
+        bResource |= D.Role == EGHPlanetRole::Resource;
         Keys.Add(D.Id);
         TSet<FString> Used;
         for (const auto& Name : D.Templates)
@@ -76,5 +98,28 @@ FString UGHPlanetCatalog::Validate(const TSet<FString>& TemplateIds) const
             Used.Add(Name);
         }
     }
+    if (!bResource) return TEXT("至少开放一颗往返主星的资源星");
     return {};
+}
+
+namespace GH::Planet
+{
+    EGHPlanetRole Role(const UWorld& World)
+    {
+        const auto* State = World.GetGameState<AGHGalaxyGameState>();
+        return State ? State->Planet().Role() : EGHPlanetRole::Hub;
+    }
+
+    bool CrossesProtected(const UWorld& World, FVector FromCm, FVector ToCm, double MarginCm)
+    {
+        const auto Kind = Role(World);
+        if (Kind != EGHPlanetRole::Resource) return Kind == EGHPlanetRole::Hub;
+        const auto& Planet = World.GetGameState<AGHGalaxyGameState>()->Planet();
+        const auto Terrain = Planet.Terrain();
+        if (!Terrain || FromCm.ContainsNaN() || ToCm.ContainsNaN() || !FMath::IsFinite(MarginCm)) return true;
+        // 直径 18 米的台地包含落点、站点和登船区。按完整作用范围判定越界挖掘和弹道。
+        const FVector Center = Planet.Frame().ToWorld(Terrain->Landmarks().Plateau);
+        const FVector Nearest = FromCm == ToCm ? FromCm : FMath::ClosestPointOnSegment(Center, FromCm, ToCm);
+        return FVector::DistSquared(Center, Nearest) <= FMath::Square(SafeRadiusCm + FMath::Max(0., MarginCm));
+    }
 }

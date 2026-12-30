@@ -1,4 +1,5 @@
 #include "Combat/GHBeast.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "Combat/GHArrowTicks.h"
 #include "Combat/GHImpactEvent.h"
 #include "Components/SceneComponent.h"
@@ -31,7 +32,8 @@ bool AGHBeast::HasSightFrom(const FVector& Position, const AGHPlanetCharacter& C
 {
     if (Stats) ++Stats->Candidates;
     if (!Character.IsPlayerControlled() || Character.Health() <= 0 || Character.GetWorld() != GetWorld() ||
-        FVector::DistSquared(Character.GetActorLocation(), Position) > FMath::Square(Range)) return false;
+        FVector::DistSquared(Character.GetActorLocation(), Position) > FMath::Square(Range) ||
+        GH::Planet::CrossesProtected(*GetWorld(), Position, Character.GetActorLocation())) return false;
     FCollisionQueryParams Query(SCENE_QUERY_STAT(BeastSight), true, &Character);
     Query.AddIgnoredActor(this);
     const FVector Eye = GH::Combat::PlayerEye(Character.GetActorLocation(), Character.GetActorUpVector());
@@ -42,7 +44,8 @@ bool AGHBeast::Strike(AGHPlanetCharacter& Pawn, int32 Power, FGHImpactEvent& Eve
 {
     using namespace gametools::combat;
     if (!HasAuthority() || Health() <= 0 || Pawn.Health() <= 0 || DrainBp < 0 || DrainBp > full_bp ||
-        Event.Encounter != Encounter() || Event.Life != Pawn.Actions().Life()) return false;
+        Event.Encounter != Encounter() || Event.Life != Pawn.Actions().Life() ||
+        GH::Planet::Protected(*GetWorld(), GetActorLocation())) return false;
     const DamagePart Parts[]{{Power}};
     const auto Hit = resolve_strike({Parts}, {Health()});
     if (Hit.status != HitStatus::Success) return false;

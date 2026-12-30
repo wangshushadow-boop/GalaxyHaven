@@ -1,6 +1,7 @@
 #include "UI/Surface/SGHPlanetView.h"
 #include "Combat/GHMeleeContact.h"
 #include "Combat/GHCombatTarget.h"
+#include "Facility/GHFieldStation.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "UI/Building/GHBuildText.h"
 #include "UI/GHUIStyle.h"
@@ -13,6 +14,33 @@
 #include "Fonts/FontMeasure.h"
 #include "UI/GHUIDrawing.h"
 
+static void DrawStationLabels(const APawn& Player, const UGHPlayerSettings& Settings, const FGHCameraProjection& Projection,
+    const FGeometry& Geo, FSlateWindowElementList& Out, int32 Layer)
+{
+    using namespace GH::UIStyle;
+    const auto Font = FCoreStyle::GetDefaultFontStyle("Bold", 11);
+    const auto Measure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+    const auto Label = [&](EGHStationSite Site, const FText& Title, FLinearColor Tint)
+    {
+        const auto* Station = AGHFieldStation::StationAt(*Player.GetWorld(), Site);
+        if (!Station || !Station->IsAreaActive()) return;
+        const FVector P = Station->GetActorLocation();
+        const double Meters = FVector::Distance(P, Player.GetActorLocation()) * .01;
+        FVector2f Point;
+        if (Meters > 48. || !Projection.Project(P + Station->GetActorUpVector() * 205., Point)) return;
+        const auto Text = FString::Printf(TEXT("%s   %.1f m"), *Settings.Hint(Title, true).ToString(), Meters);
+        const FVector2f Size(Measure->Measure(Text, Font));
+        const FVector2f Corner = Point - FVector2f(Size.X * .5f, Size.Y);
+        FSlateDrawElement::MakeBox(Out, Layer, Geo.ToPaintGeometry(Size + FVector2f(16,8),
+            FSlateLayoutTransform(Corner - FVector2f(8,4))), Frame());
+        FSlateDrawElement::MakeText(Out, Layer + 1, Geo.ToPaintGeometry(Size, FSlateLayoutTransform(Corner)),
+            Text, Font, ESlateDrawEffect::None, Tint);
+    };
+    Label(EGHStationSite::Service, INVTEXT("J   任务 · 商店 · 技能"), Gold);
+    Label(EGHStationSite::Port, INVTEXT("M   星港 · 免费航班"), Cyan);
+    Label(EGHStationSite::Training, INVTEXT("J   训练场"), Alert);
+}
+
 int32 SGHPlanetView::OnPaint(const FPaintArgs& Args, const FGeometry& Geo, const FSlateRect& Clip,
     FSlateWindowElementList& Out, int32 Layer, const FWidgetStyle& Style, bool Enabled) const
 {
@@ -23,7 +51,11 @@ int32 SGHPlanetView::OnPaint(const FPaintArgs& Args, const FGeometry& Geo, const
         const auto Projection = Camera.RenderProjection(Geo);
         if (Projection && bNetworkPlayer && !Modes.PanelOpen())
         {
-            if (!Modes.Building()) DrawWildlife(Projection, Geo, Out, Layer + 1);
+            if (!Modes.Building())
+            {
+                DrawStationLabels(*Walker.Get(), *Preferences, Projection, Geo, Out, Layer);
+                DrawWildlife(Projection, Geo, Out, Layer + 1);
+            }
             DrawImpacts(Projection, Geo, Out, Layer + 2);
         }
         if (Projection && (!Modes.BagOpen() || EntryDrag().Pulling()))

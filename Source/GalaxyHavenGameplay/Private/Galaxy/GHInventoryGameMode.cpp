@@ -10,6 +10,7 @@
 #include "Debug/GHDebug.h"
 #include "Engine/NetConnection.h"
 #include "Engine/World.h"
+#include "Facility/GHFieldStation.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Galaxy/GHPlayerIdentity.h"
 #include "GameFramework/PlayerState.h"
@@ -49,13 +50,14 @@ bool AGHInventoryGameMode::Join(AGHInventoryPlayerController& Player, const FStr
     if (Id == INDEX_NONE) return false;
     auto* Host = FGHGalaxyHost::For(*GetWorld());
     auto* State = GetGameState<AGHGalaxyGameState>();
-    if (!Host || !State || !State->Planet().Terrain()) return false;
+    if (!Host || !State || !State->Planet().Terrain() || !State->Planet().Error().IsEmpty()) return false;
     const auto& Planet = State->GetChart().Generation.PlanetId;
     auto& Slot = Host->Players.FindOrAdd(Id);
-    if (!Slot.Admits(Planet, Host->Entry, FPlatformTime::Seconds())) return false;
+    const double Now = FPlatformTime::Seconds();
+    if (Host->Worlds.FindRef(Planet).Get() != GetWorld() || !Slot.Admits(Planet, Host->Entry, Now)) return false;
     // 启动器总连接入口世界。离线重登先回到上次确认的星球，不在入口发放或搬动库存。
     if (Slot.Offline && Planet == Host->Entry && Slot.Current != Planet &&
-        (Slot.Destination != Planet || Slot.Deadline <= FPlatformTime::Seconds()))
+        (Slot.Destination != Planet || Slot.Deadline <= Now))
     {
         auto* Home = Host->Worlds.FindRef(Slot.Current).Get();
         const int32 Port = Home ? FGHGalaxyHost::ListeningPort(*Home) : 0;
@@ -63,11 +65,20 @@ bool AGHInventoryGameMode::Join(AGHInventoryPlayerController& Player, const FStr
         Player.ClientTravel(FString::Printf(TEXT("127.0.0.1:%d"), Port), TRAVEL_Absolute);
         return true;
     }
-    // 新端可能先于旧连接 Logout 到达。先停旧角色和同步，确保只移交一份权益。
-    if (auto* Previous = Slot.Online.Get()) Previous->Disconnect();
-    if (!Slot.Online.IsExplicitlyNull()) return false;
+    if (!Slot.Current.IsEmpty() && Planet != Slot.Current)
+    {
+        const auto* Catalog = GetDefault<UGHPlanetCatalog>();
+        const auto* Entry = Catalog->Find(Host->Entry);
+        if (!Entry || !Slot.Offline || Slot.Destination != Planet || Slot.Deadline <= Now ||
+            !Catalog->CanFly(Slot.Current, Planet, Entry->Role == EGHPlanetRole::TestHome)) return false;
+    }
     if (Slot.Offline && !Slot.CheckArrival(*GetWorld(), Planet, Slot.Offline->Inventory.Snapshot,
-        Slot.Offline->Session.Journal).IsEmpty()) return false;
+        Slot.Offline->Session.Journal).IsEmpty())
+    {
+        Slot.Destination.Reset();
+        Slot.Deadline = 0.;
+        return false;
+    }
     auto Data = Slot.Offline ? MoveTemp(*Slot.Offline) : FGHOfflinePlayer{};
     Slot.Offline.Reset();
     Slot.Arrive(Planet, Data);
@@ -197,7 +208,7 @@ void AGHInventoryPlayerController::ServerIdentify_Implementation(const FString& 
         return RejectLanding(INVTEXT("玩家身份无效或已在线，请检查本局玩家槽。"));
     if (!Session->IsBound()) return; // 已重定向到上次登录的星球。
     if (auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>()) State->Planet().Open();
-    ChooseLanding(true);
+    ChooseLanding();
 }
 
 void AGHInventoryPlayerController::Disconnect()
@@ -215,7 +226,7 @@ void AGHInventoryPlayerController::Destroyed()
     Super::Destroyed();
 }
 
-void AGHInventoryPlayerController::ChooseLanding(bool bTryPeer)
+void AGHInventoryPlayerController::ChooseLanding()
 {
     auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     const auto Terrain = State ? State->Planet().Terrain() : nullptr;
@@ -225,19 +236,7 @@ void AGHInventoryPlayerController::ChooseLanding(bool bTryPeer)
         return;
     }
 
-    LandingPeer.Reset();
-    FVector Focus = State->Planet().Frame().ToWorld(Terrain->Landmarks().Plateau);
-    if (bTryPeer)
-    {
-        for (auto It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
-        {
-            auto* Peer = It->IsValid() ? It->Get()->GetPawn<AGHPlanetCharacter>() : nullptr;
-            if (!IsValid(Peer) || Peer->Health() <= 0) continue;
-            Focus = Peer->GetActorLocation();
-            LandingPeer = Peer;
-            break;
-        }
-    }
+    const FVector Focus = State->Planet().Frame().ToWorld(Terrain->Landmarks().Plateau);
     // 双端从同一个整厘米中心和固定半径导出块键，客户端不能提交加载坐标。
     BeginRegion(LastRegion + 1, Focus.GridSnap(1.));
     ClientLandingRegion(LandingRegion, LandingFocus);
@@ -282,14 +281,6 @@ void AGHInventoryPlayerController::EndPlay(const EEndPlayReason::Type Reason)
     Super::EndPlay(Reason);
 }
 
-bool AGHInventoryPlayerController::LostLandingPeer() const
-{
-    if (LandingPeer.IsExplicitlyNull()) return false;
-    const auto* Peer = LandingPeer.Get();
-    return !Peer || !Peer->GetController() || Peer->Health() <= 0 ||
-        FVector::DistSquared(Peer->GetActorLocation(), LandingFocus) > FMath::Square(400.);
-}
-
 void AGHInventoryPlayerController::PollLanding()
 {
     if (!LandingRegion) return;
@@ -312,8 +303,6 @@ void AGHInventoryPlayerController::PollLanding()
         return;
     }
     if (!Scene) return;
-    // 只重选本连接的目标。旧区域不再保留，已经发出的地形和建筑仍按原批次追平。
-    if (HasAuthority() && LostLandingPeer()) return ChooseLanding(false);
     if (!LandingScene.IsValid())
     {
         if (!Scene->SetLandingRegion(*this, LandingRegion, LandingFocus))
@@ -342,6 +331,7 @@ void AGHInventoryPlayerController::PollLanding()
         }
         const uint32 Batch = BuildingSync->ReadyBatch();
         if (!Batch || ConfirmedBatch == Batch || !State->Planet().Structures().IsReady() ||
+            !AGHFieldStation::Ready(*GetWorld()) ||
             !Scene->LandingCovered(*this, BuildingSync->ConfirmedKeys()) ||
             !Scene->LandingDigest(*this, LandingRegion, false, CRC)) return;
         ConfirmedBatch = Batch;
@@ -418,8 +408,8 @@ void AGHInventoryPlayerController::LandOnSurface()
     auto* Scene = LandingScene.Get();
     if (!Scene->Land(*this))
     {
-        if (!LandingPeer.IsExplicitlyNull()) ChooseLanding(false);
-        else RejectLanding(INVTEXT("服务端未找到安全落点。"));
+        // 归属已提交。保留落地区订阅，等站点就绪或其他玩家腾出位置后重新检查现场。
+        GetWorldTimerManager().SetTimer(LandingTimer, this, &ThisClass::PollLanding, .5f, true);
         return;
     }
     const auto* Identity = GetPlayerState<APlayerState>();

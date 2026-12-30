@@ -11,6 +11,10 @@
 #include "Journey/GHJourneyPlans.h"
 #include "Misc/ScopeExit.h"
 #include "Inventory/GHMaterials.h"
+#include "Inventory/GHInventoryComponent.h"
+#include "Inventory/WoodTransfer.h"
+#include "Economy/GHTradePlans.h"
+#include "Players/GHPlayerSession.h"
 #include "Players/GHProgressPlans.h"
 #include "Data/GHOfferCatalog.h"
 #include "Misc/AutomationTest.h"
@@ -205,14 +209,14 @@ bool FGHQuestCatalogTest::RunTest(const FString&)
             Task.CanSummon() && !Task.CampHunt())) return false;
         FAmounts Amounts{};
         Amounts[Wood] = 2;
+        const auto Gather = [&](int32 Operation){ return CreditGather(Task, Amounts, Operation, EGHPlanetRole::TestHome); };
         TestTrue(TEXT("击杀和其他材料均不推进采集"), !CreditDefeat(Task, Kind::Defeat, DefaultMonster) &&
-            !CreditGather(Task, Amounts, 11) && !Task.Get(5291).Progress && Task.Get(5291).LastGatherOperation == 10);
+            !Gather(11) && !Task.Get(5291).Progress && Task.Get(5291).LastGatherOperation == 10);
         Amounts[Metal] = -1;
-        TestTrue(TEXT("非正收益无效"), !CreditGather(Task, Amounts, 11) && Task.Get(5291).LastGatherOperation == 10);
+        TestTrue(TEXT("非正收益无效"), !Gather(11) && Task.Get(5291).LastGatherOperation == 10);
         Amounts[Metal] = 3;
         TestTrue(TEXT("只记本次入包的目标数量，拒绝接单前、重复和过期操作"),
-            !CreditGather(Task, Amounts, -1) && !CreditGather(Task, Amounts, 10) &&
-            CreditGather(Task, Amounts, 12) && !CreditGather(Task, Amounts, 12) && !CreditGather(Task, Amounts, 11) &&
+            !Gather(-1) && !Gather(10) && Gather(12) && !Gather(12) && !Gather(11) &&
             Task.Get(5291).Progress == 3 && Task.Get(5291).LastGatherOperation == 12 && GH::Players::TurnIn(Task, 5291, Purse) == EGHResult::NotReady);
         auto& Row = GatherRows.Quests.Last();
         const int32 MetalVersion = Offers.Version;
@@ -227,8 +231,8 @@ bool FGHQuestCatalogTest::RunTest(const FString&)
         Row.Enabled = TEXT("Off");
         TestTrue(TEXT("停用恢复默认目录，已接目标不变"), Publish().IsEmpty() && !Offers.Find(5291) &&
             Offers.Version == DefaultVersion && Task.Get(5291).Material == Metal && Task.Get(5291).Progress == 3);
-        TestTrue(TEXT("进度封顶，报酬只能领取一次"), CreditGather(Task, Amounts, 14) &&
-            Task.Get(5291).Stage == EGHQuest::Ready && Task.Get(5291).Progress == 5 && !CreditGather(Task, Amounts, 15) &&
+        TestTrue(TEXT("进度封顶，报酬只能领取一次"), Gather(14) &&
+            Task.Get(5291).Stage == EGHQuest::Ready && Task.Get(5291).Progress == 5 && !Gather(15) &&
             GH::Players::TurnIn(Task, 5291, Purse) == EGHResult::Success && GH::Players::TurnIn(Task, 5291, Purse) == EGHResult::Already &&
             Purse.Balance == 75 && CheckAcceptQuest(Task, 5291) == EGHResult::Already);
     }
@@ -385,7 +389,56 @@ bool FGHQuestCatalogTest::RunTest(const FString&)
     auto* Live = Game ? Game->FindComponentByClass<UGHWorldCatalogs>() : nullptr;
     if (!TestNotNull(TEXT("独立测试世界目录"), Live)) return false;
     World->SetGameState(Game);
-    Live->Publish(TEXT("H1"));
+    Live->Publish(TEXT("C"));
+    {
+        using Role = EGHPlanetRole;
+        using Action = EGHAction;
+        using R = EGHResult;
+        using GH::Journey::StationAllows;
+        const auto* Guide = Live->Quests().Find(FirstVoyage);
+        if (!TestTrue(TEXT("首航使用正式采木委托"), Guide && Guide->Kind == Kind::Gather &&
+            Guide->Material == Wood && Guide->Target == 5 && Guide->Reward == 10)) return false;
+        for (auto Command : {Action::Accept, Action::TurnIn})
+            TestTrue(TEXT("首航仅在主星接交"), StationAllows(Role::Hub, Command, FirstVoyage) &&
+                !StationAllows(Role::Resource, Command, FirstVoyage) && !StationAllows(Role::TestHome, Command, FirstVoyage));
+        TestTrue(TEXT("大厅教学，资源星训练，公共站不产木或开放私人占地"),
+            StationAllows(Role::Hub, Action::Learn) && !StationAllows(Role::Resource, Action::Learn) &&
+            !StationAllows(Role::Hub, Action::Hunt) && StationAllows(Role::Resource, Action::Hunt) &&
+            !StationAllows(Role::Hub, Action::Harvest) && !StationAllows(Role::Resource, Action::Harvest) &&
+            !StationAllows(Role::Resource, Action::BuildMill) && StationAllows(Role::TestHome, Action::BuildMill));
+
+        FGHJournal Journal;
+        FGHInventorySnapshot Bag;
+        FAmounts WoodBatch{};
+        WoodBatch[Wood] = InitialBag;
+        Bag.Layout.Initialize(WoodBatch);
+        Bag.Revision = 1;
+        auto& Task = Journal.Quest;
+        if (!TestTrue(TEXT("初始库存不作进度，非资源星不记账"),
+            GH::Players::PlanAcceptance(Journal, Guide, &Bag, &Task) == R::Success &&
+            !CreditGather(Task, WoodBatch, 2, Role::Hub) && !CreditGather(Task, WoodBatch, 2, Role::TestHome) &&
+            !Task.Get(FirstVoyage).Progress && Bag.Quantity(Wood) == 5)) return false;
+        FGHQuestLog CopperTrip = Task;
+        FAmounts Partial{};
+        Partial[Wood] = 3;
+        TestTrue(TEXT("铜丘需两次真实采木，重复回执不计，进度封顶"),
+            CreditGather(CopperTrip, Partial, 2, Role::Resource) && !CreditGather(CopperTrip, Partial, 2, Role::Resource) &&
+            CopperTrip.Get(FirstVoyage).Progress == 3 && CreditGather(CopperTrip, Partial, 3, Role::Resource) &&
+            CopperTrip.Get(FirstVoyage).Progress == 5);
+        if (!TestTrue(TEXT("采木入包、交单不扣材料和重复交单不发奖"),
+            Bag.PlanMaterials(WoodBatch, EGrant::Gather) == EChange::Success &&
+            CreditGather(Task, WoodBatch, Bag.Revision, Role::Resource) &&
+            GH::Players::TurnIn(Task, FirstVoyage, Journal.Wallet) == R::Success &&
+            GH::Players::TurnIn(Task, FirstVoyage, Journal.Wallet) == R::Already &&
+            Bag.Quantity(Wood) == 10 && Journal.Wallet.Balance == 10)) return false;
+        const auto* Dash = Live->Skills().Find(GH::Skills::DefaultDash);
+        const auto* Sale = Live->Offers().Shops.Find(1002);
+        TestTrue(TEXT("学疾步再出售一批木材，最终剩 8 木和 4 星币"),
+            Dash && Sale && GH::Players::Learn(Journal.Skills, Journal.Wallet, Dash) == R::Success &&
+            GH::Players::Learn(Journal.Skills, Journal.Wallet, Dash) == R::Already && !Journal.Wallet.Balance &&
+            GH::Economy::Exchange(Sale, Bag, Journal.Wallet.Balance, World) == R::Success &&
+            Bag.Quantity(Wood) == 8 && Journal.Wallet.Balance == 4 && Journal.Skills.Knows(Dash->Id));
+    }
     auto* Store = World->GetSubsystem<UGHDebugTuning>();
     if (TestNotNull(TEXT("测试世界调参表"), Store))
     {

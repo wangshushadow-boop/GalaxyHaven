@@ -188,39 +188,19 @@ AGHPlanetCharacter* AGHPlanetCharacter::Land(APlayerController& Player, const UG
     Params.ObjectFlags |= RF_Transient;
     Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::DontSpawnIfColliding;
 
-    // 后到玩家优先靠近队友。台地上先用预留的两个位置，再逐圈搜索未被施工占用的地面。
+    // 预留双人落点优先。备用位只在台地切平面内搜索，逐个复核动态占用。
     const auto& Sites = Field->Landmarks();
-    const AGHPlanetCharacter* Neighbor = nullptr;
-    for (auto It = World->GetPlayerControllerIterator(); It; ++It)
-    {
-        if (!It->IsValid()) continue;
-        const auto* Peer = It->Get()->GetPawn<AGHPlanetCharacter>();
-        if (Peer && Peer->Health() > 0 && FVector::DistSquared(Peer->GetActorLocation(), FocusCm) <= FMath::Square(400.))
-        {
-            Neighbor = Peer;
-            break;
-        }
-    }
-    TArray<FVector, TInlineAllocator<72>> Spots;
-    if (Neighbor)
-    {
-        const FVector Local = Coordinates.ToLocal(Neighbor->GetActorLocation());
-        if (FVector::DistSquared(Local, Sites.Landing[1]) <= FMath::Square(4.)) Spots.Add(Sites.Landing[1]);
-        for (int32 I = 0; I < 8; ++I)
-            Spots.Add(Local + Neighbor->GetActorRightVector().RotateAngleAxis(I * 45., Neighbor->GetActorUpVector()) * 2.6);
-    }
-    const int32 Nearby = Spots.Num();
+    TArray<FVector, TInlineAllocator<18>> Spots;
     for (FVector Slot : Sites.Landing) Spots.Add(Slot);
     const FVector Normal = Sites.Plateau.GetSafeNormal();
-    const FVector Forward = FVector::VectorPlaneProject(Sites.Pass - Sites.Plateau, Normal).GetSafeNormal();
-    // 先找台地外沿。整片台地已建满或被挖空时，再向外围找安全地面。
-    for (double Distance : {6., 4., 2., 9., 12., 16., 24.})
+    const FVector Forward = (Sites.Plateau - (Sites.Landing[0] + Sites.Landing[1]) * .5).GetSafeNormal();
+    for (double Distance : {2.2, 5.})
     for (int32 I = 0; I < 8; ++I)
         Spots.Add(Sites.Plateau + Forward.RotateAngleAxis(I * 45., Normal) * Distance);
 
-    for (int32 I = 0; I < Spots.Num(); ++I)
+    for (const FVector Spot : Spots)
     {
-        const FVector Up = Spots[I].GetSafeNormal();
+        const FVector Up = Spot.GetSafeNormal();
         // 只选外层地表。采空后射线不得穿过洞口，把角色放到远低于天然表面的洞底。
         const double Floor = Field->Radius() + Field->SurfaceHeight(Up);
         FHitResult Hit;
@@ -232,8 +212,7 @@ AGHPlanetCharacter* AGHPlanetCharacter::Land(APlayerController& Player, const UG
             FVector::DistSquared(Bottom, FocusCm) > Limit * Limit) continue;
         if (!GH::Planet::TraceGround(*World, Hit, Top, Bottom, Query, Up, GH::Planet::LandingMinUp)) continue;
         const FVector Start = Hit.ImpactPoint + Up * Lift;
-        if (I < Nearby && FVector::DistSquared(Start, Neighbor->GetActorLocation()) > FMath::Square(400.)) continue;
-        const FRotator Facing = FRotationMatrix::MakeFromZX(Up, Sites.Pass).Rotator();
+        const FRotator Facing = FRotationMatrix::MakeFromZX(Up, Forward).Rotator();
         if (!GH::Planet::CapsuleFits(*World, *Capsule, Start, Facing.Quaternion(), Query)) continue;
         auto* Walker = World->SpawnActor<AGHPlanetCharacter>(Start, Facing, Params);
         if (!Walker) continue;
@@ -241,6 +220,8 @@ AGHPlanetCharacter* AGHPlanetCharacter::Land(APlayerController& Player, const UG
         Player.Possess(Walker);
         if (Player.GetPawn() == Walker)
         {
+            Walker->LandingPose = FTransform(FRotationMatrix::MakeFromZX(Normal, Forward).ToQuat(),
+                Coordinates.ToWorld(Sites.Plateau) + Normal * Lift);
             const double Relief = (Coordinates.ToLocal(Hit.ImpactPoint).Size() - Field->Radius()) * 100.;
             UE_LOG(LogTemp, Display, TEXT("GalaxyHaven landing: up=%s relief=%.1fcm"), *Up.ToString(), Relief);
             return Walker;
@@ -316,7 +297,6 @@ void AGHPlanetCharacter::ClientPickupFailed_Implementation(EGHResult Result)
 void AGHPlanetCharacter::UnPossessed()
 {
     TransferUntil = 0.;
-    bReturnNearby = false;
     if (auto* Bag = GetController() ? GetController()->FindComponentByClass<UGHInventoryComponent>() : nullptr)
     {
         if (Bag->WearChanged.IsBoundToObject(&Hands())) Bag->WearChanged.Unbind();

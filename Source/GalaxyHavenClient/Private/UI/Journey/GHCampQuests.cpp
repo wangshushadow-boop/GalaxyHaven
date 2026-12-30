@@ -8,6 +8,7 @@
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Quest/GHQuestCatalog.h"
+#include "Journey/GHJourneyPlans.h"
 
 namespace GH::Camp
 {
@@ -84,20 +85,30 @@ namespace GH::Camp
         const bool bAccept = Stage == EGHQuest::Available;
         const auto Command = bAccept ? A::Accept : Stage == EGHQuest::Ready ? A::TurnIn : A::Hunt;
         const FEntryAction Entry{Owner, Command, Offer.Id, Version};
-        const auto Caption = FText::FromString(bAccept ?
+        const auto Role = Planet::Role(*Owner->GetWorld());
+        const bool bLocal = Journey::StationAllows(Role, Command, Offer.Id);
+        FString Title = bAccept ?
             FString::Printf(TEXT("接取%s   ·   %s ×%d   +%d 星币"), *Offer.Label,
                 *QuestTarget(Owner->GetWorld(), Offer), Offer.Target, Offer.Reward) :
             Stage == EGHQuest::Claimed ? Quest.Label + TEXT("   ·   已领赏") :
             FString::Printf(TEXT("%s%s   ·   %s %d/%d   +%d 星币"),
-                Stage == EGHQuest::Ready ? TEXT("交单 ") : Quest.CampHunt() ? TEXT("召唤 ") : TEXT(""),
-                *Quest.Label, *QuestTarget(Owner->GetWorld(), Quest), Quest.Progress, Quest.Target, Quest.Reward));
+                Stage == EGHQuest::Ready ? TEXT("交单 ") : Quest.CampHunt() && bLocal ? TEXT("召唤 ") : TEXT(""),
+                *Quest.Label, *QuestTarget(Owner->GetWorld(), Quest), Quest.Progress, Quest.Target, Quest.Reward);
+        if (Stage != EGHQuest::Claimed)
+        {
+            if (Offer.Id == Quests::FirstVoyage)
+                Title += TEXT("\n推荐 A1 初林野外用钻机伐木 · 回 C 接交");
+            else if ((bAccept ? Offer.Kind : Quest.Kind) == EGHQuestKind::Defeat)
+                Title += TEXT("\n资源星训练场召唤 · 服务站交单");
+        }
+        const auto Caption = FText::FromString(Title);
         // 列表追踪目录、任务和背包版本。每行只在刷新和真正点击时试算接单，避免逐帧复制任务日志。
-        const auto Result = bAccept ? Entry.CheckAcceptance() : EGHResult::Success;
+        const auto Result = bAccept && bLocal ? Entry.CheckAcceptance() : EGHResult::Success;
         const auto Tip = Result == EGHResult::Success ? Caption :
             FText::Format(INVTEXT("{0}\n{1}"), Caption, FText::FromString(ResultName(Result, A::Accept)));
         const auto Enabled = [Entry, Stage, Result]
         {
-            if (Result != EGHResult::Success || !CanCommand(Entry.Journal, Entry.Command)) return false;
+            if (Result != EGHResult::Success || !CanCommand(Entry.Journal, Entry.Command, nullptr, Entry.Id)) return false;
             const auto& Current = Entry.Journal->State().Quest.Get(Entry.Id);
             return Current.Stage == Stage && (Stage == EGHQuest::Available || Stage == EGHQuest::Ready || Current.CampHunt());
         };

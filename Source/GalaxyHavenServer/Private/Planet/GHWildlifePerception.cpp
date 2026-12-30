@@ -1,4 +1,5 @@
 #include "Planet/GHWildlife.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "Combat/GHCombatTarget.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
@@ -61,7 +62,8 @@ AGHPlanetCharacter* GH::AI::FPlayerRef::Resolve(const UWorld* World) const
 {
     auto* Player = Pawn.Get();
     return Player && Player->GetWorld() == World && Player->IsPlayerControlled() &&
-        Player->Health() > 0 && Player->Actions().Life() == Life ? Player : nullptr;
+        Player->Health() > 0 && Player->Actions().Life() == Life &&
+        !GH::Planet::Protected(*World, Player->GetActorLocation()) ? Player : nullptr;
 }
 
 // 在巢心时，玩家到野兽和到巢心的距离相同。领地外仍只能在撕咬距离内发现玩家。

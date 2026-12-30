@@ -102,6 +102,7 @@ private:
     friend class FGHWildPopulationTest;
     friend class FGHHouseSceneTest;
     int32 FailBlueprintPart = INDEX_NONE;
+    double NextPerfSample = 0.;
 #endif
     friend class FGHHomeTest;
     void Start(AGHGalaxyGameState& OwnerState, bool bReopen);

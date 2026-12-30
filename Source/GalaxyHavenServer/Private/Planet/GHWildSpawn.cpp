@@ -1,4 +1,5 @@
 #include "Planet/GHWildlife.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Planet/GHHomeScene.h"
@@ -46,7 +47,8 @@ FSpawnResult UGHWildlife::ProbeSurface(FVector Up, FVector Heading, ESpawnSite S
     if (!GH::AI::Ground(World, Coordinates, Up, Top, Floor - 200., Center))
         return SpawnRejected(ESpawnReject::Support);
     const FVector FootM = Coordinates.ToLocal(Center - Up * AGHWildBeast::BodyHeight);
-    if (Site != ESpawnSite::Target && Field->IsReserved(FootM)) return SpawnRejected(ESpawnReject::Reserved);
+    if (GH::Planet::Protected(World, Center, GH::AI::WildClearance) ||
+        (Site != ESpawnSite::Target && Field->IsReserved(FootM))) return SpawnRejected(ESpawnReject::Reserved);
     if (Site == ESpawnSite::Natural)
     {
         const auto Env = Field->Environment(Up);

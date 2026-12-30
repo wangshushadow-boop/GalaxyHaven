@@ -1,4 +1,5 @@
 #include "Planet/GHTerrainToolComponent.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Interaction/GHSiteRay.h"
 #include "Planet/GHHomeScene.h"
@@ -139,6 +140,18 @@ ESiteResult UGHTerrainToolComponent::TraceBrush(GH::Planet::FTerrainBrush Brush,
     if (!Brush.IsValid()) return ESiteResult::Miss;
     const auto Result = TraceTerrain(Character(),Eye,Aim,Hit,Stroke);
     if (Result != ESiteResult::Ready) return Result;
+    if (Protected(*GetWorld(), Character().GetActorLocation())) return ESiteResult::Protected;
+    if (Hit.GetComponent() && Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface")))
+    {
+        // 贴壁挖掘会变成隧道，保护范围覆盖从实际命中面到洞底的整段笔刷。
+        auto Actual = Brush;
+        Actual.FitSurface(Hit, Aim);
+        const FVector End = Actual.Tool == ETool::Tunnel ?
+            Hit.ImpactPoint + Aim.GetSafeNormal() * (Actual.LengthM * 100.) : Hit.ImpactPoint;
+        if (CrossesProtected(*GetWorld(), Hit.ImpactPoint, End, Actual.RadiusCm())) return ESiteResult::Protected;
+    }
+    else if (Protected(*GetWorld(), Hit.ImpactPoint, Cast<AGHFallenRock>(Hit.GetActor()) ? Brush.RadiusCm() : 0.))
+        return ESiteResult::Protected;
     if (!Hit.GetComponent()) return Stroke && Brush.Tool == ETool::Dig ? ESiteResult::Ready : ESiteResult::Miss;
     if (Brush.Tool == ETool::Dig)
     {
@@ -227,7 +240,11 @@ void UGHTerrainToolComponent::ServerEditTerrain_Implementation(const FGHTerrainR
         Request.Eye.ContainsNaN() || !Request.Aim.IsNormalized() || Request.ImpactPoint.ContainsNaN()) return;
     const double Now = GetWorld()->GetTimeSeconds();
     if (Now < NextEditTime) return;
-    NextEditTime = Now + GH::Debug::Read(GetWorld(), EGHParam::TerrainInterval) / 1000.;
+    const auto Applied = [&](FVector Point)
+    {
+        NextEditTime = Now + GH::Debug::Read(GetWorld(), EGHParam::TerrainInterval) / 1000.;
+        Walker.Hands().StartUse(Point);
+    };
     // 由角色和当前工具限定作用区。区外修改不影响射线，区内仍须重新瞄准。
     auto& Structures = State->Planet().Structures();
     Structures.AdvanceBurns();
@@ -255,14 +272,15 @@ void UGHTerrainToolComponent::ServerEditTerrain_Implementation(const FGHTerrainR
         const auto* Stroke = Request.DrillStroke && Request.DrillStroke == LastCut.Id &&
             Request.TargetPiece == LastCut.TargetId && !Request.MovingTarget.IsStale() &&
             Request.MovingTarget == LastCut.Moving && Request.TreeId == INDEX_NONE ? &LastCut : nullptr;
-        const auto Result = TraceTerrain(Walker,Request.Eye,Request.Aim,Hit,Stroke);
+        const auto Result = TraceBrush(Brush, Request.Eye, Request.Aim, Hit, Stroke);
+        if (Result == ESiteResult::Protected) Feedback = INVTEXT("保护区禁止采集或破坏");
         if (Result == ESiteResult::Pending)
             Feedback = GH::Building::PlacementMessage(GH::Building::EPlacement::Pending);
         const bool bApplied = Walker.HeldItem() == EGHHeldItem::Drill && Result == ESiteResult::Ready &&
             (Hit.GetComponent() || Stroke) &&
             FVector::DistSquared(Request.ImpactPoint,Hit.ImpactPoint) <= FMath::Square(MovingTarget ? 60. : 2.) &&
             DrillObject(Hit,Request,Brush,Feedback);
-        if (bApplied) Walker.Hands().StartUse(Hit.ImpactPoint);
+        if (bApplied) Applied(Hit.ImpactPoint);
         else if (Feedback.IsEmpty()) Feedback = INVTEXT("目标已变化，请重新瞄准");
         ClientBrushResult(bApplied,Feedback);
         return;
@@ -278,7 +296,7 @@ void UGHTerrainToolComponent::ServerEditTerrain_Implementation(const FGHTerrainR
     const bool bSuccess = !EditTerrain(Brush, Request.Eye, Request.Aim, &Request.ImpactPoint, &Message).IsEmpty();
     if (!bSuccess && Message.IsEmpty())
         Message = NSLOCTEXT("GHPlanet", "Rejected", "施工未生效，请检查目标与周围玩家后重试");
-    if (bSuccess) Walker.Hands().StartUse(Request.ImpactPoint);
+    if (bSuccess) Applied(Request.ImpactPoint);
     ClientBrushResult(bSuccess, Message);
 }
 
@@ -298,6 +316,7 @@ TArray<FIntVector> UGHTerrainToolComponent::EditTerrain(GH::Planet::FTerrainBrus
     const auto Result = TraceBrush(Brush, Eye, Aim, Hit);
     if (Result != ESiteResult::Ready || !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface")))
     {
+        if (Feedback && Result == ESiteResult::Protected) *Feedback = INVTEXT("保护区禁止地形编辑");
         if (Feedback && Result == ESiteResult::Pending)
             *Feedback = GH::Building::PlacementMessage(GH::Building::EPlacement::Pending);
         UE_LOG(LogTemp, Verbose, TEXT("GalaxyHaven terrain rejected tool=%d result=%d"), int32(Brush.Tool), int32(Result));
@@ -378,7 +397,7 @@ bool UGHTerrainToolComponent::DrillObject(const FHitResult& Hit, const FGHTerrai
         return Rock && State->Planet().ChipRock(*Rock, Point, Brush.RadiusCm());
     }
     auto& Structures = State->Planet().Structures();
-    if (TargetPiece <= 0) return false;
+    if (TargetPiece <= 0 || !GH::Planet::CanBuild(*GetWorld())) return false;
     auto Cut = LastCut;
     if (!Cut.Advance(Request.DrillStroke,Hit,Brush.CuttingRadiusCm())) return false;
     // 笔画只连接服务端已确认且仍在当前施工范围内的落点。

@@ -38,7 +38,6 @@ struct FGHGalaxyHost
     uint32 Seed = 0;
     FString Entry;
     int32 BasePort = 0;
-    int32 EntryDiameterM = 0;
     TMap<FString, TWeakObjectPtr<UWorld>> Worlds;
     TMap<int32, FGHPlayerSlot> Players;
 

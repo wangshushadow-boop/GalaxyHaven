@@ -76,6 +76,7 @@ public:
     int32 SubmitTerrain(const FGHTerrainRequest& Request);
 
 private:
+    friend class FGHFirstFlightTest;
     AGHPlanetCharacter& Character() const;
 
     UFUNCTION(Server, Reliable)

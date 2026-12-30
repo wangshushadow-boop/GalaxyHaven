@@ -1,4 +1,5 @@
 #include "Building/GHBlueprintComponent.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "Building/GHBlueprintLayout.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
@@ -141,6 +142,7 @@ void UGHBlueprintComponent::ServerPart_Implementation(int32 Serial, int32 Total,
 {
     const auto* Session = GetOwner()->FindComponentByClass<UGHPlayerSession>();
     if (GetNetMode() != NM_DedicatedServer || !Session || !Session->IsBound()) return;
+    if (!GH::Planet::CanBuild(*GetWorld())) return ClientRegistered(Serial, uint8(EPlacement::Blocked), FGuid());
     const double Now = FPlatformTime::Seconds();
     if (Now-Window >= 1.) { Window = Now; Attempts = 0; }
     if (Offset == 0 && (Serial > Incoming || (Serial == Incoming && bRequestFull)))

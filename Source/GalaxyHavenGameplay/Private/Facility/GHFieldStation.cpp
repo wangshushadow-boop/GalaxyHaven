@@ -5,10 +5,12 @@
 #include "Components/BoxComponent.h"
 #include "Debug/GHDebug.h"
 #include "EngineUtils.h"
+#include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Net/UnrealNetwork.h"
 #include "Production/GHProductionPlans.h"
 #include "Planet/GHPlanetCharacter.h"
+#include "Planet/GHPlanetCatalog.h"
 #include <gametools/resource/harvest.hpp>
 
 void AGHFieldStation::RefreshDisplay()
@@ -38,7 +40,14 @@ void AGHFieldStation::SetOperating(UGHPlayerSession& Session, int32 Id, bool bRu
 void AGHFieldStation::BeginPlay()
 {
     Super::BeginPlay();
-    if (HasAuthority())
+    if (SiteId != EGHStationSite::Private)
+    {
+        GetWorld()->GameStateSetEvent.AddUObject(this, &ThisClass::RegisterStation);
+        RegisterStation(GetWorld()->GetGameState());
+    }
+    // 正式公共站点不发放资源，也无需刷新库存。
+    const bool bSupply = SiteId == EGHStationSite::Service && GH::Planet::Role(*GetWorld()) == EGHPlanetRole::TestHome;
+    if (HasAuthority() && bSupply)
     {
         Supply.Reset(UE_ARRAY_COUNT(GH::Resource::CampSources));
         for (const auto& Source : GH::Resource::CampSources) Supply.Add(Source.Quantity(GetWorld()));
@@ -46,11 +55,12 @@ void AGHFieldStation::BeginPlay()
     Presence->Watch(LocalRegionBounds().TransformBy(GetActorTransform()),
         UGHRegionPresence::FChanged::CreateUObject(this, &ThisClass::OnRegionChanged));
     RefreshWorkArea();
-    if (!HasAuthority()) SetActorTickEnabled(false);
+    SetActorTickEnabled(HasAuthority() && (FloorId || bSupply));
 }
 
 void AGHFieldStation::EndPlay(const EEndPlayReason::Type Reason)
 {
+    GetWorld()->GameStateSetEvent.RemoveAll(this);
     // 直接拆除可能早于支撑轮询和完工计时器。只处理仍由该实例持有的工单。
     if (Reason == EEndPlayReason::Destroyed && HasAuthority() && Operator.IsValid())
         Operator->OnFacilityRemoved(*this);
@@ -150,6 +160,7 @@ void AGHFieldStation::RefreshWorkArea()
 void AGHFieldStation::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+    DOREPLIFETIME_CONDITION(AGHFieldStation, SiteId, COND_InitialOnly);
     DOREPLIFETIME(AGHFieldStation, Supply);
     DOREPLIFETIME(AGHFieldStation, Revision);
     DOREPLIFETIME(AGHFieldStation, OperatingSince);
@@ -165,7 +176,7 @@ static constexpr GH::Interaction::FReach StationReach{EGHParam::CampReach, 50., 
 
 bool AGHFieldStation::InReach(const APawn& Player) const
 {
-    return GH::Interaction::CheckReach(Player, *this, StationReach) == EGHResult::Success && IsAreaActive();
+    return InRange(Player) && GH::Interaction::CheckReach(Player, *this, StationReach) == EGHResult::Success;
 }
 
 AGHFieldStation* GH::Production::OrderStation(const FGHJournal& Journal, int32 PlaceId)
@@ -192,7 +203,7 @@ GH::Interaction::FOption GH::Production::WorkOption(const AGHPlanetCharacter* Ac
         auto* Station = Place.Id && !Place.bLost ? Place.Station.Get() : Journal.Camp.Get();
         const bool bSelected = Option.Consider(*Actor, Station, StationReach, [&]
         {
-            if (!Station->IsAreaActive()) return R::NotReady;
+            if (!Station->InRange(*Actor)) return R::TooFar;
             if (Action == EGHAction::StartRecipe)
             {
                 if (!CanStartOrder(Place.Order)) return R::Busy;

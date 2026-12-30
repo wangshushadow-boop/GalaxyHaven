@@ -203,7 +203,7 @@ class ToolsDependencyTest(unittest.TestCase):
     def build_all(self, states, *, publish=None, build=None, target=None):
         with patch.object(sys, "argv", ["workspace.py", "build", "all", "--update-lock"]), \
              patch.object(workspace, "resolve", return_value=self.tools), redirect_stdout(StringIO()), \
-             patch.multiple(workspace, ROOT=self.root, engine=Mock(), prepare_noise=Mock(),
+             patch.multiple(workspace, ROOT=self.root, engine=Mock(return_value=self.root), ensure_world_data=Mock(), prepare_noise=Mock(),
                             prepare_random123=Mock(), prepare_mannequin=Mock()), \
              patch.object(workspace, "git", side_effect=states), \
              patch.object(workspace, "check_published", side_effect=publish) as remote, \
@@ -364,11 +364,12 @@ class WorkspaceTest(unittest.TestCase):
                 patch.object(workspace, "prepare_tools", return_value=(ROOT, "a" * 40)), \
                 patch.object(workspace, "build_lock"), \
                 patch.object(workspace, "build_tools", side_effect=lambda *a, **kw: steps.append("tools")) as tools, \
+                patch.object(workspace, "ensure_world_data", side_effect=lambda *a: steps.append("data")), \
                 patch.object(workspace, "build_target", side_effect=lambda *a: steps.append("editor")), \
                 patch.object(workspace, "run", side_effect=lambda *a: steps.append("run")):
             workspace.main()
             self.assertFalse(tools.call_args.kwargs["verify"])
-            self.assertEqual(steps, ["tools", "editor", "run"])
+            self.assertEqual(steps, ["tools", "editor", "data", "run"])
             steps.clear()
             tools.side_effect = ValueError("构建失败")
             with self.assertRaisesRegex(ValueError, "构建失败"):
@@ -427,12 +428,14 @@ class WorkspaceTest(unittest.TestCase):
         if all_items:
             options.append("--all-items")
         with tempfile.TemporaryDirectory() as directory, patch.object(workspace, "ROOT", Path(directory)), \
+             patch.object(workspace, "ensure_world_data"), \
              patch.object(sys, "argv", ["workspace.py", "run", mode, "--seed", "2026", *options]):
             (Path(directory) / "dependencies.yaml").write_bytes((ROOT / "dependencies.yaml").read_bytes())
             (Path(directory) / "Config").mkdir()
             (Path(directory) / "Config/DefaultGame.ini").write_bytes((ROOT / "Config/DefaultGame.ini").read_bytes())
             workspace.main()
         host, player = [call.args[0] for call in popen.call_args_list]
+        self.assertEqual("-GHPlanet=H1" in host, mode == "building")
         self.assertEqual("-GHFullBag" in host, mode == "building")
         self.assertEqual("-GHAllItems" in host, all_items)
         self.assertNotIn("-GHAllItems", player)
@@ -466,7 +469,10 @@ class WorkspaceTest(unittest.TestCase):
             run.reset_mock()
             (maps / "GH_A1.umap").touch()
             workspace.ensure_world_data("Editor")
-            run.assert_not_called()
+            self.assertEqual(run.call_count, 2)
+            self.assertIn("-run=GHImportData", run.call_args.args)
+            workspace.import_data("Editor", check=True)
+            self.assertIn("-CheckOnly", run.call_args.args)
 
     def test_server_not_ready(self):
         server = Mock()

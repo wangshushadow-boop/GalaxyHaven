@@ -7,9 +7,11 @@
 #include "Planet/GHFallenRock.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "HAL/PlatformMemory.h"
+#include "Misc/App.h"
 #include "Components/DynamicMeshComponent.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "Facility/GHFieldStation.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 
@@ -23,7 +25,23 @@ AGHHomeScene::AGHHomeScene()
 void AGHHomeScene::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
+#if WITH_DEV_AUTOMATION_TESTS
+    const bool bSample = bReady && State.IsValid() && State->HasAuthority() && FApp::IsUnattended() &&
+        GetWorld()->GetTimeSeconds() >= NextPerfSample;
+    const double Start = bSample ? FPlatformTime::Seconds() : 0.;
+#endif
     TickStreaming();
+#if WITH_DEV_AUTOMATION_TESTS
+    if (bSample && bReady)
+    {
+        const double StreamMs = (FPlatformTime::Seconds() - Start) * 1000.;
+        NextPerfSample = GetWorld()->GetTimeSeconds() + 5.;
+        const auto& G = State->GetChart().Generation;
+        UE_LOG(LogTemp, Display, TEXT("GalaxyHaven planet perf stream id=%s diameter_m=%d frame_ms=%.3f stream_ms=%.3f active=%d chunks=%d trunks=%d process_mib=%.2f"),
+            *G.PlanetId, G.DiameterM, DeltaSeconds * 1000., StreamMs, ActiveChunks.Num(), Chunks.Num(), Trunks.Num(),
+            FPlatformMemory::GetStats().UsedPhysical / (1024. * 1024.));
+    }
+#endif
     if (bStepStructures && bReady) StepStructures(DeltaSeconds);
 }
 
@@ -48,6 +66,11 @@ void AGHHomeScene::FinishStart(uint32 MeshCRC, int32 Surfaces, double StartTime,
             ReleaseRocks(Spawned);
             if (!State->Planet().Structures().RestoreScene(*this)) FailBuildingCollision();
         }
+    }
+    if (bReady && State->HasAuthority() && !AGHFieldStation::Prepare(*GetWorld()))
+    {
+        bReady = false;
+        State->Planet().Fail(INVTEXT("星球公共站点初始化失败，请重新连接。"));
     }
     if (bReady)
     {
@@ -78,10 +101,16 @@ AGHPlanetCharacter* AGHHomeScene::Land(APlayerController& Player)
     if (auto* Existing = Cast<AGHPlanetCharacter>(Player.GetPawn()))
         return PreviousPawns.Contains(Existing) ? Existing : nullptr;
     const auto Center = LandingCenter(Player);
-    if (!Center) return nullptr;
+    if (!Center || !AGHFieldStation::Ready(*GetWorld())) return nullptr;
     APawn* Previous = Player.GetPawn();
     auto* Walker = AGHPlanetCharacter::Land(Player, State->Planet(), *Center);
-    if (Walker) PreviousPawns.Add(Walker, Previous);
+    if (Walker)
+    {
+        // 大厅可一直有人在线，往返旅客的旧角色不等场景关闭才清理。
+        for (auto It = PreviousPawns.CreateIterator(); It; ++It)
+            if (!It.Key().IsValid()) It.RemoveCurrent();
+        PreviousPawns.Add(Walker, Previous);
+    }
     return Walker;
 }
 

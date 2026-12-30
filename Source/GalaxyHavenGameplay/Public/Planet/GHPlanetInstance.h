@@ -10,6 +10,8 @@
 class UGHRegionPresence;
 class AGHHomeScene;
 class AGHFallenRock;
+class AGHFieldStation;
+enum class EGHStationSite : uint8;
 class UGHBuildingState;
 namespace GH::Planet { struct FTerrainUpdate; }
 
@@ -25,6 +27,7 @@ public:
     bool IsSolidAt(FVector WorldCm) const { return HomeTerrain && HomeTerrain->IsSolid(Coordinates.ToLocal(WorldCm)); }
     const TOptional<FGHChartPlanet>& Node() const { return ActiveNode; }
     TSharedPtr<const GH::Planet::FHomeTerrain> Terrain() const { return HomeTerrain; }
+    EGHPlanetRole Role() const { return SiteRole; }
     const FGHStreamingRadii& Radii() const { return StreamingRadii; }
     int32 Revision() const { return TerrainRevision; }
     uint32 LocalCoverage() const;
@@ -58,11 +61,14 @@ private:
     friend class FGHSurfacePathTest;
     friend class FGHWildPopulationTest;
     friend class AGHGalaxyGameState;
+    friend class AGHFieldStation;
+    TMap<EGHStationSite, TWeakObjectPtr<AGHFieldStation>> Stations;
     friend class UGHRegionPresence;
     TMultiMap<FIntVector, TWeakObjectPtr<UGHRegionPresence>> RegionObservers;
     void RefreshRegions(TConstArrayView<FIntVector> Keys);
     UPROPERTY() TObjectPtr<UGHBuildingState> BuildingState;
     GH::Planet::FPlanetFrame Coordinates;
+    EGHPlanetRole SiteRole = EGHPlanetRole::Hub;
     FGHStreamingRadii StreamingRadii;
     TOptional<FGHChartPlanet> ActiveNode;
     TSharedPtr<GH::Planet::FHomeTerrain> HomeTerrain;

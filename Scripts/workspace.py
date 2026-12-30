@@ -534,12 +534,7 @@ def import_data(editor, check=False):
 
 
 def ensure_world_data(editor):
-    """首次运行或新增星球时，先从同一批配置更新数据表，再生成各星球的独立地图。"""
-    settings = (ROOT / "Config/DefaultGame.ini").read_text(encoding="utf-8-sig")
-    planets = re.findall(r'^\+Planets=\([^)]*?\bId="([A-Za-z0-9_]+)"', settings, re.MULTILINE)
-    directory = ROOT / "Content/GalaxyHaven/PlanetHosts"
-    if planets and all((directory / f"GH_{planet}.umap").is_file() for planet in planets):
-        return
+    """地图存在不能证明表已同步。复用导入器逐字段比较，只保存有差异的资产。"""
     check_data_sources()
     import_data(editor)
 
@@ -615,6 +610,8 @@ def main():
             parser.error("--slot 仅用于 run client")
         if args.seed and args.mode not in ("play", "server", "multiplayer", "building"):
             parser.error("只有服务端可以指定银河种子")
+        if args.mode == "building" and args.planet is None:
+            args.planet = "H1"
         if args.planet is not None or args.planet_template is not None or args.diameter is not None:
             if args.mode not in ("play", "server", "multiplayer", "building"):
                 parser.error("只有服务端可以指定星球、模板与直径")
@@ -695,6 +692,8 @@ def main():
         selected = TARGETS.values() if args.target == "all" else [TARGETS[args.target]]
         for name in selected:
             build_target(root, host, name)
+            if name == TARGETS["editor"]:
+                ensure_world_data(root / "Binaries" / host.name / host.editor)
         if update:
             prepare_tools(dict(cfg, revision=revision), locked=True)
             update_tools_lock(dependencies, original, revision)
