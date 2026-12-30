@@ -13,7 +13,6 @@
 #include "Galaxy/GHGalaxyGameState.h"
 #include "GameFramework/Controller.h"
 #include "Inventory/GHInventoryComponent.h"
-#include "Resource/GHHarvest.h"
 
 using GH::Interaction::ESiteResult;
 
@@ -352,15 +351,13 @@ TArray<FIntVector> UGHTerrainToolComponent::EditTerrain(GH::Planet::FTerrainBrus
     FText Error;
     auto Dirty = State->Planet().CommitBrush(Plan, [&]
     {
-        return bFreeFill || Brush.Harvest <= 0 || GH::Resource::DepositHarvest(*Bag, InventoryRevision, Plan.Amounts, Error);
+        return bFreeFill || Brush.Harvest <= 0 || Bag->ApplyMaterials(Plan.Amounts, InventoryRevision, Error, EGrant::Gather);
     }, &Error);
     if (Dirty.IsEmpty())
     {
         if (Feedback && !Error.IsEmpty()) *Feedback = Error;
         return {};
     }
-    if (!bFreeFill && Brush.Harvest > 0)
-        GH::Resource::FHarvestReceipt::Publish(*Bag->GetOwner(), InventoryRevision, Plan.Amounts);
     if (Feedback && bFreeFill) *Feedback = NSLOCTEXT("GHPlanet","FreeFill","已填充 · 不消耗材料");
     else if (Feedback)
     {
@@ -393,8 +390,7 @@ bool UGHTerrainToolComponent::DrillObject(const FHitResult& Hit, const FGHTerrai
         GH::Inventory::FAmounts Reward{};
         Reward[GH::Inventory::Wood] = State->Planet().Terrain()->TreeWood();
         if (!State->Planet().ChopTree(Request.TreeId, [&]
-            { return GH::Resource::DepositHarvest(*Bag, Request.InventoryRevision, Reward, Feedback); })) return false;
-        GH::Resource::FHarvestReceipt::Publish(*Bag->GetOwner(), Request.InventoryRevision, Reward);
+            { return Bag->ApplyMaterials(Reward, Request.InventoryRevision, Feedback, GH::Inventory::EGrant::Gather); })) return false;
         Feedback = FText::Format(INVTEXT("木材 +{0}"), FText::AsNumber(Reward[GH::Inventory::Wood]));
         return true;
     }

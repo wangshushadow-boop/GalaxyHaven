@@ -112,6 +112,31 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
         const FMarket Markets[] = {{&Left, GH::Data::ParameterDefaults()}, {&Right, GH::Data::ParameterDefaults()}};
         TestTrue(TEXT("两地联查防止跨星转售套利"), BuildCatalog(Low, Left).IsEmpty() &&
             BuildCatalog(High, Right).IsEmpty() && CheckEconomy(Markets).Contains(TEXT("Shops Id=1008")));
+
+        auto Equal = Rows;
+        for (auto& Row : Equal.Shops) if (Row.Id == 1002) Row.UnitPrice = TEXT("4");
+        for (auto& Row : Equal.Recipes) if (Row.Id == 2011) Row.Quantity = TEXT("4");
+        for (auto& Row : Equal.RecipeInputs) if (Row.OwnerId == 2011) Row.Quantity = TEXT("3");
+        TestTrue(TEXT("木材买卖同价，四木换三板再拆回四木恰好保本"), BuildCatalog(Equal, Left).IsEmpty());
+
+        // 每步混入 2047 份单价 10 的砖块。最终每份金属仍赚 6 / 2048³ 星币。
+        FGHOffers Tiny;
+        for (int32 Id : {1005, 1003, 1001}) Tiny.Shops.Entries.Add(*Catalog.Shops.Find(Id));
+        uint8 Feed = Wood;
+        for (int32 Id : {2009, 2010, 2004})
+        {
+            auto& Work = Tiny.Recipes.Entries.Add_GetRef(*Catalog.Recipes.Find(Id));
+            Work.Quantity.Constant = 2048;
+            Work.Inputs[0].Item = Feed;
+            Work.Inputs[0].Quantity.Constant = 1;
+            Work.Inputs[1].Item = Brick;
+            Work.Inputs[1].Quantity.Constant = 2047;
+            Feed = Work.Material();
+        }
+        const FMarket Chain[] = {{&Tiny, GH::Data::ParameterDefaults()}};
+        TestTrue(TEXT("不放过多步加工后的微小正收益"), CheckEconomy(Chain).Contains(TEXT("Shops Id=1001")));
+        Tiny.Shops.Entries[0].UnitPrice.Constant = 10;
+        TestTrue(TEXT("相同加工链恰好保本"), CheckEconomy(Chain).IsEmpty());
     }
     // 先核对完整目录。后续要注入重号、越界和额外工厂，只保留约定的基础条目。
     Rows.Shops.RemoveAll([](const auto& Row){ return Row.Id < 1001 || Row.Id > 1004; });

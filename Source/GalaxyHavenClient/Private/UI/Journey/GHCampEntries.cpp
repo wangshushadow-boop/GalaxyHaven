@@ -55,7 +55,7 @@ namespace GH::Camp
         int64 Quote = 0;
         struct FVersions
         {
-            int32 Journal, Inventory, Layout;
+            int32 Journal, Inventory, Layout, Recipes;
             bool operator==(const FVersions&) const = default;
         } Versions{};
         TWeakObjectPtr<UGHInventoryComponent> Bag;
@@ -116,7 +116,8 @@ namespace GH::Camp
             const auto* Stock = Bag.IsValid() ? &Bag->GetSnapshot() : nullptr;
             const bool bUsesProgress = bQuests || Command == A::CraftRecipe || Command == A::StartRecipe;
             const FVersions Revisions{bUsesProgress && Journal.IsValid() ? Journal->State().Revision : 0,
-                Stock ? Stock->Revision : 0, bQuests && Stock ? Stock->Layout.Version : 0};
+                Stock ? Stock->Revision : 0, bQuests && Stock ? Stock->Layout.Version : 0,
+                bQuests && Game ? Game->Catalogs().Offers().Recipes.Version : 0};
             if (Current == Version && CurrentQuote == Quote && Versions == Revisions) return;
             const auto Previous = Scroll.Pin();
             const float Offset = Previous && Current == Version ? Previous->GetScrollOffset() : 0.f;

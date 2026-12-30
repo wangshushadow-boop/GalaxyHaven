@@ -72,6 +72,11 @@ bool FGHCharacterStoreTest::RunTest(const FString&)
         Record.Journal.Quest = MoveTemp(Next);
         if (!TestTrue(TEXT("入库运单和异星计时"), FGHCharacterRecord::Write.Execute(Host->Seed, 1, Record))) return false;
         FGHCharacterRecord Retired = Record;
+        Retired.Journal.Skills.RecordLearning(3100);
+        TestTrue(TEXT("未在售的技能仍可存档"), Retired.Valid());
+        Retired.Journal.Skills.RecordLearning(3100);
+        TestFalse(TEXT("重复学习记录拒绝写入"), Retired.Valid());
+        Retired.Journal.Skills = Record.Journal.Skills;
         Retired.Planet = TEXT("Closed");
         Retired.Orders.Reset();
         Retired.Orders.Add(Retired.Planet, Work);

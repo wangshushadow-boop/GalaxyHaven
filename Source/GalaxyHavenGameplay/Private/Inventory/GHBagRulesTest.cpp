@@ -29,6 +29,25 @@ bool FGHEquipmentSlotsTest::RunTest(const FString&)
     Initial[Metal] = 1;
     auto& Bag = Stock.Layout;
     Bag.Initialize(Initial);
+    {
+        auto Restored = Bag;
+        const FGHBagSlot Cargo(EEntry::Plank, 3, Restored.NextInstance++);
+        const int32 Last = BagSlot(Cells + MaxBonusCells - 1);
+        Restored.Slots[Last] = Cargo;
+        const int32 Free = Restored.FreeSlot();
+        if (!TestTrue(TEXT("缩容后原堆栈无损移入可见空位"), Free != INDEX_NONE && !Restored.ValidSlots() &&
+            Restored.RestoreCapacity() && Restored.ValidSlots() && Restored.Slots[Free] == Cargo &&
+            !Restored.Slots[Last].Count && Restored.Version == Bag.Version + 1)) return false;
+        Restored.Slots[WearSlot(EWearSlot::Helmet)] = Cargo;
+        TestFalse(TEXT("拒绝穿戴位与物品类型不符"), Restored.ValidSlots());
+        Restored = Bag;
+        for (int32 I = 0; I < Restored.Capacity(); ++I)
+            if (!Restored.Slots[BagSlot(I)].Count)
+                Restored.Slots[BagSlot(I)] = FGHBagSlot(EEntry::Wood, 1, Restored.NextInstance++);
+        Restored.Slots[Last] = Cargo;
+        const auto Full = Restored.Slots;
+        TestTrue(TEXT("满包无法缩容时不改写原格"), !Restored.RestoreCapacity() && Restored.Slots == Full);
+    }
     // 只记录数组长度和实际元素大小。复制量按事务路径推算，不包含分配器余量。
     UE_LOG(LogTemp, Display, TEXT("Inventory plan arrays chest=%d slots=%d amountBytes=%d slotBytes=%d"),
         Stock.Chest.Num(), Bag.Slots.Num(), int32(sizeof(int32)), int32(sizeof(FGHBagSlot)));

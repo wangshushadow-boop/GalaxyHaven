@@ -96,8 +96,7 @@ GH::Inventory::EChange FGHInventorySnapshot::PlanEquipment(int32 From, bool bEqu
     return MoveSlot(From, To, 1, Layout.Version);
 }
 
-GH::Inventory::EChange UGHInventoryComponent::ChangeInventory(TFunctionRef<GH::Inventory::EChange()> Change,
-    GH::Inventory::EGrant Grant)
+GH::Inventory::EChange UGHInventoryComponent::ChangeInventory(TFunctionRef<GH::Inventory::EChange()> Change)
 {
     using namespace GH::Inventory;
     const auto Pending = PendingGrants();
@@ -107,7 +106,7 @@ GH::Inventory::EChange UGHInventoryComponent::ChangeInventory(TFunctionRef<GH::I
     auto Before = Snapshot;
     const auto Result = Change();
     if (Result != EChange::Success) return Result;
-    const auto Status = Pending.Check(Snapshot, Grant == EGrant::Gather ? &Before : nullptr);
+    const auto Status = Pending.Check(Snapshot);
     if (Status != EChange::Success) Snapshot = MoveTemp(Before);
     return Status;
 }
@@ -126,6 +125,12 @@ EGHResult UGHInventoryComponent::CommitSnapshot(FGHInventorySnapshot&& Next, int
     const auto* BeforeGather = Grant == EGrant::Gather ? &Snapshot : nullptr;
     const auto Status = Proposed ? Proposed->Check(Next, BeforeGather) : PendingGrants().Check(Next, BeforeGather);
     if (Status != EChange::Success) return InventoryResult(Status);
+    if (BeforeGather)
+    {
+        if (!CommitHarvest.IsBound()) return EGHResult::NotReady;
+        const auto Result = CommitHarvest.Execute(Snapshot, Next);
+        if (Result != EGHResult::Success) return Result;
+    }
     Snapshot = MoveTemp(Next);
     CommitRelated();
     PublishLayout();
@@ -254,6 +259,7 @@ void UGHInventoryComponent::ReleasePlayer(FGHPlayerInventory& Out)
 {
     if (!GetOwner()->HasAuthority() || !Snapshot.Revision) return;
     Reservations.Unbind();
+    CommitHarvest.Unbind();
     WearChanged.Unbind();
     ArrowAvailabilityChanged.Unbind();
     if (HasChest() && Storage->GetOwner() == GetOwner()) Storage->SetOwner(nullptr);
@@ -500,21 +506,22 @@ bool UGHInventoryComponent::ApplyMaterials(const GH::Inventory::FAmounts& Amount
         return false;
     }
     if (Amounts == FAmounts{}) return true;
-    const auto Result = ChangeInventory([&] { return Snapshot.PlanMaterials(Amounts); }, Grant);
-    if (Result == EChange::Success)
-    {
-        GetOwner()->ForceNetUpdate();
-        return true;
-    }
-    if (Result == EChange::Insufficient)
+    auto Next = Snapshot;
+    const auto Plan = Next.PlanMaterials(Amounts, Grant);
+    const auto Result = Plan == EChange::Success ?
+        CommitSnapshot(MoveTemp(Next), ExpectedRevision, Snapshot.Layout.Version, []{}, Grant) : InventoryResult(Plan);
+    if (Result == EGHResult::Success) return true;
+    if (Result == EGHResult::Missing)
         Error = NSLOCTEXT("GHInventory", "Short", "材料不足，请先采集或从箱子取出");
-    else if (Result == EChange::Exhausted)
+    else if (Result == EGHResult::InventoryLimit)
         Error = INVTEXT("本局可用库存操作次数不足");
-    else if (Result == EChange::DeliveryBlocked)
+    else if (Result == EGHResult::DeliveryBlocked)
         Error = INVTEXT("请先移出材料，为工单成品或退料留出空间");
-    else if (Result == EChange::NoCapacity)
+    else if (Result == EGHResult::Blocked || Result == EGHResult::JournalLimit || Result == EGHResult::NotReady)
+        Error = INVTEXT("无法记录本次采集，资源未消耗");
+    else if (Plan == EChange::NoCapacity)
         Error = NSLOCTEXT("GHInventory", "Full", "背包容量不足，可在自己建造的箱子旁按 E 存放");
-    else if (Result == EChange::NoSlot)
+    else if (Plan == EChange::NoSlot)
         Error = INVTEXT("背包没有空格，请手动合并材料或腾出格子");
     else
         Error = NSLOCTEXT("GHInventory", "Changed", "库存已变化，请重新瞄准施工");

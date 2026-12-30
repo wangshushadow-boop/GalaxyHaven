@@ -19,6 +19,7 @@ public:
     virtual void ReceivedPlayer() override;
     virtual void Destroyed() override;
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
+    bool WriteCharacter(const FGHInventorySnapshot& Bag, const FGHJournal& Journal);
     bool SaveCharacter(bool bForce = false);
     void RejectLanding(const FText& Reason);
 

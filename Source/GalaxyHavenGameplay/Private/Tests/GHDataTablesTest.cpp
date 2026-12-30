@@ -2,6 +2,7 @@
 #include "Data/GHBusinessDefaults.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Data/GHJourneyRows.h"
 #include "Data/GHPlanetRows.h"
 #include "Data/GHProgressionRows.h"
 #include "Misc/AutomationTest.h"
@@ -31,6 +32,20 @@ bool FGHDataTablesTest::RunTest(const FString&)
     for (const auto& Entry : Registry.Types)
         Batch.Add(Entry.Key, TStrongObjectPtr<UDataTable>(FindTable(*Entry.Key)));
     TestTrue(TEXT("整批正式数据通过校验"), ValidateCandidates(Batch).IsEmpty());
+    // 即使私人工厂能生产相同材料，正式玩家也必须能在公共工位独立完成任务链。
+    auto& Recipes = Batch[TEXT("Economy/Recipes")];
+    const TStrongObjectPtr<UDataTable> OfficialRecipes(Recipes.Get());
+    Recipes.Reset(DuplicateObject<UDataTable>(OfficialRecipes.Get(), GetTransientPackage()));
+    auto* PublicSaw = Recipes->FindRow<FGHRecipeRow>(TEXT("SawPlank"), TEXT("公共制板"));
+    auto* PrivateSaw = Recipes->FindRow<FGHRecipeRow>(TEXT("SawTimberBatch"), TEXT("私人制板"));
+    if (!PublicSaw || !PrivateSaw) return false;
+    PublicSaw->Enabled = TEXT("Off");
+    TestTrue(TEXT("只剩私人制板时拒绝制造委托"), ValidateCandidates(Batch).Contains(TEXT("公共工位")));
+    PrivateSaw->Station = TEXT("Mill");
+    TestTrue(TEXT("替换公共配方不绑定原编号"), ValidateCandidates(Batch).IsEmpty());
+    PrivateSaw->RequiredQuest = 5015;
+    TestTrue(TEXT("工单不可依赖尚待完成的制造委托"), ValidateCandidates(Batch).Contains(TEXT("RequiredQuest")));
+    Recipes.Reset(OfficialRecipes.Get());
     // 主星不生成矿洞，资源星和测试家园仍须按各自的采集规则校验。
     auto& Templates = Batch[TEXT("World/PlanetTemplates")];
     const TStrongObjectPtr<UDataTable> OfficialTemplates(Templates.Get());

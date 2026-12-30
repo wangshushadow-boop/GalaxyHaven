@@ -177,6 +177,9 @@ public:
     // 两端读取同一份会话权益。预览只读，提交时重新取得当前预留。
     DECLARE_DELEGATE_RetVal(FGHInventoryReservation, FReservations);
     FReservations Reservations;
+    // 采集在库存校验通过后提交本次权益；拒绝时不发布背包、点位或地表改动。
+    DECLARE_DELEGATE_RetVal_TwoParams(EGHResult, FCommitHarvest, const FGHInventorySnapshot&, const FGHInventorySnapshot&);
+    FCommitHarvest CommitHarvest;
     // 控制器保留库存。当前角色在接管时订阅，只接收专服提交后的结果。
     DECLARE_DELEGATE_TwoParams(FWearChanged, uint8, bool);
     DECLARE_DELEGATE_OneParam(FArrowAvailabilityChanged, bool);
@@ -234,8 +237,7 @@ private:
     {
         return Reservations.IsBound() ? Reservations.Execute() : FGHInventoryReservation{};
     }
-    GH::Inventory::EChange ChangeInventory(TFunctionRef<GH::Inventory::EChange()> Change,
-        GH::Inventory::EGrant Grant = GH::Inventory::EGrant::Materials);
+    GH::Inventory::EChange ChangeInventory(TFunctionRef<GH::Inventory::EChange()> Change);
     void PublishLayout();
     friend struct FGHInventoryPlacement;
     friend class FGHFlightRecoveryTest;

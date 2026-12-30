@@ -3,6 +3,8 @@
 #include "Shared/GHAction.h"
 #include "GHSkillCatalog.generated.h"
 
+struct FGHQuestLog;
+
 UENUM()
 enum class EGHSkillBehavior : uint8 { None, Dash, Passive };
 
@@ -21,6 +23,9 @@ struct GALAXYHAVENGAMEPLAY_API FGHSkillDefinition
     UPROPERTY() double Speed = 0;
     UPROPERTY() int32 RequiredQuest = 0;
     UPROPERTY(NotReplicated) uint8 Bindings = 0;
+
+    int32 StaminaCost(const FGHQuestLog& Quests) const;
+    int32 Cooldown(const FGHQuestLog& Quests) const;
 
     bool Supports(EGHAction Action) const
     {
@@ -41,6 +46,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHSkillCatalog
 namespace GH::Skills
 {
     inline constexpr int32 DefaultDash = 3001;
+    inline constexpr int32 MaxId = 1 << 24; // GAS 以浮点等级保存编号。
     GALAXYHAVENGAMEPLAY_API const FGHSkillDefinition* Resolve(const UWorld* World, int32 Id);
     // 返回非空诊断时保留此前的目录和版本。
     GALAXYHAVENGAMEPLAY_API FString LoadCatalog(FGHSkillCatalog& Out, const UWorld* World);

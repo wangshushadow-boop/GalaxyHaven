@@ -1,6 +1,5 @@
 #include "UI/Surface/SGHPlanetView.h"
 #include "UI/Journey/GHCampWidgets.h"
-#include "Abilities/GHSkillCatalog.h"
 #include "Combat/GHTrainingBeast.h"
 #include "GameFramework/PlayerController.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -69,12 +68,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampShortcut()
                     Hint += TEXT("\nJ  任务中心 ") + GH::Camp::Distance(*Walker.Get(), *Service) + TEXT("    接取「第一次远行」");
                 if (IsValid(Beast))
                 {
-                    if (!Bow)
-                    {
-                        if (const auto* Skill = GH::Skills::Resolve(Walker->GetWorld(), GH::Skills::DefaultDash))
-                            Hint += TEXT("    L  ") + Skill->Label;
-                    }
-                    else if (RangedTarget.Get() == Beast) Hint += TEXT("    已瞄准");
+                    if (Bow && RangedTarget.Get() == Beast) Hint += TEXT("    已瞄准");
                     const TCHAR* Tell = Beast->Phase() == EGHBeastPhase::Windup ?
                         (Riding ? TEXT("    即将反击！") : TEXT("    即将反击！按 Ctrl 翻滚")) :
                         Beast->Phase() == EGHBeastPhase::Down ? TEXT("    已倒地") : TEXT("");

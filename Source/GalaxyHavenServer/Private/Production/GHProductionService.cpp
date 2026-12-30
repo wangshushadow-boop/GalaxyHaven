@@ -7,6 +7,7 @@
 #include "Inventory/GHInventoryPlacement.h"
 #include "Players/GHPlayerTransactions.h"
 #include "Planet/GHPlanetCharacter.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "Players/GHPlayerSession.h"
 #include "Production/GHProductionPlans.h"
 
@@ -16,9 +17,13 @@ EGHResult FGHProductionService::CommitOrder(UGHPlayerSession& Session, UGHInvent
 {
     using R = EGHResult;
     const auto& J = Session.State();
-    const auto Option = GH::Production::WorkOption(&Actor, J, Action, Recipe ? Recipe->FacilityId : 0, PlaceId);
     const auto* Place = J.Production.Find(PlaceId);
     if (!Place || Expected.OrderId != Place->Order.Id || Expected.OrderStage != Place->Order.Stage) return R::Stale;
+    // 撤星后主星代领的是本人已预留的成品。非零编号并不代表仍有可操作的私人设施。
+    if (PlaceId && !GH::Planet::CanBuild(*Actor.GetWorld()) &&
+        !(GH::Planet::Role(*Actor.GetWorld()) == EGHPlanetRole::Hub && Place->bLost &&
+          Action == EGHAction::Collect && Place->Order.Stage == EGHOrder::Ready)) return R::Blocked;
+    const auto Option = GH::Production::WorkOption(&Actor, J, Action, Recipe ? Recipe->FacilityId : 0, PlaceId);
     if (!Option.Available()) return Option.Status();
     const auto* Station = Option.Selected<AGHFieldStation>();
     if (!Station || !Station->Serves(Session) || (Assigned && Assigned != Station)) return R::Stale;

@@ -22,9 +22,7 @@ namespace GH::Production
 
     int32 WorkDurationMs(int32 BaseMs, const FGHQuestLog& Quests)
     {
-        // 制造路线前两级各节省 10% 工时，保留配方允许的最短计时。
-        const int32 Steps = FMath::Min(2, Quests.Proficiency(EGHQuestKind::Craft));
-        return FMath::Max(10, BaseMs - int32(int64(BaseMs) * Steps / 10));
+        return FMath::Max(10, Quests.ReducedByProficiency(EGHQuestKind::Craft, BaseMs));
     }
 
     bool IsOrderIdle(EGHOrder Stage)

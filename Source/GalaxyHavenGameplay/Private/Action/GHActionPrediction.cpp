@@ -105,15 +105,15 @@ void UGHActions::ClearBuffer()
     RefreshTickEnabled();
 }
 
-void UGHActions::Dispatch(EGHMotion Move)
+void UGHActions::Dispatch(EGHMotion Move, int32 SkillId)
 {
     auto* Pawn = CastChecked<AGHPlanetCharacter>(GetOwner());
     if (Move == EGHMotion::Roll) Pawn->RequestRoll(true);
     else if (auto* Commands = FindActionCommands(*Pawn))
-        Commands->SendDefinition(EGHAction::Dash, GH::Skills::DefaultDash);
+        Commands->SendDefinition(EGHAction::Dash, SkillId);
 }
 
-void UGHActions::Input(EGHMotion Move)
+void UGHActions::Input(EGHMotion Move, int32 SkillId)
 {
     using M = EGHMotion;
     using namespace gametools::action;
@@ -127,7 +127,7 @@ void UGHActions::Input(EGHMotion Move)
     if (Result.accepted() && Cooldown <= 0.f)
     {
         ClearBuffer();
-        Dispatch(Move);
+        Dispatch(Move, SkillId);
         return;
     }
     if ((!Result.accepted() && Result.status != Status::Buffered) || Current() == M::Charge) return;
@@ -140,7 +140,7 @@ void UGHActions::Input(EGHMotion Move)
     Slots[0].pending = {uint32(Buffered.Move), Buffered.Priority, Buffered.ExpiresMs};
     if (!FindActionCommands(*Pawn)) return;
     if (offer(Slots, 0, {uint32(Move), Priority, Local + WindowMs}, Local) != Status::Success) return;
-    Buffered = {Move, Priority, Slots[0].pending.expires_ms};
+    Buffered = {Move, Priority, Slots[0].pending.expires_ms, SkillId};
     RefreshTickEnabled();
 }
 
@@ -159,7 +159,7 @@ void UGHActions::TickBuffer()
     }
     if (Buffered.Move == EGHMotion::Roll && Pawn.RollCooldown() > 0.f) return;
     if (PredictionId || !Allows(Buffered.Move)) return;
-    const auto Intent = Buffered.Move;
+    const auto Intent = Buffered;
     ClearBuffer();
-    Dispatch(Intent);
+    Dispatch(Intent.Move, Intent.SkillId);
 }

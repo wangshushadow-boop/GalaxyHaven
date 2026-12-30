@@ -71,6 +71,12 @@ int32 FGHQuestLog::Proficiency(EGHQuestKind Route) const
     return Level;
 }
 
+int32 FGHQuestLog::ReducedByProficiency(EGHQuestKind Route, int32 Base) const
+{
+    // 前两级各节省 10%，不足一单位的节省量舍去。只读已交单记录，不维护第二份等级。
+    return Base - int32(int64(Base) * FMath::Min(2, Proficiency(Route)) / 10);
+}
+
 const FGHQuestProgress* FGHQuestLog::CampHunt(int32 Id) const
 {
     return Entries.FindByPredicate([Id](const auto& Quest){ return (!Id || Id == Quest.Id) && Quest.CampHunt(); });

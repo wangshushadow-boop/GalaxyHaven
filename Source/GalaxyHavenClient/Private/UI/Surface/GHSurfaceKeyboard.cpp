@@ -1,5 +1,6 @@
 #include "UI/Surface/SGHPlanetView.h"
 #include "Combat/GHImpactRouter.h"
+#include "Galaxy/GHGalaxyGameState.h"
 #include "Engine/World.h"
 #include "Inventory/GHGroundItem.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -36,9 +37,16 @@ FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
     if (Walker.IsValid() && !Modes.CampOpen() && HandleMovementKey(Event)) return FReply::Handled();
     // 组合瞄准只透传移动和视角键，不能同时发动武器、疾步或翻滚。
     if (BlueprintControlsInput()) return FReply::Handled();
-    if (Walker.IsValid() && bNetworkPlayer && Key == EKeys::L && !Event.IsRepeat())
+    if (Walker.IsValid() && bNetworkPlayer && (Key == EKeys::L || Key == EKeys::Z) && !Event.IsRepeat())
     {
-        if (!Melee.QueueDash()) Walker->Actions().Input(EGHMotion::Dash);
+        const auto* Game = Walker->GetWorld()->GetGameState<AGHGalaxyGameState>();
+        const auto* Journey = Player.IsValid() ? Player->FindComponentByClass<UGHJourney>() : nullptr;
+        if (!Game || !Journey) return FReply::Handled();
+        const bool bCycle = Key == EKeys::Z;
+        const auto* Skill = Journey->State().Skills.SelectDash(Game->Catalogs().Skills(), Preferences->SelectedDash, bCycle);
+        if (!Skill) return FReply::Handled();
+        if (bCycle) Preferences->SelectedDash = Skill->Id;
+        else if (!Melee.QueueDash(Skill->Id)) Walker->Actions().Input(EGHMotion::Dash, Skill->Id);
         return FReply::Handled();
     }
     if (EntryDrag().Pressed()) return FReply::Handled();

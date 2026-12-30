@@ -129,12 +129,22 @@ bool FGHSkillGrantTest::RunTest(const FString&)
 
         Other->UnPossess();
         OtherSession->ReleasePlayer(Second);
+        constexpr int32 Retired = 3100;
+        Second.Journal.Skills.RecordLearning(Retired);
+        OtherSession->RestorePlayer(MoveTemp(Second));
+        Other->Possess(Pawn);
+        if (!TestTrue(TEXT("下架技能保留学习记录，不影响其他能力恢复"), !Catalog.Find(Retired) &&
+            OtherSession->State().Skills.Knows(Retired) && !Pawn->HasSkill(Retired) &&
+            Pawn->KnowsDash(Dash) && Pawn->KnowsDash(LightStep))) return false;
+
+        Other->UnPossess();
+        OtherSession->ReleasePlayer(Second);
         Second.Journal.Skills.RecordLearning(MAX_int32);
         OtherSession->RestorePlayer(MoveTemp(Second));
         AddExpectedError(TEXT("技能簿恢复失败"), EAutomationExpectedErrorFlags::Contains, 1);
         Other->Possess(Pawn);
         TestTrue(TEXT("无法授予的技能必须报告，不能遗留部分能力或修改技能簿"),
-            !Pawn->HasSkill(Dash) && !Pawn->HasSkill(LightStep) && OtherSession->State().Skills.Learned.Num() == 3);
+            !Pawn->HasSkill(Dash) && !Pawn->HasSkill(LightStep) && OtherSession->State().Skills.Learned.Num() == 4);
         return true;
     });
 }

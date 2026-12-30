@@ -62,6 +62,9 @@ struct GALAXYHAVENGAMEPLAY_API FGHBagLayout
     uint64 NextInstance = 1;
 
     void Initialize(const GH::Inventory::FAmounts& Totals);
+    // 恢复时按当前装备容量收回越界堆栈。无法无损收回时保留原档。
+    bool RestoreCapacity();
+    bool ValidSlots() const;
     // 只统计当前可用背包格。未同步或数量损坏的布局不能参与结算。
     TOptional<GH::Inventory::FAmounts> Materials() const;
     // 同一笔材料结算和装备产出共用候选格位，失败时保留原布局和实例序号。

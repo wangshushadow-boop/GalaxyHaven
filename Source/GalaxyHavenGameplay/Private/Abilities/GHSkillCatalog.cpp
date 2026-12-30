@@ -1,6 +1,7 @@
 #include "Abilities/GHSkillCatalog.h"
 #include "Data/GHCatalogInteger.h"
 #include "Data/GHCatalogLimits.h"
+#include "Quest/GHQuestProgress.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
@@ -96,6 +97,16 @@ namespace GH::Skills::Catalog
     }
 }
 
+int32 FGHSkillDefinition::StaminaCost(const FGHQuestLog& Quests) const
+{
+    return Quests.ReducedByProficiency(EGHQuestKind::Gather, Cost);
+}
+
+int32 FGHSkillDefinition::Cooldown(const FGHQuestLog& Quests) const
+{
+    return Quests.ReducedByProficiency(EGHQuestKind::Defeat, CooldownMs);
+}
+
 bool FGHSkillCatalog::CaptureValues(const UWorld* World)
 {
     using namespace GH::Skills::Catalog;
@@ -150,8 +161,7 @@ namespace GH::Skills
         FGHSkillCatalog Candidate;
         for (const auto& Row : Rows.Skills)
         {
-            // 冷却效果以 GAS 的浮点等级携带技能编号，限定为能连续精确表示的整数。
-            if (Row.Id <= 0 || Row.Id > (1 << 24)) return Catalog::Error(TEXT("Skills"), Row.Id, TEXT("Id"));
+            if (Row.Id <= 0 || Row.Id > MaxId) return Catalog::Error(TEXT("Skills"), Row.Id, TEXT("Id"));
             if (Seen.Contains(Row.Id)) return Catalog::Error(TEXT("Skills"), Row.Id, TEXT("Id 重复"));
             Seen.Add(Row.Id);
             FGHSkillDefinition Skill;

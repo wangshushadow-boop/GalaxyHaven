@@ -12,6 +12,7 @@
 #include "GHPlayerSession.generated.h"
 
 struct FGHInventoryReservation;
+struct FGHInventorySnapshot;
 
 // 单份拥有者快照。各域分别准备变更，跨域操作成功后仅推进一次版本。
 USTRUCT()
@@ -87,6 +88,7 @@ private:
     FTimerHandle RewardTimer;
     FGHProductionRuntime Work;
     void BindInventory();
+    EGHResult CommitHarvest(const FGHInventorySnapshot& Before, const FGHInventorySnapshot& Next);
     double JoinedAt = 0.;
     bool bBound = false;
 };

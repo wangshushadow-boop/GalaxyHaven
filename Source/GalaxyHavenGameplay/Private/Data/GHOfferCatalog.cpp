@@ -30,6 +30,15 @@ const GH::Pack::FItemDefinition* FGHOffer::EquipmentProduct() const
     return Item && !Item->bStackable && Item->IsWearable() ? Item : nullptr;
 }
 
+bool FGHOffers::CanProcessAtCamp(uint8 Material) const
+{
+    // 停用配方不进入目录。只有公共工单不要求私人设施，解析时已排除工单的前置委托。
+    return Recipes.Entries.ContainsByPredicate([Material](const FGHOffer& Recipe)
+    {
+        return Recipe.Kind == EGHOfferKind::Work && !Recipe.FacilityId && Recipe.Material() == Material;
+    });
+}
+
 bool FGHOffers::CaptureValues(const UWorld* World, bool bOnlyChanged)
 {
     bool bChanged = false;
@@ -365,11 +374,5 @@ namespace GH::Data
         Registry.Add<FGHMaterialCostRow>(TEXT("Economy/RecipeInputs"));
         Registry.Add<FGHFacilityRow>(TEXT("Building/Facilities"));
         Registry.Add<FGHMaterialCostRow>(TEXT("Building/FacilityCosts"));
-    }
-
-    FString ValidateOffers()
-    {
-        FGHOffers Catalogs;
-        return Offers::LoadCatalog(Catalogs);
     }
 }

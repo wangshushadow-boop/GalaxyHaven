@@ -74,6 +74,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHOffers
     UPROPERTY() FGHOfferCatalog Shops;
     UPROPERTY() FGHOfferCatalog Recipes;
     UPROPERTY() FGHOfferCatalog Facilities;
+    bool CanProcessAtCamp(uint8 Material) const;
     const FGHOfferCatalog& For(EGHAction Action) const;
     bool CaptureValues(const UWorld* World, bool bOnlyChanged = false);
 };

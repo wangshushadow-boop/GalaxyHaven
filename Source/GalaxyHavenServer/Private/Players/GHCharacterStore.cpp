@@ -1,5 +1,6 @@
 #include "Players/GHCharacterStore.h"
 #include "Players/GHCharacterRecord.h"
+#include "Inventory/GHItemCatalog.h"
 #include "HAL/FileManager.h"
 #include "Misc/Crc.h"
 #include "Misc/CommandLine.h"
@@ -11,11 +12,32 @@
 
 namespace
 {
-    constexpr int32 SaveVersion = 1;
+    constexpr int32 SaveVersion = 2;
     constexpr int32 MaxRecordBytes = 16 * 1024 * 1024;
+
+    // 正式角色只接受名单和主星入口。即使绕过启动器，开发预设、物资注入和自动化也不能打开正式库。
+    bool AllowLiveSave(const TCHAR* Command)
+    {
+        TArray<FString> Tokens, Switches;
+        FCommandLine::Parse(Command, Tokens, Switches);
+        for (const auto& Arg : Switches)
+        {
+            if (Arg.StartsWith(TEXT("GHCharacters=")) || Arg == TEXT("GHPlanet=C")) continue;
+            if (Arg.StartsWith(TEXT("GH")) || Arg.StartsWith(TEXT("Automation")) ||
+                (Arg.StartsWith(TEXT("ExecCmds=")) && Arg.Contains(TEXT("Automation")))) return false;
+        }
+        return true;
+    }
 
     void SerializeCharacter(FArchive& Stream, FGHCharacterRecord& Record)
     {
+        int32 Schema = GH::Pack::ItemIndexVersion();
+        Stream << Schema;
+        if (Stream.IsError() || !Schema || Schema != GH::Pack::ItemIndexVersion())
+        {
+            Stream.SetError();
+            return;
+        }
         FObjectAndNameAsStringProxyArchive Archive(Stream, false);
         Archive.ArNoDelta = true;
         FGHCharacterRecord::StaticStruct()->SerializeItem(Archive, &Record, nullptr);
@@ -50,7 +72,9 @@ bool FGHCharacterStore::Open(uint32 Seed)
         if (!FGuid::ParseExact(Run, EGuidFormats::Digits, Id)) return false;
         Dir = FPaths::ProjectSavedDir() / TEXT("Automation") / Run;
     }
+    else
 #endif
+    if (!AllowLiveSave(FCommandLine::Get())) return false;
     const FString File = Dir / FString::Printf(TEXT("%u.sqlite"), Seed);
     if (!IFileManager::Get().MakeDirectory(*Dir, true) ||
         !Database.Open(*File, ESQLiteDatabaseOpenMode::ReadWriteCreate)) return false;
@@ -87,7 +111,7 @@ bool FGHCharacterStore::Read(uint32 Seed, int32 Slot, FGHCharacterRecord& Out)
         Data.IsEmpty() || Data.Num() > MaxRecordBytes || uint32(CRC) != FCrc::MemCrc32(Data.GetData(), Data.Num())) return false;
     FMemoryReader Stream(Data, true);
     SerializeCharacter(Stream, Out);
-    return !Stream.IsError() && Stream.AtEnd() && Out.Valid();
+    return !Stream.IsError() && Stream.AtEnd() && Out.Bag.Layout.RestoreCapacity() && Out.Valid();
 }
 
 bool FGHCharacterStore::Write(uint32 Seed, int32 Slot, FGHCharacterRecord Record)
@@ -104,3 +128,20 @@ bool FGHCharacterStore::Write(uint32 Seed, int32 Slot, FGHCharacterRecord Record
         Save.SetBindingValueByIndex(3, int32(FCrc::MemCrc32(Data.GetData(), Data.Num()))) &&
         Save.SetBindingValueByIndex(4, TConstArrayView<uint8>(Data), false) && Save.Execute();
 }
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Misc/AutomationTest.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHSaveIsolation, "GalaxyHaven.Server.SaveIsolation",
+    EAutomationTestFlags::ServerContext | EAutomationTestFlags::EngineFilter)
+
+bool FGHSaveIsolation::RunTest(const FString&)
+{
+    const FString Base = TEXT("-server -port=7777 -GHCharacters=pilot+guest -GHPlanet=C ");
+    TestTrue(TEXT("正式主星"), AllowLiveSave(*Base));
+    for (const auto* Flag : {TEXT("-GHDebugTools"), TEXT("-GHAllItems"), TEXT("-GHCombatTraining"),
+        TEXT("-GHTestHome"), TEXT("-GHPlanet=A1"), TEXT("-GHPlanetDiameter=202"), TEXT("-ExecCmds=Automation")})
+        TestFalse(Flag, AllowLiveSave(*(Base + Flag)));
+    return true;
+}
+#endif

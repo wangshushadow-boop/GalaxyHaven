@@ -43,7 +43,11 @@ namespace GH::Journey
         case A::TurnIn: case A::Hunt:
             if (Id < 0 || (Action == A::TurnIn && !Id) || ExpectedVersion.Get(0)) Selected.Result = R::Invalid;
             break;
-        case A::Accept: Find(State.Catalogs().Quests(), Selected.Quest); break;
+        case A::Accept:
+            Find(State.Catalogs().Quests(), Selected.Quest);
+            if (Selected.Quest && Selected.Quest->Kind == EGHQuestKind::Craft &&
+                !State.Catalogs().Offers().CanProcessAtCamp(Selected.Quest->Material)) Selected.Result = R::NotReady;
+            break;
         case A::Learn: case A::Dash:
             Find(State.Catalogs().Skills(), Selected.Skill);
             if (Selected.Skill && !Selected.Skill->Supports(Action)) Selected.Result = R::Invalid;

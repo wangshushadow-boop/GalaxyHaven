@@ -174,7 +174,7 @@ public:
     void Predict(EGHAction Command, int32 Request, int32 PressId, int32 SkillId);
     void Resolve(int32 Request, const FGHActionFrame& Frame);
     bool IsPredicting() const { return PredictionId > 0; }
-    void Input(EGHMotion Move);
+    void Input(EGHMotion Move, int32 SkillId = 0);
     void ClearBuffer();
 
     void PublishImpact(FGHImpactEvent Event);
@@ -266,6 +266,7 @@ private:
         EGHMotion Move = EGHMotion::Idle;
         int32 Priority = 0;
         int64 ExpiresMs = 0;
+        int32 SkillId = 0;
     };
     FBufferedEvade Buffered;
     void TickBuffer();
@@ -273,5 +274,5 @@ private:
     int64 Now() const;
     const FGHActionFrame& Visible() const;
     FGHActionFrame Next(EGHMotion Move, const FGHSkillDefinition* Skill = nullptr) const;
-    void Dispatch(EGHMotion Move);
+    void Dispatch(EGHMotion Move, int32 SkillId);
 };

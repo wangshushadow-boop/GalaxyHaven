@@ -299,7 +299,7 @@ void SGHPlanetView::UpdateMelee()
     if (Walker->GetTraversal() != EGHTraversal::None) return;
     if (Walker->HasPendingRoll() || (Walk.SlideInputFrame == GFrameCounter &&
         Walker->GetCharacterMovement()->bWantsToCrouch && !Walker->bIsCrouched)) return;
-    Melee.Flush([this] { Walker->Actions().Input(EGHMotion::Dash); }, [this](int32 Id)
+    Melee.Flush([this](int32 SkillId) { Walker->Actions().Input(EGHMotion::Dash, SkillId); }, [this](int32 Id)
     {
         if (auto* Journal = Player->FindComponentByClass<UGHJourney>())
             Journal->Send(EGHAction::ReleaseCharge, Id);

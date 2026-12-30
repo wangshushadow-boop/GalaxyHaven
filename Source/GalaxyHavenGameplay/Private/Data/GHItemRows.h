@@ -147,6 +147,7 @@ namespace GH::Pack
         Melee::FWeaponProfiles Weapons;
         TMap<EEntry, FRangedProfile> Ranged;
         int32 MagazineCount = 0;
+        int32 IndexVersion = 0;
         TMap<FName, FWeaponVisual> Visuals;
         int32 Version = 0;
     };

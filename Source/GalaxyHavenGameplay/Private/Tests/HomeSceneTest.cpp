@@ -783,6 +783,7 @@ bool FGHHomeSceneTest::RunTest(const FString&)
         };
         if (!TestNotNull(TEXT("创建测试控制器"), Player)) return true;
         Player->FindComponentByClass<UGHInventoryComponent>()->RestorePlayer({});
+        Player->FindComponentByClass<UGHPlayerSession>()->RestorePlayer({});
         auto* Walker = Scene->Land(*Player);
         if (TestNotNull(TEXT("无界面降落"), Walker))
         {

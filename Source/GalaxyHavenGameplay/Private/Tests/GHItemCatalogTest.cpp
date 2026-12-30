@@ -34,6 +34,7 @@ bool FGHItemCatalogTest::RunTest(const FString&)
     Rows.Items.RemoveAll([](const auto& Row){ return Row.Id == 128; });
     if (!TestTrue(TEXT("未追加练习剑的样例有效"), BuildItemCatalog(Rows, Catalog).IsEmpty())) return false;
     const int32 Original = Catalog.Version;
+    const int32 IndexVersion = Catalog.IndexVersion;
     const auto RifleEntry = Catalog.ByKey.FindChecked(TEXT("Rifle"));
     const auto ScoutEntry = Catalog.ByKey.FindChecked(TEXT("Scout"));
     const int32 ScoutIndex = Catalog.Ranged.FindChecked(ScoutEntry).MagazineIndex;
@@ -45,7 +46,7 @@ bool FGHItemCatalogTest::RunTest(const FString&)
     Rows.Ranged.Swap(0, Rows.Ranged.Num()-1);
     Rows.Visuals.Swap(0, Rows.Visuals.Num()-1);
     TestTrue(TEXT("物品、规则与武器表重排不改变版本"), BuildItemCatalog(Rows, Catalog).IsEmpty() &&
-        Original == Catalog.Version && Catalog.Materials == OriginalMaterials &&
+        Original == Catalog.Version && IndexVersion == Catalog.IndexVersion && Catalog.Materials == OriginalMaterials &&
         Catalog.Materials[GH::Inventory::Metal] == EEntry::Metal);
     for (const auto& Pair : ItemCatalog().Items)
     {
@@ -171,10 +172,12 @@ bool FGHItemCatalogTest::RunTest(const FString&)
     FItemCatalog Other;
     Changed = Rows;
     Changed.Rules[PackRule].ExtraSlots = Pack.ExtraSlots == MaxBonusCells ? MaxBonusCells - 1 : MaxBonusCells;
-    TestTrue(TEXT("仅扩容数变化也更新物品版本"), BuildItemCatalog(Changed, Other).IsEmpty() && Other.Version != Version);
+    TestTrue(TEXT("扩容改变物品版本但不改变材料和弹匣下标"), BuildItemCatalog(Changed, Other).IsEmpty() &&
+        Other.Version != Version && Other.IndexVersion == Catalog.IndexVersion);
     Changed = Rows;
     Changed.Rules[FiberRule].Key = TEXT("Fiber_2");
-    TestTrue(TEXT("仅材料键变化也更新物品版本"), BuildItemCatalog(Changed, Other).IsEmpty() && Other.Version != Version);
+    TestTrue(TEXT("同数量材料替换也必须更新存档下标版本"), BuildItemCatalog(Changed, Other).IsEmpty() &&
+        Other.Version != Version && Other.IndexVersion != Catalog.IndexVersion);
     const auto RejectRule = [&](const TCHAR* Reason)
     {
         TestTrue(Reason, !BuildItemCatalog(Changed, Catalog).IsEmpty() && Catalog.Version == Version && CheckVariant());

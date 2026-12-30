@@ -36,7 +36,8 @@ struct FGHPlayerSlot
     FFlight Flight;
 
     void Restore(FGHCharacterRecord&& Record, const FString& Entry);
-    FGHCharacterRecord Capture(const UGHPlayerSession& Session, const UGHInventoryComponent& Inventory) const;
+    FGHCharacterRecord Capture(const UGHPlayerSession& Session, const FGHInventorySnapshot& Bag,
+        const FGHAmmunition& Ammo, const FGHJournal& Journal) const;
     ELogin Admit(const FString& Planet, const FString& Entry, FGuid FlightId, double Now);
     FString CheckArrival(const UWorld& World, const FString& Planet, const FGHInventorySnapshot& Bag,
         const FGHJournal& Journal) const;

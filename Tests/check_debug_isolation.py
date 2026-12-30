@@ -25,7 +25,8 @@ class LaunchTest(unittest.TestCase):
               patch.object(workspace, "wait_for_server", return_value="127.0.0.1:9123"),
               patch.object(workspace.subprocess, "Popen") as start,
               contextlib.redirect_stdout(io.StringIO()) as output):
-            workspace.run_multiplayer("editor", ["-server"], debug_window=enabled)
+            args = ["-server"] if enabled else ["-server", "-GHCharacters=pilot+guest"]
+            workspace.run_multiplayer("editor", args, debug_window=enabled)
         self.assertEqual(start.call_count, 3)
         calls = [(list(map(str, c.args[0])), c.kwargs.get("env", {})) for c in start.call_args_list]
         self.assertIn("-MULTIHOME=127.0.0.1", calls[0][0])
@@ -34,9 +35,11 @@ class LaunchTest(unittest.TestCase):
         return calls, output.getvalue()
 
     def test_normal_launch(self):
-        calls, _ = self.launch(False)
-        for args, _ in calls:
-            self.assertIn("-GHDebugTools", args)
+        with patch.dict(os.environ, {"GH_DEBUG_TICKET": "old", "GH_DEBUG_TICKET_2": "old2"}):
+            calls, _ = self.launch(False)
+        for args, env in calls:
+            self.assertFalse(any(k.startswith("GH_DEBUG_TICKET") for k in env))
+            self.assertFalse(any(a.startswith("-GHDebug") for a in args))
             self.assertNotIn("-GHDebugWindow", args)
             self.assertNotIn("-GHCombatTraining", args)
 

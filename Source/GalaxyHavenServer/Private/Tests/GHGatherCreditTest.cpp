@@ -1,4 +1,4 @@
-#include "Quest/GHGatherCredit.h"
+#include "Resource/GHHarvest.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Engine/Engine.h"
@@ -11,7 +11,6 @@
 #include "Players/GHPlayerTransactions.h"
 #include "Players/GHProgressPlans.h"
 #include "Quest/GHQuestPlans.h"
-#include "Resource/GHHarvest.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHGatherCreditTest, "GalaxyHaven.Server.GatherCredit",
     EAutomationTestFlags::ServerContext | EAutomationTestFlags::EngineFilter)
@@ -81,11 +80,11 @@ bool FGHGatherCreditTest::RunTest(const FString&)
         const int32 Space = Limited.Limit(Offer.Material) - Limited.Quantity(Offer.Material);
         Pending[Offer.Material] = Space - 1;
         const auto Reserved = Busy.PendingGrants();
-        FHarvestPlan Partial;
+        int32 Remaining = 3;
         auto Trial = Limited;
         TestTrue(TEXT("只剩一份可用容量时，营地只扣一份并保留交付空间"),
-            PlanHarvest(CampSources[Mine], 3, Trial, Partial, World, Reserved) == R::Success &&
-            Partial.Remaining == 2 && Partial.Gains[Offer.Material] == 1 &&
+            PlanHarvest(CampSources[Mine], Remaining, Trial, World, Reserved) == R::Success &&
+            Remaining == 2 && Trial.Quantity(Offer.Material) == Limited.Quantity(Offer.Material) + 1 &&
             Reserved.Check(Trial, &Limited) == GH::Inventory::EChange::Success);
         --Version;
         TestTrue(TEXT("还能清理时按完整批次开采"), Reserved.GatherLimit(Limited, Offer.Material, 3, Space) == 3);
@@ -96,33 +95,39 @@ bool FGHGatherCreditTest::RunTest(const FString&)
     const auto& Journal = Session->State();
     const int32 Start = Journal.Revision;
     auto Next = Bag;
-    FHarvestPlan Plan;
+    int32 Remaining = 1;
     if (!TestTrue(TEXT("矿点只剩一份，按实得量记账"),
-        PlanHarvest(CampSources[Mine], 1, Next, Plan, World, {}) == R::Success && Plan.Gains[Offer.Material] == 1)) return false;
-    const auto Notify = [&]{ FHarvestReceipt::Publish(*PC, Before, Plan.Gains); };
-    Notify();
-    TestTrue(TEXT("试算和过期提交不通知任务"), Inventory->CommitSnapshot(MoveTemp(Next), Before,
-        Bag.Layout.Version + 1, Notify) == R::Stale && Journal.Revision == Start && !Journal.Quest.Get(Offer.Id).Progress);
+        PlanHarvest(CampSources[Mine], Remaining, Next, World, {}) == R::Success &&
+        !Remaining && Next.Quantity(Offer.Material) == Bag.Quantity(Offer.Material) + 1)) return false;
+    int32 Supply = 1;
+    const auto Take = [&]{ Supply = Remaining; };
+    constexpr auto GatherGrant = GH::Inventory::EGrant::Gather;
+    TestTrue(TEXT("过期提交不消耗点位或推进任务"), Inventory->CommitSnapshot(MoveTemp(Next), Before,
+        Bag.Layout.Version + 1, Take, GatherGrant) == R::Stale && Supply == 1 && Journal.Revision == Start &&
+        !Journal.Quest.Get(Offer.Id).Progress);
     bool bObserved = false;
     Inventory->WearChanged.BindLambda([&](uint8, bool)
     {
-        bObserved = Bag.Revision == Before + 1 && Journal.Quest.Get(Offer.Id).Progress == 1;
+        bObserved = Bag.Revision == Before + 1 && Journal.Quest.Get(Offer.Id).Progress == 1 && !Supply;
     });
-    const auto Result = Inventory->CommitSnapshot(MoveTemp(Next), Before, Bag.Layout.Version, Notify);
+    const auto Result = Inventory->CommitSnapshot(MoveTemp(Next), Before, Bag.Layout.Version, Take, GatherGrant);
     Inventory->WearChanged.Unbind();
     if (!TestTrue(TEXT("库存观察者只看见已提交结果"),
         Result == R::Success && bObserved && Journal.Revision == Start + 1)) return false;
-    Notify();
-    TestTrue(TEXT("同一次提交不重复推进"), Journal.Quest.Get(Offer.Id).Progress == 1 && Journal.Revision == Start + 1);
+    FText Error;
+    GH::Inventory::FAmounts Metal{};
+    Metal[Offer.Material] = 1;
+    TestTrue(TEXT("旧版本重试不重复推进"), !Inventory->ApplyMaterials(Metal, Before, Error, GatherGrant) &&
+        Journal.Quest.Get(Offer.Id).Progress == 1 && Journal.Revision == Start + 1);
 
     FGHPlayerInventory Stored;
     Session->ReleasePlayer(Saved);
     Inventory->ReleasePlayer(Stored);
     Inventory->RestorePlayer(MoveTemp(Stored));
     Session->RestorePlayer(MoveTemp(Saved));
-    Notify();
-    TestTrue(TEXT("重连保留去重记录"), Journal.Quest.Get(Offer.Id).Progress == 1 &&
-        Journal.Quest.Get(Offer.Id).LastGatherOperation == Before + 1 && Journal.Revision == Start + 1);
+    TestTrue(TEXT("重连保留去重记录"), !Inventory->ApplyMaterials(Metal, Before, Error, GatherGrant) &&
+        Journal.Quest.Get(Offer.Id).Progress == 1 && Journal.Quest.Get(Offer.Id).LastGatherOperation == Before + 1 &&
+        Journal.Revision == Start + 1);
 
     Session->ReleasePlayer(Saved);
     auto& Last = Saved.Journal;
@@ -143,17 +148,15 @@ bool FGHGatherCreditTest::RunTest(const FString&)
     Last.Quest = MoveTemp(Mining);
     Last.Revision = MAX_int32 - 2;
     Session->RestorePlayer(MoveTemp(Saved));
-    FText Error;
     const int32 Edge = Bag.Revision;
     GH::Inventory::FAmounts Mixed{};
     Mixed[GH::Inventory::Soil] = Mixed[GH::Inventory::Stone] = 1;
     TestTrue(TEXT("命中目标的整批采集被拒，库存与进度均不变"),
-        !DepositHarvest(*Inventory, Edge, Mixed, Error) && !Error.IsEmpty() &&
+        !Inventory->ApplyMaterials(Mixed, Edge, Error, GatherGrant) && !Error.IsEmpty() &&
         Bag.Revision == Edge && !Journal.Quest.Get(Offer.Id).Progress && Journal.Revision == MAX_int32 - 2);
     TestTrue(TEXT("无关采集无需占用日志版本"),
         GH::Players::TransactionMatches({EGHAction::Mine, Journal.Revision, Edge, Bag.Layout.Version}, Journal, &Bag) &&
-        DepositHarvest(*Inventory, Edge, Plan.Gains, Error));
-    FHarvestReceipt::Publish(*PC, Edge, Plan.Gains);
+        Inventory->ApplyMaterials(Metal, Edge, Error, GatherGrant));
     TestTrue(TEXT("非目标金属正常入包"), Bag.Revision == Edge + 1 && !Journal.Quest.Get(Offer.Id).Progress);
 
     Session->ReleasePlayer(Saved);
@@ -163,8 +166,7 @@ bool FGHGatherCreditTest::RunTest(const FString&)
     GH::Inventory::FAmounts Wood{};
     Wood[GH::Inventory::Wood] = 1;
     if (!TestTrue(TEXT("伐木可以使用预留的进度版本"), !Journal.CanAdvance() &&
-        DepositHarvest(*Inventory, Edge + 1, Wood, Error))) return false;
-    FHarvestReceipt::Publish(*PC, Edge + 1, Wood);
+        Inventory->ApplyMaterials(Wood, Edge + 1, Error, GatherGrant))) return false;
     auto Completed = Journal.Quest;
     auto Wallet = Journal.Wallet;
     if (!TestTrue(TEXT("交单不占用工单保留版本"), Completed.Get(Offer.Id).Stage == EGHQuest::Ready &&
@@ -187,14 +189,11 @@ bool FGHGatherCreditTest::RunTest(const FString&)
     Session->RestorePlayer(MoveTemp(Saved));
     const auto Gather = [&](int32 Count)
     {
-        const int32 Previous = Bag.Revision;
-        GH::Inventory::FAmounts Gain{};
+        auto Gain = Metal;
         Gain[Offer.Material] = Count;
-        if (!DepositHarvest(*Inventory, Previous, Gain, Error)) return false;
-        FHarvestReceipt::Publish(*PC, Previous, Gain);
-        return true;
+        return Inventory->ApplyMaterials(Gain, Bag.Revision, Error, GatherGrant);
     };
-    const auto Deposit = [&]{ return Inventory->ApplyMaterials(Plan.Gains, Bag.Revision, Error); };
+    const auto Deposit = [&]{ return Inventory->ApplyMaterials(Metal, Bag.Revision, Error); };
     TestTrue(TEXT("普通入库不能占用预留，批量采集释放两次写入，余下两份仍可逐次入包"),
         !Deposit() && Bag.ChangesLeft() == 5 && !Journal.Quest.Get(Offer.Id).Progress &&
         Gather(3) && Journal.Quest.Get(Offer.Id).RemainingGather() == 2 &&

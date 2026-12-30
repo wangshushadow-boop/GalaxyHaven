@@ -76,16 +76,16 @@ bool FGHSettingsTest::RunTest(const FString&)
     GH::Planet::FMeleeInput Melee;
     Melee.Press([] { return 0; });
     TestTrue(TEXT("未取得请求号仍接收一次物理松键，不补发攻击"), Melee.IsHeld() && !Melee.HasRequest() &&
-        Melee.Release() && !Melee.Release() && !Melee.PendingRelease() && !Melee.QueueDash());
+        Melee.Release() && !Melee.Release() && !Melee.PendingRelease() && !Melee.QueueDash(3004));
     Melee.Press([] { return 17; });
-    TestTrue(TEXT("请求失效时撤掉疾步，保留物理按住直到松键"), Melee.QueueDash() && !Melee.Reconcile(18, 20) &&
+    TestTrue(TEXT("请求失效时撤掉疾步，保留物理按住直到松键"), Melee.QueueDash(3004) && !Melee.Reconcile(18, 20) &&
         Melee.IsHeld() && !Melee.HasRequest() && Melee.Release() && !Melee.PendingRelease());
 
-    // 按发送顺序记录，0 表示疾步，正数表示松键时使用的按压编号。
+    // 按发送顺序记录，负数表示位移技能，正数表示松键时使用的按压编号。
     TArray<int32> Sent;
     const auto Flush = [&]
     {
-        Melee.Flush([&] { Sent.Add(0); }, [&](int32 Id) { Sent.Add(Id); });
+        Melee.Flush([&](int32 SkillId) { Sent.Add(-SkillId); }, [&](int32 Id) { Sent.Add(Id); });
     };
     Melee.Press([] { return 19; });
     TestTrue(TEXT("松键后等待移动裁决，开包保留这次松键"), Melee.Release() && Melee.PendingRelease() &&
@@ -94,25 +94,25 @@ bool FGHSettingsTest::RunTest(const FString&)
     TestTrue(TEXT("旧请求的疾步不会跟随下一次松键"), Sent == TArray<int32>{19});
     Sent.Reset();
     Melee.Press([] { return 20; });
-    TestTrue(TEXT("同帧先松手再按疾步，仍按同一编号等待"), Melee.Release() && Melee.QueueDash() &&
+    TestTrue(TEXT("同帧先松手再按疾步，仍按同一编号等待"), Melee.Release() && Melee.QueueDash(3004) &&
         Melee.Reconcile(20, 200) && Melee.PendingRelease());
     Flush();
     Flush();
-    TestTrue(TEXT("疾步先于攻击，各自只发送一次"), Sent == TArray<int32>{0, 20} && !Melee.HasRequest());
+    TestTrue(TEXT("疾步先于攻击，各自只发送一次"), Sent == TArray<int32>{-3004, 20} && !Melee.HasRequest());
     Melee.Press([] { return 21; });
-    Melee.QueueDash();
+    Melee.QueueDash(3004);
     Melee.Reset();
     Flush();
     TestTrue(TEXT("取消后不保留按压、疾步或松键"), !Melee.IsHeld() && !Melee.Release() &&
         !Melee.HasRequest() && Sent.Num() == 2);
     Sent.Reset();
     Melee.Press([] { return 22; });
-    Melee.QueueDash();
+    Melee.QueueDash(3005);
     Flush();
     TestTrue(TEXT("先发疾步仍保留按压，动作已结束时不补发迟到松键"), Melee.IsHeld() && Melee.HasRequest() &&
         Melee.Release() && !Melee.Reconcile(22, -1) && !Melee.PendingRelease());
     Flush();
-    TestTrue(TEXT("疾步没有重复发送"), Sent == TArray<int32>{0});
+    TestTrue(TEXT("疾步没有重复发送"), Sent == TArray<int32>{-3005});
 
     struct FRun
     {
@@ -152,6 +152,8 @@ bool FGHSettingsTest::RunTest(const FString&)
             for (const TCHAR* Suffix : {TEXT("靠左"), TEXT("装填中"), TEXT("靠右")})
                 TestEqual(TEXT("提示末字不能被当作鼠标按键"),Settings->Hint(FText::FromString(Suffix),true).ToString(),FString(Suffix));
             TestTrue(TEXT("独立 HUD 偏好"),Settings->On(EId::FPS)==Run->bSecond);
+            TestTrue(TEXT("切换和施放位移技能独立绑定"),
+                Settings->Resolve(EKeys::Z,{}) == EKeys::Z && Settings->Resolve(EKeys::L,{}) == EKeys::L);
             TestTrue(TEXT("抓取点、蹲伏与旋转独立绑定"),
                 Settings->Resolve(EKeys::G,{}) == EKeys::G && Settings->Resolve(EKeys::C,{}) == EKeys::C &&
                 Settings->Resolve(EKeys::R,{}) == EKeys::R);

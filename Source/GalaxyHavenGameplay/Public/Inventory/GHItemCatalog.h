@@ -34,6 +34,8 @@ namespace GH::Pack
     GALAXYHAVENGAMEPLAY_API const FItemDefinition* FindItem(EEntry Entry);
     GALAXYHAVENGAMEPLAY_API const FItemDefinition* FindItem(const FString& Key);
     GALAXYHAVENGAMEPLAY_API int32 ItemCatalogVersion();
+    // 只覆盖按下标持久化的材料和弹匣，价格、文案、技能和外观变化不影响读档。
+    GALAXYHAVENGAMEPLAY_API int32 ItemIndexVersion();
 
     inline EGHHeldItem HandItem(EEntry Entry)
     {

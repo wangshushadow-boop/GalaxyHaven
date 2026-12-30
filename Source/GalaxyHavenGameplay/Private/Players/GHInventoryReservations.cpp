@@ -1,5 +1,7 @@
 #include "Players/GHPlayerSession.h"
 #include "Inventory/GHInventoryComponent.h"
+#include "Galaxy/GHPlayerIdentity.h"
+#include "Quest/GHQuestPlans.h"
 #include "Production/GHOrderRules.h"
 
 FGHInventoryReservation FGHJournal::PendingGrants(const FGHWorkplace* Candidate, const FGHQuestLog* NextQuest) const
@@ -13,5 +15,31 @@ FGHInventoryReservation FGHJournal::PendingGrants(const FGHWorkplace* Candidate,
 void UGHPlayerSession::BindInventory()
 {
     if (auto* Bag = GetOwner()->FindComponentByClass<UGHInventoryComponent>())
+    {
         Bag->Reservations.BindWeakLambda(this, [this]{ return Journal.PendingGrants(); });
+        if (GetOwner()->HasAuthority()) Bag->CommitHarvest.BindUObject(this, &UGHPlayerSession::CommitHarvest);
+    }
+}
+
+EGHResult UGHPlayerSession::CommitHarvest(const FGHInventorySnapshot& Before, const FGHInventorySnapshot& Next)
+{
+    if (!bBound || GetNetMode() != NM_DedicatedServer) return EGHResult::NotReady;
+    // 进度只认可本次库存实增，直接使用候选库存版本去重。
+    auto Candidate = Journal;
+    if (!Candidate.Quest.Entries.IsEmpty())
+    {
+        const auto Initial = Before.Layout.Materials();
+        auto Gains = Next.Layout.Materials();
+        if (!Initial || !Gains) return EGHResult::Invalid;
+        for (int32 I = 0; I < GH::Inventory::MaterialCount(); ++I) (*Gains)[I] -= (*Initial)[I];
+        if (GH::Quests::CreditGather(Candidate.Quest, *Gains, Next.Revision, GH::Planet::Role(*GetWorld())))
+        {
+            if (!Candidate.CanAdvance()) return EGHResult::JournalLimit;
+            Candidate.QuestChanged = ++Candidate.Revision;
+        }
+    }
+    // 只有存档成功后，库存提交才可发布本次收益并消耗世界资源。
+    if (!GH::Players::SaveCandidate(GetOwner(), Next, Candidate)) return EGHResult::Blocked;
+    Journal = MoveTemp(Candidate);
+    return EGHResult::Success;
 }

@@ -468,16 +468,22 @@ def run_multiplayer(editor, server_args, *, play_clients=None, debug_window=Fals
     processes = []
 
     players = player_tickets(play_clients or 2)
-    ticket = secrets.token_hex(32)
+    persistent = any(arg.startswith("-GHCharacters=") for arg in server_args)
+    if persistent and (debug_window or debug_web or replay or record):
+        raise ValueError("正式角色与调试会话不能混用")
+    ticket = None if persistent else secrets.token_hex(32)
     bridge = secrets.token_hex(16) if debug_web or replay else None
 
     def start(name, *args):
         log = session / f"{name}.log"
         # 联调进程不争用同一 MCP 监听端口，保留用户原有编辑器设置。
         no_mcp = "-ini:EditorPerProjectUserSettings:[/Script/ModelContextProtocol.ModelContextProtocolSettings]:bAutoStartServer=False"
-        flags, env = debug_launch(name, players, ticket if name != "Client2" else None,
-                                  auto_open=debug_window and name == "Client1")
-        args = (*args, *flags)
+        if persistent:
+            env = player_env(name, players)
+        else:
+            flags, env = debug_launch(name, players, ticket if name != "Client2" else None,
+                                      auto_open=debug_window and name == "Client1")
+            args = (*args, *flags)
         if name != "Server" and "-GHTestHome" in server_args:
             args = (*args, "-GHTestHome")
         if name == "Client2":
@@ -572,7 +578,7 @@ def main():
     launch.add_argument("--debug-world", help="从指定预设名提取种子和直径，新建测试世界")
     launch.add_argument("--debug-record", action="store_true", help="录制首端已确认的参数修改")
     launch.add_argument("--debug-replay", type=Path, help="从 JSONL 记录重放参数")
-    launch.add_argument("--debug-window", action="store_true", help="首端启动时自动打开调参窗口，默认按 F10 打开")
+    launch.add_argument("--debug-window", action="store_true", help="启动隔离的调试会话并在首端打开调参窗口")
     launch.add_argument("--training", action="store_true", help="本机专服启用战斗训练场")
     launch.add_argument("--all-items", action="store_true", help="本机测试服开局发放全部可用物品")
     launch.add_argument("--clients", choices=("1", "2", "ask"), help="本机游戏窗口数量，默认 1 个，ask 在启动前询问")
@@ -613,8 +619,8 @@ def main():
         # UE 专服默认串行执行 ParallelFor。整球区块只读同一份快照，可按区块并行。
         server_flags = ["-useperfthreads"]
         # 每次启动重发临时票。专服按名单绑定独立于票据和端口的角色，测试场与物品注入不写正式档。
-        persistent = (args.mode in ("play", "server", "multiplayer") and not args.debug_world and
-                      not args.all_items and not args.training and not args.debug_replay and
+        persistent = (args.mode in ("play", "server", "multiplayer") and not args.debug_window and
+                      not args.all_items and not args.training and
                       args.planet in (None, "C") and args.diameter is None and not args.planet_template)
         if args.characters and not persistent:
             parser.error("--characters 仅适用于正式主星入口的 play、server 或 multiplayer")

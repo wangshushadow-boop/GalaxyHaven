@@ -9,6 +9,7 @@
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Debug/GHDebug.h"
 #include "Planet/GHPlanetCharacter.h"
+#include "Settings/GHPlayerSettings.h"
 
 namespace GH::Camp
 {
@@ -20,15 +21,21 @@ namespace GH::Camp
         if (!Journal.Skills.Knows(Skill.Id)) return TEXT("未学");
         const auto Ms = Character.DashCooldownMs(Skill.Id);
         if (Ms > 0) return FString::Printf(TEXT("%.1f 秒"), Ms / 1000.);
-        return Character.Stamina() < Skill.Cost ? TEXT("体力不足") : TEXT("就绪");
+        return Character.Stamina() < Skill.StaminaCost(Journal.Quest) ? TEXT("体力不足") : TEXT("就绪");
     }
 
     FText Vitals(const AGHPlanetCharacter& Character, const FGHJournal& Journal, bool bCompact)
     {
         FString Dash;
-        if (const auto* Skill = Skills::Resolve(Character.GetWorld(), Skills::DefaultDash))
+        const auto* World = Character.GetWorld();
+        const auto* Game = World->GetGameState<AGHGalaxyGameState>();
+        const auto* Keys = UGHPlayerSettings::For(World);
+        if (const auto* Skill = Game && Keys ? Journal.Skills.SelectDash(Game->Catalogs().Skills(), Keys->SelectedDash) : nullptr)
+        {
             if (!bCompact || Journal.Skills.Knows(Skill->Id))
-                Dash = Skill->Label + TEXT(" ") + SkillStatus(Character, Journal, *Skill);
+                Dash = Keys->Label(EKeys::L).ToString() + TEXT(" ") + Skill->Label + TEXT(" ") +
+                    SkillStatus(Character, Journal, *Skill) + TEXT("    ") + Keys->Label(EKeys::Z).ToString() + TEXT(" 切换");
+        }
         if (bCompact) return FText::FromString(Dash);
         return FText::FromString(FString::Printf(TEXT("生命 %d/%d    体力 %d/%d    %s"),
             Character.Health(),int32(Debug::Read(Character.GetWorld(),EGHParam::HealthLimit)),
@@ -75,8 +82,9 @@ namespace GH::Camp
                     const auto* PC = Cast<APlayerController>(Owner->GetOwner());
                     const auto* Pawn = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
                     const FString Status = Pawn ? SkillStatus(*Pawn, Owner->State(), Skill) : FString();
-                    return FText::FromString(FString::Printf(TEXT("%s施放  %s\n%d 体力  冷却 %g 秒"),
-                        Skill.Id == Skills::DefaultDash ? TEXT("L  ") : TEXT(""), *Status, Skill.Cost, Skill.CooldownMs / 1000.));
+                    const auto& Log = Owner->State().Quest;
+                    return FText::FromString(FString::Printf(TEXT("施放  %s\n%d 体力  冷却 %g 秒"),
+                        *Status, Skill.StaminaCost(Log), Skill.Cooldown(Log) / 1000.));
                 })
                 .OnClicked_Lambda([Entry]{ Entry.Submit(); return FReply::Handled(); })
             ];

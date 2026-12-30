@@ -60,7 +60,7 @@ bool FGHGrowthTest::RunTest(const FString&)
         }
 
         int32 Sequence = 0;
-        const auto Act = [&](FUser& User, A Action, int32 Id = 0, int32 Slot = INDEX_NONE)
+        const auto Act = [&](FUser& User, A Action, int32 Id = 0, int32 Slot = INDEX_NONE, int32 PlaceId = 0)
         {
             const auto& J = User.Session->State();
             const auto& Bag = User.Bag->GetSnapshot();
@@ -72,8 +72,12 @@ bool FGHGrowthTest::RunTest(const FString&)
             Intent.Journal = J.Revision;
             Intent.Inventory = Bag.Revision;
             Intent.Layout = Bag.Layout.Version;
-            Intent.OrderId = J.Production.Places[0].Order.Id;
-            Intent.OrderStage = J.Production.Places[0].Order.Stage;
+            Intent.PlaceId = PlaceId;
+            if (const auto* Place = J.Production.Find(PlaceId))
+            {
+                Intent.OrderId = Place->Order.Id;
+                Intent.OrderStage = Place->Order.Stage;
+            }
             Intent.CatalogVersion = Journey::SelectDefinition(*Game, Action, Id).Version;
             Intent.PriceVersion = Offers::QuoteVersion(Action, World, Intent.CatalogVersion);
             Intent.Motion.Fighter = User.Pawn;
@@ -123,6 +127,25 @@ bool FGHGrowthTest::RunTest(const FString&)
             Act(Owner, A::Wear, 0, Bag.Layout.EquipmentSource(PackItem->Entry)) == R::Success &&
             Bag.Layout.BonusSlots() == 6 && !Peer.Bag->GetSnapshot().Layout.BonusSlots())) return false;
 
+        // 把第二名玩家的已付款工单转成撤星待领单，经过真实权限、站点和库存提交。
+        FGHSessionSnapshot SavedPeer;
+        Peer.Session->ReleasePlayer(SavedPeer);
+        auto& Places = SavedPeer.Journal.Production.Places;
+        auto& Retired = Places.AddDefaulted_GetRef();
+        Retired.Id = 1;
+        Retired.bLost = true;
+        Swap(Retired.Order, Places[0].Order);
+        Retired.Order.Stage = EGHOrder::Ready;
+        Peer.Session->RestorePlayer(MoveTemp(SavedPeer));
+        if (!TestTrue(TEXT("主星只允许本人领取撤星成品一次，并释放交付预留"),
+            Peer.Session->State().PendingGrants().Orders.Num() == 1 &&
+            Act(Owner, A::Collect, 0, INDEX_NONE, 1) != R::Success &&
+            Act(Peer, A::StartRecipe, 2001, INDEX_NONE, 1) == R::Blocked &&
+            Act(Peer, A::Collect, 0, INDEX_NONE, 1) == R::Success &&
+            Act(Peer, A::Collect, 0, INDEX_NONE, 1) != R::Success &&
+            Peer.Bag->GetSnapshot().Quantity(Inventory::Plank) == 1 &&
+            Peer.Session->State().PendingGrants().Orders.IsEmpty())) return false;
+
         // 模拟资源星采集和击败的权威事件，真实接单、交单、学习、授予和施放均经旅程入口。
         for (int32 Id : {5010, 5012, 5001, 5013})
         {
@@ -147,8 +170,10 @@ bool FGHGrowthTest::RunTest(const FString&)
             J.Wallet.Balance == Coins - 43 && Owner.Pawn->KnowsDash(3004) && Owner.Pawn->KnowsDash(3005))) return false;
         Owner.Pawn->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
         const int32 Stamina = Owner.Pawn->Stamina();
-        return TestTrue(TEXT("突阵实际消耗体力并进入冷却"), Act(Owner, A::Dash, 3005) == R::Success &&
-            Owner.Pawn->Stamina() < Stamina && Owner.Pawn->DashCooldownMs(3005) > 0 && !Peer.Pawn->KnowsDash(3005));
+        if (!TestTrue(TEXT("突阵使用探索熟练度结算体力"), Act(Owner, A::Dash, 3005) == R::Success &&
+            Owner.Pawn->Stamina() == Stamina - 20 && !Peer.Pawn->KnowsDash(3005))) return false;
+        const int64 Cooldown = Owner.Pawn->DashCooldownMs(3005);
+        return TestTrue(TEXT("讨伐二级使突阵冷却从 1200 毫秒降至 960 毫秒"), Cooldown >= 959 && Cooldown <= 961);
     });
 }
 #endif

@@ -15,6 +15,7 @@
 #include "Misc/AutomationTest.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Tests/AutomationCommon.h"
+#include "Tests/ArcheryInput.h"
 #include "Tests/GHCampTest.h"
 #include "Tests/GHPoseReady.h"
 #include "Widgets/SViewport.h"
@@ -134,10 +135,7 @@ namespace GH::SkillVariantTests
             if (!IsValid(J.Camp)) return false;
             if (Step == 1)
             {
-                auto& Slate = FSlateApplication::Get();
-                const FKeyEvent Key(EKeys::J, FModifierKeysState(), 0, false, 0, 0);
-                Slate.ProcessKeyDownEvent(Key);
-                Slate.ProcessKeyUpEvent(Key);
+                if (!ArcheryInput::Tap(EKeys::J)) return Fail(TEXT("打开营地面板失败"));
                 ++Step;
                 return false;
             }
@@ -186,11 +184,15 @@ namespace GH::SkillVariantTests
                 case 12:
                     if (J.Wallet.Balance != 8 || J.Revision != Revision || Session->SendDefinition(A::Dash, Prospecting))
                         return Fail(TEXT("重放重复收费或将被动技能当作疾步提交"));
-                    return Click(*Session, A::Dash, Overload, R::Exhausted);
+                    if (!ArcheryInput::Tap(EKeys::J) || !ArcheryInput::Tap(EKeys::Z) || !ArcheryInput::Tap(EKeys::L))
+                        return Fail(TEXT("关闭面板后无法切换到过载步并施放"));
+                    return Wait(Request.Id + 1, Overload, R::Exhausted);
                 case 13:
                     if (Pawn->Stamina() != 100 || Pawn->DashCooldownMs(Overload) || Reply.Motion.Motion == EGHMotion::Dash)
                         return Fail(TEXT("体力不足时仍产生效果"));
-                    return Click(*Session, A::Dash, LightStep);
+                    if (!ArcheryInput::Tap(EKeys::Z) || !ArcheryInput::Tap(EKeys::L))
+                        return Fail(TEXT("切回轻步并施放失败"));
+                    return Wait(Request.Id + 1, LightStep);
                 case 14:
                     if (Reply.Motion.Motion != EGHMotion::Dash || Reply.Motion.SkillId != LightStep ||
                         Reply.Motion.DurationMs != 200 || !Reply.Motion.Instance)
@@ -203,7 +205,8 @@ namespace GH::SkillVariantTests
                     return Wait(Request.Id, LightStep, R::Success, true);
                 case 15:
                     if (Pawn->Actions().Current() == EGHMotion::Dash) return false;
-                    return Click(*Session, A::Dash, LightStep, R::Cooldown);
+                    if (!ArcheryInput::Tap(EKeys::L)) return Fail(TEXT("未保留当前技能"));
+                    return Wait(Request.Id + 1, LightStep, R::Cooldown);
                 case 16:
                     if (Pawn->Stamina() != 85 || !Pawn->DashCooldownMs(LightStep)) return Fail(TEXT("重放或冷却期间重复扣体力"));
                     ++Request.Id;

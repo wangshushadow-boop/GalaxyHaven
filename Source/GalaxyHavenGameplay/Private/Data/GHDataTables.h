@@ -25,7 +25,6 @@ namespace GH::Data
     void RegisterOffers(FRegistry& Registry);
     void RegisterProgression(FRegistry& Registry);
     void RegisterPlanets(FRegistry& Registry);
-    FString ValidateOffers();
     FString ValidateProgression();
     FString ValidateProjectCapacity(const FString& Settings);
     FString ValidateStoredCapacity();

@@ -13,6 +13,7 @@ public:
     virtual void Initialize(FSubsystemCollectionBase& Collection) override;
     virtual void Deinitialize() override;
     static UGHPlayerSettings* For(const UWorld* World);
+    int32 SelectedDash = 0; // 本地玩家本次运行的快捷选择，换星保留，技能归属仍以服务端为准。
     double Get(GH::Options::EId Id) const;
     bool On(GH::Options::EId Id) const { return Get(Id)!=0; }
     bool English() const { return On(GH::Options::EId::Language); }

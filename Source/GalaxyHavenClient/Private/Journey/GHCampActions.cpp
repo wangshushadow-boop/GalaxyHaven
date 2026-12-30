@@ -120,11 +120,13 @@ namespace GH::Camp
     {
         const auto* World = Journal.IsValid() ? Journal->GetWorld() : nullptr;
         const auto* Game = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
-        if (!Game || CatalogVersion(A::Accept, Game) != Version) return EGHResult::Stale;
+        if (!Game) return EGHResult::Stale;
+        const auto Selected = Journey::SelectDefinition(*Game, A::Accept, Id, Version);
+        if (Selected.Result != EGHResult::Success) return Selected.Result;
         const auto* Owner = Journal->GetOwner();
         const auto* Bag = Owner ? Owner->FindComponentByClass<UGHInventoryComponent>() : nullptr;
-        const auto* Offer = Game->Catalogs().Quests().Find(Id);
-        if (Offer && Offer->Kind == EGHQuestKind::Freight)
+        const auto* Offer = Selected.Quest;
+        if (Offer->Kind == EGHQuestKind::Freight)
         {
             if (!Bag) return EGHResult::NotReady;
             auto Stock = Bag->GetSnapshot();

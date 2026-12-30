@@ -23,29 +23,30 @@ class CharacterStoreTest(unittest.TestCase):
 
     def test_commit_survives_missing_reply(self):
         source = journey.ROOT / "Source/GalaxyHavenServer/Private/Players/GHCharacterStore.cpp"
-        statements = re.findall(r'TEXT\("((?:CREATE TABLE|SELECT |INSERT INTO)[^"]+)"\)',
-                                source.read_text(encoding="utf-8"))
+        code = source.read_text(encoding="utf-8")
+        version = int(re.search(r"SaveVersion = (\d+);", code)[1])
+        statements = re.findall(r'TEXT\("((?:CREATE TABLE|SELECT |INSERT INTO)[^"]+)"\)', code)
         create, read, write = statements
         path = self.folder / "world.sqlite"
         with closing(sqlite3.connect(path, isolation_level=None)) as db:
             db.execute(create)
-            db.execute(write, ("pilot", 1, 123, b"loaded,1,0"))
-            db.execute(write, ("guest", 1, 456, b"initial,0,0"))
+            db.execute(write, ("pilot", version, 123, b"loaded,1,0"))
+            db.execute(write, ("guest", version, 456, b"initial,0,0"))
         # 强制停进程，不经 finally/析构。在结算提交前后各断一次。
         command = """
 import os, sqlite3, sys
 db = sqlite3.connect(sys.argv[1])
-db.execute(sys.argv[2], ("pilot", 1, 789, b"claimed,1,24"))
+db.execute(sys.argv[2], ("pilot", int(sys.argv[4]), 789, b"claimed,1,24"))
 if sys.argv[3] == 'after':
     db.commit()
 os._exit(73)
 """
-        for step, expected in (("before", (1, 123, b"loaded,1,0")), ("after", (1, 789, b"claimed,1,24"))):
-            result = subprocess.run([sys.executable, "-c", command, str(path), write, step], timeout=15)
+        for step, expected in (("before", (version, 123, b"loaded,1,0")), ("after", (version, 789, b"claimed,1,24"))):
+            result = subprocess.run([sys.executable, "-c", command, str(path), write, step, str(version)], timeout=15)
             self.assertEqual(result.returncode, 73)
             with closing(sqlite3.connect(path)) as db:
                 self.assertEqual(db.execute(read, ("pilot",)).fetchall(), [expected])
-                self.assertEqual(db.execute(read, ("guest",)).fetchall(), [(1, 456, b"initial,0,0")])
+                self.assertEqual(db.execute(read, ("guest",)).fetchall(), [(version, 456, b"initial,0,0")])
                 self.assertEqual(db.execute(read, ("new",)).fetchall(), [])
 
     def test_character_names(self):

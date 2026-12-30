@@ -319,6 +319,18 @@ class WorkspaceTest(unittest.TestCase):
                 self.assertIn("/Engine/Maps/Entry?GalaxySeed=0", run.call_args.args)
                 self.assertIn("-server", run.call_args.args)
 
+    @patch.object(workspace, "run_multiplayer")
+    @patch.object(workspace, "ensure_world_data")
+    @patch.object(workspace, "engine", return_value=ROOT / "Engine")
+    @patch.object(Path, "is_file", return_value=True)
+    def test_debug_sessions_never_open_live_characters(self, exists, engine, prepare, launch):
+        for option in ([], ["--debug-window"], ["--debug-web"], ["--debug-record"], ["--debug-replay", "test.jsonl"],
+                       ["--training"], ["--all-items"], ["--planet", "H1"], ["--diameter", "500"]):
+            with self.subTest(option=option), patch.object(sys, "argv", ["workspace.py", "run", "multiplayer", *option]):
+                workspace.main()
+                flags = launch.call_args.args[1]
+                self.assertEqual(any(flag.startswith("-GHCharacters=") for flag in flags), not option)
+
     @patch.object(workspace, "run")
     @patch.object(workspace, "engine", return_value=ROOT / "Engine")
     @patch.object(Path, "is_file", return_value=True)
@@ -445,15 +457,16 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual("-GHAllItems" in host, all_items)
         self.assertNotIn("-GHAllItems", player)
         self.assertIn("/Engine/Maps/Entry?GalaxySeed=2026", host)
+        persistent = mode == "play" and not auto_open and not all_items
         for command in (host, player):
             self.assertEqual("-GHTestHome" in command, mode == "building")
-            self.assertEqual("-GHCharacters=local1+local2" in command,
-                             command is host and mode == "play" and not auto_open and not all_items)
-            self.assertIn("-GHDebugTools", command)
+            self.assertEqual("-GHCharacters=local1+local2" in command, command is host and persistent)
+            self.assertEqual("-GHDebugTools" in command, not persistent)
             self.assertEqual("-GHDebugWindow" in command, auto_open and command is player)
             self.assertEqual("-GHCombatTraining" in command, auto_open and command is host)
-        tickets = [call.kwargs["env"]["GH_DEBUG_TICKET"] for call in popen.call_args_list]
-        self.assertTrue(tickets[0] and tickets[0] == tickets[1])
+        tickets = [call.kwargs["env"].get("GH_DEBUG_TICKET") for call in popen.call_args_list]
+        self.assertEqual(tickets[0], tickets[1])
+        self.assertEqual(bool(tickets[0]), not persistent)
         self.assertIn("-MULTIHOME=127.0.0.1", host)
         self.assertIn("-server", host)
         self.assertNotIn("-GHFullBag", player)

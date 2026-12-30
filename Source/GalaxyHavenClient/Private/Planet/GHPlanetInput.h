@@ -1,6 +1,7 @@
 #pragma once
 
 #include "InputCoreTypes.h"
+#include <utility>
 #include "HAL/PlatformTime.h"
 #include "GenericPlatform/GenericApplication.h"
 
@@ -113,10 +114,10 @@ namespace GH::Planet
             return true;
         }
 
-        bool QueueDash()
+        bool QueueDash(int32 SkillId)
         {
             if (!HasRequest()) return false;
-            bDash = true;
+            DashId = SkillId;
             return true;
         }
 
@@ -124,18 +125,14 @@ namespace GH::Planet
         {
             if (HasRequest() && VisibleId == RequestId && HeldMs >= 0) return true;
             RequestId = 0;
-            bDash = false;
+            DashId = 0;
             return false;
         }
 
         // 让移动先处理翻滚和滑铲。可以发包后，疾步与松键依次走同一可靠通道。
-        void Flush(TFunctionRef<void()> Dash, TFunctionRef<void(int32)> ReleaseCharge)
+        void Flush(TFunctionRef<void(int32)> Dash, TFunctionRef<void(int32)> ReleaseCharge)
         {
-            if (bDash)
-            {
-                bDash = false;
-                Dash();
-            }
+            if (DashId) Dash(std::exchange(DashId, 0));
             if (PendingRelease())
             {
                 ReleaseCharge(RequestId);
@@ -148,7 +145,7 @@ namespace GH::Planet
     private:
         int32 RequestId = 0;
         bool bHeld = false;
-        bool bDash = false;
+        int32 DashId = 0;
     };
 
     class FBowInput

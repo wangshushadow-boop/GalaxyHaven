@@ -21,8 +21,7 @@ EGHResult FGHJourneyService::Decide(UGHPlayerSession& Session, const FGHJourneyR
 
     const auto Kind = Route(Request.Action);
     if (Kind == ERoute::Invalid) return EGHResult::Invalid;
-    if (!GH::Journey::StationAllows(GH::Planet::Role(*World), Request.Action, Request.DefinitionId) ||
-        (Kind == ERoute::Production && Request.PlaceId && !GH::Planet::CanBuild(*World)))
+    if (!GH::Journey::StationAllows(GH::Planet::Role(*World), Request.Action, Request.DefinitionId))
         return EGHResult::Blocked;
     FContext Context{*Player, *State, Request, Session.State(), {}};
     // 近战在处理器内拒绝非法目录字段，确保匹配的松键仍会消费当次按压。

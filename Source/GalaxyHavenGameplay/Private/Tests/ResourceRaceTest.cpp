@@ -9,6 +9,7 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "Inventory/GHInventoryComponent.h"
+#include "Players/GHCharacterRecord.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/CommandLine.h"
 #include "Tests/GHPlanetChecks.h"
@@ -142,7 +143,8 @@ bool FGHServerResourceRace::RunTest(const FString&)
             auto& Home = State->Planet();
             if (!TargetReady(*State, *Tree)) return false;
             // 试算满包拒绝，不改变随后参与竞采的玩家背包。
-            auto Full = Walkers[0]->GetController()->FindComponentByClass<UGHInventoryComponent>()->GetSnapshot();
+            auto* Bag = Walkers[0]->GetController()->FindComponentByClass<UGHInventoryComponent>();
+            auto Full = Bag->GetSnapshot();
             GH::Inventory::FAmounts Gain{};
             Gain[GH::Inventory::Wood] = Full.WoodLimit - Full.Quantity(GH::Inventory::Wood);
             if (!TestTrue(TEXT("准备满包"), Full.PlanMaterials(Gain) == GH::Inventory::EChange::Success)) return true;
@@ -152,6 +154,27 @@ bool FGHServerResourceRace::RunTest(const FString&)
                 { Result = Full.PlanMaterials(Gain); return Result == GH::Inventory::EChange::Success; }) &&
                 Result == GH::Inventory::EChange::NoCapacity && !Home.Revision() && !Field->TreeRemoved(Tree->Id)))
                 return true;
+            // 写入时角色仍持有旧背包，候选含本次木材。模拟数据库失败，随后两人仍可竞采同一棵树。
+            {
+                const auto& Current = Bag->GetSnapshot();
+                const int32 Revision = Current.Revision, Layout = Current.Layout.Version;
+                const int32 Held = Current.Quantity(GH::Inventory::Wood);
+                bool bAttempted = false;
+                using FWrite = FGHCharacterRecord::FWrite;
+                TGuardValue<FWrite> Reject(FGHCharacterRecord::Write, FWrite::CreateLambda(
+                    [&](uint32, int32, FGHCharacterRecord Candidate)
+                    {
+                        bAttempted = Candidate.Bag.Revision == Revision + 1 && Current.Revision == Revision &&
+                            Candidate.Bag.Quantity(GH::Inventory::Wood) == Held + Field->TreeWood();
+                        return false;
+                    }));
+                FText Error;
+                if (!TestTrue(TEXT("存档失败不砍树、不发布候选库存"), !Home.ChopTree(Tree->Id, [&]
+                    { return Bag->ApplyMaterials(Gain, Revision, Error, GH::Inventory::EGrant::Gather); }) &&
+                    bAttempted && !Error.IsEmpty() && Current.Revision == Revision && Current.Layout.Version == Layout &&
+                    Current.Quantity(GH::Inventory::Wood) == Held && !Home.Revision() && !Field->TreeRemoved(Tree->Id)))
+                    return true;
+            }
             const FVector Up = Tree->RootM.GetSafeNormal();
             FVector Side, Other;
             Up.FindBestAxisVectors(Side, Other);

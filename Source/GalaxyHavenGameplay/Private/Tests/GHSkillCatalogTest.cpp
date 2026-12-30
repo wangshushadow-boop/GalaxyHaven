@@ -74,6 +74,15 @@ bool FGHSkillCatalogTest::RunTest(const FString&)
     TestTrue(TEXT("按编号前向引用效果，停用条目不发布"), Version > 0 && Version != BaseVersion &&
         Catalog.Entries.Num() == Expected && !Catalog.Find(3092) && Light && Light->Cost == 15 &&
         Light->CooldownMs == 3000 && Light->LearnPrice == 7 && Light->DurationMs == 200 && Light->Speed == 1200.5);
+    FGHSkillBook Quick;
+    for (int32 Id : {3093, 3092, 3005, 3004}) Quick.RecordLearning(Id);
+    TestTrue(TEXT("只轮换本人已学且仍可用的位移，跳过下架和被动技能"),
+        Quick.SelectDash(Catalog, 0) == Catalog.Find(3004) &&
+        Quick.SelectDash(Catalog, 3004, true) == Catalog.Find(3005) &&
+        Quick.SelectDash(Catalog, 3005, true) == Catalog.Find(3004) &&
+        Quick.SelectDash(Catalog, 3092) == Catalog.Find(3004));
+    Quick.RecordLearning(DefaultDash);
+    TestTrue(TEXT("可切回默认疾步"), Quick.SelectDash(Catalog, 3005, true) == Catalog.Find(DefaultDash));
     Rows.Skills[1].Comment = TEXT("只改技能说明");
     Rows.Effects[0].Comment = TEXT("只改效果说明");
     TestTrue(TEXT("备注不影响技能目录版本"), BuildCatalog(Rows, Catalog).IsEmpty() && Catalog.Version == Version);

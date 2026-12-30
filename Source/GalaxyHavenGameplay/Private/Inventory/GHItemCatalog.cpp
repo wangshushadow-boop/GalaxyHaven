@@ -165,7 +165,7 @@ namespace GH::Pack
         FItemCatalog Candidate;
         if (FString Error = Melee::BuildWeaponProfiles(Rows.Weapons, Candidate.Weapons); !Error.IsEmpty()) return Error;
         if (FString Error = BuildWeaponVisuals(Rows.Visuals, Candidate); !Error.IsEmpty()) return Error;
-        TArray<uint32> Hashes;
+        TArray<uint32> Hashes, IndexHashes;
         int32 Fixed = 0, Starters = 0;
         for (const auto& Row : Rows.Items)
         {
@@ -177,6 +177,8 @@ namespace GH::Pack
             if (!Item.IsVariant()) ++Fixed;
             else if (Item.bStarter) ++Starters;
             if (!Item.Key.IsEmpty()) Candidate.ByKey.Add(Item.Key, Item.Entry);
+            if (Item.bStackable || Item.Hand == EGHHeldItem::Firearm)
+                IndexHashes.Add(Data::ItemFieldsHash({*Item.Key, *Row.Slot}, Row.Id));
             Hashes.Add(Data::ItemFieldsHash({*Row.Label, *Row.Slot, *Row.Hand, *Row.Attack, *Row.Visual, *Item.Key},
                 HashCombine(HashCombine(Row.Id, Row.bStarter), HashCombine(Item.bStackable, Item.ExtraSlots))));
             Candidate.Items.Add(Item.Entry, MoveTemp(Item));
@@ -195,6 +197,7 @@ namespace GH::Pack
         }
         if (Starters + Candidate.Materials.Num() > MaxStarterStacks)
             return TEXT("Items/Items bStarter 初始背包容量不足");
+        Candidate.IndexVersion = Data::ItemTableVersion(IndexHashes);
         Candidate.Version = Data::ItemTableVersion(Hashes, Candidate.Version);
         Out = MoveTemp(Candidate);
         return {};
@@ -254,6 +257,11 @@ namespace GH::Pack
     int32 ItemCatalogVersion()
     {
         return ItemCatalog().Version;
+    }
+
+    int32 ItemIndexVersion()
+    {
+        return ItemCatalog().IndexVersion;
     }
 
     bool IsHandItem(EEntry Entry)

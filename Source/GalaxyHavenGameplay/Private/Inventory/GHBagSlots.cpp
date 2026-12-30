@@ -14,6 +14,7 @@ int32 FGHBagSlot::SelectQuantity(int64 Requested, int32 Reserve) const
 namespace GH::Pack
 {
     namespace Inv = gametools::inventory;
+    constexpr EEntry BuiltInTools[] = {EEntry::Blast, EEntry::Winch, EEntry::Chest};
 
     int32 WearSlot(EEntry Entry)
     {
@@ -83,6 +84,47 @@ int32 FGHBagLayout::EquipmentSource(GH::Pack::EEntry Item) const
     return IsBagSlot(Index) ? Index : INDEX_NONE;
 }
 
+bool FGHBagLayout::RestoreCapacity()
+{
+    using namespace GH::Pack;
+    if (Slots.Num() != Total) return false;
+    const int32 Size = Capacity();
+    for (int32 I = Size; I < Cells + MaxBonusCells; ++I)
+    {
+        if (!Slots[BagSlot(I)].Count) continue;
+        auto Next = ReadBag(Slots);
+        if (Version >= GH::Inventory::LastRegularVersion ||
+            Inv::shrink_slots(Next, Size) != Inv::SlotStatus::Success) return false;
+        WriteBag(Slots, Next);
+        ++Version;
+        break;
+    }
+    return true;
+}
+
+bool FGHBagLayout::ValidSlots() const
+{
+    using namespace GH::Pack;
+    if (!NextInstance || !Materials()) return false;
+    for (int32 I = 0; I < Slots.Num(); ++I)
+    {
+        const auto& Cell = Slots[I];
+        if (Cell == FGHBagSlot{}) continue;
+        if (Cell.Count <= 0) return false;
+        if (IsWearSlot(I))
+        {
+            if (Cell.Count != 1 || !Cell.InstanceId || WearSlot(Cell.Item()) != I) return false;
+            continue;
+        }
+        if (!IsBagSlot(I)) return false;
+        const auto* Item = FindItem(Cell.Item());
+        if (!Item && !MakeArrayView(BuiltInTools).Contains(Cell.Item())) return false;
+        if (Item && Item->IsWearable() && !Cell.InstanceId) return false;
+        if ((!Item || !Item->bStackable) && Cell.Count != 1) return false;
+    }
+    return true;
+}
+
 TOptional<GH::Inventory::FAmounts> FGHBagLayout::Materials() const
 {
     using namespace GH::Pack;
@@ -112,8 +154,7 @@ void FGHBagLayout::Initialize(const GH::Inventory::FAmounts& Totals)
     // 每个初始库存分配独立编号段，丢下和拾回时随装备保存实例编号。
     const FGuid Seed = FGuid::NewGuid();
     NextInstance = (uint64(Seed.A & 0x7fffffff) << 32) + Seed.B + 1;
-    constexpr EEntry Tools[] = {EEntry::Blast, EEntry::Winch, EEntry::Chest};
-    constexpr int32 FirstVariantSlot = FirstBuildSlot + UE_ARRAY_COUNT(Tools);
+    constexpr int32 FirstVariantSlot = FirstBuildSlot + UE_ARRAY_COUNT(BuiltInTools);
     static_assert(MaxStarterStacks <= Cells - FirstVariantSlot + HandSlotBase);
     int32 NextVariant = FirstVariantSlot;
     ForEachStarter([this, &NextVariant](const FItemDefinition& Item)
@@ -126,7 +167,7 @@ void FGHBagLayout::Initialize(const GH::Inventory::FAmounts& Totals)
             Slots[HandSlotBase + int32(Item.Hand)] = FGHBagSlot(Item.Entry);
     });
     int32 At = FirstBuildSlot;
-    for (const auto Tool : Tools)
+    for (const auto Tool : BuiltInTools)
         Slots[At++] = FGHBagSlot(Tool);
     Reconcile(Totals);
 }

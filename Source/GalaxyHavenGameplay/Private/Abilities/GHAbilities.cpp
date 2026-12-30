@@ -11,6 +11,7 @@
 #include "GameFramework/Controller.h"
 #include "GameFramework/RootMotionSource.h"
 #include "Planet/GHPlanetCharacter.h"
+#include "Players/GHPlayerSession.h"
 #include "Engine/World.h"
 #include "TimerManager.h"
 #include <gametools/attributes/value.hpp>
@@ -309,8 +310,19 @@ bool AGHPlanetCharacter::RestoreSkills(TConstArrayView<int32> Learned)
     TArray<int32> Held;
     for (const auto& Spec : Abilities->GetActivatableAbilities())
         if (IsLearnedSkill(Spec)) Held.Add(Spec.InputID);
+    // 保留已购记录。只把当前在售目录中可用的技能交给 GAS，停用后重上架无需再次购买。
+    TArray<int32> Active;
+    for (int32 Id : Learned)
+    {
+        if (Id <= 0 || Id > GH::Skills::MaxId)
+        {
+            RevokeSkills(*Abilities, All);
+            return false;
+        }
+        if (GH::Skills::Resolve(GetWorld(), Id)) Active.Add(Id);
+    }
     const auto Plan = gametools::skill::plan_grants({Held.GetData(), size_t(Held.Num())},
-        {Learned.GetData(), size_t(Learned.Num())});
+        {Active.GetData(), size_t(Active.Num())});
     if (Plan)
     {
         if (!Plan->revoke.empty())
@@ -354,6 +366,12 @@ bool AGHPlanetCharacter::TryDash(int32 SkillId, bool* bInsufficientStamina)
     const auto* Definition = GH::Skills::Resolve(GetWorld(),SkillId);
     if (!Definition || !Definition->Supports(EGHAction::Dash)) return false;
     FGHDashCast Attempt{FindSkill(*Abilities, SkillId, GetDefault<UGHDashAbility>()), *Definition};
+    if (const auto* Session = GetController()->FindComponentByClass<UGHPlayerSession>())
+    {
+        const auto& Log = Session->State().Quest;
+        Attempt.Skill.Cost = Definition->StaminaCost(Log);
+        Attempt.Skill.CooldownMs = Definition->Cooldown(Log);
+    }
     if (GH::Debug::Enabled() && Actions().InfiniteStaminaLife == Actions().Life()) Attempt.Skill.Cost = 0;
     const bool bBlocked = !Actions().Allows(EGHMotion::Dash) ||
         !GetCharacterMovement()->IsMovingOnGround() || bIsCrouched;

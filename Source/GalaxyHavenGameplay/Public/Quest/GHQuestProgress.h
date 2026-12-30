@@ -46,6 +46,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHQuestLog
     bool Completed(int32 Id) const { return Get(Id).Stage == EGHQuest::Claimed; }
     bool Unlocks(int32 RequiredQuest) const { return !RequiredQuest || Completed(RequiredQuest); }
     int32 Proficiency(EGHQuestKind Route) const;
+    int32 ReducedByProficiency(EGHQuestKind Route, int32 Base) const;
     const FGHQuestProgress* CampHunt(int32 Id = 0) const;
     bool CanSummon() const;
     int32 MatchingDefeat(EGHQuestKind Kind, int32 MonsterId, int32 Accepted) const;

@@ -73,7 +73,6 @@ namespace GH::Data
         return ValidateItems([]() -> FString
         {
             if (FString Error = ValidateProgression(); !Error.IsEmpty()) return Error;
-            if (FString Error = ValidateOffers(); !Error.IsEmpty()) return Error;
             return ValidateStoredCapacity();
         });
     }

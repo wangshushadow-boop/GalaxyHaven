@@ -300,7 +300,7 @@ python3 Tests/verify_planets.py home 500 a2 --restore
 
 - **P4.1**　拾取、开箱、工坊共用[交互选项](../Source/GalaxyHavenGameplay/Public/Interaction/GHInteraction.h)。GameTools 按可执行性和距离排序。UE 复核角色动作、距离和遮挡。各玩法提供候选与业务条件，专服复核余量、归属和支撑。工坊按钮、玩家和工人使用同一份[工单试算](../Source/GalaxyHavenGameplay/Private/Production/GHProductionPlans.cpp)，按当前库存判断开工、领取和退料。箱子面板每次刷新只查询一次目标，常规路径只汇总一次材料。临近版本上限时，拾取和存取的预览与专服共用[库存交付检查](../Source/GalaxyHavenGameplay/Private/Inventory/GHInventoryDelivery.cpp)。不可收取的近处包裹不会遮住其他可用目标。
 - **P4.2**　[关联交易](../Source/GalaxyHavenServer/Private/Players/GHPlayerTransactions.cpp)先试算，再核对会话、日志、库存和布局版本。建箱、建厂、丢包共用[延迟生成](../Source/GalaxyHavenGameplay/Public/Inventory/GHInventoryPlacement.h)。库存和交付检查通过后才向 UE 申请实体，生成期间状态过期则取消，成功时写入库存、绑定归属或内容，再完成生成。建箱和存取通过 UE 事件分别通知背包页和箱子页。去掉了共用的回执缓存，重复提示重新计时，换页不会重放。
-- **P4.3**　两端共用[接单试算](../Source/GalaxyHavenGameplay/Private/Players/GHProgressPlans.cpp)。[玩家会话](../Source/GalaxyHavenGameplay/Private/Players/GHInventoryReservations.cpp)组合采集剩余量和工单交付计划。按每次只获得一份预留日志、库存和格位写入。同材料的并行任务取最大剩余量，不同材料分别计入，每份待完成委托独立保留交单所需的日志版本。营地、挖掘和伐木提交前通过可选校验检查能否记录本次收益。无关材料不占用任务额度。资源与库存提交后才广播[采集结果](../Source/GalaxyHavenGameplay/Public/Resource/GHHarvest.h)，携带玩家、库存版本和各材料实得量。[任务模块](../Source/GalaxyHavenServer/Private/Quest/GHGatherCredit.cpp)按接单时的库存版本起算，GameTools 忽略重复和更早的操作号。同服重连保留进度和去重记录。[测试委托](../Tests/GameData/GatherQuest/Quests.csv)只在专服开发参数 `-GHGatherQuest` 下追加。
+- **P4.3**　两端共用[接单试算](../Source/GalaxyHavenGameplay/Private/Players/GHProgressPlans.cpp)。[玩家会话](../Source/GalaxyHavenGameplay/Private/Players/GHInventoryReservations.cpp)组合采集剩余量和工单交付计划。按每次只获得一份预留日志、库存和格位写入。同材料的并行任务取最大剩余量，不同材料分别计入，每份待完成委托独立保留交单所需的日志版本。营地采集、挖掘和伐木共用[库存提交](../Source/GalaxyHavenGameplay/Private/Inventory/GHInventoryComponent.cpp)。玩家会话根据库存变化试算[委托进度](../Source/GalaxyHavenGameplay/Private/Quest/GHQuestPlans.cpp)，按新库存版本去重。无关材料不占用任务额度。正式角色的背包与进度一起写档，成功后才能扣减点位、修改地形或移除树木。同服重连保留进度和去重记录。[测试委托](../Tests/GameData/GatherQuest/Quests.csv)只在专服开发参数 `-GHGatherQuest` 下追加。
 
 GameTools 的 `required_writes` 只计算逐份入库和整批交付前所需的写入与腾格次数。游戏分别检查成品和失厂退料，开工、存取、拾取、放置和在线或离线调参都要保留可结算的路径。临界时营地只扣可入包的目标材料，批量采集释放多余预留，地表采挖仍整批提交。
 
@@ -353,7 +353,7 @@ GameTools 通过 111 项单测、34 项示例和 27 项独立验证。游戏通�
 | 非位移技能 | [矿石识别 3093](../Tests/GameData/SkillVariant/Skills.csv)在[技能目录](../Source/GalaxyHavenGameplay/Private/Abilities/GHSkillCatalog.cpp)登记测试行为，在[能力模块](../Source/GalaxyHavenGameplay/Private/Abilities/GHAbilities.h)增加 `UGHPassiveAbility`，由 [SkillClass](../Source/GalaxyHavenGameplay/Private/Abilities/GHAbilities.cpp) 仅在自动化构建中映射 | 复用 GAS 授予与回收，禁止主动施放，营地和换角恢复无需区分技能。SkillServer、SkillVariant 核对购买、恢复和重放。 |
 | 第二款扩容背包 | [远行背包 130](../Tests/GameData/ItemVariant/Rules.csv)和配方 2073 只改测试目录 | 沿用背部槽位和外观，容量由定义决定。ItemServer、CraftAndWear 验证两格和四格背包切换及缩容拒绝。 |
 | 同类新星球 | [苔谷 A2](../Config/DefaultGame.ini)复用 A1 的 Forest 和 Wide，并单独配置荒原狼和石材收购 | 星图按模板与已发布目录显示物产，营地和专服共用商品适用范围。A2Restore 调用 `verify_planets.py a2 --restore` 同一流程，检查落点、碰撞和重连。 |
-| 可选采集任务 | [委托 5291](../Tests/GameData/GatherQuest/Quests.csv)由任务模块订阅已提交的采集结果 | 任务负责进度去重，采集和交易无需知道任务编号。QuestServer、GatherQuest、GatherOff 分别验证拒绝与重复通知、计数及关闭任务后正常交易。 |
+| 可选采集任务 | [委托 5291](../Tests/GameData/GatherQuest/Quests.csv)按采集前后的库存实增量推进 | 任务负责进度去重，采集和交易无需知道任务编号。QuestServer、GatherQuest、GatherOff 分别验证拒绝与重复提交、计数及关闭任务后正常交易。 |
 
 **P6.3**　运行 `python3 -B Tests/verify_journey.py --quick UnifiedRace StockFall BridgeWorkshop`。前两场分别验证争建和脱落。第三场由[客户端](../Source/GalaxyHavenClient/Private/Tests/BridgeWorkshopNetworkTest.cpp)和[专服](../Source/GalaxyHavenServer/Private/Tests/GHBridgeWorkshopTest.cpp)在一局内完成下表流程。单独验证时只传对应场景名。
 
