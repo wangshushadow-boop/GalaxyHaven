@@ -124,7 +124,9 @@ bool FGHItemReferencesTest::RunTest(const FString&)
     Summary.Amount = Draw->Amount;
     Summary.TableId = TableId;
     Summary.Version = Table->Version;
-    TestTrue(TEXT("掉落与交易和工单在同一材料下标累加"), GH::Rewards::PlanLoot(Summary, Bag) == EGHResult::Success &&
+    int32 Taken = 0;
+    TestTrue(TEXT("掉落与交易和工单在同一材料下标累加"), GH::Rewards::PlanLoot(Summary, Bag, Taken) == EGHResult::Success &&
+        Taken == Draw->Amount &&
         Bag.Quantity(Fiber) == Quote->Quantity + Yield + Draw->Amount);
     const int32 Version = Loot.Version;
     Drop->Material = Numeric;

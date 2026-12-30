@@ -5,17 +5,27 @@
 #include "Players/GHPlayerSession.h"
 #include "Quest/GHQuestPlans.h"
 #include "TimerManager.h"
+#include <gametools/inventory/transfer.hpp>
 
 FGHRewardQueue::FResume FGHRewardQueue::Resume;
 
-EGHResult GH::Rewards::PlanLoot(const FGHLootSummary& Summary, FGHInventorySnapshot& Bag)
+EGHResult GH::Rewards::PlanLoot(const FGHLootSummary& Summary, FGHInventorySnapshot& Bag, int32& Taken)
 {
     using namespace GH::Inventory;
+    using namespace gametools::inventory;
+    Taken = 0;
     if (Summary.Pending <= 0 || Summary.Amount <= 0 || Summary.Material < 0 ||
         Summary.Material >= MaterialCount()) return EGHResult::NotReady;
+    // 满箱封存时，箱内存货与未入库批次的合计可能超过单个背包的容量。
+    const int32 Count = Summary.HomeId.IsEmpty() ? Summary.Amount :
+        plan_transfer(Summary.Amount, Bag.Quantity(Summary.Material), Bag.Limit(Summary.Material),
+            Summary.Amount, TransferPolicy::AllowPartial).quantity;
+    if (!Count) return EGHResult::NoRoom;
     FAmounts Delta{};
-    Delta[Summary.Material] = Summary.Amount;
-    return InventoryResult(Bag.PlanMaterials(Delta));
+    Delta[Summary.Material] = Count;
+    const auto Result = InventoryResult(Bag.PlanMaterials(Delta));
+    if (Result == EGHResult::Success) Taken = Count;
+    return Result;
 }
 
 const FGHRewardQueue::FDefeat* FGHRewardQueue::Next(EGHMonsterSite Site) const
@@ -118,9 +128,16 @@ bool FGHRewardQueue::CanCollect(const FGHLootSummary& Summary) const
         Head.Material == Summary.Material && Head.Amount == Summary.Amount && Head.HomeId == Summary.HomeId;
 }
 
-void FGHRewardQueue::Collect(FGHLootSummary& Summary)
+void FGHRewardQueue::Collect(FGHLootSummary& Summary, int32 Taken)
 {
-    check(CanCollect(Summary));
+    check(CanCollect(Summary) && Taken > 0 && Taken <= Summary.Amount);
+    if (Taken < Summary.Amount)
+    {
+        check(!Summary.HomeId.IsEmpty());
+        Drops[HeadIndex].Amount -= Taken;
+        Refresh(Summary);
+        return;
+    }
     // 只在已领取部分至少占一半时批量前移，连续领取的总搬移量为线性。
     ++HeadIndex;
     if (HeadIndex >= Drops.Num() - HeadIndex)

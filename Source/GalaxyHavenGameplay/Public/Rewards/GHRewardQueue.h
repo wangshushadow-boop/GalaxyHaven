@@ -10,8 +10,8 @@ class UGHPlayerSession;
 
 namespace GH::Rewards
 {
-    // 入包试算只使用已抽中的队首快照。专服提交库存成功后才可从队列移除。
-    GALAXYHAVENGAMEPLAY_API EGHResult PlanLoot(const FGHLootSummary& Summary, FGHInventorySnapshot& Bag);
+    // 家园物资按背包余量领取，战利品整笔领取。库存提交成功后只扣除实领数量。
+    GALAXYHAVENGAMEPLAY_API EGHResult PlanLoot(const FGHLootSummary& Summary, FGHInventorySnapshot& Bag, int32& Taken);
 }
 
 // 只有专服保留抽取记录。队首的材料和数量在入包前不受目录更新影响。
@@ -39,7 +39,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHRewardQueue
     bool CanGrant(EGHMonsterSite Site, int32 Serial, bool bDrop, const FGHLootSummary& Summary) const;
     void Grant(EGHMonsterSite Site, int32 Serial, const TOptional<FGHRewardDrop>& Drop, FGHLootSummary& Summary);
     bool CanCollect(const FGHLootSummary& Summary) const;
-    void Collect(FGHLootSummary& Summary);
+    void Collect(FGHLootSummary& Summary, int32 Taken);
     void Refresh(FGHLootSummary& Summary) const;
     // 击败流水号和未决凭证属于来源世界，已发放但未领取的掉落仍随玩家走。
     void SwapReceipts(FGHRewardQueue& Other)

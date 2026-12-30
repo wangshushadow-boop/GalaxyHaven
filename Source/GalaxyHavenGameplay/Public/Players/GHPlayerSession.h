@@ -76,7 +76,7 @@ public:
     FString TendFarm(UGHInventoryComponent& Inventory, TOptional<EGHFarmAction> Action = {});
     void CommitLearning(FGHSkillBook&& Skills, const FGHWallet& Wallet);
     void CommitQuest(FGHQuestLog&& Quest, const FGHWallet& Wallet);
-    void CollectReward();
+    void CollectReward(int32 Taken);
     void InventoryChanged() { ++Journal.Revision; }
     void CommitOrder(int32 PlaceId, FGHProductionOrder&& Order);
     void InstallMill(AGHFieldStation& Mill);

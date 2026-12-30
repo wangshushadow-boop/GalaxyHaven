@@ -63,9 +63,9 @@ void UGHPlayerSession::CommitQuest(FGHQuestLog&& Quest, const FGHWallet& Wallet)
     Journal.QuestChanged = Journal.Revision;
 }
 
-void UGHPlayerSession::CollectReward()
+void UGHPlayerSession::CollectReward(int32 Taken)
 {
-    Rewards.Collect(Journal.Loot);
+    Rewards.Collect(Journal.Loot, Taken);
     Journal.LootChanged = ++Journal.Revision;
 }
 

@@ -51,6 +51,49 @@ static bool RoundTripHomeFixtures()
     return bChest && bMill;
 }
 
+// 满箱旁还有一批成熟谷物。第一次领满背包后按正式角色快照重登，只能再领余额。
+static bool RoundTripFarmClaim(FGHGalaxyHost& Host, FGHCharacterRecord Record)
+{
+    using namespace GH;
+    const auto Grain = Inventory::MaterialIndex(TEXT("Grain"));
+    auto& Chest = Record.Assets.FindChecked(TEXT("H2")).Chest;
+    if (!Chest.IsValidIndex(Grain)) return false;
+    Chest[Grain] = Record.Bag.MaterialLimit;
+    Record.Drops.Reset();
+    if (!Record.RecoverHome(TEXT("H2"), 131)) return false;
+    FGHPlayerSlot Slot;
+    Slot.Restore(MoveTemp(Record), Host.Entry);
+    auto& Data = *Slot.Offline;
+    auto& Bag = Data.Inventory.Snapshot;
+    auto* Session = NewObject<UGHPlayerSession>(Host.Worlds.FindChecked(Host.Entry)->GetGameState<AGHGalaxyGameState>());
+    Session->RestorePlayer(MoveTemp(Data.Session));
+    const auto Old = Session->State().Loot;
+    int32 Taken = 0;
+    if (Old.Amount != Bag.MaterialLimit + 4 || Rewards::PlanLoot(Old, Bag, Taken) != EGHResult::Success ||
+        Taken != Bag.MaterialLimit || Bag.Quantity(Grain) != Taken) return false;
+    Session->CollectReward(Taken);
+    if (Session->RewardQueue().CanCollect(Old) || Session->State().Loot.Amount != 4 ||
+        Rewards::PlanLoot(Session->State().Loot, Bag, Taken) != EGHResult::NoRoom || Taken) return false;
+
+    auto Saved = Slot.Capture(*Session, Bag, Data.Inventory.Ammo, Session->State());
+    FGHCharacterRecord Reloaded;
+    if (!FGHCharacterRecord::Write.Execute(Host.Seed, 1, MoveTemp(Saved)) ||
+        !FGHCharacterRecord::Read.Execute(Host.Seed, 1, Reloaded)) return false;
+    FGHPlayerSlot Next;
+    Next.Restore(MoveTemp(Reloaded), Host.Entry);
+    auto& Queue = Next.Offline->Session.Rewards;
+    auto& Pack = Next.Offline->Inventory.Snapshot;
+    FGHLootSummary Head;
+    Queue.Refresh(Head);
+    Inventory::FAmounts Change{};
+    Change[Grain] = -4;
+    if (Head.HomeId != TEXT("H2") || Head.Amount != 4 || Pack.Quantity(Grain) != Pack.MaterialLimit ||
+        Pack.PlanMaterials(Change) != Inventory::EChange::Success ||
+        Rewards::PlanLoot(Head, Pack, Taken) != EGHResult::Success || Taken != 4) return false;
+    Queue.Collect(Head, Taken);
+    return !Head.Pending && Pack.Quantity(Grain) == Pack.MaterialLimit && !Queue.CanCollect(Head);
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHCharacterStoreTest, "GalaxyHaven.Server.CharacterStore",
     EAutomationTestFlags::ServerContext | EAutomationTestFlags::EngineFilter)
 
@@ -132,6 +175,7 @@ bool FGHCharacterStoreTest::RunTest(const FString&)
             if (!TestTrue(TEXT("重读未收获批次"), FGHCharacterRecord::Write.Execute(Host->Seed, 1, Parcel) &&
                 FGHCharacterRecord::Read.Execute(Host->Seed, 1, Crops) && Crops.Assets.Contains(TEXT("H2")) &&
                 Crops.Assets.FindChecked(TEXT("H2")).Farm.ChangedAt == 100)) return false;
+            if (!TestTrue(TEXT("满仓回收分批领取，重登不重发"), RoundTripFarmClaim(*Host, Crops))) return false;
             auto Before = Crops;
             if (!TestTrue(TEXT("租期截止前成熟只交一次成品，恰在截止时成熟只退原料"),
                 Crops.RecoverHome(TEXT("H2"), 131) && Crops.RecoverHome(TEXT("H2"), 131) &&
@@ -231,12 +275,12 @@ bool FGHCharacterStoreTest::RunTest(const FString&)
         auto& Rewards = RestoredClaims.Offline->Session.Rewards;
         FGHLootSummary Head;
         Rewards.Refresh(Head);
-        Rewards.Collect(Head);
+        Rewards.Collect(Head, Head.Amount);
         if (!TestTrue(TEXT("战利品后按星位领取同一材料"), Head.HomeId == TEXT("H2") && Head.Amount == 7)) return false;
         Head.HomeId = TEXT("H3");
         if (!TestFalse(TEXT("其他星位同量物资不能替代当前领取"), Rewards.CanCollect(Head))) return false;
         Rewards.Refresh(Head);
-        Rewards.Collect(Head);
+        Rewards.Collect(Head, Head.Amount);
         if (!TestTrue(TEXT("保留下一颗星的物资"), Head.HomeId == TEXT("H3") && Head.Amount == 7)) return false;
         GH::Home::FDeed Deed;
         Deed.Id = TEXT("H3");

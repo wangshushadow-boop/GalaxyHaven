@@ -116,12 +116,13 @@ bool FGHRewardDeliveryTest::RunTest(const FString&)
     Bag.WoodLimit = 1;
     FGHRewardQueue Queue;
     FGHLootSummary Summary;
+    int32 Taken = 0;
     Queue.Grant(Site::Camp, 1, FGHRewardDrop{1, 10, 5, Inventory::Wood, 2}, Summary);
     Queue.Grant(Site::Field, 1, FGHRewardDrop{2, 11, 6, Inventory::Metal, 1}, Summary);
     const auto Before = Bag.Layout.Version;
     TestTrue(TEXT("两个来源独立去重，拒绝的领取保留队首和背包"),
         !Queue.CanGrant(Site::Camp, 1, true, Summary) && !Queue.CanGrant(Site::Field, 1, true, Summary) &&
-        Rewards::PlanLoot(Summary, Bag) == R::NoRoom && Bag.Revision == 1 && Bag.Layout.Version == Before &&
+        Rewards::PlanLoot(Summary, Bag, Taken) == R::NoRoom && !Taken && Bag.Revision == 1 && Bag.Layout.Version == Before &&
         !Bag.Quantity(Inventory::Wood) && Summary.Pending == 2 && Queue.CanCollect(Summary));
     FGHOffer Line;
     Line.Kind = EGHOfferKind::Buy;
@@ -133,16 +134,16 @@ bool FGHRewardDeliveryTest::RunTest(const FString&)
         Coins == 7 && Bag.Revision == 1 && Bag.Layout.Version == Before);
 
     Bag.WoodLimit = 2;
-    if (!TestTrue(TEXT("库存候选成功，正式提交前队首仍在"), Rewards::PlanLoot(Summary, Bag) == R::Success &&
+    if (!TestTrue(TEXT("库存候选成功，正式提交前队首仍在"), Rewards::PlanLoot(Summary, Bag, Taken) == R::Success &&
         Bag.Quantity(Inventory::Wood) == 2 && Summary.Pending == 2 && Queue.CanCollect(Summary))) return false;
     const auto Old = Summary;
-    Queue.Collect(Summary);
+    Queue.Collect(Summary, Taken);
     if (!TestTrue(TEXT("领取后旧摘要失效，第二份掉落保持原表和版本"), !Queue.CanCollect(Old) &&
         Queue.CanCollect(Summary) && Summary.Pending == 1 && Summary.TableId == 11 && Summary.Version == 6 &&
-        Rewards::PlanLoot(Summary, Bag) == R::Success && Bag.Quantity(Inventory::Metal) == 1)) return false;
-    Queue.Collect(Summary);
+        Rewards::PlanLoot(Summary, Bag, Taken) == R::Success && Bag.Quantity(Inventory::Metal) == 1)) return false;
+    Queue.Collect(Summary, Taken);
     TestTrue(TEXT("空队列重试不再发放"), !Queue.CanCollect(Summary) &&
-        Rewards::PlanLoot(Summary, Bag) == R::NotReady && Bag.Revision == 3);
+        Rewards::PlanLoot(Summary, Bag, Taken) == R::NotReady && !Taken && Bag.Revision == 3);
     return true;
 }
 #endif
