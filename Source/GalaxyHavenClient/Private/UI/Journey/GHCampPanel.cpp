@@ -2,6 +2,7 @@
 #include "UI/Journey/GHCampWidgets.h"
 #include "UI/Journey/GHWorkPanel.h"
 #include "Debug/GHDebug.h"
+#include "Economy/GHCommerce.h"
 #include "Journey/GHJourneyPlans.h"
 #include "Engine/World.h"
 #include "UI/GHUIStyle.h"
@@ -15,6 +16,7 @@
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SScaleBox.h"
+#include "Widgets/Layout/SWidgetSwitcher.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/Text/STextBlock.h"
 
@@ -177,6 +179,33 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
     Shop->AddSlot().AutoHeight()[Entries(Journal, A::Trade)];
     if (Role == EGHPlanetRole::TestHome) Shop->AddSlot()[Entries(Journal, A::Learn)];
 
+    const auto Services = SNew(SVerticalBox)
+        + SVerticalBox::Slot().AutoHeight().Padding(6,0,6,5)
+        [SNew(SBox).Visibility(bHome ? EVisibility::Visible : EVisibility::Collapsed)[StockBench(Journal,Bag)]]
+        + SVerticalBox::Slot().FillHeight(1.18f)
+        [
+            SNew(SHorizontalBox)
+            + SHorizontalBox::Slot().Padding(4)[Section(Role == EGHPlanetRole::TestHome ? INVTEXT("采集与加工") : INVTEXT("出行与加工"),Resources)]
+            + SHorizontalBox::Slot().Padding(4)[Section(INVTEXT("任务中心"),Encounter)]
+        ]
+        + SVerticalBox::Slot()
+        [
+            SNew(SHorizontalBox)
+            + SHorizontalBox::Slot().Padding(4)[Section(bHome ? INVTEXT("装备与建造") : INVTEXT("装备与技能"),Workshop)]
+            + SHorizontalBox::Slot().Padding(4)[Section(Role == EGHPlanetRole::TestHome ? INVTEXT("商店与技能") : INVTEXT("商店 · 每批收支"),Shop)]
+        ];
+    const TWeakObjectPtr<UGHCommerceComponent> Trade = Role == EGHPlanetRole::TestHome ? nullptr :
+        Player->FindComponentByClass<UGHCommerceComponent>();
+    const auto Switch = ActionButton("CampCommerce", TAttribute<FText>::CreateLambda([this,bHome]{
+        if (bCommerceOpen) return INVTEXT("返回服务站");
+        return bHome ? INVTEXT("家园经营") : INVTEXT("星际市场");
+    }), [this,Trade]{
+        bCommerceOpen = !bCommerceOpen;
+        if (bCommerceOpen && Trade.IsValid() && !Trade->bWaiting) Trade->Request({});
+        return FReply::Handled();
+    }, Cyan);
+    if (!Trade.IsValid()) Switch->SetVisibility(EVisibility::Collapsed);
+
     return SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
         .BorderBackgroundColor(Ink.CopyWithNewOpacity(.52f)).Padding(16).Cursor(EMouseCursor::Default)
         .Visibility_Lambda([this]{return Modes.CampOpen() ? EVisibility::Visible : EVisibility::Collapsed;})
@@ -260,25 +289,25 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
                                 })
                             ]
                         ]
-                        + SVerticalBox::Slot().AutoHeight().Padding(6,0,6,5)
-                        [SNew(SBox).Visibility(bHome ? EVisibility::Visible : EVisibility::Collapsed)[StockBench(Journal,Bag)]]
-                        + SVerticalBox::Slot().FillHeight(1.18f)
-                        [
-                            SNew(SHorizontalBox)
-                            + SHorizontalBox::Slot().Padding(4)[Section(Role == EGHPlanetRole::TestHome ? INVTEXT("采集与加工") : INVTEXT("出行与加工"),Resources)]
-                            + SHorizontalBox::Slot().Padding(4)[Section(INVTEXT("任务中心"),Encounter)]
-                        ]
                         + SVerticalBox::Slot()
                         [
-                            SNew(SHorizontalBox)
-                            + SHorizontalBox::Slot().Padding(4)[Section(bHome ? INVTEXT("装备与建造") : INVTEXT("装备与技能"),Workshop)]
-                            + SHorizontalBox::Slot().Padding(4)[Section(Role == EGHPlanetRole::TestHome ? INVTEXT("商店与技能") : INVTEXT("商店 · 每批收支"),Shop)]
+                            SNew(SWidgetSwitcher).WidgetIndex_Lambda([this]{return bCommerceOpen ? 1 : 0;})
+                            + SWidgetSwitcher::Slot()[Services]
+                            + SWidgetSwitcher::Slot()[CommercePanel(Trade, bHome)]
                         ]
-                        + SVerticalBox::Slot().AutoHeight().Padding(6,8,6,4)
+                        + SVerticalBox::Slot().AutoHeight().Padding(6,6,6,2)
                         [
-                            Line([Journal]{
-                                return Journal.IsValid() ? ReplyText(*Journal.Get()) : INVTEXT("正在同步营地信息");
-                            },Gold)
+                            SNew(SHorizontalBox)
+                            + SHorizontalBox::Slot().VAlign(VAlign_Center)
+                            [
+                                SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular",12))
+                                .ColorAndOpacity(Gold).AutoWrapText(true).Text_Lambda([this,Journal,Trade]{
+                                    if (bCommerceOpen && Trade.IsValid())
+                                        return Trade->bWaiting ? INVTEXT("正在与服务站同步…") : Trade->Feedback;
+                                    return Journal.IsValid() ? ReplyText(*Journal.Get()) : INVTEXT("正在同步营地信息");
+                                })
+                            ]
+                            + SHorizontalBox::Slot().AutoWidth()[Switch]
                         ]
                     ]
                 ]

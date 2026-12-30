@@ -8,6 +8,7 @@
 #include "Players/GHOnlineSession.h"
 #include "Players/GHCharacterRecord.h"
 #include "Players/GHCharacterStore.h"
+#include "Economy/GHCommerce.h"
 #include "Misc/CommandLine.h"
 #include "Journey/GHJourneyService.h"
 
@@ -22,6 +23,8 @@ public:
             Store = MakeUnique<FGHCharacterStore>(Characters);
             GH::Home::LoadRegistry.BindRaw(Store.Get(), &FGHCharacterStore::LoadHomes);
             GH::Home::LoadWorld.BindRaw(Store.Get(), &FGHCharacterStore::ReadWorld);
+            GH::Commerce::Read.BindRaw(Store.Get(), &FGHCharacterStore::ReadMarket);
+            GH::Commerce::Trade.BindRaw(Store.Get(), &FGHCharacterStore::TradeMarket);
             GH::Home::Save.BindRaw(Store.Get(), &FGHCharacterStore::CommitHome);
             FGHCharacterRecord::Read.BindRaw(Store.Get(), &FGHCharacterStore::Read);
             FGHCharacterRecord::Write.BindRaw(Store.Get(), &FGHCharacterStore::Write);
@@ -39,6 +42,8 @@ public:
         GH::Home::LoadRegistry.Unbind();
         GH::Home::LoadWorld.Unbind();
         GH::Home::Save.Unbind();
+        GH::Commerce::Read.Unbind();
+        GH::Commerce::Trade.Unbind();
         FGHCharacterRecord::Read.Unbind();
         FGHCharacterRecord::Write.Unbind();
         Store.Reset();

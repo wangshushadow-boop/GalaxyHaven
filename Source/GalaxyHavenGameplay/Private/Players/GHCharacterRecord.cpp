@@ -20,7 +20,8 @@ bool FGHCharacterRecord::Valid() const
         Bag.Stock.Num() != GH::Stock::SlotCount || Bag.Fractions.Num() != MaterialCount() ||
         Bag.Chest.Num() != MaterialCount() || Ammo.Spent.Num() != GH::Pack::MagazineCount() ||
         Ammo.Arrows < 0 || Ammo.Reserve < 0 || Journal.Revision <= 0 || !Journal.Wallet.Valid() ||
-        !Journal.Quest.Valid(Bag.Revision) || Journal.Production.Places.Num() != 1 || !Journal.Production.Away.IsEmpty()) return false;
+        !Journal.Quest.Valid(Bag.Revision) || Journal.Production.Places.Num() != 1 || !Journal.Production.Away.IsEmpty() ||
+        !Journal.Production.Farm.Empty()) return false;
     // 下架不注销已学资格，仅校验持久编号，不能用当前可售目录筛掉历史记录。
     TSet<int32> Learned;
     for (int32 Id : Journal.Skills.Learned)
@@ -36,7 +37,7 @@ bool FGHCharacterRecord::Valid() const
     if (Bag.Chest.ContainsByPredicate([](int32 N){ return N != 0; })) return false;
     for (const auto& [Id, Local] : Assets)
     {
-        if (Id.IsEmpty() || !Amounts(Local.Chest) || Local.Places.IsEmpty() || Local.Places[0].Id) return false;
+        if (Id.IsEmpty() || !Local.Farm.Valid() || !Amounts(Local.Chest) || Local.Places.IsEmpty() || Local.Places[0].Id) return false;
         TSet<int32> Seen;
         for (const auto& Place : Local.Places)
         {
@@ -78,10 +79,11 @@ FGHCharacterRecord FGHPlayerSlot::Capture(const UGHPlayerSession& Session, const
     const auto SaveSite = [&](const FString& Id, const TArray<int32>& Chest, const FGHProductionState& Work,
         const TMap<int32, FGHPausedWork>* Paused)
     {
-        if (Work.Places.Num() == 1 && Work.Places[0].Order.Stage == EGHOrder::Idle &&
+        if (Work.Farm.Empty() && Work.Places.Num() == 1 && Work.Places[0].Order.Stage == EGHOrder::Idle &&
             !Chest.ContainsByPredicate([](int32 N){ return N != 0; })) return;
         auto& Site = Out.Assets.Add(Id);
         Site.Chest = Chest;
+        Site.Farm = Work.Farm;
         for (const auto& Place : Work.Places)
         {
             if (!Place.Selectable()) continue;
@@ -105,10 +107,26 @@ static EGHOrder RecoveryStage(const FGHProductionOrder& Order)
     return GH::Production::FinishOrder(Order.Stage, !Order.Refundable());
 }
 
-FString FGHPlanetAssets::Manifest(TConstArrayView<int32> Stock, TConstArrayView<FGHWorkplace> Work)
+// 封存时只结算到租约截止点。清单与实际交付共用相同试算，无需加载家园世界。
+static bool ReturnFarm(TArray<int32>& Stock, FGHFarmState Farm, int64 Until, int32 Limit)
 {
-    FString Items = GH::Inventory::MaterialSummary(Stock);
-    if (!Items.IsEmpty()) Items = TEXT("箱内物资  ") + Items;
+    if (Farm.Empty()) return true;
+    FGHInventorySnapshot Local;
+    Local.Revision = 1;
+    Local.MaterialLimit = Limit;
+    Local.Chest = MoveTemp(Stock);
+    if (Until > 0) Farm.Advance(Local, Until - 1);
+    Stock = MoveTemp(Local.Chest);
+    return Farm.Recover(Stock);
+}
+
+FString FGHPlanetAssets::Manifest(const TArray<int32>& Stock, TConstArrayView<FGHWorkplace> Work,
+    const FGHFarmState& SiteFarm, int64 Until, int32 Limit)
+{
+    auto Returned = Stock;
+    if (!ReturnFarm(Returned, SiteFarm, Until, Limit)) return TEXT("无法核对农场物资，暂不可回收");
+    FString Items = GH::Inventory::MaterialSummary(Returned);
+    if (!Items.IsEmpty()) Items = (SiteFarm.Empty() ? TEXT("箱内物资  ") : TEXT("箱内及农场物资  ")) + Items;
     for (const auto& Place : Work)
     {
         const auto& Job = Place.Order;
@@ -123,12 +141,15 @@ FString FGHPlanetAssets::Manifest(TConstArrayView<int32> Stock, TConstArrayView<
 }
 
 // 物资取回沿用个人待领队列，工单沿用营地交付预留。
-bool FGHCharacterRecord::RecoverHome(const FString& Id)
+bool FGHCharacterRecord::RecoverHome(const FString& Id, int64 Until)
 {
     const FString& Hub = GetDefault<UGHPlanetCatalog>()->DefaultId;
     if (Id.IsEmpty() || Id == Hub) return false;
+    auto* Site = Assets.Find(Id);
+    if (!Site) return true;
+    if (!ReturnFarm(Site->Chest, Site->Farm, Until, Bag.MaterialLimit)) return false;
     FGHPlanetAssets Closed;
-    if (!Assets.RemoveAndCopyValue(Id, Closed)) return true;
+    Assets.RemoveAndCopyValue(Id, Closed);
     if (Journal.Revision < MAX_int32) ++Journal.Revision;
     Journal.FacilityChanged = Journal.LootChanged = Journal.Revision;
     for (int32 I = 0; I < Closed.Chest.Num(); ++I)
@@ -198,7 +219,9 @@ void FGHPlayerSlot::Restore(FGHCharacterRecord&& Record, const FString& Entry)
     {
         auto* Hold = Id == Current ? nullptr : &Holds.Add(Id);
         auto& Jobs = Hold ? Hold->Work : Data.Session.Production;
-        auto& Places = Hold ? Hold->Production.Places : Work.Places;
+        auto& Production = Hold ? Hold->Production : Work;
+        Production.Farm = Local.Farm;
+        auto& Places = Production.Places;
         (Hold ? Hold->Chest : Data.Inventory.Snapshot.Chest) = MoveTemp(Local.Chest);
         Places = MoveTemp(Local.Places);
         for (auto& Place : Places)
@@ -245,6 +268,15 @@ bool AGHInventoryPlayerController::SaveCharacter(bool bForce)
 {
     if (bWriteFailed) return false;
     if (!FGHCharacterRecord::Write.IsBound() || !Session->IsBound()) return true;
+    // 沿用登录、箱子提交及每秒权限检查。工人只在到点或库存有变化时重新调度。
+    const auto& Farm = Session->State().Production.Farm;
+    if (!Farm.Empty())
+    {
+        const double Now = FPlatformTime::Seconds();
+        if (bForce || SavedBag != Inventory->GetSnapshot().Revision || Now >= NextClockSave ||
+            (Now >= NextHomeCheck && Farm.NeedsAdvance(FDateTime::UtcNow().ToUnixTimestamp())))
+            Session->TendFarm(*Inventory);
+    }
     bWriteFailed = !WriteCharacter(Inventory->GetSnapshot(), Session->State(), bForce);
     return !bWriteFailed;
 }

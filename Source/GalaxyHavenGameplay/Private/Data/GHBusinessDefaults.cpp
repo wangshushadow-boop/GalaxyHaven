@@ -1,7 +1,13 @@
 #include "Data/GHBusinessDefaults.h"
 #include "Data/GHDataTables.h"
 #include "Debug/GHDebug.h"
+#include "Production/GHFarmRules.h"
 #include <charconv>
+
+TConstArrayView<FGHRegionalDemand> GH::Commerce::Demand()
+{
+    return GetDefault<UGHOfferTuning>()->RegionalDemand;
+}
 
 namespace GH::Data
 {
@@ -37,6 +43,18 @@ namespace GH::Data
         const auto* Offers = GetDefault<UGHOfferTuning>();
         if (Offers->FirstRentGoal <= 0 || Offers->HomePrice <= 0 || Offers->RentDays <= 0 || Offers->RentDays > 3650)
             return TEXT("家园租金和售价须为正，租期须为 1 至 3650 天");
+        if (!FMath::IsWithinInclusive(Offers->FieldSeconds, 1, Farm::MaxOffline) ||
+            !FMath::IsWithinInclusive(Offers->PenSeconds, 1, Farm::MaxOffline) || Offers->FarmHirePrice <= 0)
+            return TEXT("农场生产周期必须在离线结算时限内，雇佣费用须为正");
+        TSet<FString> Markets;
+        for (const auto& Row : Offers->RegionalDemand)
+        {
+            const FString Key = Row.PlanetId + TEXT("/") + Row.Item;
+            if (Row.PlanetId.IsEmpty() || Row.Item.IsEmpty() || Markets.Contains(Key) ||
+                !FMath::IsWithinInclusive(Row.UnitPrice, 3, Commerce::MaxUnitPrice))
+                return TEXT("区域收购商品重复或报价无效 ") + Key;
+            Markets.Add(Key);
+        }
         if (const auto& Error = Debug::BindingError(); !Error.IsEmpty()) return Error;
         const auto Definitions = Debug::Definitions();
         if (InOut.Num() != Definitions.Num()) return TEXT("Tuning/Business 参数数组长度与注册表不符");

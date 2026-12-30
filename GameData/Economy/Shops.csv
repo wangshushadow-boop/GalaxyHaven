@@ -11,3 +11,4 @@ BuyStoneBundle,1009,100,On,Buy,Camp,买入石材,Stone,2,4,,每次两份，用�
 BuyCopperOre,1010,110,On,Buy,Camp,买入铜矿,CopperOre,2,6,,购入一面包铜木墙所需的原矿
 BuySinglePlank,1011,120,On,Buy,Camp,补购木板,Plank,1,9,,缺少板材时可以直接在营地补购
 SellStone,1012,130,On,Sell,Camp,石材,Stone,2,1,A2,仅在苔谷营地收购，每次两份石材
+BuySeed,1013,140,On,Buy,Camp,买入谷种,Seed,1,2,,购买一次播种需要的谷种

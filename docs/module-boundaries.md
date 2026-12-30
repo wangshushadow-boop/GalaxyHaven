@@ -297,6 +297,11 @@ python3 Tests/verify_journey.py --quick Terrain HomeReopen TrainingServer Contac
 python3 Tests/verify_planets.py home 500 a2 --restore
 ```
 
+### 家园经营与市场
+
+- [农场](../Source/GalaxyHavenGameplay/Private/Production/GHFarm.cpp)按星位保存批次。私人物资只存一份，农场从箱子扣料，成品入箱后才记为已结算。普通工单继续使用原工位、工人授权和交付预留。
+- [经营入口](../Source/GalaxyHavenGameplay/Private/Economy/GHCommerce.cpp)复核服务站、角色、权限与版本。客户端只显示报价、提交意图。专服[市场存储](../Source/GalaxyHavenServer/Private/Players/GHMarketStore.cpp)复核订单和库存，在同一 SQLite 事务中更新订单和角色。交易成功后才发布新余额与库存。
+
 ### P4 交互与可选采集委托
 
 - **P4.1**　拾取、开箱、工坊共用[交互选项](../Source/GalaxyHavenGameplay/Public/Interaction/GHInteraction.h)。GameTools 按可执行性和距离排序。UE 复核角色动作、距离和遮挡。各玩法提供候选与业务条件，专服复核余量、归属和支撑。工坊按钮、玩家和工人使用同一份[工单试算](../Source/GalaxyHavenGameplay/Private/Production/GHProductionPlans.cpp)，按当前库存判断开工、领取和退料。箱子面板每次刷新只查询一次目标，常规路径只汇总一次材料。临近版本上限时，拾取和存取的预览与专服共用[库存交付检查](../Source/GalaxyHavenGameplay/Private/Inventory/GHInventoryDelivery.cpp)。不可收取的近处包裹不会遮住其他可用目标。

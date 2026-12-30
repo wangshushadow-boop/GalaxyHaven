@@ -161,6 +161,7 @@ private:
     FText BuildFeedback() const;
     FLinearColor BuildFeedbackColor() const;
     FLinearColor StrokeColor() const;
+    bool bCommerceOpen = false;
     TSharedRef<SWidget> BuildCampPanel();
     TSharedRef<SWidget> BuildCampShortcut();
     FReply ToggleCamp();

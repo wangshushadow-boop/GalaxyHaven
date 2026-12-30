@@ -53,6 +53,9 @@ EGHResult FGHProductionService::Execute(UGHPlayerSession& Session, const GH::Jou
 
     const auto& Intent = C.Intent;
     const auto& J = Session.State();
+    if (J.Production.Farm.bHired && !Intent.PlaceId && Intent.Action == EGHAction::StartRecipe &&
+        C.State.Planet().Role() == EGHPlanetRole::Home)
+        return StartWithWorker(Session, C);
     if (Intent.Action != EGHAction::BuildMill)
         return CommitOrder(Session, *Inventory, C.Player, Intent.PlaceId, Intent.Action, C.Selection.Line,
             {Intent.Journal, Intent.Inventory, Intent.Layout, Intent.OrderId, Intent.OrderStage});

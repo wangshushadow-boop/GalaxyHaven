@@ -13,6 +13,8 @@
 
 struct FGHInventoryReservation;
 struct FGHInventorySnapshot;
+struct FGHCharacterRecord;
+class UGHInventoryComponent;
 
 // 单份拥有者快照。各域分别准备变更，跨域操作成功后仅推进一次版本。
 USTRUCT()
@@ -69,6 +71,9 @@ public:
 
     // 仅在专服完成校验和规划后提交。一次操作只发布一次版本。
     void CommitWallet(const FGHWallet& Wallet);
+    void PublishSettlement(const FGHJournal& Saved);
+    void PublishTrade(UGHInventoryComponent& Inventory, FGHCharacterRecord&& Saved);
+    FString TendFarm(UGHInventoryComponent& Inventory, TOptional<EGHFarmAction> Action = {});
     void CommitLearning(FGHSkillBook&& Skills, const FGHWallet& Wallet);
     void CommitQuest(FGHQuestLog&& Quest, const FGHWallet& Wallet);
     void CollectReward();

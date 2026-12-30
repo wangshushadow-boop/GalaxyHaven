@@ -113,7 +113,8 @@ void UGHHomeComponent::Refresh()
         View.Manifest.Reset();
         if (View.bExpired && View.bOwner && Slot->Current == Host->Entry)
             if (const auto* Hold = Slot->Holds.Find(Site.Id))
-                View.Manifest = FGHPlanetAssets::Manifest(Hold->Chest, Hold->Production.Places);
+                View.Manifest = FGHPlanetAssets::Manifest(Hold->Chest, Hold->Production.Places,
+                    Hold->Production.Farm, Site.Until, PC->Inventory->GetSnapshot().MaterialLimit);
     }
 }
 
@@ -186,14 +187,15 @@ void UGHHomeComponent::Resolve(const FString& Id, EGHHomeAction Action, const FS
     {
         const auto* View = Find(Id);
         const auto* Assets = Record.Assets.Find(Id);
-        const FString Items = Assets ? FGHPlanetAssets::Manifest(Assets->Chest, Assets->Places) : FString();
+        const FString Items = Assets ? FGHPlanetAssets::Manifest(Assets->Chest, Assets->Places,
+            Assets->Farm, Site->Until, Record.Bag.MaterialLimit) : FString();
         if (!View || !View->bExpired || View->Revision != Revision || Items != View->Manifest)
         {
             Homes.Reset();
             Refresh();
             return ClientResult(INVTEXT("请重新核对家园清单后再回收。"));
         }
-        if (!Record.RecoverHome(Id)) return ClientResult(INVTEXT("物资未转回，家园仍封存。"));
+        if (!Record.RecoverHome(Id, Site->Until)) return ClientResult(INVTEXT("物资未转回，家园仍封存。"));
     }
     if ((bNew && !CaptureWorld(*World, Initial)) ||
         !Save.Execute(Host->Seed, PC->PlayerSlot, Record, FCommit{Next, bNew ? &Initial : nullptr, bNew}))
@@ -205,7 +207,7 @@ void UGHHomeComponent::Resolve(const FString& Id, EGHHomeAction Action, const FS
     PC->MarkCharacterSaved(Record.Bag, Record.Journal);
     if (bNew) World->GetGameState<AGHGalaxyGameState>()->Planet().MarkSaved();
     *Site = MoveTemp(Next);
-    if (bPaid) PC->Session->CommitWallet(Wallet);
+    if (bPaid) PC->Session->PublishSettlement(Record.Journal);
     if (bRecover)
     {
         Slot->FinishRecovery(Id, *PC->Session, MoveTemp(Record));

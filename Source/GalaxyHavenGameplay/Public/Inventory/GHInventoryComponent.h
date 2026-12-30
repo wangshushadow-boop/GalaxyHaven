@@ -240,6 +240,7 @@ private:
     GH::Inventory::EChange ChangeInventory(TFunctionRef<GH::Inventory::EChange()> Change);
     void PublishLayout();
     friend struct FGHInventoryPlacement;
+    friend class UGHPlayerSession;
     friend class FGHFlightRecoveryTest;
     EGHResult BuildChest(int32 ExpectedRevision, int32 ExpectedWoodCost);
 

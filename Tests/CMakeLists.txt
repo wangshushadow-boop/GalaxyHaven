@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.20)
 project(GalaxyHavenTests LANGUAGES CXX)
 
 enable_testing()
-find_package(GameTools CONFIG REQUIRED COMPONENTS Inventory Math Planet Terrain Action Combat Economy Skill Building Crafting Destruction Voxel
+find_package(GameTools CONFIG REQUIRED COMPONENTS Inventory Math Planet Terrain Action Combat Economy Skill Building Crafting Destruction Voxel Resource
     PATHS "${GAMETOOLS_INSTALL}" NO_DEFAULT_PATH)
 add_library(game_rules INTERFACE)
 target_include_directories(game_rules INTERFACE ../Source/GalaxyHavenGameplay/Private)
@@ -10,6 +10,10 @@ target_link_libraries(game_rules INTERFACE GameTools::GameTools)
 if(MSVC)
     target_compile_options(game_rules INTERFACE /utf-8)
 endif()
+
+add_executable(farm_test farm_test.cpp)
+target_link_libraries(farm_test PRIVATE game_rules)
+add_test(NAME GalaxyHaven.Production.Farm COMMAND farm_test)
 
 add_executable(wood_transfer_test wood_transfer_test.cpp)
 target_link_libraries(wood_transfer_test PRIVATE game_rules)

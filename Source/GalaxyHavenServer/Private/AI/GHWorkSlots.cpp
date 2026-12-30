@@ -1,10 +1,29 @@
 #include "AI/GHWorkSlots.h"
 #include "Engine/World.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "Facility/GHFieldStation.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "SmartObjectComponent.h"
 #include "SmartObjectRequestTypes.h"
 #include "SmartObjectSubsystem.h"
+
+static const FVector3f WorkOffset(0, -150, 0);
+
+AGHPlanetCharacter* FGHWorkSlots::SpawnWorker(AGHFieldStation& Station, double Side)
+{
+    const auto& Pose = Station.GetActorTransform();
+    const FVector Start = Pose.TransformPosition(FVector(WorkOffset) + FVector(Side, 0., 90.));
+    const FRotator Facing = (Pose.GetRotation() * FRotator(0., 90., 0.).Quaternion()).Rotator();
+    FActorSpawnParameters Params;
+    Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+    auto* Worker = Station.GetWorld()->SpawnActor<AGHPlanetCharacter>(Start, Facing, Params);
+    if (Worker)
+    {
+        Worker->SetActorEnableCollision(false);
+        Worker->GetCharacterMovement()->DisableMovement();
+    }
+    return Worker;
+}
 
 // UE 的事件委托位于运行时工位表中。广播期间允许撤销、归还，禁止注册新组件，
 // 已摘除的组件等最外层调用返回再销毁。销毁回调也可能继续摘除其他工位。
@@ -38,7 +57,7 @@ USmartObjectComponent* FGHWorkSlots::FindOrRegister(AGHFieldStation& Station)
     {
         auto* Asset = NewObject<USmartObjectDefinition>(System, NAME_None, RF_Transient);
         auto& Position = Asset->DebugAddSlot();
-        Position.Offset = FVector3f(0, -150, 0);
+        Position.Offset = WorkOffset;
         Position.Rotation = FRotator3f(0, 90, 0);
         Position.BehaviorDefinitions.Add(NewObject<UGHWorkSlotBehavior>(Asset));
         if (!Asset->Validate()) return {};

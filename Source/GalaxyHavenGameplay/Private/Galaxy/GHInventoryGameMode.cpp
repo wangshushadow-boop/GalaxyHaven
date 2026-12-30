@@ -4,6 +4,7 @@
 #include "Containers/Ticker.h"
 #include "Galaxy/GHPlanetTravel.h"
 #include "Home/GHHome.h"
+#include "Economy/GHCommerce.h"
 #include "Debug/GHBusinessValidation.h"
 #include "Inventory/GHItemCatalog.h"
 #include "Journey/GHJourney.h"
@@ -249,6 +250,7 @@ AGHInventoryPlayerController::AGHInventoryPlayerController()
 #if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
     CreateDefaultSubobject<UGHDebugComponent>(TEXT("DebugTools"));
 #endif
+    CreateDefaultSubobject<UGHCommerceComponent>(TEXT("Commerce"));
     CreateDefaultSubobject<UGHHomeComponent>(TEXT("Home"));
     CreateDefaultSubobject<UGHPlanetTravel>(TEXT("PlanetTravel"));
     BuildingSync = CreateDefaultSubobject<UGHBuildingSync>(TEXT("BuildingSync"));

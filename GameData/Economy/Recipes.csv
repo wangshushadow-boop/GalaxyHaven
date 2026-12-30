@@ -12,3 +12,4 @@ WashCopper,2010,100,On,Work,8005,分选铜矿,CopperOre,2,7000,0,选矿棚分选
 ReclaimWood,2011,110,On,Work,8006,木板改料,Wood,1,1800,0,拆解背包中的多余木板，回收木材
 CrushBricks,2012,120,On,Work,8006,碎砖回填,Soil,3,2500,0,粉碎背包中的砖块作为回填料
 CraftVoyagePack,2013,120,On,Craft,Portable,制作远航背包,VoyagePack,1,-,5015,熟练木匠交单后解锁，穿戴后背包扩展六格
+GrindFlour,2014,130,On,Work,Mill,研磨面粉,Flour,1,4000,0,在公共工位将两份谷物加工为一份面粉

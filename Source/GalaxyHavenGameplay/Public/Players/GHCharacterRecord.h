@@ -4,14 +4,16 @@
 #include "Players/GHPlayerSession.h"
 #include "GHCharacterRecord.generated.h"
 
-// 家园资产按星位隔离，设施实体与支撑信息归世界，角色只持有库存与工单。
+// 家园资产按星位隔离，设施实体与支撑信息归世界，角色持有库存、工单和农场批次。
 USTRUCT()
 struct GALAXYHAVENGAMEPLAY_API FGHPlanetAssets
 {
     GENERATED_BODY()
     UPROPERTY() TArray<int32> Chest;
     UPROPERTY() TArray<FGHWorkplace> Places;
-    static FString Manifest(TConstArrayView<int32> Stock, TConstArrayView<FGHWorkplace> Work);
+    UPROPERTY() FGHFarmState Farm;
+    static FString Manifest(const TArray<int32>& Stock, TConstArrayView<FGHWorkplace> Work,
+        const FGHFarmState& SiteFarm = {}, int64 Until = 0, int32 Limit = GH::Defaults::MaterialLimit);
 };
 
 // 只保存已归属角色的权益。场景、临时登录票、动作和游戏时间戳不跨进程。
@@ -27,7 +29,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHCharacterRecord
     UPROPERTY() TArray<FGHRewardDrop> Drops;
 
     bool Valid() const;
-    bool RecoverHome(const FString& Id);
+    bool RecoverHome(const FString& Id, int64 Until = 0);
     DECLARE_DELEGATE_RetVal_ThreeParams(bool, FRead, uint32, int32, FGHCharacterRecord&);
     DECLARE_DELEGATE_RetVal_ThreeParams(bool, FWrite, uint32, int32, FGHCharacterRecord);
     static FRead Read;

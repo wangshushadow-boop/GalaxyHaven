@@ -21,6 +21,7 @@ class UGHWorkSlotBehavior final : public USmartObjectBehaviorDefinition
 class FGHWorkSlots
 {
 public:
+    static AGHPlanetCharacter* SpawnWorker(AGHFieldStation& Station, double Side = 0.);
     void Unregister(AGHFieldStation& Station);
     void Reset();
 

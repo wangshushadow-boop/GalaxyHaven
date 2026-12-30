@@ -2,6 +2,8 @@
 #include "Action/GHMotionCommands.h"
 #include "Data/GHOfferCatalog.h"
 #include "Facility/GHFieldStation.h"
+#include "Home/GHHome.h"
+#include "Production/GHProductionPlans.h"
 #include "Players/GHPlayerSession.h"
 #include "AI/GHWorkBoard.h"
 #include "Engine/World.h"
@@ -18,6 +20,40 @@ namespace
         auto* Subsystem = World->GetSubsystem<UGHWorkSubsystem>();
         return Subsystem ? &Subsystem->Board() : nullptr;
     }
+}
+
+// 农工在线时可以代办主人的公共工单。作业期间才生成实体，生产时钟和交付仍归原工单。
+EGHResult FGHProductionService::StartWithWorker(UGHPlayerSession& Session, const GH::Journey::Server::FContext& C)
+{
+    using R = EGHResult;
+    auto* Board = FindWorkBoard(Session.GetWorld());
+    auto* Station = C.Journal.Camp.Get();
+    const auto& Intent = C.Intent;
+    const auto& Order = C.Journal.Production.Places[0].Order;
+    if (!Board || !IsValid(Station) || !Station->InReach(C.Player) ||
+        !GH::Home::Allowed(C.Player, EGHHomeRight::Manage)) return R::Blocked;
+    if (Order.Id != Intent.OrderId || Order.Stage != Intent.OrderStage) return R::Stale;
+    if (!GH::Production::CanStartOrder(Order)) return R::Busy;
+    auto* Worker = FGHWorkSlots::SpawnWorker(*Station);
+    if (!IsValid(Worker)) return R::NotReady;
+
+    // 生成角色会触发场景回调，不能用更新后的库存替一笔已经过期的请求开工。
+    const auto* Inventory = Session.GetOwner()->FindComponentByClass<UGHInventoryComponent>();
+    const auto Checked = Inventory ? GH::Players::CheckTransaction(C, &Inventory->GetSnapshot(), true) : R::Stale;
+    if (Checked != R::Success)
+    {
+        Worker->Destroy();
+        return Checked;
+    }
+    const auto Ticket = Board->Authorize(Session, *Worker, *Station, Intent.Action, Intent.DefinitionId);
+    const auto Result = Ticket ? PerformWork(Ticket->JobId, *Worker) : R::Blocked;
+    if (Result != R::Success)
+    {
+        if (Ticket) Board->Revoke(Session, Ticket->JobId);
+        if (IsValid(Worker)) Worker->Destroy();
+    }
+    else if (IsValid(Worker)) Worker->SetLifeSpan(Session.State().Production.Places[0].Order.DurationMs / 1000.f);
+    return Result;
 }
 
 EGHResult FGHProductionService::PerformWork(uint64 JobId, AGHPlanetCharacter& Worker)

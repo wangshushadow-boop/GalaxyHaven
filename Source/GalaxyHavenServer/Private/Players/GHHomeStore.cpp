@@ -3,7 +3,6 @@
 #include "Planet/GHPlanetCatalog.h"
 #include "SQLitePreparedStatement.h"
 #include "Misc/Crc.h"
-#include "Misc/ScopeExit.h"
 
 namespace
 {
@@ -61,10 +60,7 @@ namespace
                 !Save.SetBindingValueByIndex(Index, TConstArrayView<uint8>(Bytes), false) ||
                 !Save.SetBindingValueByIndex(Index + 1, int32(FCrc::MemCrc32(Bytes.GetData(), Bytes.Num())))) return false;
         }
-        int32 Changed = 0;
-        FSQLitePreparedStatement Count;
-        return Save.Execute() && Count.Create(Database, TEXT("SELECT changes()"), Prepare) &&
-            Count.Step(nullptr) == Step::Row && Count.GetColumnValueByIndex(0, Changed) && Changed == 1;
+        return Save.Execute();
     }
 }
 
@@ -101,10 +97,5 @@ bool FGHCharacterStore::ReadWorld(uint32 Seed, const GH::Home::FDeed& Site, TArr
 
 bool FGHCharacterStore::CommitHome(uint32 Seed, int32 Slot, FGHCharacterRecord& Record, const GH::Home::FCommit& Change)
 {
-    if (!Galaxy || *Galaxy != Seed || !Players.IsValidIndex(Slot) || !Record.Valid() ||
-        !Database.Execute(TEXT("BEGIN IMMEDIATE"))) return false;
-    bool bCommitted = false;
-    ON_SCOPE_EXIT { if (!bCommitted) Database.Execute(TEXT("ROLLBACK")); };
-    bCommitted = StoreChange(Database, Change) && WriteRow(Slot, Record) && Database.Execute(TEXT("COMMIT"));
-    return bCommitted;
+    return CommitChange(Seed, Slot, Record, [&]{ return StoreChange(Database, Change); });
 }

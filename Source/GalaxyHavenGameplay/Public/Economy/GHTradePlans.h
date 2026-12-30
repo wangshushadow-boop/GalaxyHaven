@@ -16,6 +16,7 @@ namespace GH::Economy
         int64 Coins;
     };
 
+    GALAXYHAVENGAMEPLAY_API TOptional<int64> TradeValue(int32 UnitPrice, int32 Quantity);
     GALAXYHAVENGAMEPLAY_API TOptional<FPrice> Price(const FGHOffer* Line, const UWorld* World);
     GALAXYHAVENGAMEPLAY_API EGHResult ApplyBalance(int64& Balance, int64 Delta);
     GALAXYHAVENGAMEPLAY_API EGHResult Exchange(const FGHOffer* Line, FGHInventorySnapshot& Bag,

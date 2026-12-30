@@ -77,7 +77,8 @@ bool FGHPlayerSlot::RestoreHome(UWorld& World, const FString& Planet)
         if (Storage.IsValid()) return false;
         Storage = Box;
     }
-    if (!Storage.IsValid() && Chest.ContainsByPredicate([](int32 Count){ return Count > 0; })) return false;
+    if (!Storage.IsValid() && (!Production.Farm.Empty() ||
+        Chest.ContainsByPredicate([](int32 Count){ return Count > 0; }))) return false;
 
     // 支撑丢失的工位不另建实体，恢复时按失厂规则结算。
     for (auto& Pair : Paused) Pair.Value.Station.Reset();

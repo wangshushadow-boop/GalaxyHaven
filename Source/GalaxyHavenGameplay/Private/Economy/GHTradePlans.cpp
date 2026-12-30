@@ -8,6 +8,13 @@ namespace GH::Economy
     using namespace GH::Inventory;
     using namespace gametools;
 
+    TOptional<int64> TradeValue(int32 UnitPrice, int32 Quantity)
+    {
+        const auto Q = economy::quote(UnitPrice, Quantity, 0);
+        if (Q.status != economy::TradeStatus::Success) return {};
+        return Q.buyer_pays;
+    }
+
     TOptional<FPrice> Price(const FGHOffer* Line, const UWorld* World)
     {
         if (!Line || !Line->IsTrade()) return {};
@@ -15,9 +22,9 @@ namespace GH::Economy
         if (Material >= MaterialCount()) return {};
         const bool Sell = Line->Kind == EGHOfferKind::Sell;
         const int32 Quantity = Line->Quantity.Get(World);
-        const auto Q = economy::quote(Line->UnitPrice.Get(World), Quantity, 0);
-        if (Q.status != economy::TradeStatus::Success) return {};
-        return FPrice{EResource(Material), Sell ? -Quantity : Quantity, Sell ? Q.seller_gets : -Q.buyer_pays};
+        const auto Total = TradeValue(Line->UnitPrice.Get(World), Quantity);
+        if (!Total) return {};
+        return FPrice{EResource(Material), Sell ? -Quantity : Quantity, Sell ? *Total : -*Total};
     }
 
     EGHResult ApplyBalance(int64& Balance, int64 Delta)

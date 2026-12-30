@@ -25,7 +25,7 @@ class CharacterStoreTest(unittest.TestCase):
         source = journey.ROOT / "Source/GalaxyHavenServer/Private/Players/GHCharacterStore.cpp"
         code = source.read_text(encoding="utf-8")
         version = int(re.search(r"SaveVersion = (\d+);", code)[1])
-        statements = re.findall(r'TEXT\("((?:CREATE TABLE|SELECT |INSERT INTO)[^"]+)"\)', code)
+        statements = re.findall(r'TEXT\("((?:CREATE TABLE|SELECT |INSERT INTO)[^"]+Characters[^"]*)"\)', code)
         create, read, write = statements
         path = self.folder / "world.sqlite"
         with closing(sqlite3.connect(path, isolation_level=None)) as db:

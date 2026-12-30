@@ -3,7 +3,6 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Engine/Engine.h"
 #include "Engine/World.h"
-#include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "Inventory/GHInventoryComponent.h"
@@ -30,21 +29,6 @@ namespace GH::WorkTests
         UGHPlayerSession* Session;
         UGHInventoryComponent* Bag;
     };
-
-    static AGHPlanetCharacter* SpawnWorker(AGHFieldStation& Camp, double Side)
-    {
-        FActorSpawnParameters Params;
-        Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-        const auto Point = Camp.GetActorTransform().TransformPosition(FVector(Side, -150., 90.));
-        auto* Worker = Camp.GetWorld()->SpawnActor<AGHPlanetCharacter>(Point, Camp.GetActorRotation(), Params);
-        if (Worker)
-        {
-            Worker->SetReplicates(false);
-            Worker->SetActorEnableCollision(false);
-            Worker->GetCharacterMovement()->DisableMovement();
-        }
-        return Worker;
-    }
 
     static R Execute(const FWorkAssignment& Job)
     {
@@ -129,12 +113,14 @@ bool FGHWorkBoardTest::RunTest(const FString&)
             Run->Inventory = Bag.Revision;
             Run->Layout = Bag.Layout.Version;
             Run->InitialWood = Bag.Quantity(Wood);
-            Run->First = SpawnWorker(Camp, 60.);
-            Run->Second = SpawnWorker(Camp, -60.);
+            Run->First = FGHWorkSlots::SpawnWorker(Camp, 60.);
+            Run->Second = FGHWorkSlots::SpawnWorker(Camp, -60.);
             if (!TestTrue(TEXT("两个工人均可接近工位"), Run->First.IsValid() && Run->Second.IsValid() &&
                 Camp.InReach(*Run->First.Get()) && Camp.InReach(*Run->Second.Get()))) return true;
             auto& First = *Run->First.Get();
             auto& Second = *Run->Second.Get();
+            First.SetReplicates(false);
+            Second.SetReplicates(false);
             if (!TestTrue(TEXT("玩家与工人共用开工查询，营地不能代替指定工坊或领取空单"),
                 GH::Production::WorkOption(Owner.Pawn, J, A::StartRecipe).Selected<AGHFieldStation>() == &Camp &&
                 GH::Production::WorkOption(&First, J, A::StartRecipe).Selected<AGHFieldStation>() == &Camp &&

@@ -4,6 +4,9 @@
 #include "Home/GHHomeStore.h"
 
 struct FGHCharacterRecord;
+struct FGHCommerceRequest;
+struct FGHJournal;
+struct FGHMarketEntry;
 
 // 本机专服只使用一份已验证名单。客户端不能指定存档键或文件位置。
 class FGHCharacterStore
@@ -16,7 +19,12 @@ public:
     bool LoadHomes(uint32 Seed, GH::Home::FRegistry& Out);
     bool ReadWorld(uint32 Seed, const GH::Home::FDeed& Site, TArray<uint8>& Out);
     bool CommitHome(uint32 Seed, int32 Slot, FGHCharacterRecord& Record, const GH::Home::FCommit& Change);
+    bool ReadMarket(uint32 Seed, int32 Slot, const FString& Planet, TArray<FGHMarketEntry>& Out);
+    FString TradeMarket(uint32 Seed, int32 Slot, const FString& Planet, const FGHCommerceRequest& Request,
+        FGHCharacterRecord& Record, const FGHJournal& Live);
 private:
+    bool CommitChange(uint32 Seed, int32 Slot, FGHCharacterRecord& Record, TFunctionRef<bool()> Change);
+    bool bMarketReady = false;
     bool WriteRow(int32 Slot, FGHCharacterRecord& Record);
     FSQLiteDatabase Database;
     TArray<FString> Players;

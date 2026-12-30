@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Engine/DataTable.h"
+#include "Economy/GHCommerce.h"
 #include "Debug/GHDebug.h"
 #include "GHBusinessDefaults.generated.h"
 
@@ -22,6 +23,10 @@ public:
     UPROPERTY(Config) int32 FirstRentGoal = 0;
     UPROPERTY(Config) int32 HomePrice = 0;
     UPROPERTY(Config) int32 RentDays = 0;
+    UPROPERTY(Config) int32 FieldSeconds = 0;
+    UPROPERTY(Config) int32 PenSeconds = 0;
+    UPROPERTY(Config) int32 FarmHirePrice = 0;
+    UPROPERTY(Config) TArray<FGHRegionalDemand> RegionalDemand;
     UPROPERTY(Config) TArray<FGHOfferBinding> Bindings;
 };
 

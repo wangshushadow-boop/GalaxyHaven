@@ -33,6 +33,7 @@ public:
     static EGHResult ExecuteWork(const FWorkTicket& Ticket, const FWorkSnapshot& Snapshot, const FWorkClaim& Claim);
 
 private:
+    static EGHResult StartWithWorker(UGHPlayerSession& Session, const GH::Journey::Server::FContext& C);
     static EGHResult ProcessWork(UGHPlayerSession& Session, const FWorkTicket& Ticket, const FWorkSnapshot& Snapshot);
     static EGHResult CommitOrder(UGHPlayerSession& Session, UGHInventoryComponent& Inventory,
         AGHPlanetCharacter& Actor, int32 PlaceId, EGHAction Action, const FGHOffer* Recipe,

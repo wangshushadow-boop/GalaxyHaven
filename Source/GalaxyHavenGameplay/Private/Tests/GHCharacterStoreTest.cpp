@@ -4,6 +4,7 @@
 #include "Abilities/GHSkillCatalog.h"
 #include "Combat/GHRangedWeapons.h"
 #include "Data/GHBusinessDefaults.h"
+#include "Economy/GHCommerce.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
@@ -117,6 +118,53 @@ bool FGHCharacterStoreTest::RunTest(const FString&)
         // 在独立测试库真实往返一次。原料、成品、已领单和货运不会互相覆盖。
         auto Owner = Record;
         Owner.Planet = Host->Entry;
+        {
+            auto Parcel = Owner;
+            auto& Site = Parcel.Assets.Add(TEXT("H2"));
+            Site.Chest = Bag.Chest;
+            Site.Places.AddDefaulted();
+            Site.Farm.Field.bBuilt = true;
+            Site.Farm.Field.Input = 1;
+            Site.Farm.Field.Output = 4;
+            Site.Farm.Field.Due = 130;
+            Site.Farm.ChangedAt = 100;
+            FGHCharacterRecord Crops;
+            if (!TestTrue(TEXT("重读未收获批次"), FGHCharacterRecord::Write.Execute(Host->Seed, 1, Parcel) &&
+                FGHCharacterRecord::Read.Execute(Host->Seed, 1, Crops) && Crops.Assets.Contains(TEXT("H2")) &&
+                Crops.Assets.FindChecked(TEXT("H2")).Farm.ChangedAt == 100)) return false;
+            auto Before = Crops;
+            if (!TestTrue(TEXT("租期截止前成熟只交一次成品，恰在截止时成熟只退原料"),
+                Crops.RecoverHome(TEXT("H2"), 131) && Crops.RecoverHome(TEXT("H2"), 131) &&
+                Crops.Drops.Num() == 2 && Crops.Drops.Last().Material == Inventory::MaterialIndex(TEXT("Grain")) &&
+                Crops.Drops.Last().Amount == 4 && Before.RecoverHome(TEXT("H2"), 130) &&
+                Before.Drops.Num() == 2 && Before.Drops.Last().Material == Inventory::MaterialIndex(TEXT("Seed")) &&
+                Before.Drops.Last().Amount == 1)) return false;
+
+            TArray<FGHMarketEntry> Quotes;
+            if (!TestTrue(TEXT("读取主星区域报价"), Commerce::Read.IsBound() && Commerce::Trade.IsBound() &&
+                Commerce::Read.Execute(Host->Seed, 1, Owner.Planet, Quotes))) return false;
+            const auto* Offer = Quotes.FindByPredicate([](const auto& Row)
+            {
+                return Row.bRegional && Row.Material == Inventory::MaterialIndex(TEXT("Flour"));
+            });
+            Inventory::FAmounts Flour{};
+            if (!Offer) return false;
+            Flour[Offer->Material] = 1;
+            auto Seller = Owner;
+            if (Seller.Bag.PlanMaterials(Flour) != Inventory::EChange::Success) return false;
+            FGHCommerceRequest Sale;
+            Sale.Action = EGHCommerceAction::SellRegional;
+            Sale.Material = Offer->Material;
+            Sale.Id = Offer->Id;
+            Sale.ExpiresAt = Offer->ExpiresAt;
+            Sale.UnitPrice = Offer->UnitPrice;
+            Sale.Quantity = 1;
+            FGHCharacterRecord Paid;
+            if (!TestTrue(TEXT("售出面粉后重读角色，货款和产品同时结清"),
+                Commerce::Trade.Execute(Host->Seed, 1, Seller.Planet, Sale, Seller, Owner.Journal).IsEmpty() &&
+                FGHCharacterRecord::Read.Execute(Host->Seed, 1, Paid) && !Paid.Bag.Quantity(Sale.Material) &&
+                Paid.Journal.Wallet.Balance == Owner.Journal.Wallet.Balance + Sale.UnitPrice)) return false;
+        }
         auto& Home = Owner.Assets.Add(TEXT("H2"));
         Home.Chest = Bag.Chest;
         Home.Chest[Inventory::Wood] = 7;

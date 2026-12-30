@@ -5,6 +5,7 @@
 class SWidget;
 class AGHPlanetCharacter;
 class UGHInventoryComponent;
+class UGHCommerceComponent;
 struct FGHOffer;
 struct FGHSkillDefinition;
 struct FGHQuestDefinition;
@@ -23,6 +24,7 @@ namespace GH::Camp
     FName EquipmentTag(int32 Id);
     TSharedRef<SWidget> OfferRow(FEntryAction Choice, const FGHOffer& Entry,
         const TOptional<Inventory::FAmounts>& Held, TSharedPtr<FWorkPreview> Preview);
+    TSharedRef<SWidget> CommercePanel(TWeakObjectPtr<UGHCommerceComponent> Trade, bool bHome);
     TSharedRef<SWidget> StockBench(TWeakObjectPtr<UGHJourney> Journal, TWeakObjectPtr<UGHInventoryComponent> Bag);
     FText Vitals(const AGHPlanetCharacter& Character, const FGHJournal& Journal, bool bCompact = false);
     FString UnlockHint(const UGHJourney& Journal, int32 RequiredQuest);

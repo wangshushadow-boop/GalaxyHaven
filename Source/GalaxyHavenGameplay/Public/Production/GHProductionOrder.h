@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Production/GHFarm.h"
 #include "GHProductionOrder.generated.h"
 
 UENUM()
@@ -49,6 +50,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHProductionState
 {
     GENERATED_BODY()
     UPROPERTY() TArray<FGHWorkplace> Places;
+    UPROPERTY() FGHFarmState Farm;
 
     // 异星设施和计时留在原星球，仅带上跨星球共享的交付与日志预留。
     UPROPERTY() TArray<FGHProductionOrder> Away;

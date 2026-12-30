@@ -11,7 +11,7 @@ PLAYERS = Path(__file__).resolve().parents[1] / "Source/GalaxyHavenServer/Privat
 
 
 def sql(prefix):
-    for file in ("GHCharacterStore.cpp", "GHHomeStore.cpp"):
+    for file in ("GHCharacterStore.cpp", "GHHomeStore.cpp", "GHMarketStore.cpp"):
         code = (PLAYERS / file).read_text(encoding="utf-8")
         code = re.sub(r'"\)\s+TEXT\("', "", code)
         for statement in re.findall(r'TEXT\("([^"]+)"\)', code):
@@ -20,21 +20,16 @@ def sql(prefix):
     raise AssertionError(prefix)
 
 
-class HomeStoreTest(unittest.TestCase):
+class SQLiteStoreCase(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.path = Path(folder.name) / "world.sqlite"
         self.db = sqlite3.connect(self.path, isolation_level=None)
         self.addCleanup(self.db.close)
-        for table in ("Characters", "Homes"):
-            self.db.execute(sql("CREATE TABLE IF NOT EXISTS " + table))
-        self.deed = sql("INSERT INTO Homes")
-        self.world = sql("UPDATE Homes SET world")
-        self.read = sql("SELECT revision,owner")
+        self.db.execute(sql("CREATE TABLE IF NOT EXISTS Characters"))
         self.persist = sql("INSERT INTO Characters")
         self.change = sql("SELECT changes()")
-        self.snapshot = sql("SELECT crc,world")
         code = (PLAYERS / "GHCharacterStore.cpp").read_text(encoding="utf-8")
         self.version = int(re.search(r"SaveVersion = (\d+);", code)[1])
 
@@ -47,6 +42,16 @@ class HomeStoreTest(unittest.TestCase):
                 return False
             db.execute(self.persist, (who, self.version, 0, payload))
             return True
+
+
+class HomeStoreTest(SQLiteStoreCase):
+    def setUp(self):
+        super().setUp()
+        self.db.execute(sql("CREATE TABLE IF NOT EXISTS Homes"))
+        self.deed = sql("INSERT INTO Homes")
+        self.world = sql("UPDATE Homes SET world")
+        self.read = sql("SELECT revision,owner")
+        self.snapshot = sql("SELECT crc,world")
 
     def test_race_and_replay(self):
         def rent(who):
