@@ -118,10 +118,11 @@ TArray<FIntVector> UGHPlanetInstance::CommitBrush(const GH::Planet::FBrushPlan& 
         // 坍塌可能超出笔刷半径。最终改动只要触及保护区就整笔拒绝。
         if (Role() != EGHPlanetRole::TestHome)
         {
-            const auto& Center = HomeTerrain->Landmarks().Plateau;
+            const auto& Sites = HomeTerrain->Landmarks();
             const double RadiusSq = FMath::Square(GH::Planet::SafeRadiusCm * .01);
             for (const auto& Change : Edit.Samples)
-                if (Role() == EGHPlanetRole::Hub || FVector::DistSquared(FVector(Change.Key), Center) <= RadiusSq)
+                if (Role() == EGHPlanetRole::Hub || FVector::DistSquared(FVector(Change.Key), Sites.Plateau) <= RadiusSq ||
+                    Sites.InTrainingGround(FVector(Change.Key)))
                 {
                     if (Feedback) *Feedback = INVTEXT("地形变化会影响保护区");
                     return false;

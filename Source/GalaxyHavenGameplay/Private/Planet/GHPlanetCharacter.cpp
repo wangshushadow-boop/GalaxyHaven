@@ -2,6 +2,7 @@
 #include "Abilities/GHAbilities.h"
 #include "AbilitySystemComponent.h"
 #include "Planet/GHHomeScene.h"
+#include "Planet/GHPlanetInstance.h"
 #include "Planet/GHPlanetMovement.h"
 #include "Planet/GHCharacterMesh.h"
 #include "Inventory/GHInventoryComponent.h"
@@ -205,7 +206,9 @@ AGHPlanetCharacter* AGHPlanetCharacter::Land(APlayerController& Player, const UG
         const double Floor = Field->Radius() + Field->SurfaceHeight(Up);
         FHitResult Hit;
         // 只在双方已核对的球内探地，给胶囊留余量。远端高空填土不扩大本次射线。
-        const FVector Top = Coordinates.ToWorld(Up * FMath::Min(Field->OuterRadius() + 1., Floor + 16.));
+        const double Ceiling = Instance.Role() == EGHPlanetRole::Resource ?
+            Sites.Plateau.Size() + GH::Planet::PlateauProbeM : FMath::Min(Field->OuterRadius() + 1., Floor + 16.);
+        const FVector Top = Coordinates.ToWorld(Up * Ceiling);
         const FVector Bottom = Coordinates.ToWorld(Up * (Floor - 2.));
         constexpr double Limit = (GH::Planet::LandingRadiusM - 3.) * 100.;
         if (FVector::DistSquared(Top, FocusCm) > Limit * Limit ||

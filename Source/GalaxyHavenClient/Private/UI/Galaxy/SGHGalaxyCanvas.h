@@ -30,6 +30,7 @@ public:
     int32 ZoomPercent() const { return FMath::RoundToInt(View.Camera.Magnification() * 100); }
     const FGHChartPlanet& Selected() const { return Chart.Planets[View.Selected]; }
     const FSlateBrush* Portrait() const { return &Sprites[View.Selected].Brush; }
+    void RefreshSites(const FGHGalaxyChart& Latest);
     FString Route() const;
 
 private:

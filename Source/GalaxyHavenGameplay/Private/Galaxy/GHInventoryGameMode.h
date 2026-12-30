@@ -28,6 +28,8 @@ private:
     void ServerIdentify(const FString& Ticket, int32 ItemsVersion);
     void Disconnect();
     int32 PlayerSlot = INDEX_NONE;
+    FGuid FlightId;
+    double FlightDeadline = 0.;
     FTimerHandle LoginTimer;
 
     UPROPERTY() TObjectPtr<UGHInventoryComponent> Inventory;
@@ -86,6 +88,8 @@ class AGHInventoryGameMode : public AGameModeBase
 
 public:
     AGHInventoryGameMode();
+    virtual FString InitNewPlayer(APlayerController* NewPlayerController, const FUniqueNetIdRepl& UniqueId,
+        const FString& Options, const FString& Portal) override;
     virtual void HandleStartingNewPlayer_Implementation(APlayerController* NewPlayer) override;
     virtual bool PlayerCanRestart_Implementation(APlayerController* Player) override;
     virtual void Logout(AController* Exiting) override;
@@ -94,6 +98,7 @@ public:
 private:
     friend class AGHInventoryPlayerController;
     friend class UGHPlanetTravel;
-    bool Join(AGHInventoryPlayerController& Player, const FString& Ticket);
+    FText Join(AGHInventoryPlayerController& Player, const FString& Ticket);
+    FText FinishJoin(AGHInventoryPlayerController& Player);
     void Leave(AGHInventoryPlayerController& Player);
 };

@@ -23,27 +23,33 @@ bool FGHPlanetCatalogTest::RunTest(const FString&)
     const auto* Hill = Published->Find(TEXT("B1"));
     const auto* Hub = Published->StartSite({}, false);
     if (!TestTrue(TEXT("正式入口为中央主星"), Hub && Hub->Id == TEXT("C") &&
-        Hub->Role == EGHPlanetRole::Hub && Home && Home->Role == EGHPlanetRole::TestHome && Site && Hill)) return false;
+        Hub->Role == EGHPlanetRole::Hub && Site && Hill)) return false;
     TestTrue(TEXT("基础航班双向免费，旋臂拓扑不限制从主星直达"), Published->CanFly(Hub->Id, Site->Id) &&
         Published->CanFly(Site->Id, Hub->Id) && !Published->CanFly(Site->Id, Hill->Id) &&
-        !Published->CanFly(Hub->Id, Home->Id) && !Published->CanFly(Hub->Id, Hub->Id) &&
-        !Published->CanFly(Hub->Id, TEXT("C1")) && Published->CanFly(Hub->Id, Home->Id, true));
+        !Published->CanFly(Hub->Id, TEXT("H1")) && !Published->CanFly(Hub->Id, Hub->Id) &&
+        !Published->CanFly(Hub->Id, TEXT("C1")));
+    TestTrue(TEXT("测试家园仅在开发配置启用时可访问"), Home ?
+        Home->Role == EGHPlanetRole::TestHome && Published->CanFly(Hub->Id, Home->Id, true) :
+        !Published->StartSite(TEXT("H1"), false) && !Published->CanFly(Hub->Id, TEXT("H1"), true));
 
     // 用局部副本检查非默认节点，避免更改已加载的正式目录。
     auto* Draft = NewObject<UGHPlanetCatalog>();
     Draft->Policies = Published->Policies;
-    Draft->Planets = {*Home, *Site, *Hub};
+    Draft->Planets = {Home ? *Home : *Hill, *Site, *Hub};
     Draft->DefaultId = Hub->Id;
     Draft->ResourceForests = {TEXT("Forest"), TEXT("CopperHill")};
     const TSet<FString> Names{TEXT("Hub"), TEXT("Home"), TEXT("Arid"), TEXT("Forest"), TEXT("CopperHill")};
     TestTrue(TEXT("主星为默认星球，调试预设独立指向家园"), Draft->Validate(Names).IsEmpty() &&
-        Draft->StartSite({}, false) == &Draft->Planets[2] && Draft->StartSite({}, true) == &Draft->Planets[0]);
+        Draft->StartSite({}, false) == &Draft->Planets[2] && Draft->StartSite({}, true) == (Home ? &Draft->Planets[0] : nullptr));
     TestNull(TEXT("预设不允许同时指定公共星"), Draft->StartSite(TEXT("A2"), true));
-    Draft->Planets.Add(*Hill);
+    Draft->Planets.Add(*Site);
+    TestFalse(TEXT("重复的公共星球编号不可开服"), Draft->Validate(Names).IsEmpty());
+    Draft->Planets.Last() = *Hill;
     auto& Extra = Draft->Planets.Last();
     Extra.Id = TEXT("B2");
     TestTrue(TEXT("复制铜丘定义并改星位即可复用模板、策略和物种"), Draft->Validate(Names).IsEmpty() &&
         Draft->StartSite(Extra.Id, false) == &Extra && Extra.Streaming == TEXT("Wide") &&
+        Draft->CanFly(Hub->Id, Extra.Id) && Draft->CanFly(Extra.Id, Hub->Id) && !Draft->CanFly(Site->Id, Extra.Id) &&
         Extra.WildMonsterIds == TArray<int32>{6102} && Extra.Allows(TEXT("CopperHill"), Extra.DiameterFor(3141)) &&
         Extra.Allows(TEXT("CopperHill"), 400) && Extra.Allows(TEXT("CopperHill"), 600) &&
         !Extra.Allows(TEXT("CopperHill"), 399) && !Extra.Allows(TEXT("CopperHill"), 601));

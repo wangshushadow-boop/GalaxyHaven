@@ -14,6 +14,7 @@
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHResourcePlanner.h"
+#include "Quest/GHQuestCatalog.h"
 #include "Tests/AutomationCommon.h"
 
 namespace GH::Planet::FirstFlight
@@ -140,11 +141,34 @@ bool FGHFirstFlightTest::RunTest(const FString&)
                 const auto& Trip = Journal.Quest.Get(GH::Quests::FirstVoyage);
                 const int32 Wood = Stock.Quantity(GH::Inventory::Wood);
                 const int32 Copper = Stock.Quantity(GH::Inventory::CopperOre);
-                if (Run->Copper)
+                if (Run->Copper || (Run->bWood && !Run->Site))
                 {
-                    TestTrue(TEXT("同一旅客带回全部铜矿并保留首航收益"), Copper == Run->Copper && Wood == 8 &&
-                        Trip.Stage == EGHQuest::Claimed && Journal.Wallet.Balance == 4 && Journal.Skills.Knows(GH::Skills::DefaultDash));
-                    return true;
+                    // 甲在 A1 时必须看到乙已在 C 完成交易，双人返港后再按两个账户核账。
+                    const FGHPlayerSlot* Other = nullptr;
+                    for (const auto& Pair : Host->Players)
+                        if (Pair.Key != Id && Pair.Value.Current == TEXT("C")) Other = &Pair.Value;
+                    auto* Resident = Other ? Other->Online.Get() : nullptr;
+                    auto* Partner = Resident ? Resident->GetPawn<AGHPlanetCharacter>() : nullptr;
+                    const auto* Shop = Resident ? Resident->FindComponentByClass<UGHInventoryComponent>() : nullptr;
+                    const auto* Book = Resident ? Resident->FindComponentByClass<UGHPlayerSession>() : nullptr;
+                    if (!Partner || !Shop || !Book || !Book->IsBound()) return false;
+                    const auto& Goods = Shop->GetSnapshot();
+                    const auto& Account = Book->State();
+                    const auto& Hunt = Account.Quest.Get(GH::Quests::DefaultQuest);
+                    if (Run->Copper)
+                    {
+                        UE_LOG(LogTemp, Display, TEXT("FirstFlight returned wood=%d coins=%lld copper=%d partner_wood=%d partner_coins=%lld"),
+                            Wood, Journal.Wallet.Balance, Copper, Goods.Quantity(GH::Inventory::Wood), Account.Wallet.Balance);
+                        TestTrue(TEXT("双人返港落点分离，首航与讨伐收益归各自账户"),
+                            Partner->GetWorld() == World && FVector::Dist(Partner->GetActorLocation(), Pawn->GetActorLocation()) > 100. &&
+                            Copper == Run->Copper && Wood == 8 && Trip.Stage == EGHQuest::Claimed &&
+                            Journal.Wallet.Balance == 4 && Journal.Skills.Knows(GH::Skills::DefaultDash) &&
+                            Goods.Quantity(GH::Inventory::Wood) == 1 && !Goods.Quantity(GH::Inventory::CopperOre) &&
+                            !Goods.Quantity(GH::Inventory::Stone) && Hunt.Stage == EGHQuest::Claimed &&
+                            Account.Wallet.Balance == 102 && !Account.Skills.Knows(GH::Skills::DefaultDash));
+                        return true;
+                    }
+                    if (Goods.Quantity(GH::Inventory::Stone) != 2 || Hunt.Stage != EGHQuest::Active) return false;
                 }
                 if (Pawn->HeldItem() != EGHHeldItem::Drill || !Pawn->Actions().Allows(EGHMotion::Tool)) return false;
                 if (!Run->Site)

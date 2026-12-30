@@ -22,7 +22,9 @@ from journey_session import run_batch, wait_for_marker, wait_for_tests
 QUICK_CASES = ("Server", "JourneyIsolation", "Catalog", "TransactionReplay")
 JOURNEY = ("AirCombo", "HitFeedback", "HitControl", "HitRace", "MeleeInput", "MeleeCancel", "ArcheryInput", "Firearms", "ArcheryParty", "WildArchery", "ArcheryQuiver", "Archery", "ArcheryInterrupt", "WeaponArt", "PoseMix", "ProductionPose", "CraftAndWear", "HarvestRace", "FightAndLoot", "QuestTradeSkill", "TransactionReplay", "Mill", "BridgeWorkshop",
            "Actions", "Mount", "BeastAI", "PackHunt", "FieldHunt", "GatherQuest", "GatherOff", "WorkOrder", "Guard", "MultiHit", "JourneyIsolation", "Catalog", "CatalogReject")
-NETWORK_CASES = ("PlanetTravel", "PlayerSettings", "PoseFallback", "WorkPose", "ToolPose", "Traversal", "Gait", "Climb", "PackActions", "Terrain", "HomeReopen", "FieldPack", "Hotbar", "Wildlife")
+RECOVERY = ("FlightRecovery", "HomeTransfer")
+PUBLIC_CASES = ("PlanetTravel", "FlightRecovery", "HubProtection", "FieldProtection", "Plaza", "A2Restore")
+NETWORK_CASES = ("PlanetTravel", *RECOVERY, "PlayerSettings", "PoseFallback", "WorkPose", "ToolPose", "Traversal", "Gait", "Climb", "PackActions", "Terrain", "HomeReopen", "FieldPack", "Hotbar", "Wildlife")
 ITEM_RULES = ("Inventory.ItemCatalog", "Inventory.ItemReferences", "Inventory.EquipmentCraft")
 SERVER = (*ITEM_RULES, "Inventory.Layout", "Inventory.EquipmentSlots", "Server.Philox", "Server.PlanetTravel", "Server.TrainingFight", "Server.OrderLoss",
           "Server.ProductionPose", "Server.JourneyRoutes", "Journey.CatalogRules")
@@ -34,6 +36,7 @@ DEBUG_CASES = ("DebugSave", "HitDebug", "DebugAnimation", "DebugAnimationJoin", 
 
 SERVER_CASES = {
     "HubProtection": ("Server.PlanetProtection",),
+    "Plaza": ("Server.Plaza",),
     "FieldProtection": ("Server.PlanetProtection",),
     "Server": SERVER,
     "DebugServer": ("Data.Tables", "Data.BusinessDefaults", "Debug.Contract", "Server.DebugAuthority",
@@ -140,8 +143,11 @@ def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traff
 
 def server_flags(case, automation, server_tests, build_traffic):
     # 旧建造、战斗样本保留在显式测试家园，公共流程使用正式默认入口。
-    flags = [] if case in ("PlanetTravel", "HubProtection") else [
-        "-GHPlanet=A1" if case == "FieldProtection" else "-GHPlanet=H1"]
+    flags = []
+    if case == "FieldProtection":
+        flags.append("-GHPlanet=A1")
+    elif case not in PUBLIC_CASES:
+        flags.extend(["-GHTestHome", "-GHPlanet=H1"])
     if build_traffic and case in BUILDING:
         flags.append("-LogCmds=LogNetTraffic Log")
     if case in ("SkillServer", "SkillVariant"):
@@ -160,6 +166,10 @@ def server_flags(case, automation, server_tests, build_traffic):
         flags.extend(["-GHFacilityVariantTest", "-GHJourneyTest", "-GHWildPeace"])
     if case in JOURNEY or case in ("CatalogLateJoin", "SkillVariant", "QuestVariant", "PoisonArchery"):
         flags.append("-GHJourneyTest")
+    if case in RECOVERY:
+        flags.extend(["-GHWildPeace", f"-ExecCmds={automation} ^GalaxyHaven.Server.FlightRecovery$"])
+        if case == "HomeTransfer":
+            flags.append("-GHPlanetTemplate=Arid")
     if case == "PlanetTravel":
         flags.append(f"-ExecCmds={automation} ^GalaxyHaven.Server.FirstFlight$")
     if case == "ArcheryInterrupt":
@@ -249,7 +259,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
     clients = () if server_tests else ("Client1",) if case in SINGLE_BUILDER else ("Client1", "Client2")
     if case == "FireArchery":
         clients += ("Client3",)
-    players = workspace.player_tickets(len(clients))
+    players = workspace.player_tickets(1 if case in RECOVERY else len(clients))
     if case == "BridgeWorkshop":
         clients += ("Client1Return",)
     batch = [case, *following]
@@ -266,6 +276,8 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
             args.append("-GHJourneyBatch=" + "+".join(batch))
         if case in ("ItemServer", "ItemVariant", "AllItems", "CraftAndWear", "RiposteKill"):
             args.append("-GHItemVariantTest")
+        if name.startswith("Client") and "-GHTestHome" in server_options:
+            args.append("-GHTestHome")
         if case == "PlanetTravel" and name == "Client2":
             args.append("-GHSecondPlayer")
         if settings and name.startswith("Client"):
@@ -318,7 +330,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
                     args.extend(["-NonRealtimeAudio", f"-GHHitMix={session / 'Client1-Hit.wav'}"])
             if os.environ.get("GH_HIT_LOSS") == "1":
                 args.append("-PktLoss=2")
-        if lag_ms and not server_tests:
+        if lag_ms and not server_tests and case not in RECOVERY:
             args.append(f"-PktLag={lag_ms}")
             if variance_ms:
                 args.append(f"-PktLagVariance={variance_ms}")
@@ -333,24 +345,40 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
                     env["GH_DEBUG_TICKET_2"] = second
                     args.append("-GHDebugRace")
         else:
-            env = workspace.player_env("Client1" if name == "Client1Return" else name, players)
+            returning = name == "Client1Return" or (case in RECOVERY and name.startswith("Client"))
+            env = workspace.player_env("Client1" if returning else name, players)
         process = subprocess.Popen(args, cwd=ROOT, env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         processes.append(process)
         return process, path
 
     try:
-        flags = server_flags(case, automation, server_tests, build_traffic)
+        server_options = server_flags(case, automation, server_tests, build_traffic)
         for other in following:
-            if (other in SINGLE_BUILDER) != (case in SINGLE_BUILDER) or flags != server_flags(
+            if (other in SINGLE_BUILDER) != (case in SINGLE_BUILDER) or server_options != server_flags(
                     other, automation, SERVER_CASES.get(other), build_traffic):
                 raise ValueError(f"启动参数不一致，无法共用进程 {case} / {other}")
         seed = 2026
         if flight:
             seed, hub, hill = flight
-            flags.extend([f"-GHPlanetDiameter={hub}", f"-GHTestDiameterB1={hill}"])
+            server_options.append(f"-GHPlanetDiameter={hub}")
+            if hill:
+                server_options.append(f"-GHTestDiameterB1={hill}")
         server, log = start("Server", f"/Engine/Maps/Entry?GalaxySeed={seed}", "-server", "-nullrhi",
-                            f"-port={port}", "-MULTIHOME=127.0.0.1", *flags)
+                            f"-port={port}", "-MULTIHOME=127.0.0.1", *server_options)
         address = workspace.wait_for_server(server, log)
+        if case in RECOVERY:
+            # 延迟客户端确认，确保专服可在提交前和提交后落地前分别注入断线。
+            for visit in range(1, 5):
+                client, _ = start(f"Client{visit}", address, "-game", "-windowed", "-RenderOffscreen",
+                                  "-ResX=1000", "-ResY=720", f"-PktLag={max(lag_ms, 250)}")
+                if visit == 4:
+                    return wait_for_tests([(log, "GalaxyHaven.Server.FlightRecovery")], processes, timeout=150)
+                if not wait_for_marker(log, f"FlightRecovery offline={visit}", [server], timeout=150):
+                    return False
+                if client.poll() is None:
+                    client.terminate()
+                client.wait(timeout=30)
+                processes.remove(client)
         if case == "HomeReopen" and not wait_for_marker(log, "ServerReopen ready", processes):
             return False
         if server_tests:
@@ -437,7 +465,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
                     print(name, "未确认 2% 丢包已生效")
                     return False
             print("三端均已确认 2% 丢包", flush=True)
-        if lag_ms and not server_tests:
+        if lag_ms and not server_tests and case not in RECOVERY:
             for name in ("Server", *clients):
                 path = session / f"{name}.log"
                 log_text = read_log(path)
@@ -449,13 +477,8 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
                     return False
             print(f"专用服和客户端均已启用发包延迟 {lag_ms} 毫秒", flush=True)
         if flight:
-            server_text = read_log(log)
-            for planet, diameter in (("C", hub), ("B1", hill)):
-                if not re.search(rf"GalaxyHaven planet id={planet} .*? diameter={diameter} ", server_text):
-                    print("首航尺寸不匹配", planet, diameter)
-                    return False
-            if re.search(r"WildPopulation .* planet=C ", server_text):
-                return False
+            from verify_planets import collect_hub
+            collect_hub(session, clients, seed, hub, hill)
         if not verify_results(session, case, clients, ticket=ticket, second=second, build_traffic=build_traffic):
             return False
         if baseline:
@@ -582,7 +605,7 @@ if __name__ == "__main__":
         sys.exit(0)
     host = workspace.host_platform()
     binary = root / "Engine/Binaries" / host.name / host.editor
-    workspace.ensure_world_data(binary)
+    workspace.ensure_world_data(binary, test_home=any(case not in PUBLIC_CASES for case in cases))
     baseline = None
     if args.build_baseline:
         versions = {}

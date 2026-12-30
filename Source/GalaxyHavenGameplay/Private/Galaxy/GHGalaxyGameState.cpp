@@ -114,7 +114,11 @@ void AGHGalaxyGameState::OnRep_World()
         UE_LOG(LogTemp, Error, TEXT("%s"), *Planet().Error().ToString());
         return;
     }
-    if (Planet().Terrain()) return;
+    if (Planet().Terrain())
+    {
+        OnChartChanged.Broadcast(Chart);
+        return;
+    }
     Planet().Structures().AwaitSnapshot();
     Planet().Initialize(Chart, nullptr);
 }

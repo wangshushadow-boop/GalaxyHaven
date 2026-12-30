@@ -67,7 +67,8 @@ namespace GH::Planet
 
         // 两圈候选共用一次查询。覆盖最远探地射线、着地后的胶囊和脚下余量。
         constexpr double OuterCm = 500.;
-        const FVector Probe = Up * 1000.;
+        const bool bRespawn = !Pawn.Health() && State->Planet().Role() == EGHPlanetRole::Resource;
+        const FVector Probe = Up * (bRespawn ? PlateauProbeM * 100. : 1000.);
         const auto* Capsule = Pawn.GetCapsuleComponent();
         const double HalfHeight = Capsule->GetScaledCapsuleHalfHeight();
         const double Lift = HalfHeight + GroundClearanceCm;

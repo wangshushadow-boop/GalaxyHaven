@@ -65,6 +65,7 @@ class GALAXYHAVENGAMEPLAY_API UGHPlanetCatalog : public UObject
 {
     GENERATED_BODY()
 public:
+    virtual void PostInitProperties() override;
     UPROPERTY(Config) FString DefaultId;
     UPROPERTY(Config) TArray<FGHPlanetDefinition> Planets;
     UPROPERTY(Config) TArray<FGHStreamingRadii> Policies;

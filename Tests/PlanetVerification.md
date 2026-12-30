@@ -66,6 +66,10 @@ H1 普通双端交替完成四挖两填。晚加入用例中首位玩家先完�
 python Tests/check_layout.py
 python -B -m unittest discover -s Tests -p "test_*.py"
 python Scripts/workspace.py build editor
+python Scripts/workspace.py data --check
+python Scripts/workspace.py data --test-home
+python Scripts/workspace.py data --test-home --check
+python Tests/verify_planets.py c800 c1000 c1200 c800-3141 c1000-3141 c1200-3141
 python Tests/verify_planets.py --restore --serial home arid
 python Tests/verify_planets.py --restore home arid
 python Tests/verify_journey.py Terrain HomeReopen --quick --max-fps 60
@@ -75,6 +79,8 @@ python Tests/verify_journey.py Terrain --quick --max-fps 60
 Remove-Item Env:GH_TERRAIN_LATE_JOIN
 ```
 
-**A1 联测限制**　`python Tests/verify_planets.py --restore 400 500 600` 选择三种初林直径。省略场景名会连同 H1 共跑五组。[脚本](verify_planets.py)仍要求全星树木数等于首次就绪时的树干碰撞数。当前[树干碰撞](../Source/GalaxyHavenGameplay/Private/Planet/GHHomeTrees.cpp)只随所需区块安装，两者可能不同。遇到“初林分区、树木和碰撞数不符”时应分别核对全星分区统计与已加载区块的碰撞，不能据此判断三端地表生成不一致。
+**主星矩阵**　两组种子各覆盖三档尺寸。每组先用 `Server.Plaza` 检查临时 B2 配置、真实台地碰撞、双控制器分区订阅与回收、重开后的站点及地表一致性。再启动专服和两个客户端，完成首航、异星交易、讨伐、采铜及双人返港。各进程的日志与 `metrics.json` 放在本次日志目录中。比较多轮进出后的区块数、内存与帧时，内存趋势需结合实机基线复核。
 
-编辑器自动化筛选 `GalaxyHaven.Chart.Generation+GalaxyHaven.Chart.Materials+GalaxyHaven.Chart.Terrain+GalaxyHaven.Chart.Support+GalaxyHaven.GameTools.GridSupport+GalaxyHaven.GameTools.WallSupport+GalaxyHaven.Building.StockSupport`。独立空专服使用银河种子 2026 执行 `GalaxyHaven.Server.HomeScene`。用例会在专服创建临时现场，勿在已有玩家的会话中运行。
+**资源星**　`python Tests/verify_planets.py --restore 400 500 600` 选择三档初林直径。首轮布群必须达到开服时的目标并覆盖全部指定物种。倒地个体仍占用登记槽，复活另由 `Server.WildPopulation` 验证。树干碰撞只随当前区块激活。
+
+启动编辑器时使用 `run editor --test-home`，独立 H1 专服传入 `-GHPlanet=H1`，客户端传入 `-GHTestHome`。编辑器自动化筛选 `GalaxyHaven.Chart.Generation+GalaxyHaven.Chart.Materials+GalaxyHaven.Chart.Terrain+GalaxyHaven.Chart.Support+GalaxyHaven.GameTools.GridSupport+GalaxyHaven.GameTools.WallSupport+GalaxyHaven.Building.StockSupport`。独立空专服使用银河种子 2026 执行 `GalaxyHaven.Server.HomeScene`。用例会在专服创建临时现场，勿在已有玩家的会话中运行。

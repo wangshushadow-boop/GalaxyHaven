@@ -19,11 +19,19 @@ void FGHPlanetHold::Exchange(FGHOfflinePlayer& Data)
     Receipts.SwapReceipts(Data.Session.Rewards);
 }
 
-bool FGHPlayerSlot::Admits(const FString& Planet, const FString& Entry, double Now) const
+FGHPlayerSlot::ELogin FGHPlayerSlot::Admit(const FString& Planet, const FString& Entry, FGuid FlightId, double Now)
 {
-    // 只有来源会话已释放、票据匹配时，才允许接管同一份快照。
-    return !Planet.IsEmpty() && Online.IsExplicitlyNull() &&
-        (Planet == Entry || Planet == Current || (Destination == Planet && Now < Deadline));
+    if (Planet.IsEmpty() || !Online.IsExplicitlyNull() || (!Current.IsEmpty() && !Offline)) return ELogin::Refused;
+    if (FlightId.IsValid())
+    {
+        if (!Offline || Flight.Id != FlightId || Flight.Destination != Planet || Now >= Flight.Deadline)
+            return ELogin::Refused;
+    }
+    else if (Planet != Entry && Planet != Current) return ELogin::Refused;
+
+    // 同一许可只接纳一次。普通重登撤销在途航班，即使入口恰好也是返程目的地。
+    Flight = {};
+    return !FlightId.IsValid() && !Current.IsEmpty() && Planet != Current ? ELogin::Redirect : ELogin::Prepare;
 }
 
 FString FGHPlayerSlot::CheckArrival(const UWorld& World, const FString& Planet, const FGHInventorySnapshot& Bag,
@@ -42,8 +50,6 @@ FString FGHPlayerSlot::CheckArrival(const UWorld& World, const FString& Planet, 
 
 void FGHPlayerSlot::Arrive(const FString& Planet, FGHOfflinePlayer& Data)
 {
-    Destination.Reset();
-    Deadline = 0.;
     if (Current == Planet) return;
     auto& Journal = Data.Session.Journal;
     if (!Current.IsEmpty())

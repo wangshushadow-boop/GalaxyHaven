@@ -333,6 +333,11 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(launch("server", "--planet", "A2", "--planet-template", "Forest", "--diameter", "500"),
                          ["-GHPlanet=A2", "-GHPlanetTemplate=Forest", "-GHPlanetDiameter=500"])
         self.assertEqual(launch("server", "--planet", "D6"), ["-GHPlanet=D6"])
+        self.assertNotIn("-GHTestHome", run.call_args.args)
+        launch("server", "--planet", "H1", "--planet-template", "Arid")
+        self.assertIn("-GHTestHome", run.call_args.args)
+        launch("client", "--test-home")
+        self.assertIn("-GHTestHome", run.call_args.args)
         for args in (("client", "--planet", "A2"), ("server", "--diameter", "4294967496"),
                      ("server", "--planet", "A2 -GHAllItems"), ("server", "--planet-template", ""),
                      ("multiplayer", "--debug-world", "home", "--planet", "A2"),
@@ -441,6 +446,7 @@ class WorkspaceTest(unittest.TestCase):
         self.assertNotIn("-GHAllItems", player)
         self.assertIn("/Engine/Maps/Entry?GalaxySeed=2026", host)
         for command in (host, player):
+            self.assertEqual("-GHTestHome" in command, mode == "building")
             self.assertIn("-GHDebugTools", command)
             self.assertEqual("-GHDebugWindow" in command, auto_open and command is player)
             self.assertEqual("-GHCombatTraining" in command, auto_open and command is host)
@@ -473,6 +479,10 @@ class WorkspaceTest(unittest.TestCase):
             self.assertIn("-run=GHImportData", run.call_args.args)
             workspace.import_data("Editor", check=True)
             self.assertIn("-CheckOnly", run.call_args.args)
+            self.assertNotIn("-GHTestHome", run.call_args.args)
+            workspace.import_data("Editor", check=True, test_home=True)
+            self.assertIn("-CheckOnly", run.call_args.args)
+            self.assertIn("-GHTestHome", run.call_args.args)
 
     def test_server_not_ready(self):
         server = Mock()

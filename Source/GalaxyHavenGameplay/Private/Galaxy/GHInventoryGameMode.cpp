@@ -15,6 +15,7 @@
 #include "Galaxy/GHPlayerIdentity.h"
 #include "GameFramework/PlayerState.h"
 #include "HAL/PlatformMisc.h"
+#include "Kismet/GameplayStatics.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "TimerManager.h"
@@ -34,59 +35,84 @@ AGHInventoryGameMode::AGHInventoryGameMode()
     GameStateClass = AGHGalaxyGameState::StaticClass();
 }
 
+FString AGHInventoryGameMode::InitNewPlayer(APlayerController* NewPlayerController, const FUniqueNetIdRepl& UniqueId,
+    const FString& Options, const FString& Portal)
+{
+    auto Error = Super::InitNewPlayer(NewPlayerController, UniqueId, Options, Portal);
+    if (Error.IsEmpty() && UGameplayStatics::HasOption(Options, TEXT("GHFlight")))
+    {
+        auto& Id = CastChecked<AGHInventoryPlayerController>(NewPlayerController)->FlightId;
+        if (!FGuid::ParseExact(UGameplayStatics::ParseOption(Options, TEXT("GHFlight")), EGuidFormats::Digits, Id) ||
+            !Id.IsValid()) return TEXT("航班编号无效，请重新登录。");
+    }
+    return Error;
+}
+
 void AGHInventoryGameMode::HandleStartingNewPlayer_Implementation(APlayerController* NewPlayer)
 {
     if (GetNetMode() != NM_DedicatedServer) return Super::HandleStartingNewPlayer_Implementation(NewPlayer);
     // 登录完成前不发物资、不打开场景。登录超时也走同一个断开入口。
     auto* Player = CastChecked<AGHInventoryPlayerController>(NewPlayer);
-    if (!Player->Session->IsBound())
+    if (Player->PlayerSlot == INDEX_NONE && !Player->Session->IsBound())
         GetWorldTimerManager().SetTimer(Player->LoginTimer, Player, &AGHInventoryPlayerController::Disconnect, 30.f, false);
 }
 
-bool AGHInventoryGameMode::Join(AGHInventoryPlayerController& Player, const FString& Ticket)
+FText AGHInventoryGameMode::Join(AGHInventoryPlayerController& Player, const FString& Ticket)
 {
-    if (!GH::Players::Identify.IsBound()) return false;
-    const int32 Id = GH::Players::Identify.Execute(Player,Ticket);
-    if (Id == INDEX_NONE) return false;
+    if (!GH::Players::Identify.IsBound()) return INVTEXT("登录服务未就绪。");
+    const int32 Id = GH::Players::Identify.Execute(Player, Ticket);
+    if (Id == INDEX_NONE) return INVTEXT("玩家身份无效，请检查本局玩家槽。");
     auto* Host = FGHGalaxyHost::For(*GetWorld());
     auto* State = GetGameState<AGHGalaxyGameState>();
-    if (!Host || !State || !State->Planet().Terrain() || !State->Planet().Error().IsEmpty()) return false;
+    if (!Host || !State || !State->Planet().Terrain()) return INVTEXT("目标星球未就绪，请重新连接。");
     const auto& Planet = State->GetChart().Generation.PlanetId;
+    if (Host->Worlds.FindRef(Planet).Get() != GetWorld()) return INVTEXT("目标星球已关闭，请重新连接。");
     auto& Slot = Host->Players.FindOrAdd(Id);
-    const double Now = FPlatformTime::Seconds();
-    if (Host->Worlds.FindRef(Planet).Get() != GetWorld() || !Slot.Admits(Planet, Host->Entry, Now)) return false;
-    // 启动器总连接入口世界。离线重登先回到上次确认的星球，不在入口发放或搬动库存。
-    if (Slot.Offline && Planet == Host->Entry && Slot.Current != Planet &&
-        (Slot.Destination != Planet || Slot.Deadline <= Now))
+    if (Player.FlightId.IsValid()) Player.FlightDeadline = Slot.Flight.Deadline;
+    const auto Login = Slot.Admit(Planet, Host->Entry, Player.FlightId, FPlatformTime::Seconds());
+    if (Login == FGHPlayerSlot::ELogin::Refused)
+        return !Slot.Online.IsExplicitlyNull() ? INVTEXT("该角色已在线。") : INVTEXT("航班或目的地无效，请重新登录。");
+    if (Login == FGHPlayerSlot::ELogin::Redirect)
     {
         auto* Home = Host->Worlds.FindRef(Slot.Current).Get();
         const int32 Port = Home ? FGHGalaxyHost::ListeningPort(*Home) : 0;
-        if (!Port || !GH::Players::IsLoopback(Player.GetNetConnection())) return false;
+        if (!Port || !GH::Players::IsLoopback(Player.GetNetConnection())) return INVTEXT("上次所在星球暂不可用，请重试。");
         Player.ClientTravel(FString::Printf(TEXT("127.0.0.1:%d"), Port), TRAVEL_Absolute);
-        return true;
+        return {};
     }
-    if (!Slot.Current.IsEmpty() && Planet != Slot.Current)
+    if (Player.FlightId.IsValid())
     {
         const auto* Catalog = GetDefault<UGHPlanetCatalog>();
         const auto* Entry = Catalog->Find(Host->Entry);
-        if (!Entry || !Slot.Offline || Slot.Destination != Planet || Slot.Deadline <= Now ||
-            !Catalog->CanFly(Slot.Current, Planet, Entry->Role == EGHPlanetRole::TestHome)) return false;
+        if (!Entry || !Catalog->CanFly(Slot.Current, Planet, Entry->Role == EGHPlanetRole::TestHome))
+            return INVTEXT("航线已关闭，请重新登录。");
     }
-    if (Slot.Offline && !Slot.CheckArrival(*GetWorld(), Planet, Slot.Offline->Inventory.Snapshot,
-        Slot.Offline->Session.Journal).IsEmpty())
-    {
-        Slot.Destination.Reset();
-        Slot.Deadline = 0.;
-        return false;
-    }
-    auto Data = Slot.Offline ? MoveTemp(*Slot.Offline) : FGHOfflinePlayer{};
-    Slot.Offline.Reset();
-    Slot.Arrive(Planet, Data);
+    // 先独占连接，原星快照保留到双方校验地形版本和站点成功。
     Slot.Online = &Player;
     Player.PlayerSlot = Id;
+    State->Planet().Open();
+    return State->Planet().Error();
+}
+
+FText AGHInventoryGameMode::FinishJoin(AGHInventoryPlayerController& Player)
+{
+    auto* Host = FGHGalaxyHost::For(*GetWorld());
+    auto* Slot = Host ? Host->Players.Find(Player.PlayerSlot) : nullptr;
+    if (!Slot || Slot->Online.Get() != &Player || Player.Session->IsBound())
+        return INVTEXT("登录连接已失效，请重新登录。");
+    const auto& Planet = GetGameState<AGHGalaxyGameState>()->GetChart().Generation.PlanetId;
+    if (Slot->Offline)
+    {
+        const auto Error = Slot->CheckArrival(*GetWorld(), Planet, Slot->Offline->Inventory.Snapshot,
+            Slot->Offline->Session.Journal);
+        if (!Error.IsEmpty()) return FText::FromString(Error);
+    }
+    auto Data = Slot->Offline ? MoveTemp(*Slot->Offline) : FGHOfflinePlayer{};
+    Slot->Offline.Reset();
+    Slot->Arrive(Planet, Data);
     Player.Inventory->RestorePlayer(MoveTemp(Data.Inventory));
     Player.Session->RestorePlayer(MoveTemp(Data.Session));
-    return true;
+    return {};
 }
 
 void AGHInventoryGameMode::Leave(AGHInventoryPlayerController& Player)
@@ -96,9 +122,13 @@ void AGHInventoryGameMode::Leave(AGHInventoryPlayerController& Player)
     if (!Slot || Slot->Online.Get(true) != &Player) return;
     Player.PlayerSlot = INDEX_NONE;
     Player.StopSync();
-    auto& Data = Slot->Offline.Emplace();
-    Player.Session->ReleasePlayer(Data.Session);
-    Player.Inventory->ReleasePlayer(Data.Inventory);
+    // 准备中断时原星快照仍有效，只有提交过的会话才需写回。
+    if (Player.Session->IsBound())
+    {
+        auto& Data = Slot->Offline.Emplace();
+        Player.Session->ReleasePlayer(Data.Session);
+        Player.Inventory->ReleasePlayer(Data.Inventory);
+    }
     Slot->Online.Reset();
 }
 
@@ -124,8 +154,8 @@ FString AGHInventoryGameMode::CheckOfflineLimits(int32 Wood, int32 Material) con
             Chest.WoodLimit = Wood;
             Chest.MaterialLimit = Material;
             const auto* Owner = Slot.Online.Get();
-            Chest.bFreeTerrain = Owner ? Owner->Inventory->GetSnapshot().bFreeTerrain :
-                Slot.Offline && Slot.Offline->Inventory.Snapshot.bFreeTerrain;
+            Chest.bFreeTerrain = Slot.Offline ? Slot.Offline->Inventory.Snapshot.bFreeTerrain :
+                Owner && Owner->Inventory->GetSnapshot().bFreeTerrain;
             Chest.Chest = Local->Chest;
             if (auto Error = GH::Debug::ValidateLimits(Chest, {}, Wood, Material); !Error.IsEmpty()) return Error;
         }
@@ -204,11 +234,9 @@ void AGHInventoryPlayerController::ServerIdentify_Implementation(const FString& 
     // 必须在恢复库存前核对材料下标和装备能力。客户端不提交实际容量。
     if (!ItemsVersion || ItemsVersion != GH::Pack::ItemCatalogVersion())
         return RejectLanding(INVTEXT("物品目录版本不一致，请更新客户端与专服配置。"));
-    if (!Mode || !Mode->Join(*this,Ticket))
-        return RejectLanding(INVTEXT("玩家身份无效或已在线，请检查本局玩家槽。"));
-    if (!Session->IsBound()) return; // 已重定向到上次登录的星球。
-    if (auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>()) State->Planet().Open();
-    ChooseLanding();
+    if (!Mode) return RejectLanding(INVTEXT("登录服务未就绪。"));
+    if (const auto Error = Mode->Join(*this, Ticket); !Error.IsEmpty()) return RejectLanding(Error);
+    if (PlayerSlot != INDEX_NONE) ChooseLanding(); // 入口重定向不分配角色。
 }
 
 void AGHInventoryPlayerController::Disconnect()
@@ -284,6 +312,8 @@ void AGHInventoryPlayerController::EndPlay(const EEndPlayReason::Type Reason)
 void AGHInventoryPlayerController::PollLanding()
 {
     if (!LandingRegion) return;
+    if (FlightDeadline > 0. && !bNaturalVerified && FPlatformTime::Seconds() >= FlightDeadline)
+        return RejectLanding(INVTEXT("航班已超时，请重新登录回到出发星球。"));
     if (const auto* Walker = GetPawn<AGHPlanetCharacter>(); Walker && Walker->GetController() == this)
     {
         ReleaseRegion();
@@ -343,12 +373,16 @@ void AGHInventoryPlayerController::PollLanding()
 
     if (!bNaturalVerified)
     {
-        if (!NaturalCRC || !Scene->LandingDigest(*this, LandingRegion, true, CRC)) return;
+        if (!NaturalCRC || !AGHFieldStation::Ready(*GetWorld()) ||
+            !Scene->LandingDigest(*this, LandingRegion, true, CRC)) return;
         if (*NaturalCRC != CRC)
         {
             RejectLanding(INVTEXT("降落区域的天然地形不一致，请检查游戏版本。"));
             return;
         }
+        auto* Mode = GetWorld()->GetAuthGameMode<AGHInventoryGameMode>();
+        if (!Mode) return RejectLanding(INVTEXT("登录服务未就绪。"));
+        if (const auto Error = Mode->FinishJoin(*this); !Error.IsEmpty()) return RejectLanding(Error);
         bNaturalVerified = true;
         UE_LOG(LogTemp, Display, TEXT("GalaxyHaven landing region player=%s region=%d natural=%08x"),
             *GetName(), LandingRegion, CRC);

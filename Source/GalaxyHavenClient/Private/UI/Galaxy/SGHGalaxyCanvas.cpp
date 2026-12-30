@@ -20,6 +20,25 @@ void SGHGalaxyCanvas::Construct(const FArguments& Args, const FGHGalaxyChart& In
     }
 }
 
+// 首次开星只更新节点描述和实测直径。保留选中项、相机和已生成的星球贴图。
+void SGHGalaxyCanvas::RefreshSites(const FGHGalaxyChart& Latest)
+{
+    const int32 Count = Latest.Planets.Num();
+    if (Latest.Seed != Chart.Seed || Count + Latest.Homes.Num() != Chart.Planets.Num()) return;
+    bool bSelected = false;
+    for (int32 I = 0; I < Chart.Planets.Num(); ++I)
+    {
+        auto& Current = Chart.Planets[I];
+        const auto& Node = I < Count ? Latest.Planets[I] : Latest.Homes[I - Count];
+        if (Current.Id != Node.Id || (Current.DiameterM == Node.DiameterM && Current.Resources == Node.Resources)) continue;
+        if (Current.DiameterM != Node.DiameterM) Invalidate(EInvalidateWidgetReason::Paint);
+        Current.DiameterM = Node.DiameterM;
+        Current.Resources = Node.Resources;
+        bSelected |= I == View.Selected;
+    }
+    if (bSelected) SelectionChanged.ExecuteIfBound();
+}
+
 FString SGHGalaxyCanvas::Route() const
 {
     TArray<FString> Stops;

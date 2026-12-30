@@ -163,7 +163,8 @@ namespace GH::Camp
             for (const auto& Entry : Game->Catalogs().Offers().For(Command).Entries)
             {
                 if (Command == A::StartRecipe && Entry.FacilityId && !Planet::CanBuild(*World)) continue;
-                if (Offers::MatchesAction(Command, Entry, Game->GetChart().Generation.PlanetId)) Entries.Add(&Entry);
+                if (Command == A::Trade ? Entry.IsTrade() :
+                    Offers::MatchesAction(Command, Entry, Game->GetChart().Generation.PlanetId)) Entries.Add(&Entry);
             }
             const auto Held = Stock ? Stock->Layout.Materials() : TOptional<Inventory::FAmounts>{};
             const int32 Begin = First(Entries.Num());

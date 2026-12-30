@@ -28,7 +28,7 @@ CASES = {"home": ("H1", 200, "Home", 2026), "arid": ("H1", 240, "Arid", 3141),
          **{f"b{d}": ("B1", d, "CopperHill", 2026) for d in (400, 500, 600)}}
 CASES.update({f"{key}-3141": (planet, size, template, 3141)
               for key, (planet, size, template, seed) in CASES.items() if seed == 2026})
-METRIC = re.compile(r"LogTemp: Display: GalaxyHaven (?:planet perf )?(select|field|scene|update|join|forest|route) (.*)")
+METRIC = re.compile(r"LogTemp: Display: GalaxyHaven (?:planet perf )?(select|field|scene|update|join|forest|route|stream|plaza) (.*)")
 
 
 def require(ok, message):
@@ -92,18 +92,22 @@ def check_landings(logs, seed):
 
 def check_population(text, planet):
     rows = re.findall(r"\bWildPopulation [^\r\n]+", text)
+    targets = re.findall(r"GalaxyHaven wildlife target=(\d+)", text)
     if planet == "C":
-        require(not rows, "主星不应启动野怪布群")
+        require(not rows and not targets, "主星不应启动野怪布群")
         return
     expected = {"A2": {"6101"}, "B1": {"6102"}}.get(planet, {"6101", "6102"})
-    require(rows, f"{planet} 没有野外种群记录")
+    require(rows and len(targets) == 1, f"{planet} 缺少唯一的初始种群目标或登记记录")
+    initial = int(targets[0])
     for row in rows:
         counts = dict(re.findall(r" species(\d+)=(\d+)", row))
         target, present, missing = (int(one(row, rf" {key}=(\d+)")) for key in ("target", "present", "missing"))
-        require(f" planet={planet} " in row and set(counts) == expected and
+        require(target == initial and f" planet={planet} " in row and set(counts) == expected and
                 sum(map(int, counts.values())) == present and present + missing == target,
                 f"{planet} 野外物种或数量不符 {row}")
-    # 最后一轮以已登记的全量种群为准，不能用当前视野内的活跃 Actor 数代替。
+        alive, down = (int(one(row, rf" {key}=(\d+)")) for key in ("alive", "down"))
+        require(alive + down == present, f"{planet} 存活和倒地数量与登记数不符 {row}")
+    # 倒地的野兽仍占登记槽位，复活另由 WildPopulation 验证。
     require(target > 0 and missing == 0 and all(int(n) > 0 for n in counts.values()),
             f"{planet} 布群未完成或有物种缺失 {rows[-1]}")
 
@@ -166,10 +170,42 @@ def collect(folder, names, case, serial):
           "join_bytes", [r["out_bytes"] for r in server["join"]], flush=True)
 
 
+def collect_hub(folder, clients, seed, size, hill):
+    logs = {name: read_log(folder / f"{name}.log") for name in ("Server", *clients)}
+    descriptions = {}
+    for name, text in logs.items():
+        rows = re.findall(r"GalaxyHaven planet (id=C [^\r\n]+)", text)
+        require(rows and len(set(rows)) == 1 and f" diameter={size} template=Hub " in rows[0],
+                f"{name} 主星尺寸或重建摘要不符")
+        descriptions[name] = rows[0]
+    require(len(set(descriptions.values())) == 1, "主星种子、候选、环境、地标或材料摘要不一致")
+    server = logs["Server"]
+    require(not re.search(r"WildPopulation .* planet=C ", server), "主星出现野外种群")
+    data = {name: metrics(text) for name, text in logs.items()}
+    if hill:
+        require(re.search(rf"GalaxyHaven planet id=B1 .*? diameter={hill} template=CopperHill ", server),
+                "首航铜丘尺寸不匹配")
+        arrivals = [r for r in data["Server"].get("join", []) if r["id"] == "C"]
+        require(len(arrivals) == 6 and all(r["join_ms"] > 0 for r in arrivals), "未完成双端六次主星入场")
+        copper = one(server, r"FirstFlight returned wood=8 coins=4 copper=([1-9]\d*) partner_wood=1 partner_coins=102\b")
+        data["returned"] = {"wood": 8, "coins": 4, "copper": int(copper), "partner_wood": 1, "partner_coins": 102}
+    else:
+        samples = data["Server"].get("plaza", [])
+        require([r["phase"] for r in samples] == ["plaza", "away", "plaza", "away", "plaza", "plaza"],
+                "未完成两次远端订阅、回收和主星重开")
+        base = samples[0]["chunks"]
+        require(base > 0 and all((r["chunks"] > base if r["phase"] == "away" else r["chunks"] == base)
+                                 and r["process_mib"] > 0 for r in samples), "主星区块未回落或缺少内存记录")
+    data.update(galaxy_seed=seed, planet=descriptions["Server"])
+    (folder / "metrics.json").write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
 def run(editor, case, port, *, restore=False, serial=False):
     planet, size, template, seed = CASES[case]
     if planet == "C":
         from verify_journey import run_session
+        require(run_session(editor, "Plaza", port, 0, 0, 60, False, quick=True,
+                            flight=(seed, size, None)), f"{case} 广场重开及远端窗口未通过")
         require(run_session(editor, "PlanetTravel", port, 0, 0, 60, False, quick=True,
                             flight=(seed, size, size // 2)), f"{case} 首航未通过")
         return
@@ -183,6 +219,8 @@ def run(editor, case, port, *, restore=False, serial=False):
         command = [editor, workspace.PROJECT, *flags, "-unattended", "-nosplash", "-nosound",
                    "-NoLiveCoding", "-NoPause", "-Multiprocess", f"-abslog={path}",
                    "-ini:EditorPerProjectUserSettings:[/Script/ModelContextProtocol.ModelContextProtocolSettings]:bAutoStartServer=False"]
+        if planet == "H1":
+            command.append("-GHTestHome")
         env = workspace.player_env("Client1" if name == "Reopen" else name, players)
         processes[name] = subprocess.Popen(command, cwd=ROOT, env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         return path
@@ -209,6 +247,14 @@ def run(editor, case, port, *, restore=False, serial=False):
         server = processes["Server"]
         address = workspace.wait_for_server(server, log)
         tests = [client(n, "GalaxyHaven.Network.ResourceRace") for n in ("Client1", "Client2")]
+        # 布群有独立的换巢重试周期，不能用竞采完成时碰巧收到的最后一行判定。
+        deadline = time.monotonic() + PLANET_TIMEOUT
+        while not re.search(r"WildPopulation [^\r\n]+ missing=0 ", read_log(log)):
+            require(server.poll() is None and time.monotonic() < deadline and
+                    any(processes[n].poll() is None for n in ("Client1", "Client2")),
+                    f"{planet} 初始布群未能完成")
+            time.sleep(.25)
+        check_population(read_log(log), planet)
         # 重开模式下专服要等新玩家站稳才结束测试，先让竞采双端自动退出。
         if not restore:
             tests.append((log, test))
@@ -242,7 +288,7 @@ if __name__ == "__main__":
     config = json.loads((ROOT / "dependencies.yaml").read_text(encoding="utf-8"))["unreal"]
     host = workspace.host_platform()
     editor = workspace.engine(workspace.resolve(config, "UE_ROOT"), config) / "Binaries" / host.name / host.editor
-    workspace.ensure_world_data(editor)
+    workspace.ensure_world_data(editor, any(case in ("home", "arid") for case in args.cases or CASES))
     for case in args.cases or CASES:
         if case not in CASES:
             parser.error("未知场景 " + case)

@@ -6,6 +6,7 @@
 #include "UI/GHUIStyle.h"
 #include "UI/Inventory/GHFieldPack.h"
 #include "Widgets/Input/SButton.h"
+#include "Widgets/Layout/SBox.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/Text/STextBlock.h"
 
@@ -128,6 +129,13 @@ namespace GH::Camp
         const auto Text = DefinitionText(Entry, Choice.Journal->GetWorld(), Held);
         if (Choice.Command == A::CraftRecipe) return CraftRow(Choice, Entry, Text);
         const bool Trade = Choice.Command == A::Trade;
+        // 异星商品只展示每批收支和办理地点，客户端与专服仍各自复核交易资格。
+        if (Trade && !Entry.PlanetId.IsEmpty() &&
+            !Offers::ResolveDefinition(Choice.Command, Entry.Id, Choice.Journal->GetWorld()))
+            return SNew(SBox).Tag(DefinitionTag(Choice.Command, Entry.Id)).Padding(FMargin(4, 5))
+                .HAlign(HAlign_Center).VAlign(VAlign_Center)
+                [SNew(STextBlock).TextStyle(Action()).Text(Text).ColorAndOpacity(Muted)
+                    .Justification(ETextJustify::Center).WrapTextAt(152.f)];
         return SNew(SButton).Tag(DefinitionTag(Choice.Command, Entry.Id)).IsFocusable(false).HAlign(HAlign_Center)
             .TextStyle(Action()).ButtonStyle(Button()).ContentPadding(FMargin(4, 5))
             .ButtonColorAndOpacity(Trade ? Ink : Cyan).ForegroundColor(Trade ? Light : Ink)

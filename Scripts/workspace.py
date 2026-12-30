@@ -471,6 +471,8 @@ def run_multiplayer(editor, server_args, *, play_clients=None, debug_window=Fals
         flags, env = debug_launch(name, players, ticket if name != "Client2" else None,
                                   auto_open=debug_window and name == "Client1")
         args = (*args, *flags)
+        if name != "Server" and "-GHTestHome" in server_args:
+            args = (*args, "-GHTestHome")
         if name == "Client2":
             args = (*args, "-GHSecondPlayer")
         if record and name == "Client1":
@@ -527,16 +529,16 @@ def check_data_sources():
     run(sys.executable, "-B", ROOT / "Tests/check_debug_catalog.py")
 
 
-def import_data(editor, check=False):
+def import_data(editor, check=False, test_home=False):
     run(editor, PROJECT, "-run=GHImportData", "-unattended", "-nosplash", "-nosound", "-nullrhi",
         "-NoLiveCoding", "-NoPause", "-stdout", "-UTF8Output", "-log=GHImportData.log",
-        *(["-CheckOnly"] if check else []))
+        *(["-CheckOnly"] if check else []), *(["-GHTestHome"] if test_home else []))
 
 
-def ensure_world_data(editor):
+def ensure_world_data(editor, test_home=False):
     """地图存在不能证明表已同步。复用导入器逐字段比较，只保存有差异的资产。"""
     check_data_sources()
-    import_data(editor)
+    import_data(editor, test_home=test_home)
 
 
 def main():
@@ -545,6 +547,7 @@ def main():
     setup = commands.add_parser("setup")
     build = commands.add_parser("build")
     data = commands.add_parser("data", help="从 GameData 更新 UE DataTable，检查并补齐缺失的野兽战术树")
+    data.add_argument("--test-home", action="store_true", help="额外校验开发家园模板和 H1 地图")
     data.add_argument("--check", action="store_true", help="只校验 CSV、业务引用、DataTable 和野兽战术树，不写资产")
     galaxy = commands.add_parser("galaxy", help="生成 JSON 星表和 SVG 预览")
     galaxy.add_argument("--seed", type=seed_value, default="2026", help="世界种子，0～4294967295")
@@ -556,6 +559,7 @@ def main():
     build.add_argument("target", nargs="?", choices=["tools", "all", *TARGETS])
     launch = commands.add_parser("run")
     launch.add_argument("mode", choices=["play", "editor", "client", "server", "multiplayer", "building"])
+    launch.add_argument("--test-home", action="store_true", help="独立客户端或编辑器显式加载开发家园目录")
     launch.add_argument("--build-if-needed", action="store_true", help="启动前增量编译 GameTools 和游戏模块")
     launch.add_argument("--debug-web", action="store_true", help="额外开启本机 Web 调参页")
     launch.add_argument("--debug-world", help="从指定预设名提取种子和直径，新建测试世界")
@@ -587,7 +591,7 @@ def main():
         editor = engine(unreal, config["unreal"]) / "Binaries" / host.name / binary
         if not editor.is_file():
             raise ValueError("请先编译 UnrealEditor 和 GalaxyHavenEditor")
-        import_data(editor, args.check)
+        import_data(editor, args.check, args.test_home)
         return
     if args.action == "run":
         extra_debug = bool(args.debug_web or args.debug_world or args.debug_replay or args.debug_record)
@@ -612,6 +616,10 @@ def main():
             parser.error("只有服务端可以指定银河种子")
         if args.mode == "building" and args.planet is None:
             args.planet = "H1"
+        if args.test_home and args.mode not in ("client", "editor"):
+            parser.error("独立客户端与编辑器使用 --test-home，专服使用 --planet H1")
+        if args.planet == "H1" or args.debug_world:
+            server_flags.append("-GHTestHome")
         if args.planet is not None or args.planet_template is not None or args.diameter is not None:
             if args.mode not in ("play", "server", "multiplayer", "building"):
                 parser.error("只有服务端可以指定星球、模板与直径")
@@ -641,7 +649,7 @@ def main():
                 build_tools(tools, host, unreal, revision, verify=False)
                 build_target(root, host, TARGETS["editor"], "-NoHotReloadFromIDE", "-NoEngineChanges", *modules)
             print("游戏模块已就绪。", flush=True)
-        ensure_world_data(editor)
+        ensure_world_data(editor, args.test_home or "-GHTestHome" in server_flags)
         entry = "/Engine/Maps/Entry" + (f"?GalaxySeed={args.seed}" if args.seed else "")
         if args.mode in ("play", "building"):
             server = [entry, "-server", "-nullrhi", "-port=7777", "-nosplash"]
@@ -664,9 +672,11 @@ def main():
             flags = ([args.address, "-game", "-log"] if args.mode == "client" else
                      [entry, "-server", "-log", f"-port={port}", "-MULTIHOME=127.0.0.1",
                       "-ini:Engine:[/Script/OnlineSubsystemUtils.IpNetDriver]:MaxPortCountToTry=0", *server_flags])
+            if args.test_home:
+                flags.append("-GHTestHome")
             run(editor, PROJECT, *flags, environment=standalone_env(args.mode, port, args.slot or 1))
         else:
-            run(editor, PROJECT)
+            run(editor, PROJECT, *(["-GHTestHome"] if args.test_home else []))
         return
     cfg = config["gametools"]
     if args.action == "setup":

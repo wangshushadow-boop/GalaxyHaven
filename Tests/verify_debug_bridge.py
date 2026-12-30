@@ -35,6 +35,8 @@ def live(editor, port, record=False, visible=False, world=None, observer=None):
                                             auto_open=visible and name == "Client1")
         common = ["-NoLiveCoding", "-nosplash", "-nosound", "-NoPause", f"-abslog={folder / name}.log",
                   "-ini:EditorPerProjectUserSettings:[/Script/ModelContextProtocol.ModelContextProtocolSettings]:bAutoStartServer=False"]
+        if world:
+            common.append("-GHTestHome")
         if os.environ.get("GH_TEST_MULTIPROCESS") == "1":
             common.append("-Multiprocess")
         if not visible:

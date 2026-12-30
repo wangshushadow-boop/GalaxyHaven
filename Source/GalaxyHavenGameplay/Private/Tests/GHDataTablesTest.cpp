@@ -60,7 +60,10 @@ bool FGHDataTablesTest::RunTest(const FString&)
     TestTrue(TEXT("资源林模板引用区分大小写"), ValidateCandidates(Batch).Contains(TEXT("资源林")));
     *Forest = Wet;
     Arid->TemplateId = TEXT("arid");
-    TestTrue(TEXT("非默认模板引用也区分大小写"), ValidateCandidates(Batch).Contains(TEXT("模板缺失")));
+    if (GetDefault<UGHPlanetCatalog>()->Find(TEXT("H1")))
+        TestTrue(TEXT("非默认模板引用也区分大小写"), ValidateCandidates(Batch).Contains(TEXT("模板缺失")));
+    else
+        TestTrue(TEXT("正式目录不依赖开发家园模板"), ValidateCandidates(Batch).IsEmpty());
     Templates.Reset(OfficialTemplates.Get());
     TestTrue(TEXT("拒绝后正式星球模板仍然有效"), ValidateCandidates(Batch).IsEmpty());
 

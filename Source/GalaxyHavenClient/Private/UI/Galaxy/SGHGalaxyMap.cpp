@@ -35,7 +35,7 @@ void SGHGalaxyMap::Tick(const FGeometry&, double, float)
     using namespace GH::UIStyle;
     // 本地控制器可能早于 GameState 和首个网络快照就绪。
     if (!Player.IsValid() || Canvas.IsValid()) return;
-    const auto* State = Player->GetWorld()->GetGameState<AGHGalaxyGameState>();
+    auto* State = Player->GetWorld()->GetGameState<AGHGalaxyGameState>();
     if (!State) return;
     if (State->GetChart().bFailed || !State->Planet().Error().IsEmpty())
     {
@@ -146,6 +146,7 @@ void SGHGalaxyMap::Tick(const FGeometry&, double, float)
             ]
         ]
     ];
+    State->OnChartChanged.AddSP(Canvas.ToSharedRef(), &SGHGalaxyCanvas::RefreshSites);
     Canvas->SelectHome();
     VisitHome(true);
 }

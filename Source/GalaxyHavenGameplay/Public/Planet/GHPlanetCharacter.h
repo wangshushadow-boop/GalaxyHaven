@@ -111,6 +111,7 @@ private:
     friend class FGHTrainingTest;
     friend class FGHMeleeContactTest;
     friend class FGHArcheryTest;
+    friend class FGHFlightRecoveryTest;
     void StartStaminaRecovery();
     void ReturnToLanding();
     void RecoverStamina();

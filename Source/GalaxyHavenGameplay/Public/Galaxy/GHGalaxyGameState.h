@@ -20,6 +20,8 @@ public:
     AGHGalaxyGameState();
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     const FGHGalaxyChart& GetChart() const { return Chart; }
+    DECLARE_MULTICAST_DELEGATE_OneParam(FChartChanged, const FGHGalaxyChart&);
+    FChartChanged OnChartChanged;
     const UGHWorldCatalogs& Catalogs() const { return *WorldCatalogs; }
     UGHPlanetInstance& Planet() const { return *LocalPlanet; }
 

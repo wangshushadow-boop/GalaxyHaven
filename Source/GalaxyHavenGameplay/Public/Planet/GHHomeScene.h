@@ -22,6 +22,8 @@ namespace GH::Planet
     struct FChunkStreaming;
     class FChunkDemand;
     inline constexpr double LandingRadiusM = 48., LandingMinUp = .95, GroundClearanceCm = 12.;
+    // 资源星只探测保护区内的台地，避免把保护区上方的填土当成落点。
+    inline constexpr double PlateauProbeM = 3.;
 
     GALAXYHAVENGAMEPLAY_API bool TraceGround(const UWorld& World, FHitResult& Hit, FVector Start, FVector End,
         const FCollisionQueryParams& Query, FVector Up, double MinUp);

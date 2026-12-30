@@ -19,14 +19,21 @@ struct FGHPlanetHold
 
 struct FGHPlayerSlot
 {
+    struct FFlight
+    {
+        FGuid Id;
+        FString Destination;
+        double Deadline = 0.;
+    };
+    enum class ELogin { Refused, Redirect, Prepare };
+
     TWeakObjectPtr<AGHInventoryPlayerController> Online;
     TOptional<FGHOfflinePlayer> Offline;
     TMap<FString, FGHPlanetHold> Holds;
     FString Current;
-    FString Destination;
-    double Deadline = 0.;
+    FFlight Flight;
 
-    bool Admits(const FString& Planet, const FString& Entry, double Now) const;
+    ELogin Admit(const FString& Planet, const FString& Entry, FGuid FlightId, double Now);
     FString CheckArrival(const UWorld& World, const FString& Planet, const FGHInventorySnapshot& Bag,
         const FGHJournal& Journal) const;
     void Arrive(const FString& Planet, FGHOfflinePlayer& Data);

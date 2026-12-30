@@ -1264,7 +1264,7 @@ bool FGHChartMouseTest::RunTest(const FString&)
             AddError(TEXT("未找到当前游戏视口中的星图"));
             return true;
         }
-        const auto* State = GEngine->GameViewport->GetWorld()->GetGameState<AGHGalaxyGameState>();
+        auto* State = GEngine->GameViewport->GetWorld()->GetGameState<AGHGalaxyGameState>();
         if (!State || State->GetChart().Planets.Num() != 25)
         {
             AddError(TEXT("公共星图尚未就绪"));
@@ -1307,6 +1307,15 @@ bool FGHChartMouseTest::RunTest(const FString&)
         TestEqual(TEXT("滚轮放大"), Canvas->ZoomPercent(), 120);
         Click(Star);
         TestEqual(TEXT("点击选中初林"), Canvas->Selected().Id, First.Id);
+        auto Published = State->GetChart();
+        auto& Opened = Published.Planets[1];
+        Published.Planets[0].Resources = TEXT("中央主星实时说明");
+        Opened.Resources = TEXT("开星后的实际物产");
+        Opened.DiameterM = First.DiameterM == 500 ? 510 : 500;
+        State->OnChartChanged.Broadcast(Published);
+        TestTrue(TEXT("留守玩家收到开星结果，保留选择和缩放"),
+            Canvas->Selected().Id == First.Id && Canvas->Selected().Resources == Opened.Resources &&
+            Canvas->Selected().DiameterM == Opened.DiameterM && Canvas->ZoomPercent() == 120);
         TestTrue(TEXT("详情列出主星和所选星球"), Canvas->Route().Contains(First.Name) && Canvas->Route().Contains(TEXT("银河中心")));
         Canvas->ResetView();
         Slate.RoutePointerDownEvent(PathAt(Star), Mouse(Star, Held, Left));
@@ -1315,6 +1324,8 @@ bool FGHChartMouseTest::RunTest(const FString&)
         TestEqual(TEXT("拖动松开不会切换星球"), Canvas->Selected().Id, First.Id);
         Click(Center * 2.f - Star);
         TestEqual(TEXT("点击平移后的主星"), Canvas->Selected().Id, FString(TEXT("C")));
+        TestEqual(TEXT("未选中的星球也收到新说明"), Canvas->Selected().Resources, Published.Planets[0].Resources);
+        State->OnChartChanged.Broadcast(State->GetChart());
         Canvas->ResetView();
         if (State->Planet().Node())
         {

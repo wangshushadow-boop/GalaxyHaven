@@ -72,7 +72,7 @@ void UGHPlanetTravel::Depart(const FString& Planet)
     if (!Mode || !Slot || Slot->Online.Get() != PC || !PC->Session->IsBound() || !Pawn || Pawn->Health() <= 0 ||
         !Pawn->Actions().Allows(EGHMotion::Interact) || !GH::Players::IsLoopback(PC->GetNetConnection()))
         return ClientRefused(INVTEXT("当前无法离开星球"));
-    if (FPlatformTime::Seconds() < Slot->Deadline) return ClientRefused(INVTEXT("正在换星，请稍候"));
+    if (Slot->Flight.Id.IsValid()) return ClientRefused(INVTEXT("正在换星，请稍候"));
     const auto* Catalog = GetDefault<UGHPlanetCatalog>();
     const auto* Entry = Catalog->Find(Host->Entry);
     if (!Entry || Host->Worlds.FindRef(Slot->Current).Get() != GetWorld() ||
@@ -82,19 +82,20 @@ void UGHPlanetTravel::Depart(const FString& Planet)
     UWorld* Target = Host->Open(Planet);
     const int32 Port = Target ? FGHGalaxyHost::ListeningPort(*Target) : 0;
     const auto* State = Target ? Target->GetGameState<AGHGalaxyGameState>() : nullptr;
-    if (!Port || !State || !State->Planet().Terrain() || !State->Planet().Error().IsEmpty() ||
-        State->GetChart().Generation.PlanetId != Planet)
+    if (!Port || !State || !State->Planet().Terrain() || State->GetChart().Generation.PlanetId != Planet)
         return ClientRefused(INVTEXT("目标星球未就绪，请检查地图和监听端口"));
+    // 空服场景重开时会重新构建碰撞与站点，不能用上次装载的错误永久封锁该星。
+    if (State->Planet().Scene() && !State->Planet().Error().IsEmpty()) return ClientRefused(State->Planet().Error());
     if (const auto Error = Slot->CheckArrival(*Target, Planet, PC->Inventory->GetSnapshot(), PC->Session->State());
         !Error.IsEmpty()) return ClientRefused(FText::FromString(Error));
-    Slot->Destination = Planet;
-    Slot->Deadline = FPlatformTime::Seconds() + 60.;
     // 发布换星许可前结束来源会话。复用离线快照冻结库存与任务，抵达前 Current 仍指向来源星。
     Mode->Leave(*PC);
+    Slot->Flight = {FGuid::NewGuid(), Planet, FPlatformTime::Seconds() + 60.};
     PC->UnPossess();
     Pawn->Destroy();
     FTimerHandle DepartureTimeout;
     GetWorld()->GetTimerManager().SetTimer(DepartureTimeout, PC, &AGHInventoryPlayerController::Disconnect, 60.f, false);
-    // 与本机登录策略一致。目的地由专服确定，票据仅经目标控制器的登录 RPC 发送。
-    PC->ClientTravel(FString::Printf(TEXT("127.0.0.1:%d"), Port), TRAVEL_Absolute);
+    // 航班编号只用于关联这次跳转，身份凭据仍由目标控制器的登录 RPC 单独提交。
+    PC->ClientTravel(FString::Printf(TEXT("127.0.0.1:%d?GHFlight=%s"), Port,
+        *Slot->Flight.Id.ToString(EGuidFormats::Digits)), TRAVEL_Absolute);
 }

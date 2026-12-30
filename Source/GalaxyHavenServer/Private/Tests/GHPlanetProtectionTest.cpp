@@ -117,6 +117,14 @@ bool FGHPlanetProtectionTest::RunTest(const FString&)
             TestNull(TEXT("主星不生成训练场"), Training);
         else if (TestNotNull(TEXT("资源星具有训练场"), Training))
         {
+            for (const auto Tool : {ETool::Dig, ETool::Fill})
+            {
+                const auto Edit = Planet.Terrain()->PlanBrush(Tool, Sites.Training, -Sites.Training.GetSafeNormal(), MAX_int32);
+                Error = FText::GetEmpty();
+                TestTrue(TEXT("训练场拒绝挖填，不消耗资源或修改地表"),
+                    !Edit.Samples.IsEmpty() && Planet.CommitBrush(Edit, [&]{ bCharged = true; return true; }, &Error).IsEmpty() &&
+                    !Error.IsEmpty() && !bCharged && Planet.Revision() == Revision);
+            }
             StandAt(*Training);
             TestTrue(TEXT("训练场在保护区外，不能远程交易或登船"),
                 Station::AtTraining(*Pawn) && !Service->InReach(*Pawn) && !Station::AtPort(*Pawn));

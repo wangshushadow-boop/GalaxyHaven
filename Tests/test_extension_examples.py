@@ -36,6 +36,11 @@ class ExtensionTest(unittest.TestCase):
         planet, size, template, seed = CASES["a2"]
         self.assertEqual((planet, *CASES[str(size)]), ("A2", "A1", size, template, seed))
         config = (ROOT / "Config/DefaultGame.ini").read_text(encoding="utf-8-sig")
+        self.assertNotIn('Id="H1"', config)
+        self.assertNotIn('Role=TestHome', config)
+        self.assertNotIn('Key="Compact"', config)
+        profile = (ROOT / "Config/TestHome.ini").read_text(encoding="utf-8-sig")
+        self.assertIn('Id="H1",Role=TestHome,HomeSlot=1,Templates=("Home","Arid")', profile)
         policies = re.findall(r'^\+Policies=\(Key="(\w+)"', config, re.M)
         sites = {}
         for name in ("A1", planet, "B1"):

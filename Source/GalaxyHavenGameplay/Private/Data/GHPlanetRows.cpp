@@ -78,6 +78,8 @@ namespace GH::Data
                 Row.Role = Definition.Role;
                 bUsed = true;
             }
+            // 未登记的开发模板不参与正式世界的地貌约束。开发启动时由同一校验复核。
+            if (!bUsed) continue;
             Row.bResourceForest = Catalog->ResourceForests.ContainsByPredicate([&](const FString& Name)
                 { return Name.Equals(Row.TemplateId, ESearchCase::CaseSensitive); });
             if (auto Error = ValidateTemplate(Row); !Error.IsEmpty()) return Row.TemplateId + TEXT(" ") + Error;

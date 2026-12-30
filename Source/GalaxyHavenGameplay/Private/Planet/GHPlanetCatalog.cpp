@@ -2,7 +2,42 @@
 #include "Galaxy/GalaxyMap.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Engine/World.h"
+#include "Misc/CommandLine.h"
+#include "Misc/ConfigCacheIni.h"
+#include "Misc/Paths.h"
 #include <gametools/voxel/demand.hpp>
+
+void UGHPlanetCatalog::PostInitProperties()
+{
+    Super::PostInitProperties();
+    if (!HasAnyFlags(RF_ClassDefaultObject)) return;
+    // 测试家园不能通过覆盖正式目录启用。独立开发配置只在明确请求时读取。
+    Planets.RemoveAll([](const auto& P) { return P.Role == EGHPlanetRole::TestHome; });
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+    const TCHAR* Args = FCommandLine::Get();
+    FString Entry;
+    if (!FParse::Param(Args, TEXT("GHTestHome")) &&
+        !(FParse::Value(Args, TEXT("GHPlanet="), Entry) && Entry == TEXT("H1"))) return;
+    FConfigFile Profile;
+    Profile.Read(FPaths::ProjectConfigDir() / TEXT("TestHome.ini"));
+    const auto Read = [&](const TCHAR* Key, auto& Out)
+    {
+        FString Value;
+        return Profile.GetString(TEXT("TestHome"), Key, Value) &&
+            Out.StaticStruct()->ImportText(*Value, &Out, this, PPF_None, GWarn, Key);
+    };
+    FGHStreamingRadii Radii;
+    FGHPlanetDefinition Home;
+    if (!Read(TEXT("Policy"), Radii) || !Read(TEXT("Definition"), Home) ||
+        Home.Role != EGHPlanetRole::TestHome || Home.Streaming != Radii.Key)
+    {
+        UE_LOG(LogTemp, Error, TEXT("Config/TestHome.ini 中的测试家园定义无效"));
+        return;
+    }
+    Policies.Add(MoveTemp(Radii));
+    Planets.Add(MoveTemp(Home));
+#endif
+}
 
 int32 FGHPlanetDefinition::DiameterFor(uint32 GalaxySeed) const
 {

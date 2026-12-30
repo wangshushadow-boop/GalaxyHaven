@@ -61,6 +61,12 @@ namespace GH::Planet
         FVector Training = FVector::ZeroVector, Pass = FVector::ZeroVector;
         FVector Mouth = FVector::ZeroVector, Mine = FVector::ZeroVector;
 
+        // 固定靶场的五米交互区保留地面与净空，不计入战斗安全区。
+        bool InTrainingGround(FVector PointM, double MarginM = 0.) const
+        {
+            return FVector::DistSquared(PointM, Training) <= FMath::Square(5. + MarginM);
+        }
+
         FVector OrbitFocus() const { return Mouth.IsZero() ? Plateau : Mouth; }
     };
     enum class ETool : uint8 { Dig, Fill, Tunnel };

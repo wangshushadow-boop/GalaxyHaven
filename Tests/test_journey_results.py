@@ -4,7 +4,9 @@ from io import StringIO
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
+import verify_journey
 from journey_building import BUILDING, verify_race
 from journey_catalog import catalog_size, published_version, verify_version
 from journey_plan import select_cases, sessions
@@ -79,9 +81,31 @@ class JourneyResultsTest(unittest.TestCase):
         self.assertIn("-ExecCmds=Automation Now;RunTests ^GalaxyHaven.Server.FirstFlight$", travel)
         self.assertFalse(any(x.startswith(("-GHPlanet=", "-GHAllItems", "-GHFullBag")) for x in travel))
         self.assertIn("-GHPlanet=H1", flags("HomeReopen"))
+        self.assertIn("-GHTestHome", flags("HomeReopen"))
+        for case in ("HubProtection", "FieldProtection", "PlanetTravel"):
+            self.assertNotIn("-GHTestHome", flags(case))
         self.assertIn("-GHPlanet=A1", flags("FieldProtection"))
         self.assertIn("-GHAllItems", flags("Firearms"))
         self.assertNotIn("-GHPlanet=H1", flags("HubProtection"))
+
+    def test_flight_reconnects_use_one_player(self):
+        for case in ("FlightRecovery", "HomeTransfer"):
+            with self.subTest(case=case), redirect_stdout(StringIO()), \
+                    patch.object(verify_journey.workspace, "log_directory", return_value=self.session), \
+                    patch.object(verify_journey.workspace, "wait_for_server", return_value="127.0.0.1:7777"), \
+                    patch.object(verify_journey.subprocess, "Popen", side_effect=lambda *a, **kw: Mock()) as launch, \
+                    patch.object(verify_journey, "wait_for_marker", return_value=True) as wait, \
+                    patch.object(verify_journey, "wait_for_tests", return_value=True):
+                self.assertTrue(verify_journey.run_case("Editor", case, 7777, quick=True))
+                server, *clients = launch.call_args_list
+                self.assertEqual(len(clients), 4)
+                self.assertEqual([call.args[1] for call in wait.call_args_list],
+                                 [f"FlightRecovery offline={n}" for n in range(1, 4)])
+                ticket = server.kwargs["env"]["GH_PLAYER_TICKETS"]
+                for client in clients:
+                    self.assertEqual(client.kwargs["env"]["GH_PLAYER_TICKET"], ticket)
+                for process in launch.call_args_list:
+                    self.assertEqual("-GHTestHome" in process.args[0], case == "HomeTransfer")
 
     def test_reopen_schedule(self):
         full = select_cases("building", 3, None, ROOT, ROOT.parent / "GameTools")

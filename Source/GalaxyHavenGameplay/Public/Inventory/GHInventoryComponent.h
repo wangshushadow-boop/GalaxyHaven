@@ -237,6 +237,7 @@ private:
         GH::Inventory::EGrant Grant = GH::Inventory::EGrant::Materials);
     void PublishLayout();
     friend struct FGHInventoryPlacement;
+    friend class FGHFlightRecoveryTest;
     EGHResult BuildChest(int32 ExpectedRevision, int32 ExpectedWoodCost);
 
     UPROPERTY(Replicated) FGHAmmunition Ammo;

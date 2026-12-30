@@ -76,6 +76,8 @@ Windows 可将 `python` 换成本机的 `py -3` 或 `python3.14`。Linux 的三�
 
 **开发场景**　`run building` 默认指定 H1。也可用 `python Scripts/workspace.py run play --planet H1 --clients 2 --seed 2026` 验证建造、箱子与工单，需要全物品时追加 `--all-items`。
 
+H1 及其加载半径保存在独立的 [TestHome.ini](Config/TestHome.ini)。联调脚本会为测试家园的两端加载这份配置。分开启动时，专服使用 `run server --planet H1`，客户端使用 `run client --test-home`。直接运行 UE 时分别传入 `-GHPlanet=H1` 和 `-GHTestHome`。开发家园可通过 `python Scripts/workspace.py data --test-home` 单独导入，追加 `--check` 可只读核验。
+
 服务端参数 `-GHFullBag` 仅在启用开发自动化的专服生效。运行 `python Tests/verify_journey.py UnifiedRace FieldPack Terrain` 可逐场启动一服双端。[脚本](Tests/verify_journey.py)为前两场加满材料参数，分别检查双人竞建与扣料、背包交互与库存隔离。最后一场用普通开局核对采集、免费填充和箱子存取。
 
 ### 独立调试窗口
@@ -173,11 +175,11 @@ python Scripts/workspace.py galaxy --seed 2026 --homes 1
 
 C 位于银河中心，全星保护。A1、A2、B1 各有直达 C 的免费双向航班，资源星之间经 C 中转。按 **M** 可在任意位置浏览星图，登船需要本人处于星港 2.5 米内且无遮挡。专服按需开启目标 UE 世界，只有乘客换星。H1 仅在显式开发会话显示，正式航班无法前往。
 
-换星沿用本机玩家凭据。背包、弹药、星币、技能、委托和待领掉落随玩家转移，箱子、设施、未决击败回执和暂停的加工计时留在原星球。工单交付预留跨星球生效。同进程断线重连会回到最后确认的星球。进程退出后不保存现场，尚未接入私人归属与权限。
+换星沿用本机玩家凭据。背包、弹药、星币、技能、委托和待领掉落随玩家转移，箱子、设施、未决击败回执和暂停的加工计时留在原星球。工单交付预留跨星球生效。换星许可仅当次跳转有效，最多保留 60 秒。目标星站点就绪且双方核对天然地形后，专服才切换归属。同进程普通重登会撤销未提交的航班，提交前回到出发星，提交后回到目标星。进程退出后不保存现场，尚未接入私人归属与权限。
 
-在星图比较木材产量、矿带、野外物种与本地收购。A1 初林和 A2 苔谷共用地貌，每株可采 5 份木材。苔谷只有荒原狼，营地每次收购 2 份石材，支付 2 星币。B1 铜丘有更丰富的天然铜矿和岩背狼，每株可采 3 份木材。公共商品在各星球都可交易。
+在星图比较木材产量、矿带、野外物种与本地收购。A1 初林和 A2 苔谷共用地貌，每株可采 5 份木材。苔谷只有荒原狼，营地每次收购 2 份石材，支付 2 星币。B1 铜丘有更丰富的天然铜矿和岩背狼，每株可采 3 份木材。公共商品在各星球都可交易。营地会列出异星收购价和地点，只能在收购星成交。
 
-[构建和启动脚本](Scripts/workspace.py)通过 UE 导入正式数据表和缺失的星球宿主地图。导入前验证 CSV 与调参索引，已有地图不会跳过数据核对。打包前执行 `python Scripts/workspace.py data` 和只读校验 `python Scripts/workspace.py data --check`。本机验收运行 `python Tests/verify_journey.py --quick HubProtection FieldProtection PlanetTravel QuestServer CatalogReject`。运行 `python Tests/verify_planets.py c800 c1000 c1200 c800-3141 c1000-3141 c1200-3141` 覆盖两组种子及三档主星和铜丘直径的往返。
+[构建和启动脚本](Scripts/workspace.py)通过 UE 导入正式数据表和缺失的星球宿主地图。导入前验证 CSV 与调参索引，已有地图不会跳过数据核对。打包前执行 `python Scripts/workspace.py data` 和只读校验 `python Scripts/workspace.py data --check`。本机验收运行 `python Tests/verify_journey.py --quick Plaza HubProtection FieldProtection PlanetTravel FlightRecovery HomeTransfer QuestServer CatalogReject`。运行 `python Tests/verify_planets.py c800 c1000 c1200 c800-3141 c1000-3141 c1200-3141` 覆盖两组种子及三档主星和铜丘直径的往返。
 
 **落地与探索**　玩家从本星台地的空闲安全点进入，战败后在本星复活。资源星台地中心周围 9 米保护落点、公共站和星港。离开保护区后可伐木、开采矿洞和进行 PvE，训练场可召唤讨伐目标。公共星球均禁止私人建造和放置箱子。
 

@@ -220,7 +220,7 @@ def run_case(editor, folder, mode, count, args):
 
     def start(name, *flags):
         log = folder / f"{name}.log"
-        command = [editor, workspace.PROJECT, *flags, f"-GHWildCostCount={count}",
+        command = [editor, workspace.PROJECT, *flags, "-GHTestHome", f"-GHWildCostCount={count}",
                    "-unattended", "-nosplash", "-nosound", "-NoLiveCoding", "-NoPause", f"-abslog={log}",
                    "-ini:EditorPerProjectUserSettings:[/Script/ModelContextProtocol.ModelContextProtocolSettings]:bAutoStartServer=False"]
         process = subprocess.Popen(command, cwd=ROOT, env=workspace.player_env(name, players),
@@ -229,7 +229,7 @@ def run_case(editor, folder, mode, count, args):
         return process, log
 
     try:
-        server, log = start("Server", f"/Engine/Maps/Entry?GalaxySeed={args.seed}", "-server", "-nullrhi",
+        server, log = start("Server", f"/Engine/Maps/Entry?GalaxySeed={args.seed}", "-server", "-nullrhi", "-GHPlanet=H1",
                             f"-port={args.port}", "-MULTIHOME=127.0.0.1", f"-GHWildCostMode={mode}",
                             f"-GHWildCostSeed={args.seed}", f"-GHWildCostWarmup={args.warmup}",
                             f"-GHWildCostSteps={args.steps}")

@@ -13,6 +13,7 @@ public:
     void Visit(const FString& Planet);
     const FText& Status() const { return Feedback; }
 private:
+    friend class FGHFlightRecoveryTest;
     UFUNCTION(Server, Reliable)
     void ServerVisit(const FString& Planet);
     UFUNCTION(Client, Reliable)

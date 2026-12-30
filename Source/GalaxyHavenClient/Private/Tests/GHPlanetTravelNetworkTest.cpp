@@ -7,11 +7,16 @@
 #include "Facility/GHFieldStation.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "GHJourneyTest.h"
+#include "Quest/GHQuestCatalog.h"
+#include "Tests/GHCampTest.h"
+#include "Tests/GHMeleeApproach.h"
+#include "Tests/GHSlateTest.h"
+#include "UI/Journey/GHCampWidgets.h"
 #include "Tests/AutomationCommon.h"
 
 namespace GH::JourneyTests
 {
-    // 甲用正式请求完成首航和采矿往返。乙不换世界，连续核对三次离开与重聚。
+    // 甲去初林，乙留守交易。交换角色后乙去苔谷出售石材并讨伐，最后两人从铜丘一起返港。
     struct FFirstFlight final : FJourneyTest
     {
         explicit FFirstFlight(FAutomationTestBase& InTest) : FJourneyTest(InTest, TEXT("PlanetTravel"), 420.)
@@ -19,12 +24,14 @@ namespace GH::JourneyTests
             bFirst = !FParse::Param(FCommandLine::Get(), TEXT("GHSecondPlayer"));
         }
 
-        TWeakObjectPtr<AGHPlanetCharacter> Original;
+        TWeakObjectPtr<AGHPlanetCharacter> Resident;
+        MeleeTests::FApproach Melee;
+        double ReturnAt = 0.;
         TArray<FGHBagSlot> Slots;
         int32 Copper = 0;
-        bool bEquipping = false;
+        int32 DepartJournal = 0, DepartStock = 0;
 
-        bool Advance(AGHPlanetCharacter* Pawn, UGHJourney* Journey, UGHInventoryComponent* PackComponent, double) override
+        bool Advance(AGHPlanetCharacter* Pawn, UGHJourney* Journey, UGHInventoryComponent* PackComponent, double Now) override
         {
             auto* World = Pawn->GetWorld();
             auto* Game = World->GetGameState<AGHGalaxyGameState>();
@@ -35,20 +42,31 @@ namespace GH::JourneyTests
             const auto& Id = Chart.Generation.PlanetId;
             const auto& Stock = PackComponent->GetSnapshot();
             const auto& Log = Journey->State();
+            // 新世界的角色、日志与背包可能分帧到达，先等到出发时的账户版本。
+            if (Log.Revision < DepartJournal || Stock.Revision < DepartStock) return false;
             const auto& Task = Log.Quest.Get(Quests::FirstVoyage);
             const int32 Wood = Stock.Quantity(Inventory::Wood);
-            int32 Peers = 0;
+            const auto& Hunt = Log.Quest.Get(Quests::DefaultQuest);
+            const int32 Stone = Stock.Quantity(Inventory::Stone);
+            AGHPlanetCharacter* Peer = nullptr;
             for (TActorIterator<AGHPlanetCharacter> It(World); It; ++It)
-                if (*It != Pawn && It->GetPlayerState()) ++Peers;
-            if (!bFirst)
+                if (*It != Pawn && It->GetPlayerState()) Peer = *It;
+            if (Now < Resume || !AGHFieldStation::Ready(*World)) return false;
+            const auto Equip = [&](Pack::EEntry Tool)
             {
-                if (!Original.IsValid() && !Step) { Original = Pawn; Slots = Stock.Layout.Slots; }
-                if (Id != TEXT("C") || Original.Get() != Pawn || Slots != Stock.Layout.Slots ||
-                    Log.Wallet.Balance || Task.Progress) return Fail(TEXT("留守角色或个人资产变化"));
-                if (Peers == (Step % 2 ? 0 : 1)) ++Step;
-                return Step == 7;
-            }
+                if (Pawn->Hands().HeldEntry() == uint8(Tool)) return true;
+                Pawn->Hands().EquipEntry(Tool);
+                return false;
+            };
             const auto& Sites = Game->Planet().Terrain()->Landmarks();
+            if (Id != TEXT("C"))
+            {
+                const auto* Node = Chart.Planets.FindByPredicate([&](const auto& P){ return P.Id == Id; });
+                const int32 Yield = Game->Planet().Terrain()->TreeWood();
+                if (!Node || Yield != (Id == TEXT("B1") ? 3 : 5) || Node->DiameterM != Chart.Generation.DiameterM ||
+                    !Node->Resources.Contains(FString::Printf(TEXT("木材 %d 份/株"), Yield)))
+                    return Fail(TEXT("本地地表与星图产量或直径不符"));
+            }
             const auto Approach = [&](FVector PointM, double Range)
             {
                 const FVector Delta = Game->Planet().Frame().ToWorld(PointM) - Pawn->GetActorLocation();
@@ -59,86 +77,212 @@ namespace GH::JourneyTests
                 }
                 return Pawn->GetVelocity().SizeSquared() < 100. && Pawn->Actions().Allows(EGHMotion::Interact);
             };
+            const auto Depart = [&](const TCHAR* To)
+            {
+                DepartJournal = Log.Revision;
+                DepartStock = Stock.Revision;
+                Travel->Visit(To);
+                ++Step;
+                return false;
+            };
             const auto Fly = [&](const TCHAR* To)
             {
-                if (Approach(Sites.Port, 190.) && AGHFieldStation::AtPort(*Pawn))
-                {
-                    Travel->Visit(To);
-                    ++Step;
-                    bEquipping = false;
-                }
-                return false;
+                if (!Approach(Sites.Port, 190.) || !AGHFieldStation::AtPort(*Pawn)) return false;
+                return Depart(To);
             };
             const auto Open = [&]
             {
                 if (!Approach(Sites.Service, 310.) || !AGHFieldStation::Nearby(*Pawn)) return false;
                 return Send(*Journey, Action::Open, Step + 1);
             };
-            if (Id == TEXT("C"))
+            const auto Order = [&](Action Command, int32 Definition, EExpect Expect = EExpect::Success)
             {
-                if (Peers != 1 || !AGHFieldStation::Ready(*World)) return false;
-                switch (Step)
-                {
-                case 0:
-                {
-                    const auto* Hill = Chart.Planets.FindByPredicate([](const auto& P){ return P.Id == TEXT("B1"); });
-                    const auto* Valley = Chart.Planets.FindByPredicate([](const auto& P){ return P.Id == TEXT("A2"); });
-                    if (!Chart.Homes.IsEmpty() || !Hill || !Hill->Resources.Contains(TEXT("富铜")) ||
-                        !Valley || !Valley->Resources.Contains(TEXT("石材")) || Wood != 5 || Log.Wallet.Balance ||
-                        AGHFieldStation::AtPort(*Pawn)) return Fail(TEXT("主星落点、初始资产或星图错误"));
-                    return Open();
-                }
-                case 1: return Wait(*Journey, Journey->SendDefinition(Action::Accept, Quests::FirstVoyage), 2);
-                case 2:
-                    if (Task.Stage != EGHQuest::Active || Task.Progress) return Fail(TEXT("初始木材抵扣了进度"));
-                    return Fly(TEXT("A1"));
-                case 4:
-                    if (Wood != 10 || Task.Stage != EGHQuest::Ready || Task.Progress != 5) return Fail(TEXT("返航进度丢失"));
-                    return Open();
-                case 5: return Wait(*Journey, Journey->SendDefinition(Action::TurnIn, Quests::FirstVoyage), 6);
-                case 6:
-                    if (Log.Wallet.Balance != 10 || Wood != 10) return Fail(TEXT("交单扣料或发奖错误"));
-                    return Wait(*Journey, Journey->SendDefinition(Action::TurnIn, Quests::FirstVoyage), 7, EExpect::Refusal);
-                case 7: return Wait(*Journey, Journey->SendDefinition(Action::Learn, Skills::DefaultDash), 8);
-                case 8: return Wait(*Journey, Journey->SendDefinition(Action::Learn, Skills::DefaultDash), 9, EExpect::Refusal);
-                case 9: return Wait(*Journey, Journey->SendDefinition(Action::Trade, 1002), 10);
-                case 10:
-                    if (Wood != 8 || Log.Wallet.Balance != 4 || !Log.Skills.Knows(Skills::DefaultDash))
-                        return Fail(TEXT("首航结算不符"));
-                    Slots = Stock.Layout.Slots;
-                    return Fly(TEXT("A2"));
-                case 12:
-                    if (Stock.Layout.Slots != Slots) return Fail(TEXT("苔谷往返更改背包"));
-                    return Fly(TEXT("B1"));
-                case 14:
-                    return (Copper > 0 && Stock.Quantity(Inventory::CopperOre) == Copper && Wood == 8 &&
-                        Log.Wallet.Balance == 4 && Log.Skills.Knows(Skills::DefaultDash) &&
-                        Task.Stage == EGHQuest::Claimed) || Fail(TEXT("采矿返航未保留物资或成长"));
-                default: return false;
-                }
-            }
-            if (Peers || !Pawn->Actions().Allows(EGHMotion::Interact)) return false;
-            const auto* Stone = Offers::ResolveDefinition(Action::Trade, 1012, World);
-            if (!Game->Catalogs().Offers().Shops.Find(1012) || (Stone != nullptr) != (Id == TEXT("A2")))
-                return Fail(TEXT("本地收购范围错误"));
-            if (Step == 11 && Id == TEXT("A2")) return Fly(TEXT("C"));
-            if ((Step == 3 && Id == TEXT("A1")) || (Step == 13 && Id == TEXT("B1")))
+                return Wait(*Journey, Journey->SendDefinition(Command, Definition), Step + 1, Expect);
+            };
+            // 星港两侧分别集合，双方均看到对方在登船范围后再发出返航请求。
+            if (Id == TEXT("B1") && ((bFirst && Step == 14) || (!bFirst && Step == 20)))
             {
-                if (!bEquipping)
+                if (bFirst && Copper <= 0)
                 {
-                    Pawn->Hands().EquipEntry(Pack::EEntry::Tunnel);
-                    bEquipping = true;
-                    return false;
-                }
-                if (Step == 3 && (Wood != 10 || Task.Stage != EGHQuest::Ready)) return false;
-                if (Step == 13)
-                {
+                    if (!Equip(Pack::EEntry::Tunnel)) return false;
                     Copper = Stock.Quantity(Inventory::CopperOre);
                     if (Copper <= 0) return false;
                 }
+                const FVector Side = (Sites.Port - Sites.Plateau).GetSafeNormal();
+                if (!Approach(Sites.Port + Side * (bFirst ? -1.2 : 1.2), 125.) ||
+                    !AGHFieldStation::AtPort(*Pawn) || !Equip(Pack::EEntry::Sword)) return false;
+                if (!ReturnAt)
+                {
+                    if (!Peer || Peer->HeldItem() != EGHHeldItem::Sword || !AGHFieldStation::AtPort(*Peer)) return false;
+                    ReturnAt = Now + .7;
+                }
+                if (Now < ReturnAt) return false;
+                return Depart(TEXT("C"));
+            }
+            if (Id == TEXT("C") && ((bFirst && Step == 15) || (!bFirst && Step == 21)))
+            {
+                if (!Peer) return false;
+                if (FVector::Dist(Pawn->GetActorLocation(), Peer->GetActorLocation()) < 100.)
+                    return Fail(TEXT("两人同时返港落点重叠"));
+                if (bFirst)
+                    return (Copper > 0 && Stock.Quantity(Inventory::CopperOre) == Copper && Wood == 8 &&
+                        Log.Wallet.Balance == 4 && Log.Skills.Knows(Skills::DefaultDash) &&
+                        Task.Stage == EGHQuest::Claimed && !Hunt.Id) || Fail(TEXT("采矿返航未保留物资或成长"));
+                return (Wood == 1 && !Stone && !Stock.Quantity(Inventory::CopperOre) && Log.Wallet.Balance == 102 &&
+                    Hunt.Stage == EGHQuest::Claimed && !Task.Id && !Log.Skills.Knows(Skills::DefaultDash)) ||
+                    Fail(TEXT("乙返港后个人账目不符"));
+            }
+            if (!bFirst)
+            {
+                if (Id == TEXT("C"))
+                {
+                    switch (Step)
+                    {
+                    case 0:
+                        if (!Peer || !Equip(Pack::EEntry::Fill)) return false;
+                        Resident = Pawn;
+                        ++Step;
+                        return false;
+                    case 1:
+                        if (Peer) return false;
+                        if (Pawn != Resident.Get() || Wood != 5 || Stone || Log.Wallet.Balance || Task.Id)
+                            return Fail(TEXT("甲离开后留守角色或资产变化"));
+                        return Open();
+                    case 2: case 3: return Order(Action::Trade, 1002);
+                    case 4: return Order(Action::Accept, Quests::DefaultQuest);
+                    case 5: return Order(Action::Trade, 1009);
+                    case 6:
+                    {
+                        // 先核对只读异星报价，再绕开客户端直接向 C 提交有效版本和足量石材。
+                        const auto List = Camp::Entries(Journey, Action::Trade);
+                        const auto Row = SlateTests::FindWidget(List, Camp::DefinitionTag(Action::Trade, 1012));
+                        const auto Label = Row ? StaticCastSharedPtr<STextBlock>(
+                            SlateTests::FindWidget(Row.ToSharedRef(), TEXT("STextBlock"))) : nullptr;
+                        if (Stone != 2 || Wood != 1 || Log.Wallet.Balance || !Label ||
+                            !Label->GetText().ToString().Contains(TEXT("A2")) ||
+                            Camp::ClickDefinition(List, Action::Trade, 1012) || Journey->SendDefinition(Action::Trade, 1012))
+                            return Fail(TEXT("C 未正确预告异星收购或允许本地下单"));
+                        auto Forged = Journey->LastRequest();
+                        ++Forged.Id;
+                        Forged.DefinitionId = 1012;
+                        Forged.Journal = Log.Revision;
+                        Forged.Inventory = Stock.Revision;
+                        Forged.Layout = Stock.Layout.Version;
+                        return Resend(*Journey, Forged, 7, EExpect::WrongStation);
+                    }
+                    case 7:
+                        if (Pawn != Resident.Get() || Stone != 2 || Wood != 1 || Log.Wallet.Balance || Task.Id ||
+                            Hunt.Stage != EGHQuest::Active) return Fail(TEXT("C 异星拒单后账目变化"));
+                        if (!Approach(Sites.Port, 190.) || !Peer || Peer->HeldItem() != EGHHeldItem::Drill ||
+                            !AGHFieldStation::AtPort(*Pawn)) return false;
+                        return Depart(TEXT("A2"));
+                    case 16:
+                        if (!Peer) return false;
+                        if (Hunt.Stage != EGHQuest::Ready || Hunt.Progress != 1 || Log.Wallet.Balance != 2)
+                            return Fail(TEXT("返港丢失讨伐进度或收购收入"));
+                        return Open();
+                    case 17: return Order(Action::TurnIn, Quests::DefaultQuest);
+                    case 18:
+                        if (Hunt.Stage != EGHQuest::Claimed || Log.Wallet.Balance != 102)
+                            return Fail(TEXT("C 讨伐交单结算错误"));
+                        if (Equip(Pack::EEntry::Fill)) ++Step;
+                        return false;
+                    case 19: return Peer ? false : Fly(TEXT("B1"));
+                    default: return false;
+                    }
+                }
+                if (Id != TEXT("A2")) return false;
+                const auto Trail = Game->Planet().Terrain()->ApproachTrail();
+                if (Trail.Num() < 3) return Fail(TEXT("训练场步道缺失"));
+                switch (Step)
+                {
+                case 8: return Open();
+                case 9:
+                    if (Wood != 1 || Stone != 2 || Log.Wallet.Balance || Hunt.Stage != EGHQuest::Active ||
+                        !Camp::ClickDefinition(Camp::Entries(Journey, Action::Trade), Action::Trade, 1012))
+                        return Fail(TEXT("A2 实际收购未能发起"));
+                    return Wait(*Journey, Journey->LastRequest().Id, 10);
+                case 10:
+                    if (Stone || Log.Wallet.Balance != 2) return Fail(TEXT("A2 石材收购结算错误"));
+                    if (Equip(Pack::EEntry::Empty) && Approach(Trail[1], 175.)) ++Step;
+                    return false;
+                case 11:
+                    if (!Approach(Sites.Training, 200.) || !AGHFieldStation::AtTraining(*Pawn)) return false;
+                    return Send(*Journey, Action::Open, 12);
+                case 12: return Order(Action::Hunt, Quests::DefaultQuest);
+                case 13:
+                {
+                    if (Hunt.Stage == EGHQuest::Ready) { ++Step; return false; }
+                    auto* Beast = IsValid(Log.Camp) ? Log.Camp->Beast.Get() : nullptr;
+                    if (!IsValid(Beast) || !Beast->Health() || !Pawn->Actions().Allows(EGHMotion::Interact) ||
+                        !Melee.Ready(*Pawn, *Beast)) return false;
+                    if (!Journey->Send(Action::Charge, 0, Beast)) return Fail(TEXT("未能攻击训练兽"));
+                    Resume = Now + .65;
+                    return Send(*Journey, Action::ReleaseCharge, 13);
+                }
+                case 14:
+                    if (Approach(Trail[1], 175.)) ++Step;
+                    return false;
+                case 15: return Fly(TEXT("C"));
+                default: return false;
+                }
+            }
+            if (Id == TEXT("A1") && Step == 3)
+            {
+                if (!Equip(Pack::EEntry::Tunnel) || Wood != 10 || Task.Stage != EGHQuest::Ready) return false;
                 return Fly(TEXT("C"));
             }
-            return false;
+            if (Id != TEXT("C")) return false;
+            switch (Step)
+            {
+            case 0:
+            {
+                if (!Peer || Peer->HeldItem() != EGHHeldItem::Shovel) return false;
+                const auto* Hill = Chart.Planets.FindByPredicate([](const auto& P){ return P.Id == TEXT("B1"); });
+                const auto* Valley = Chart.Planets.FindByPredicate([](const auto& P){ return P.Id == TEXT("A2"); });
+                if (!Chart.Homes.IsEmpty() || !Hill || !Hill->Resources.Contains(TEXT("富铜")) ||
+                    !Valley || !Valley->Resources.Contains(TEXT("石材")) || Wood != 5 || Log.Wallet.Balance ||
+                    AGHFieldStation::AtPort(*Pawn)) return Fail(TEXT("主星落点、初始资产或星图错误"));
+                return Open();
+            }
+            case 1: return Order(Action::Accept, Quests::FirstVoyage);
+            case 2:
+                if (Task.Stage != EGHQuest::Active || Task.Progress) return Fail(TEXT("初始木材抵扣了进度"));
+                return Fly(TEXT("A1"));
+            case 4:
+                if (!Peer) return false;
+                if (Wood != 10 || Task.Stage != EGHQuest::Ready || Task.Progress != 5) return Fail(TEXT("返航进度丢失"));
+                return Open();
+            case 5: return Order(Action::TurnIn, Quests::FirstVoyage);
+            case 6:
+                if (Log.Wallet.Balance != 10 || Wood != 10) return Fail(TEXT("交单扣料或发奖错误"));
+                return Order(Action::TurnIn, Quests::FirstVoyage, EExpect::Refusal);
+            case 7: return Order(Action::Learn, Skills::DefaultDash);
+            case 8: return Order(Action::Learn, Skills::DefaultDash, EExpect::Refusal);
+            case 9: return Order(Action::Trade, 1002);
+            case 10:
+                if (Wood != 8 || Log.Wallet.Balance != 4 || !Log.Skills.Knows(Skills::DefaultDash))
+                    return Fail(TEXT("首航结算不符"));
+                if (!Pawn->KnowsDash(Skills::DefaultDash) || !Pawn->Actions().Allows(EGHMotion::Dash)) return false;
+                return Order(Action::Dash, Skills::DefaultDash);
+            case 11:
+                if (Journey->Last().Motion.Motion != EGHMotion::Dash || Journey->Last().Motion.SkillId != Skills::DefaultDash)
+                    return Fail(TEXT("主星疾步未实际施放"));
+                if (!Equip(Pack::EEntry::Tunnel)) return false;
+                Resident = Pawn;
+                Slots = Stock.Layout.Slots;
+                ++Step;
+                return false;
+            case 12:
+                if (!Peer) ++Step;
+                return false;
+            case 13:
+                if (Pawn != Resident.Get() || Stock.Layout.Slots != Slots || Log.Wallet.Balance != 4 || Hunt.Id)
+                    return Fail(TEXT("乙外出时甲的资产或角色发生变化"));
+                if (!Peer || Peer->HeldItem() != EGHHeldItem::Shovel) return false;
+                return Fly(TEXT("B1"));
+            default: return false;
+            }
         }
     };
 }
