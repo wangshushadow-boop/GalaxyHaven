@@ -1,9 +1,7 @@
 #include "Mount/GHMountComponent.h"
-#include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetMovement.h"
 #include "Debug/GHDebug.h"
 #include "Planet/GHPlanetCharacter.h"
-#include "Components/CapsuleComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Net/UnrealNetwork.h"
@@ -39,17 +37,7 @@ bool UGHMountComponent::CanSwitch() const
     const auto* Movement = Rider->GetCharacterMovement();
     if (!Movement->IsMovingOnGround() || Movement->bWantsToCrouch) return false;
 
-    // 地形或地基可能刚被移除，沿当前球面重力重新检测脚下支撑，不使用上帧缓存。
-    const auto* Capsule = Rider->GetCapsuleComponent();
-    const FVector Position = Capsule->GetComponentLocation();
-    FFindFloorResult Floor;
-    Movement->FindFloor(Position, Floor, false);
-    const float Clearance = CastChecked<UGHPlanetMovement>(Movement)->Rules().MoveMountFloor;
-    if (!Floor.IsWalkableFloor() || Floor.GetDistanceToFloor() > Clearance) return false;
-
-    // 轮组在原有胶囊内展开、收起。全程不移动角色，也不允许在已被填埋的位置切换。
-    return GH::Planet::CapsuleFits(*Rider->GetWorld(), *Capsule, Position, Capsule->GetComponentQuat(),
-        FCollisionQueryParams(SCENE_QUERY_STAT(MountClearance), false, Rider));
+    return Rider->HasGroundSupport(CastChecked<UGHPlanetMovement>(Movement)->Rules().MoveMountFloor);
 }
 
 bool UGHMountComponent::CanHoldBow() const

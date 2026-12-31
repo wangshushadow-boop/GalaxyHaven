@@ -5,6 +5,7 @@
 #include "AbilitySystemInterface.h"
 #include "Planet/GHTerrainToolComponent.h"
 #include "Planet/GHEquipment.h"
+#include "Planet/GHAntiGravity.h"
 #include "Combat/GHRangedComponent.h"
 #include "Action/GHActions.h"
 #include "Mount/GHMountComponent.h"
@@ -64,7 +65,12 @@ public:
     int64 DashCooldownMs(int32 SkillId) const;
     bool TryDash(int32 SkillId, bool* bInsufficientStamina = nullptr);
     bool PrepareTransfer(const FBox& Area);
+    bool HasGroundSupport(float Clearance) const;
+    bool CanTakeOff() const;
+    bool CanFlyHere() const;
     UGHActions& Actions() const { return *ActionState; }
+    UGHAntiGravity& AntiGravity() const { return *FlightPack; }
+    bool IsPiloting() const { return bPiloting; }
     UGHMountComponent& Mount() const { return *Vehicle; }
     UGHConstructionComponent& Construction() const { return *ConstructionState; }
     UGHWinchComponent& WinchTool() const { return *Winch; }
@@ -134,6 +140,12 @@ private:
     friend class UGHActions;
     UPROPERTY() TObjectPtr<UGHActions> ActionState;
     UPROPERTY() TObjectPtr<UGHMountComponent> Vehicle;
+    UPROPERTY() TObjectPtr<UGHAntiGravity> FlightPack;
+    friend class UGHShipComponent;
+    void SetShipFlight(bool bActive);
+    FTimerHandle FuelTimer;
+    UPROPERTY(ReplicatedUsing=OnRep_Piloting) bool bPiloting = false;
+    UFUNCTION() void OnRep_Piloting();
     UPROPERTY() TObjectPtr<UGHConstructionComponent> ConstructionState;
     UPROPERTY() TObjectPtr<UGHWinchComponent> Winch;
     UPROPERTY() TObjectPtr<UGHTerrainToolComponent> Terrain;

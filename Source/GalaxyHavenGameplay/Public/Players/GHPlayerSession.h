@@ -9,6 +9,7 @@
 #include "Quest/GHQuestProgress.h"
 #include "Rewards/GHRewardQueue.h"
 #include "Shared/GHAction.h"
+#include "Galaxy/GHTransit.h"
 #include "GHPlayerSession.generated.h"
 
 struct FGHInventoryReservation;
@@ -32,6 +33,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHJournal
     UPROPERTY(NotReplicated) int32 LootChanged = 1;
     UPROPERTY(NotReplicated) int32 FacilityChanged = 1;
     UPROPERTY() FGHWallet Wallet;
+    UPROPERTY() FGHShipState Ship;
     UPROPERTY() FGHQuestLog Quest;
     UPROPERTY() FGHProductionState Production;
     UPROPERTY() FGHLootSummary Loot;
@@ -70,6 +72,7 @@ public:
     bool CommitReward(const FGHRewardQueue::FDefeat& Event, const TOptional<FGHRewardDrop>& Drop);
 
     // 仅在专服完成校验和规划后提交。一次操作只发布一次版本。
+    bool BurnFuel(int32 Amount);
     void CommitWallet(const FGHWallet& Wallet);
     void PublishSettlement(const FGHJournal& Saved);
     void PublishRewards(FGHCharacterRecord& Saved);

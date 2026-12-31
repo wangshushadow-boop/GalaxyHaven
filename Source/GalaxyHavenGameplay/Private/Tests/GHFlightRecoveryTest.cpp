@@ -12,6 +12,7 @@
 #include "Misc/AutomationTest.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHPlanetCatalog.h"
+#include "Planet/GHGroundTransfer.h"
 #include "Tests/AutomationCommon.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHFlightRecoveryTest, "GalaxyHaven.Server.FlightRecovery",
@@ -20,7 +21,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHFlightRecoveryTest, "GalaxyHaven.Server.Flig
 bool FGHFlightRecoveryTest::RunTest(const FString&)
 {
     // 每次断开由启动器以同一玩家凭据重新连接入口。只注入故障，交接和重登走实际连接。
-    enum class EStep { Before, Depart, AfterCommit, Respawn, Return, BeforeCommit, Offline, Retry, Done };
+    enum class EStep { Before, Depart, AfterCommit, Respawn, Return, Reboard, BeforeCommit, Offline, Retry, Done };
     struct FRun
     {
         EStep Step = EStep::Before;
@@ -52,6 +53,9 @@ bool FGHFlightRecoveryTest::RunTest(const FString&)
             if (PC || !Hub || Hub->GetGameState<AGHGalaxyGameState>()->Planet().Scene()) return false;
             if (!TestTrue(TEXT("站点故障后保留原星快照"), Slot->Current == TEXT("A1") && Slot->Offline &&
                 Slot->Offline->Inventory.Snapshot.Quantity(GH::Inventory::Wood) == 6)) return true;
+            const auto& Cargo = Slot->Offline->Session.Journal.Ship;
+            if (!bHome && !TestTrue(TEXT("目标故障不扣燃料、不改变货舱"),
+                Cargo.Fuel == 3 && Cargo.Quantity == 8 && Cargo.Material == GH::Inventory::Plank)) return true;
             Step = EStep::Retry;
             UE_LOG(LogTemp, Display, TEXT("FlightRecovery offline=3"));
             return false;
@@ -79,6 +83,8 @@ bool FGHFlightRecoveryTest::RunTest(const FString&)
         if (Step == EStep::AfterCommit && Id == TEXT("A1"))
         {
             if (!TestNull(TEXT("归属提交后尚未分配角色"), Pawn)) return true;
+            const auto& Cargo = Session->State().Ship;
+            if (!bHome && !TestTrue(TEXT("提交时只扣一程燃料"), Cargo.Fuel == 3 && Cargo.Quantity == 8)) return true;
             Step = EStep::Respawn;
             PC->RejectLanding(INVTEXT("测试提交后落地前断线"));
             UE_LOG(LogTemp, Display, TEXT("FlightRecovery offline=2"));
@@ -92,7 +98,7 @@ bool FGHFlightRecoveryTest::RunTest(const FString&)
             Delta[GH::Inventory::Wood] = 1;
             FText Error;
             if (!TestTrue(TEXT("入场写入可辨认的库存"), Bag->ApplyMaterials(Delta, Stock.Revision, Error))) return true;
-            Travel->Depart(TEXT("A1"));
+            Travel->Depart(TEXT("A1"), {}, false);
             if (!TestTrue(TEXT("远程登船不创建目标世界"), !Host->Worlds.Contains(TEXT("A1")) &&
                 !Slot->Flight.Id.IsValid() && PC->GetPawn() == Pawn)) return true;
             Step = EStep::Depart;
@@ -132,11 +138,15 @@ bool FGHFlightRecoveryTest::RunTest(const FString&)
                 Pawn->Actions().Life() == Run->Life + 1 && GH::Planet::Protected(*World, Pawn->GetActorLocation()) &&
                 FVector::Dist(Pawn->GetActorLocation(), Run->Blocker->GetActorLocation()) > 100.)) return true;
             Run->Blocker->Destroy();
+            Step = EStep::Reboard;
         }
         if (Step == EStep::Done)
         {
             if (Id != Entry) return false;
             TestTrue(TEXT("故障解除后可零星币返航"), AGHFieldStation::Ready(*World));
+            const auto& Cargo = Session->State().Ship;
+            if (!bHome) TestTrue(TEXT("两次交接、重复请求与断线重试后守恒"),
+                !Cargo.Fuel && Cargo.Quantity == 8 && Cargo.Material == GH::Inventory::Plank);
             if (bHome)
             {
                 const auto& Order = Work.Places[0].Order;
@@ -146,7 +156,7 @@ bool FGHFlightRecoveryTest::RunTest(const FString&)
             }
             return true;
         }
-        if (Step != EStep::Depart && Step != EStep::Return && Step != EStep::Retry) return false;
+        if (Step != EStep::Depart && Step != EStep::Reboard && Step != EStep::Retry) return false;
         const bool bOutbound = Step == EStep::Depart;
         if (!TestTrue(TEXT("重连未误判为返航"), Id == (bOutbound ? Entry : TEXT("A1")))) return true;
         const auto* Port = AGHFieldStation::StationAt(*World, EGHStationSite::Port);
@@ -176,20 +186,48 @@ bool FGHFlightRecoveryTest::RunTest(const FString&)
             Order.Outputs[GH::Inventory::Plank] = 1;
             Session->CommitOrder(0, MoveTemp(Order));
         }
-        const auto Stand = Port->GetActorLocation() + Port->GetActorUpVector() * 110. - Port->GetActorRightVector() * 140.;
-        Pawn->SetActorLocationAndRotation(Stand, Port->GetActorRotation(), false, nullptr, ETeleportType::TeleportPhysics);
+        if (!bHome && !AGHFieldStation::AtPort(*Pawn))
+        {
+            auto Anchor = Port->GetActorTransform();
+            Anchor.AddToTranslation(-Port->GetActorRightVector() * 140.);
+            GH::Planet::TransferToGround(*Pawn, Anchor, true);
+            return false;
+        }
+        if (!bHome && !Pawn->GetCharacterMovement()->IsMovingOnGround()) return false;
+        if (bHome)
+        {
+            const auto Stand = Port->GetActorLocation() + Port->GetActorUpVector() * 110. - Port->GetActorRightVector() * 140.;
+            Pawn->SetActorLocationAndRotation(Stand, Port->GetActorRotation(), false, nullptr, ETeleportType::TeleportPhysics);
+        }
         if (!TestTrue(TEXT("星港复核"), AGHFieldStation::AtPort(*Pawn))) return true;
         if (bOutbound)
         {
             TGuardValue<int32> NoPort(Host->BasePort, 0);
-            Travel->Depart(TEXT("A2"));
+            Travel->Depart(TEXT("A2"), {}, false);
             if (!TestTrue(TEXT("开星失败不会释放角色或遗留许可"), PC->GetPawn() == Pawn &&
                 Session->IsBound() && !Slot->Flight.Id.IsValid() && !Host->Worlds.Contains(TEXT("A2")))) return true;
         }
         const FString Target = bOutbound ? TEXT("A1") : Entry;
-        Travel->ServerVisit(Target);
-        Travel->ServerVisit(Target);
-        Step = bOutbound ? EStep::AfterCommit : Step == EStep::Return ? EStep::BeforeCommit : EStep::Done;
+        FGHFlightPlan Plan;
+        if (!bHome)
+        {
+            Plan.Route = EGHRoute::Ship;
+            Plan.Material = GH::Inventory::Plank;
+            Plan.Quantity = 8;
+            if (bOutbound)
+            {
+                auto Equipped = Session->State();
+                Equipped.Ship.bOwned = true;
+                Equipped.Ship.Fuel = 6;
+                Equipped.Ship.Material = Plan.Material;
+                Equipped.Ship.Quantity = Plan.Quantity;
+                ++Equipped.Revision;
+                Session->PublishSettlement(Equipped);
+            }
+        }
+        Travel->ServerVisit(Target, Plan);
+        Travel->ServerVisit(Target, Plan);
+        Step = bOutbound ? EStep::AfterCommit : Step == EStep::Reboard ? EStep::BeforeCommit : EStep::Done;
         return false;
     }));
     return true;

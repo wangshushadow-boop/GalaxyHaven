@@ -3,6 +3,7 @@
 #include "Players/GHCharacterRecord.h"
 #include "Containers/Ticker.h"
 #include "Galaxy/GHPlanetTravel.h"
+#include "Galaxy/GHShipComponent.h"
 #include "Home/GHHome.h"
 #include "Economy/GHCommerce.h"
 #include "Debug/GHBusinessValidation.h"
@@ -92,16 +93,20 @@ FText AGHInventoryGameMode::Join(AGHInventoryPlayerController& Player, const FSt
         Player.ReturnToHub();
         return {};
     }
-    if (Player.FlightId.IsValid()) Player.FlightDeadline = Slot.Flight.Deadline;
+    if (Player.FlightId.IsValid())
+    {
+        Player.FlightDeadline = Slot.Flight.Deadline;
+        Player.FlightPlan = Slot.Flight.Plan;
+    }
     const auto Login = Slot.Admit(Planet, Host->Entry, Player.FlightId, FPlatformTime::Seconds());
     if (Login == FGHPlayerSlot::ELogin::Refused)
         return !Slot.Online.IsExplicitlyNull() ? INVTEXT("该角色已在线。") : INVTEXT("航班或目的地无效，请重新登录。");
     // 重登转回当前星只核验一次性许可。真正换星还需复查航线。
     if (Player.FlightId.IsValid() && Slot.Current != Planet)
     {
-        const auto* Catalog = GetDefault<UGHPlanetCatalog>();
-        const auto* Entry = Catalog->Find(Host->Entry);
-        if (!Entry || !Catalog->CanFly(Slot.Current, Planet, Entry->Role == EGHPlanetRole::TestHome))
+        // 强制撤离没有付费航单，只能返回公开入口。
+        if (Player.FlightPlan ? !Host->CheckFlight(Id, Slot.Current, Planet, *Player.FlightPlan,
+            Slot.Offline->Session.Journal).Valid() : Planet != Host->Entry)
             return INVTEXT("航线已关闭，请重新登录。");
     }
     // 先独占连接，原星快照保留到双方校验地形版本和站点成功。
@@ -147,6 +152,14 @@ FText AGHInventoryGameMode::FinishJoin(AGHInventoryPlayerController& Player)
             Slot->Offline->Session.Journal);
         if (!Error.IsEmpty()) return FText::FromString(Error);
     }
+    GH::Transit::FQuote Fare;
+    if (Player.FlightPlan)
+    {
+        if (!Slot->Offline || FPlatformTime::Seconds() >= Player.FlightDeadline ||
+            Host->Worlds.FindRef(Planet).Get() != GetWorld()) return INVTEXT("航班已失效，请重新登录。");
+        Fare = Host->CheckFlight(Player.PlayerSlot, Slot->Current, Planet, *Player.FlightPlan, Slot->Offline->Session.Journal);
+        if (!Fare.Valid()) return INVTEXT("航线或访问权已变更，未扣费。");
+    }
     if (!Slot->RestoreHome(*GetWorld(), Planet))
     {
         // 世界与角色记录不一致，禁止其他人把这一现场覆盖回原档。
@@ -155,6 +168,13 @@ FText AGHInventoryGameMode::FinishJoin(AGHInventoryPlayerController& Player)
     }
     auto Data = Slot->Offline ? MoveTemp(*Slot->Offline) : FGHOfflinePlayer{};
     Slot->Offline.Reset();
+    // 完成最后一次准入后，票价与新落点写入同一份角色存档。此前断开仍保留原星快照。
+    if (Fare.Fuel || Fare.Coins)
+    {
+        auto& Journal = Data.Session.Journal;
+        Journal.Ship.Fuel -= Fare.Fuel;
+        Journal.SettleBalance(Journal.Wallet.Balance - Fare.Coins, Journal.Wallet.PlayedMs);
+    }
     Slot->Arrive(Planet, Data);
     if (!Data.Session.Camp.IsValid() && Data.Session.Journal.Production.Places[0].Order.Stage == EGHOrder::Running)
         Data.Session.Camp = AGHFieldStation::StationAt(*GetWorld(), EGHStationSite::Service);
@@ -163,6 +183,7 @@ FText AGHInventoryGameMode::FinishJoin(AGHInventoryPlayerController& Player)
     Player.Session->AdvanceFarm(*Player.Inventory, true);
     Player.FindComponentByClass<UGHHomeComponent>()->Refresh();
     if (!Player.SaveCharacter()) return INVTEXT("无法保存登陆地点，已取消本次交接。");
+    Player.FlightPlan.Reset();
     if (FGHCharacterRecord::Write.IsBound())
         FWorldDelegates::OnWorldPostActorTick.AddUObject(&Player, &AGHInventoryPlayerController::AfterSimulation);
     return {};
@@ -257,6 +278,7 @@ AGHInventoryPlayerController::AGHInventoryPlayerController()
 #endif
     CreateDefaultSubobject<UGHCommerceComponent>(TEXT("Commerce"));
     CreateDefaultSubobject<UGHHomeComponent>(TEXT("Home"));
+    CreateDefaultSubobject<UGHShipComponent>(TEXT("Ship"));
     CreateDefaultSubobject<UGHPlanetTravel>(TEXT("PlanetTravel"));
     BuildingSync = CreateDefaultSubobject<UGHBuildingSync>(TEXT("BuildingSync"));
     CreateDefaultSubobject<UGHBlueprintComponent>(TEXT("Blueprints"));
@@ -306,7 +328,7 @@ void AGHInventoryPlayerController::ServerIdentify_Implementation(const FString& 
 }
 
 // 返航和重登同样占用航班，避免客户端更换连接时原星被提前回收。
-void AGHInventoryPlayerController::Transfer(const FString& Planet, int32 Port)
+void AGHInventoryPlayerController::Transfer(const FString& Planet, int32 Port, TOptional<FGHFlightPlan> Plan)
 {
     auto* Host = FGHGalaxyHost::For(*GetWorld());
     auto* Slot = Host ? Host->Players.Find(PlayerSlot) : nullptr;
@@ -318,7 +340,7 @@ void AGHInventoryPlayerController::Transfer(const FString& Planet, int32 Port)
     // 未通过家园准入的连接只发回公开入口，不发票也不改动其他在线角色。
     if (Slot)
     {
-        Slot->Flight = {FGuid::NewGuid(), Planet, FPlatformTime::Seconds() + PlanetTransferSeconds};
+        Slot->Flight = {FGuid::NewGuid(), Planet, FPlatformTime::Seconds() + PlanetTransferSeconds, MoveTemp(Plan)};
         URL += TEXT("?GHFlight=") + Slot->Flight.Id.ToString(EGuidFormats::Digits);
     }
     auto* OldPawn = GetPawn();
@@ -331,6 +353,9 @@ void AGHInventoryPlayerController::Transfer(const FString& Planet, int32 Port)
 
 void AGHInventoryPlayerController::ReturnToHub()
 {
+    // 验票后、落地提交前的失败必须保留出发星，不能签发从原星免费改道的撤离票。
+    if (FlightPlan && !Session->IsBound())
+        return RejectLanding(INVTEXT("目的地已关闭，本次航班未结算，请重新登录。"));
     auto* Host = FGHGalaxyHost::For(*GetWorld());
     auto* Hub = Host ? Host->Worlds.FindRef(Host->Entry).Get() : nullptr;
     if (!Hub || Hub == GetWorld()) return RejectLanding(INVTEXT("主星暂不可用，请重新登录。"));

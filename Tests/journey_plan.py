@@ -21,7 +21,7 @@ SUITES = {
     "extensions": _Suite(
         ("Skill", "Equipment", "Inventory", "Crafting", "Economy", "Math", "Planet", "Terrain", "Voxel", "Quest", "Resource"),
         ("SkillServer", "ItemServer", "QuestServer", "HubProtection"),
-        ("SkillVariant", "CraftAndWear", "A2Restore", "GatherQuest", "GatherOff", "CharacterStore", "Freight"),
+        ("SkillVariant", "CraftAndWear", "A2Restore", "GatherQuest", "GatherOff", "CharacterStore", "Freight", "AntiGravity", "ShipPilot"),
         ("TransactionReplay", "ItemVariant", "PackActions", "FieldPack")),
     "building": _Suite(
         ("Building", "Destruction", "Math", "Voxel"),

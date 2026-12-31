@@ -9,6 +9,7 @@ from journey_logs import read_log, report_hit_samples, report_hit_traffic, repor
 from journey_plan import EFFECT_CASES
 
 ROLES = {
+    "AntiGravity": (r"NetworkAntiGravity OK pilot=(\d)\b", ["0", "1"]),
     "AllItems": (r"NetworkAllItems OK base=[1-9]\d* bonus=[1-9]\d* removed=(1) version=", ["1", "1"]),
     "CraftAndWear": (r"NetworkCraftAndWear OK first=(\d)\b", ["0", "1"]),
     "FacilityVariant": (r"NetworkFacilityVariant OK first=(\d) facility=8091 recipe=2097 brick=(\d+)\b", [("0", "0"), ("1", "2")]),

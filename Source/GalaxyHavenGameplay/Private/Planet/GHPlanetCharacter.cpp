@@ -6,6 +6,7 @@
 #include "Planet/GHPlanetMovement.h"
 #include "Planet/GHCharacterMesh.h"
 #include "Inventory/GHInventoryComponent.h"
+#include "Home/GHHome.h"
 #include "Players/GHPlayerSession.h"
 #include "Components/CapsuleComponent.h"
 #include "Debug/GHDebug.h"
@@ -24,6 +25,7 @@ AGHPlanetCharacter::AGHPlanetCharacter(const FObjectInitializer& Initializer)
     RangedWeapons = CreateDefaultSubobject<UGHRangedComponent>(TEXT("RangedWeapons"));
     ActionState = CreateDefaultSubobject<UGHActions>(TEXT("Actions"));
     Vehicle = CreateDefaultSubobject<UGHMountComponent>(TEXT("Mount"));
+    FlightPack = CreateDefaultSubobject<UGHAntiGravity>(TEXT("AntiGravity"));
     ConstructionState = CreateDefaultSubobject<UGHConstructionComponent>(TEXT("Construction"));
     Winch = CreateDefaultSubobject<UGHWinchComponent>(TEXT("Winch"));
     Terrain = CreateDefaultSubobject<UGHTerrainToolComponent>(TEXT("TerrainTool"));
@@ -42,6 +44,38 @@ AGHPlanetCharacter::AGHPlanetCharacter(const FObjectInitializer& Initializer)
     GetMesh()->SetRelativeLocationAndRotation(FVector(0,0,-90), FRotator(0,-90,0));
     Movement->GetNavAgentPropertiesRef().bCanCrouch = true;
     Movement->SetCrouchedHalfHeight(60.f);
+}
+
+bool AGHPlanetCharacter::HasGroundSupport(float Clearance) const
+{
+    const auto* Movement = GetCharacterMovement();
+    // 地形或地基可能刚被移除，沿当前球面重力重新检测脚下支撑，不使用上帧缓存。
+    const auto* Capsule = GetCapsuleComponent();
+    const FVector Position = Capsule->GetComponentLocation();
+    FFindFloorResult Floor;
+    Movement->FindFloor(Position, Floor, false);
+    if (!Floor.IsWalkableFloor() || Floor.GetDistanceToFloor() > Clearance) return false;
+
+    return GH::Planet::CapsuleFits(*GetWorld(), *Capsule, Position, Capsule->GetComponentQuat(),
+        FCollisionQueryParams(SCENE_QUERY_STAT(GroundClearance), false, this));
+}
+
+bool AGHPlanetCharacter::CanFlyHere() const
+{
+    const auto& World = *GetWorld();
+    const auto Site = GH::Planet::Role(World);
+    return (Site == EGHPlanetRole::Resource || Site == EGHPlanetRole::Home) &&
+        !GH::Planet::Protected(World, GetActorLocation(), GetCapsuleComponent()->GetScaledCapsuleRadius()) &&
+        GH::Home::Allowed(*this, EGHHomeRight::Visit);
+}
+
+bool AGHPlanetCharacter::CanTakeOff() const
+{
+    const auto& Move = *GetCharacterMovement();
+    return HasAuthority() && GetNetMode() == NM_DedicatedServer && IsPlayerControlled() &&
+        GetController()->GetPawn() == this && Move.IsMovingOnGround() && !Move.bWantsToCrouch && !bIsCrouched &&
+        Actions().Allows(EGHMotion::Jump) && !Actions().HasMeleeWork() && !Ranged().DrawingBow() &&
+        !Ranged().Reloading() && !Hands().IsCarrying() && !WinchTool().State().A.Id && HasGroundSupport(6.f);
 }
 
 void AGHPlanetCharacter::SetSprinting(bool bSprint)
@@ -249,6 +283,7 @@ void AGHPlanetCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME(AGHPlanetCharacter, Traversal);
+    DOREPLIFETIME(AGHPlanetCharacter, bPiloting);
     DOREPLIFETIME_CONDITION(AGHPlanetCharacter, AirJumpStarted, COND_SimulatedOnly);
     DOREPLIFETIME(AGHPlanetCharacter, SprintOverride);
 }

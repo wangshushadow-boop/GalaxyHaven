@@ -1,5 +1,6 @@
 #include "Mount/GHMountView.h"
 #include "Mount/GHMountComponent.h"
+#include "Galaxy/GHShipComponent.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Components/DynamicMeshComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -93,6 +94,52 @@ namespace GH::Mount
             return MoveTemp(M.Mesh);
         }
 
+        // 独轮车和单人飞船共用座椅、操纵杆及驾驶姿态。
+        void Seat(FModel& M)
+        {
+            M.Beam({-18,0,64},{18,0,64},9,4,Edge,.7);
+            M.Beam({-20,0,68},{8,0,68},10,2,Amber,.84);
+            M.Beam({-20,0,71},{9,0,71},10,2,Rubber,.72);
+            // 前灯、仪表盘与横把。
+            M.Beam({14,0,62},{24,0,108},3,3,Steel,.64);
+            M.Beam({17,0,70},{24,0,94},6,5,Turquoise,.74);
+            M.Beam({25,0,87},{29,0,94},4.2,1.8,Signal,.86);
+            M.Beam({22,0,103},{25,0,109},7,3,Edge);
+            M.Beam({20,0,105},{22,0,110},5,1.2,Signal);
+            M.Beam({25,-21,108},{25,21,108},1.8,1.8,Rubber);
+            for (double S : {-1.,1.})
+                M.Beam({25,20*S,108},{25,22*S,108},2.1,2.1,Amber);
+        }
+
+        FDynamicMesh3 Ship()
+        {
+            FModel M;
+            // 低位踏舱，前部挡风板和收尖的机鼻。
+            M.Beam({-72,0,15},{48,0,14},34,6,Edge,.85);
+            M.Beam({-3,0,18},{-3,0,64},10,14,Turquoise,.76);
+            M.Beam({-67,0,44},{-26,0,44},25,26,Steel);
+            M.Beam({-63,0,79},{-29,0,79},21,9,Amber);
+            M.Beam({-65,0,79},{-27,0,79},4,10,Rubber);
+            M.Beam({46,0,35},{120,0,57},29,23,Ivory,.32);
+            M.Beam({46,0,61},{109,0,66},11,4,Turquoise,.25);
+            M.Beam({51,0,55},{36,0,104},21,5,Edge,.78);
+            M.Beam({47,0,82},{39,0,102},18,5,Turquoise,.8);
+            M.Beam({118,0,58},{123,0,58},8,3,Signal,.7);
+            for (double S : {-1.,1.})
+            {
+                // 短翼连接两侧推进舱。尾喷口与垂直尾翼在追尾视角可见。
+                M.Beam({12,22*S,31},{-40,66*S,36},25,6,Turquoise,.62);
+                M.Beam({-91,54*S,47},{52,54*S,46},16,18,Steel,.66);
+                M.Beam({-64,54*S,55},{65,54*S,47},15,13,Ivory,.35);
+                M.Beam({-80,70*S,50},{30,65*S,47},1.6,3,Amber,.65);
+                M.Beam({-54,54*S,60},{-92,54*S,94},3,13,Turquoise,.52);
+                M.Beam({-91,54*S,47},{-104,54*S,47},15,15,Rubber,.72);
+                M.Beam({-104,54*S,47},{-107,54*S,47},9,9,Signal,.84);
+            }
+            Seat(M);
+            return MoveTemp(M.Mesh);
+        }
+
         FDynamicMesh3 Frame()
         {
             FModel M;
@@ -111,24 +158,14 @@ namespace GH::Mount
             M.Beam({-28,0,49},{-14,0,65},9,4,Turquoise,1.25);
             M.Beam({-26,0,53},{-14,0,66},7,3,Ivory);
             M.Beam({-29,0,53},{-27,0,53},6,1.5,FColor(255,62,34));
-            M.Beam({-18,0,64},{18,0,64},9,4,Edge,.7);
-            M.Beam({-20,0,68},{8,0,68},10,2,Amber,.84);
-            M.Beam({-20,0,71},{9,0,71},10,2,Rubber,.72);
-            // 前灯、仪表盘与横把。
-            M.Beam({14,0,62},{24,0,108},3,3,Steel,.64);
-            M.Beam({17,0,70},{24,0,94},6,5,Turquoise,.74);
-            M.Beam({25,0,87},{29,0,94},4.2,1.8,Signal,.86);
-            M.Beam({22,0,103},{25,0,109},7,3,Edge);
-            M.Beam({20,0,105},{22,0,110},5,1.2,Signal);
-            M.Beam({25,-21,108},{25,21,108},1.8,1.8,Rubber);
-            for (double S : {-1.,1.})
-                M.Beam({25,20*S,108},{25,22*S,108},2.1,2.1,Amber);
+            Seat(M);
             return MoveTemp(M.Mesh);
         }
 
-        void Show(AGHPlanetCharacter& Player, bool bMounted)
+        void Show(AGHPlanetCharacter& Player, bool bMounted, bool bShip)
         {
-            auto* Body = Player.FindComponentByTag<UDynamicMeshComponent>(TEXT("MountFrame"));
+            const FName FrameTag(bShip ? TEXT("ShipFrame") : TEXT("MountFrame"));
+            auto* Body = Player.FindComponentByTag<UDynamicMeshComponent>(FrameTag);
             if (bMounted && !Body)
             {
                 auto* Material = LoadObject<UMaterialInterface>(nullptr,
@@ -148,23 +185,26 @@ namespace GH::Mount
                     return Piece;
                 };
                 // 直接跟随网格上的网络平滑，避免远端骑手和车辆在修正位置时短暂分离。
-                Body = Part(TEXT("MountFrame"),Player.GetMesh(),Frame(),FTransform(FRotator(0,90,0)));
-                Part(TEXT("MountWheel"),Body,Wheel(),FTransform(FVector(0,0,29)));
+                Body = Part(FrameTag,Player.GetMesh(),bShip ? Ship() : Frame(),FTransform(FRotator(0,90,0)));
+                if (!bShip) Part(TEXT("MountWheel"),Body,Wheel(),FTransform(FVector(0,0,29)));
             }
             if (Body) Body->SetVisibility(bMounted,true);
         }
 
-        FDelegateHandle Listener;
+        FDelegateHandle MountListener, ShipListener;
     }
 
     void Startup()
     {
-        if (!Listener.IsValid()) Listener = UGHMountComponent::Changed.AddStatic(&Show);
+        if (!MountListener.IsValid()) MountListener = UGHMountComponent::Changed.AddStatic(&Show, false);
+        if (!ShipListener.IsValid()) ShipListener = UGHShipComponent::Changed.AddStatic(&Show, true);
     }
 
     void Shutdown()
     {
-        UGHMountComponent::Changed.Remove(Listener);
-        Listener.Reset();
+        UGHMountComponent::Changed.Remove(MountListener);
+        UGHShipComponent::Changed.Remove(ShipListener);
+        MountListener.Reset();
+        ShipListener.Reset();
     }
 }

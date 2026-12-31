@@ -9,7 +9,7 @@ namespace GH::Home
     // 产权随银河和星位持久保存。引用稳定角色名，不把本次登录槽位写入档案。
     struct FDeed
     {
-        FString Id, Owner, Guest, TemplateId;
+        FString Id, Owner, Guest, TemplateId, Gate;
         EGHHomeAccess Access = EGHHomeAccess::None;
         int64 Until = 0;
         int64 Revision = 0;

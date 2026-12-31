@@ -16,6 +16,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHHomeView
     GENERATED_BODY()
     UPROPERTY() FString Id;
     UPROPERTY() FString TemplateId;
+    UPROPERTY() FString Gate;
     UPROPERTY() FString Peer;
     UPROPERTY() FString Manifest;
     UPROPERTY() int64 Revision = 0;

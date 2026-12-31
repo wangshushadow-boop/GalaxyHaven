@@ -13,7 +13,7 @@
 
 namespace
 {
-    constexpr int32 SaveVersion = 7;
+    constexpr int32 SaveVersion = 8;
     constexpr int32 MaxRecordBytes = 16 * 1024 * 1024;
 
     // 正式角色只接受名单和主星入口。即使绕过启动器，开发预设、物资注入和自动化也不能打开正式库。

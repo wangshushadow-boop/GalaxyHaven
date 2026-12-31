@@ -297,6 +297,13 @@ python3 Tests/verify_journey.py --quick Terrain HomeReopen TrainingServer Contac
 python3 Tests/verify_planets.py home 500 a2 --restore
 ```
 
+### 飞行与星际交通
+
+- [反重力](../Source/GalaxyHavenGameplay/Private/Planet/GHAntiGravity.cpp)核对穿戴实例和续航，[飞船](../Source/GalaxyHavenGameplay/Private/Galaxy/GHShipComponent.cpp)管理驾驶和定时扣油。两者共用角色胶囊、球面重力、UE 飞行模式和行为限制，外翼仅用于显示。
+- [星港](../Source/GalaxyHavenGameplay/Private/Galaxy/GHPort.cpp)复用库存试算、交付预留和余额规则。船、燃料和单品货舱归角色，固定虫洞归家园产权。建造与扣料共同提交，产权变动使旧票失效。
+- [航线](../Source/GalaxyHavenGameplay/Private/Galaxy/GHTransit.cpp)共用 [报价规则](../Source/GalaxyHavenGameplay/Public/Galaxy/GHTransitRules.h)。倒计时结束后复核登船区与货舱。一次性票据只在专服传递，交接提交前复查两端权限和费用，最终按原换星流程将目的地与费用一起保存。
+- [市场](../Source/GalaxyHavenServer/Private/Players/GHMarketStore.cpp)按专服时间认定到站。下单后货物从托管转为在途，买家签收后只归背包或待领队列。卖家收款独立结算。签收、退货及收款均使用订单条件更新和角色事务。
+
 ### 家园经营与市场
 
 - [农场](../Source/GalaxyHavenGameplay/Private/Production/GHFarm.cpp)按星位保存批次。私人物资只存一份，农场从箱子扣料，成品入箱后才记为已结算。普通工单继续使用原工位、工人授权和交付预留。

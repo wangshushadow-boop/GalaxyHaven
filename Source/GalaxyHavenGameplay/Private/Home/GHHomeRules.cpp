@@ -16,6 +16,7 @@ namespace GH::Home
     {
         bSealed = true;
         bSealPending = false;
+        Gate.Reset();
         Guest.Reset();
         Access = EGHHomeAccess::None;
         ++Revision;

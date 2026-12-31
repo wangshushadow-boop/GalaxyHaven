@@ -130,6 +130,7 @@ void UGHHomeComponent::Refresh()
         View.bExpired = Site.Expired(Now);
         View.bSealPending = Site.bSealPending;
         View.bCanVisit = Site.Allows(Me, EGHHomeRight::Visit, Now);
+        View.Gate = View.bCanVisit ? Site.Gate : FString();
         View.Access = View.bOwner || Site.Guest == Me ? Site.Access : EGHHomeAccess::None;
         View.Peer = View.bOwner ? GH::Home::PeerFor(Host->Homes, Site, PC->PlayerSlot) : FString();
         View.Manifest.Reset();
@@ -236,12 +237,17 @@ void UGHHomeComponent::Resolve(const FString& Id, EGHHomeAction Action, const FS
         Slot->FinishRecovery(Id, *PC->Session, MoveTemp(Record));
         Host->Retire(Id);
     }
-    for (const auto& Pair : Host->Players)
+    Host->RefreshHomes();
+    ClientResult(FText::Format(bRecover ? INVTEXT("{0} 已回收，请在主星服务站领取物资和工单。") :
+        INVTEXT("{0} 家园权益已更新。"), FText::FromString(Id)));
+}
+
+void FGHGalaxyHost::RefreshHomes()
+{
+    for (const auto& Pair : Players)
         if (auto* Online = Pair.Value.Online.Get())
         {
             Online->FindComponentByClass<UGHHomeComponent>()->Refresh();
             Online->ForceNetUpdate();
         }
-    ClientResult(FText::Format(bRecover ? INVTEXT("{0} 已回收，请在主星服务站领取物资和工单。") :
-        INVTEXT("{0} 家园权益已更新。"), FText::FromString(Id)));
 }

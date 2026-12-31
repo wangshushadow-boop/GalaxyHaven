@@ -61,7 +61,7 @@ namespace GH::Quests
     inline constexpr int32 DefaultQuest = 5001;
     inline constexpr int32 FirstVoyage = 5010;
 
-    bool FreightStop(const FString& PlanetId);
+    GALAXYHAVENGAMEPLAY_API bool FreightStop(const FString& PlanetId);
 
     // 目录校验和击败结算共用地点映射，切换战术不影响委托资格。
     constexpr EGHQuestKind KindForSite(EGHMonsterSite Site)

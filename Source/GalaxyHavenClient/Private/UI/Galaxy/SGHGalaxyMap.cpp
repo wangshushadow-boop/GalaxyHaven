@@ -2,6 +2,8 @@
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Galaxy/GHPlanetTravel.h"
 #include "Home/GHHome.h"
+#include "Inventory/GHInventoryComponent.h"
+#include "Players/GHPlayerSession.h"
 #include "UI/Galaxy/SGHGalaxyCanvas.h"
 #include "UI/GHUIStyle.h"
 #include "UI/SGHMovableWindow.h"
@@ -38,12 +40,16 @@ void SGHGalaxyMap::Tick(const FGeometry&, double, float)
     if (!Player.IsValid()) return;
     if (Canvas)
     {
-        if (Canvas->HasSelection() && Canvas->Selected().bHome)
-        {
-            const auto* Homes = Player->FindComponentByClass<UGHHomeComponent>();
-            const auto* View = Homes ? Homes->Find(Canvas->Selected().Id) : nullptr;
-            if (View && (HomeRevision != View->Revision || bHomeExpired != View->bExpired)) UpdateDetails();
-        }
+        if (!Canvas->HasSelection()) return;
+        const auto* Homes = Player->FindComponentByClass<UGHHomeComponent>();
+        const auto* View = Homes ? Homes->Find(Canvas->Selected().Id) : nullptr;
+        const auto* Game = Player->GetWorld()->GetGameState<AGHGalaxyGameState>();
+        const auto* Origin = Homes && Game ? Homes->Find(Game->GetChart().Generation.PlanetId) : nullptr;
+        const auto* Session = Player->FindComponentByClass<UGHPlayerSession>();
+        const auto* Inventory = Player->FindComponentByClass<UGHInventoryComponent>();
+        if ((View && (HomeRevision != View->Revision || bHomeExpired != View->bExpired)) ||
+            (Origin && OriginRevision != Origin->Revision) || (Session && JournalRevision != Session->State().Revision) ||
+            (Inventory && LayoutVersion != Inventory->GetSnapshot().Layout.Version)) UpdateDetails();
         return;
     }
     auto* State = Player->GetWorld()->GetGameState<AGHGalaxyGameState>();
@@ -127,11 +133,15 @@ void SGHGalaxyMap::Tick(const FGeometry&, double, float)
                             const auto Map = Weak.Pin();
                             const auto* Site = Map && Map->HasSelection() ? GetDefault<UGHPlanetCatalog>()->Find(Map->Selected().Id) : nullptr;
                             if (!Site) return EVisibility::Collapsed;
+                            const auto* Game = PC.IsValid() ? PC->GetWorld()->GetGameState<AGHGalaxyGameState>() : nullptr;
+                            if (!Map->IsActiveSelected() && (!Game || !GetDefault<UGHPlanetCatalog>()->CanFly(
+                                Game->GetChart().Generation.PlanetId, Site->Id, Game->GetChart().HasTestHome())))
+                                return EVisibility::Collapsed;
                             if (!Map->IsActiveSelected() && Site->Role == EGHPlanetRole::Home)
                             {
                                 const auto* Homes = PC.IsValid() ? PC->FindComponentByClass<UGHHomeComponent>() : nullptr;
                                 const auto* View = Homes ? Homes->Find(Site->Id) : nullptr;
-                                if (!View || !View->bCanVisit || GH::Planet::Role(*PC->GetWorld()) != EGHPlanetRole::Hub)
+                                if (!View || !View->bCanVisit)
                                     return EVisibility::Collapsed;
                             }
                             return EVisibility::Visible;
@@ -192,13 +202,16 @@ void SGHGalaxyMap::UpdateDetails()
     const auto* State = Player.IsValid() ? Player->GetWorld()->GetGameState<AGHGalaxyGameState>() : nullptr;
     const auto* Catalog = GetDefault<UGHPlanetCatalog>();
     const auto* Site = Catalog->Find(P.Id);
+    const auto Stack = SNew(SVerticalBox);
+    const auto Port = PortOptions(P.Id);
     if (Site && Site->Role == EGHPlanetRole::Home)
     {
-        Details->SetContent(HomeOptions(P.Id));
+        Stack->AddSlot().AutoHeight()[HomeOptions(P.Id)];
+        Stack->AddSlot().AutoHeight()[Port];
+        Details->SetContent(Stack);
         return;
     }
     const auto Accent = GH::StarArt::Tint(P);
-    const auto Stack = SNew(SVerticalBox);
     Stack->AddSlot().HAlign(HAlign_Center).AutoHeight().Padding(0, 8)
     [
         SNew(SBox).WidthOverride(186).HeightOverride(186)
@@ -247,6 +260,7 @@ void SGHGalaxyMap::UpdateDetails()
     else if (State && Catalog->CanFly(State->GetChart().Generation.PlanetId, P.Id, State->GetChart().HasTestHome()))
         AddInfo(TEXT("公共航班"), bCenter ? TEXT("免费直达中央主星") : TEXT("免费直达 · 可从当地星港返回"));
     else AddInfo(TEXT("公共航班"), TEXT("请先返回中央主星中转。"));
+    Stack->AddSlot().AutoHeight()[Port];
     if (!bCenter) AddInfo(TEXT("星图位置"), Canvas->Route());
     Details->SetContent(Stack);
 }

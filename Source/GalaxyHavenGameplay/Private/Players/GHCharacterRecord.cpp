@@ -20,6 +20,7 @@ bool FGHCharacterRecord::Valid() const
         Bag.Stock.Num() != GH::Stock::SlotCount || Bag.Fractions.Num() != MaterialCount() ||
         Bag.Chest.Num() != MaterialCount() || Ammo.Spent.Num() != GH::Pack::MagazineCount() ||
         Ammo.Arrows < 0 || Ammo.Reserve < 0 || Journal.Revision <= 0 || !Journal.Wallet.Valid() ||
+        !Journal.Ship.Valid(MaterialCount()) ||
         !Journal.Quest.Valid(Bag.Revision) || Journal.Production.Places.Num() != 1 || !Journal.Production.Away.IsEmpty() ||
         !Journal.Production.Farm.Empty()) return false;
     // 下架不注销已学资格，仅校验持久编号，不能用当前可售目录筛掉历史记录。

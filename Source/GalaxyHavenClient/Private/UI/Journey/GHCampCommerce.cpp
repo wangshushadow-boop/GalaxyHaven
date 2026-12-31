@@ -1,6 +1,7 @@
 #include "UI/Journey/GHCampWidgets.h"
 #include "UI/GHUIStyle.h"
 #include "Economy/GHCommerce.h"
+#include "Galaxy/GHTransitRules.h"
 #include "Home/GHHome.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Widgets/Input/SButton.h"
@@ -28,9 +29,8 @@ namespace GH::Camp
         Intent.ExpiresAt = Row.ExpiresAt;
         Intent.UnitPrice = Row.UnitPrice;
         Intent.Quantity = Row.bRegional ? 1 : Row.Quantity;
-        if (Row.bMine) Intent.Action = Row.bSold || Now >= Row.ExpiresAt ? TradeAction::Claim : TradeAction::Cancel;
-        else if (!Row.bSold && Row.Quantity > 0 && Now < Row.ExpiresAt)
-            Intent.Action = Row.bRegional ? TradeAction::SellRegional : TradeAction::Buy;
+        Intent.Delivery = Row.Delivery;
+        Intent.Action = Row.ActionAt(Now);
         return Intent;
     }
 
@@ -191,8 +191,8 @@ namespace GH::Camp
                 ]
                 + SVerticalBox::Slot().AutoHeight().Padding(0,8)
                 [
-                    MakeCaption(FText::Format(INVTEXT("点击材料切换。挂售后整单托管 {0} 小时，最多 {1} 单（含待领取）。到期取回货物，售出领取星币。"),
-                        Commerce::ListingHours, Commerce::SellerLimit),12,Muted,false)
+                    MakeCaption(FText::Format(INVTEXT("点击切换材料。整单托管 {0} 小时，最多挂售 {1} 单。原站自提或撤单，售出后各站可收款。\n异站可付费托运到本站，每单最多 {2} 件，限 {3} 单待签收。站点关闭后在主星领取。"),
+                        Commerce::ListingHours, Commerce::SellerLimit, Transit::Hold, Commerce::ShipmentLimit),12,Muted,false)
                 ]
                 + SVerticalBox::Slot().AutoHeight().Padding(0,4,0,12)
                 [
@@ -214,19 +214,35 @@ namespace GH::Camp
 
         TSharedRef<SWidget> OrderRow(FGHMarketEntry Row) const
         {
-            const auto Summary = Row.bRegional ?
+            auto Summary = Row.bRegional ?
                 FString::Printf(TEXT("本站收购    %s    每份 %d 星币    还收 %d 份"), Inventory::MaterialName(Row.Material), Row.UnitPrice, Row.Quantity) :
-                FString::Printf(TEXT("%s #%lld    %s ×%d    共 %lld 星币"), Row.bMine ? TEXT("我的挂单") : TEXT("玩家挂单"),
+                FString::Printf(TEXT("%s #%lld    %s ×%d    货款 %lld 星币"), Row.Incoming() ? TEXT("我的托运") :
+                    Row.bMine ? TEXT("我的挂单") : TEXT("玩家挂单"),
                     Row.Id, Inventory::MaterialName(Row.Material), Row.Quantity, int64(Row.Quantity) * Row.UnitPrice);
+            const auto& Terms = Row.Delivery;
+            if (Row.Incoming()) Summary += FString::Printf(TEXT("\n%s → %s    运费 %d 星币已付"),
+                *Terms.Origin, *Terms.Destination, Terms.Fee);
+            else if (!Row.bSold && !Row.bRegional)
+            {
+                if (Terms.Fee)
+                    Summary += FString::Printf(TEXT("\n%s → %s    运费 %d 星币    约 %d 秒"),
+                        *Terms.Origin, *Terms.Destination, Terms.Fee, Terms.Seconds);
+                else Summary += FString::Printf(TEXT("    提货站 %s"), Row.bMine ? *Terms.Destination : *Terms.Origin);
+            }
             const auto Quote = [this,Row]{ return Trade.IsValid() ? OrderIntent(Row, Trade->Now()) : FGHCommerceRequest{}; };
             const auto Label = TAttribute<FText>::CreateLambda([Quote,Row]{
                 switch (Quote().Action)
                 {
                 case TradeAction::SellRegional: return INVTEXT("出售一份");
                 case TradeAction::Buy: return INVTEXT("整单购买");
+                case TradeAction::Ship: return FText::Format(INVTEXT("购买并托运 · {0} 星币"),
+                    int64(Row.Quantity) * Row.UnitPrice + Row.Delivery.Fee);
+                case TradeAction::Receive: return INVTEXT("签收货物");
                 case TradeAction::Cancel: return INVTEXT("撤单取回");
                 case TradeAction::Claim: return Row.bSold ? INVTEXT("领取货款") : INVTEXT("取回货物");
-                default: return INVTEXT("不可成交");
+                default:
+                    if (Row.Incoming()) return Row.bAvailable ? INVTEXT("等待到站") : INVTEXT("请到目的站");
+                    return !Row.bRegional && !Row.bAvailable ? INVTEXT("请到提货站") : INVTEXT("不可成交");
                 }
             });
             auto Submit = ActionButton(FName(*FString::Printf(TEXT("MarketOrder%lld"),Row.Id)), Label,
@@ -242,8 +258,10 @@ namespace GH::Camp
                 + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(10,0)
                 [
                     SNew(STextBlock).ColorAndOpacity(Gold).Text_Lambda([this,Row]{
-                        if (Row.bSold) return INVTEXT("已售出");
-                        const int64 Left = Trade.IsValid() ? Row.ExpiresAt - Trade->Now() : 0;
+                        if (Row.bSold && Row.bMine) return INVTEXT("已售出");
+                        const int64 End = Row.Incoming() ? Row.ArrivesAt : Row.ExpiresAt;
+                        const int64 Left = Trade.IsValid() ? End - Trade->Now() : 0;
+                        if (Row.Incoming() && (Row.bArrived || Left <= 0)) return INVTEXT("已到站");
                         if (Left <= 0) return INVTEXT("已到期");
                         return FText::FromString(FString::Printf(TEXT("%02lld:%02lld:%02lld"),Left / 3600,Left / 60 % 60,Left % 60));
                     })

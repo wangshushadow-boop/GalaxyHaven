@@ -85,6 +85,8 @@ void AGHPlanetCharacter::CancelActions()
     GH::Combat::ClearRiposte(*this);
     Actions().Clear();
     Mount().ForceDismount();
+    AntiGravity().Stop();
+    if (IsPiloting()) SetShipFlight(false);
     Hands().StopUse();
     auto* Movement = CastChecked<UGHPlanetMovement>(GetCharacterMovement());
     Movement->Step = {};

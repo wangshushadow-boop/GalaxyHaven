@@ -1,6 +1,7 @@
 #include "UI/Surface/SGHPlanetView.h"
 #include "Combat/GHImpactRouter.h"
 #include "Galaxy/GHGalaxyGameState.h"
+#include "Galaxy/GHShipComponent.h"
 #include "Engine/World.h"
 #include "Inventory/GHGroundItem.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -55,6 +56,11 @@ FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
         if (Key == EKeys::F9 && !Modes.CampOpen() && !Modes.Building() && Walker.IsValid())
         {
             if (auto* FX = Walker->GetWorld()->GetSubsystem<UGHImpactRouter>()) NotifyMelee(FX->CycleComfort());
+            return FReply::Handled();
+        }
+        if (Key == EKeys::O && !Modes.CampOpen() && !Modes.Building() && Walker.IsValid() && Player.IsValid())
+        {
+            if (auto* Ship = Player->FindComponentByClass<UGHShipComponent>()) Ship->Toggle();
             return FReply::Handled();
         }
         if (Key == EKeys::H && Walker.IsValid())

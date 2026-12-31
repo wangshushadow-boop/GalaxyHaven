@@ -1,0 +1,161 @@
+#include "Galaxy/GHShipComponent.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Engine/Engine.h"
+#include "Engine/World.h"
+#include "Facility/GHFieldStation.h"
+#include "Galaxy/GHGalaxyHost.h"
+#include "Galaxy/GHPlanetTravel.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerController.h"
+#include "Misc/AutomationTest.h"
+#include "Misc/CommandLine.h"
+#include "Planet/GHGroundTransfer.h"
+#include "Planet/GHPlanetCharacter.h"
+#include "Players/GHCharacterRecord.h"
+#include "Players/GHPlayerSession.h"
+#include "Tests/AutomationCommon.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHShipPilotTest, "GalaxyHaven.Server.ShipPilot",
+    EAutomationTestFlags::ServerContext | EAutomationTestFlags::EngineFilter)
+
+bool FGHShipPilotTest::RunTest(const FString&)
+{
+    FString Save;
+    FGuid Id;
+    if (!FParse::Value(FCommandLine::Get(), TEXT("GHSaveTest="), Save) ||
+        !FGuid::ParseExact(Save, EGuidFormats::Digits, Id) ||
+        !FGHCharacterRecord::Read.IsBound() || !FGHCharacterRecord::Write.IsBound()) return false;
+    struct FRun
+    {
+        double Start = FPlatformTime::Seconds();
+        double Launched = -1.;
+        bool bLanded = false;
+        bool bRenewed = false;
+    };
+    const auto Run = MakeShared<FRun>();
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Run]
+    {
+        if (FPlatformTime::Seconds() - Run->Start > 140.)
+        {
+            AddError(TEXT("飞船驾驶测试超时"));
+            return true;
+        }
+        for (const auto& Context : GEngine->GetWorldContexts())
+        {
+            auto* World = Context.World();
+            if (!World || World->GetNetMode() != NM_DedicatedServer) continue;
+            auto* PC = Cast<AGHInventoryPlayerController>(World->GetFirstPlayerController());
+            auto* Pawn = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
+            if (!Pawn) continue;
+            auto* Session = PC->FindComponentByClass<UGHPlayerSession>();
+            auto* Ship = PC->FindComponentByClass<UGHShipComponent>();
+            auto* Host = FGHGalaxyHost::For(*World);
+            auto* PortControl = PC->FindComponentByClass<UGHPlanetTravel>();
+            auto* Bag = PC->FindComponentByClass<UGHInventoryComponent>();
+            if (!TestTrue(TEXT("驾驶控制器和玩家会话已注册"), Host && PortControl && Bag &&
+                Ship && Session && Session->IsBound())) return true;
+            const auto& Log = Session->State();
+            auto& Move = *Pawn->GetCharacterMovement();
+            if (Run->Launched >= 0.)
+            {
+                const double Elapsed = World->GetTimeSeconds() - Run->Launched;
+                if (Pawn->IsPiloting())
+                {
+                    Run->bRenewed = Log.Ship.Fuel == 0;
+                    if (Run->bRenewed ? Elapsed < 9.9 || Elapsed > 21. : Elapsed > 11.)
+                    {
+                        AddError(TEXT("专服未按十秒一份燃油结算"));
+                        return true;
+                    }
+                    return false;
+                }
+                TestTrue(TEXT("悬停按期续航，耗尽后自动退出驾驶"), Run->bRenewed &&
+                    Elapsed >= 19.9 && !Log.Ship.Fuel && !Move.IsFlying() && Pawn->Actions().Allows(EGHMotion::Interact));
+                FGHCharacterRecord Saved;
+                TestTrue(TEXT("持久化船权、空油箱和已卸货背包"),
+                    FGHCharacterRecord::Read.Execute(Host->Seed, PC->AuthenticatedSlot(), Saved) &&
+                    Saved.Journal.Ship.bOwned && !Saved.Journal.Ship.Fuel && !Saved.Journal.Ship.Quantity &&
+                    !Saved.Journal.Wallet.Balance && Saved.Bag.Quantity(GH::Inventory::Wood) ==
+                    Bag->GetSnapshot().Quantity(GH::Inventory::Wood));
+                return true;
+            }
+            const auto* Port = AGHFieldStation::StationAt(*World, EGHStationSite::Port);
+            if (!Port) continue;
+            if (!AGHFieldStation::AtPort(*Pawn))
+            {
+                auto Anchor = Port->GetActorTransform();
+                Anchor.AddToTranslation(-Port->GetActorRightVector() * 140.);
+                GH::Planet::TransferToGround(*Pawn, Anchor, true);
+                return false;
+            }
+            if (!Pawn->CanTakeOff()) return false;
+            const int32 Life = Pawn->Actions().Life();
+            if (!Run->bLanded)
+            {
+                Ship->ServerPilot(Pawn, Life, true, Log.Revision);
+                if (!TestFalse(TEXT("未购船不能起飞"), Pawn->IsPiloting())) return true;
+                using A = EGHPortAction;
+                using namespace GH::Transit;
+                const auto& Stock = Bag->GetSnapshot();
+                auto Wallet = Log.Wallet;
+                Wallet.Balance = ShipPrice + 2;
+                Session->CommitWallet(Wallet);
+                GH::Inventory::FAmounts Delta{};
+                Delta[GH::Inventory::Wood] = 4;
+                FText Error;
+                if (!TestTrue(TEXT("准备木材"), Bag->ApplyMaterials(Delta, Stock.Revision, Error))) return true;
+                const int32 Wood = Stock.Quantity(GH::Inventory::Wood);
+                // 连续提交同一份预览，只有首个请求可改变船舱、背包和余额。
+                const auto SubmitTwice = [&](A Action, int32 Item, int32 Count)
+                {
+                    const int32 Before = Log.Revision, BagVersion = Stock.Revision, Layout = Stock.Layout.Version;
+                    for (int32 I = 0; I < 2; ++I)
+                        PortControl->ServerPort(Action, FString(), Item, Count, Before, BagVersion, Layout, 0);
+                    return Log.Revision == Before + 1;
+                };
+                if (!TestTrue(TEXT("购船与加油各付款一次"),
+                    SubmitTwice(A::BuyShip, INDEX_NONE, 0) && Log.Ship.bOwned && Log.Wallet.Balance == 2 &&
+                    Log.Ship.Fuel == InitialFuel && SubmitTwice(A::Refuel, INDEX_NONE, 2) &&
+                    Log.Ship.Fuel == InitialFuel + 2 && !Log.Wallet.Balance)) return true;
+                if (!TestTrue(TEXT("装货只从背包转出一次"),
+                    SubmitTwice(A::Load, GH::Inventory::Wood, 2) && Log.Ship.Material == GH::Inventory::Wood &&
+                    Log.Ship.Quantity == 2 && Stock.Quantity(GH::Inventory::Wood) == Wood - 2)) return true;
+                FGHCharacterRecord Loaded;
+                if (!TestTrue(TEXT("读回同一笔背包与船舱变更"),
+                    FGHCharacterRecord::Read.Execute(Host->Seed, PC->AuthenticatedSlot(), Loaded) &&
+                    Loaded.Journal.Ship.Quantity == 2 && Loaded.Bag.Quantity(GH::Inventory::Wood) == Wood - 2)) return true;
+                if (!TestTrue(TEXT("卸货后清空货舱，木材守恒"),
+                    SubmitTwice(A::Unload, GH::Inventory::Wood, 2) && !Log.Ship.Quantity &&
+                    Log.Ship.Material == INDEX_NONE && Stock.Quantity(GH::Inventory::Wood) == Wood)) return true;
+
+                // 仅将余油缩至三份以控制用例耗时，续航仍按真实专服时钟结算。
+                auto Equipped = Log;
+                Equipped.Ship.Fuel = 3;
+                ++Equipped.Revision;
+                Session->PublishSettlement(Equipped);
+                Ship->ServerPilot(Pawn, Life - 1, true, Log.Revision);
+                Ship->ServerPilot(Pawn, Life, true, Log.Revision - 1);
+                if (!TestTrue(TEXT("过期请求不扣油"), !Pawn->IsPiloting() && Log.Ship.Fuel == 3)) return true;
+                const int32 Revision = Log.Revision;
+                Ship->ServerPilot(Pawn, Life, true, Revision);
+                Ship->ServerPilot(Pawn, Life, true, Log.Revision);
+                if (!TestTrue(TEXT("起飞只扣一份油并禁止其他动作"), Pawn->IsPiloting() && Move.IsFlying() &&
+                    Log.Ship.Fuel == 2 && !Pawn->Actions().Allows(EGHMotion::Strike) &&
+                    !Pawn->Actions().Allows(EGHMotion::Interact) && !Pawn->Actions().Allows(EGHMotion::Equip))) return true;
+                Ship->ServerPilot(Pawn, Life, false, Revision);
+                if (!TestTrue(TEXT("降落不依赖旧日志且不重复扣油"), !Pawn->IsPiloting() &&
+                    !Move.IsFlying() && Log.Ship.Fuel == 2)) return true;
+                Run->bLanded = true;
+                return false;
+            }
+            Ship->ServerPilot(Pawn, Life, true, Log.Revision);
+            if (!TestTrue(TEXT("着地后重新起飞"), Pawn->IsPiloting() && Log.Ship.Fuel == 1)) return true;
+            Run->Launched = World->GetTimeSeconds();
+            return false;
+        }
+        return false;
+    }));
+    return true;
+}
+#endif

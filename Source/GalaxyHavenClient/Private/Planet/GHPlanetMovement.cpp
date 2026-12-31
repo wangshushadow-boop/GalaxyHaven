@@ -22,6 +22,13 @@ void SGHPlanetView::ApplyWalkInput()
 bool SGHPlanetView::HandleMovementKey(const FKeyEvent& Event)
 {
     const auto Key = Event.GetKey();
+    if (Key == EKeys::P && bNetworkPlayer)
+    {
+        if (!Event.IsRepeat() && (Walker->AntiGravity().Active() ||
+            (!Modes.Building() && !Modes.BagOpen() && !BlueprintControlsInput() && !EntryDrag().Pressed())))
+            Walker->AntiGravity().Toggle();
+        return true;
+    }
     if (Key == EKeys::LeftShift || Key == EKeys::RightShift)
     {
         Walker->SetSprinting(Walk.Shift(Key, Preferences->On(Setting::SprintToggle), Event.IsRepeat()));

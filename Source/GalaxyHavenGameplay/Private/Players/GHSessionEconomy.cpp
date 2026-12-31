@@ -1,4 +1,5 @@
 #include "Players/GHCharacterRecord.h"
+#include "Galaxy/GHPlayerIdentity.h"
 #include "Home/GHHome.h"
 #include "Planet/GHPlanetCatalog.h"
 
@@ -6,10 +7,24 @@
 void UGHPlayerSession::PublishSettlement(const FGHJournal& Saved)
 {
     const int64 Base = Journal.Wallet.PlayedMs;
+    Journal.Ship = Saved.Ship;
     Journal.Wallet = Saved.Wallet;
     Journal.Wallet.PlayedMs = Base;
     Journal.WalletChanged = Saved.WalletChanged;
     Journal.Revision = Saved.Revision;
+}
+
+bool UGHPlayerSession::BurnFuel(int32 Amount)
+{
+    if (!bBound || GetNetMode() != NM_DedicatedServer || !FGHCharacterRecord::Write.IsBound() || !Journal.CanAdvance() ||
+        !Journal.Ship.bOwned || Amount <= 0 || Amount > Journal.Ship.Fuel) return false;
+    const auto* Inventory = GetOwner()->FindComponentByClass<UGHInventoryComponent>();
+    auto Next = Journal;
+    Next.Ship.Fuel -= Amount;
+    ++Next.Revision;
+    if (!Inventory || !GH::Players::SaveCandidate(GetOwner(), Inventory->GetSnapshot(), Next)) return false;
+    PublishSettlement(Next);
+    return true;
 }
 
 // 仅换掉已提交的待领物资。保留本地尚未发奖的战斗凭据与去重序号。

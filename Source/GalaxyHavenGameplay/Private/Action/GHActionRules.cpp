@@ -166,7 +166,8 @@ namespace GH::Actions
         auto Spec = Rule(Request);
         Mask Tags = Pawn.Health() <= 0 ? Fallen : 0;
         if (Pawn.Mount().IsMounted()) Tags |= Riding;
-        if (Pawn.GetTraversal() != EGHTraversal::None) Tags |= Traversing;
+        if (Pawn.GetTraversal() != EGHTraversal::None || Pawn.IsPiloting() || Pawn.AntiGravity().Active())
+            Tags |= Traversing;
         // 瞬时操作只做查询，不为装备或工具制造第二个计时器。
         Slot Slots[3]{};
         Slots[0].excludes = 6;

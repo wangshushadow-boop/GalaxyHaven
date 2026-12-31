@@ -12,6 +12,24 @@
 
 namespace
 {
+    // 在 UE 扫掠前约束径向高度，保留切向驾驶。已越界的角色仍能下降。
+    FVector FlightDelta(const AGHPlanetCharacter& Pawn, FVector From, FVector Delta)
+    {
+        const auto& World = *Pawn.GetWorld();
+        const auto* State = World.GetGameState<AGHGalaxyGameState>();
+        const auto Field = State ? State->Planet().Terrain() : nullptr;
+        if (!Field) return FVector::ZeroVector;
+        const auto& Frame = State->Planet().Frame();
+        const double CeilingM = Field->OuterRadius() + (Pawn.IsPiloting() ? 50. : 12.);
+        const double Limit = FMath::Max(CeilingM, Frame.ToLocal(From).Size());
+        const FVector Target = Frame.ToLocal(From + Delta);
+        if (Target.SizeSquared() > Limit * Limit)
+            Delta = Frame.ToWorld(Target.GetClampedToMaxSize(Limit)) - From;
+        if (Pawn.AntiGravity().Active() && GH::Planet::CrossesProtected(World, From, From + Delta,
+            Pawn.GetCapsuleComponent()->GetScaledCapsuleRadius())) return FVector::ZeroVector;
+        return Delta;
+    }
+
     // 根位移不直接驱动胶囊。按出刀阶段限制玩家输入产生的步幅，原地挥击不会自动冲向目标。
     float SwordStepScale(const FGHActionView& Action)
     {
@@ -394,11 +412,15 @@ bool UGHPlanetMovement::EnsureSweep(FVector From, FVector To, double ExtraCm) co
 bool UGHPlanetMovement::MoveUpdatedComponentImpl(const FVector& Delta, const FQuat& NewRotation,
     bool bSweep, FHitResult* OutHit, ETeleportType Teleport)
 {
+    FVector Travel = Delta;
     if (UpdatedComponent && !Delta.IsZero())
     {
         // 平台带动、贴坡和碰撞滑动可能超出预计的中心轨迹。只对越界的实际位移补查。
         const FVector From = UpdatedComponent->GetComponentLocation();
-        const FVector To = From + Delta;
+        const auto* Pawn = IsFlying() ? Cast<AGHPlanetCharacter>(CharacterOwner) : nullptr;
+        if (Pawn && (Pawn->AntiGravity().Active() || Pawn->IsPiloting()) && Pawn->GetLocalRole() != ROLE_SimulatedProxy)
+            Travel = FlightDelta(*Pawn, From, Delta);
+        const FVector To = From + Travel;
         if ((!ReadyCenters.IsValid || !ReadyCenters.IsInsideOrOn(From) || !ReadyCenters.IsInsideOrOn(To)) &&
             !EnsureSweep(From, To, 0.))
         {
@@ -407,7 +429,7 @@ bool UGHPlanetMovement::MoveUpdatedComponentImpl(const FVector& Delta, const FQu
             return false;
         }
     }
-    return Super::MoveUpdatedComponentImpl(Delta, NewRotation, bSweep, OutHit, Teleport);
+    return Super::MoveUpdatedComponentImpl(Travel, NewRotation, bSweep, OutHit, Teleport);
 }
 
 void UGHPlanetMovement::UpdateClimb(AGHPlanetCharacter& Pawn, bool bWasClimbing)
@@ -567,6 +589,11 @@ void UGHPlanetMovement::PerformMovement(float DeltaSeconds)
 
 void UGHPlanetMovement::CalcVelocity(float Delta, float Friction, bool bFluid, float Braking)
 {
+    if (IsFlying())
+    {
+        const auto* Pawn = Cast<AGHPlanetCharacter>(CharacterOwner);
+        if (Pawn && Pawn->AntiGravity().Active()) Braking = 1800.f;
+    }
     if (Step.Action == EGHTraversal::None || Step.Action == EGHTraversal::Climb || !IsMovingOnGround())
         return Super::CalcVelocity(Delta,Friction,bFluid,Braking);
 
@@ -580,6 +607,13 @@ FRotator UGHPlanetMovement::ComputeOrientToMovementRotation(const FRotator& Curr
     const auto* Pawn = Cast<AGHPlanetCharacter>(CharacterOwner);
     if (Pawn)
     {
+        if (IsFlying() && (Pawn->AntiGravity().Active() || Pawn->IsPiloting()))
+        {
+            // 升降不改变航向，角色的上方始终指向本地球面法线。
+            const FVector Up = -GetGravityDirection();
+            const FVector Forward = FVector::VectorPlaneProject(Acceleration, Up);
+            return FRotationMatrix::MakeFromZX(Up, Forward.SizeSquared() > 1. ? Forward : Current.Vector()).Rotator();
+        }
         const auto Item = Pawn->HeldItem();
         if (GH::Planet::CanMelee(Item))
         {

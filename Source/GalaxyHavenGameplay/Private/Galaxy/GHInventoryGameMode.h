@@ -40,13 +40,14 @@ private:
     bool bWriteFailed = false;
     int32 PlayerSlot = INDEX_NONE;
     FGuid FlightId;
+    TOptional<FGHFlightPlan> FlightPlan;
     double FlightDeadline = 0.;
     FTimerHandle LoginTimer;
 
     UPROPERTY() TObjectPtr<UGHInventoryComponent> Inventory;
     UPROPERTY() TObjectPtr<UGHPlayerSession> Session;
 
-    void Transfer(const FString& Planet, int32 Port);
+    void Transfer(const FString& Planet, int32 Port, TOptional<FGHFlightPlan> Plan = {});
     void ReturnToHub();
     void ChooseLanding();
     void BeginRegion(int32 InRegion, FVector FocusCm);

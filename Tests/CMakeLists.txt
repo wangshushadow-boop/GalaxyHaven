@@ -11,6 +11,11 @@ if(MSVC)
     target_compile_options(game_rules INTERFACE /utf-8)
 endif()
 
+add_executable(transit_test transit_test.cpp)
+target_include_directories(transit_test PRIVATE ../Source/GalaxyHavenGameplay/Public)
+target_link_libraries(transit_test PRIVATE game_rules)
+add_test(NAME GalaxyHaven.Galaxy.Transit COMMAND transit_test)
+
 add_executable(farm_test farm_test.cpp)
 target_link_libraries(farm_test PRIVATE game_rules)
 add_test(NAME GalaxyHaven.Production.Farm COMMAND farm_test)

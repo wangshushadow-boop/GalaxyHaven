@@ -9,11 +9,19 @@
 #include "UI/Inventory/GHFieldPack.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Planet/GHPlanetCharacter.h"
+#include "Players/GHPlayerSession.h"
 
 #define LOCTEXT_NAMESPACE "GHFlightHUD"
 
 FText SGHPlanetView::HeldItemLabel() const
 {
+    if (Walker.IsValid() && Walker->IsPiloting())
+    {
+        const auto* Session = Player.IsValid() ? Player->FindComponentByClass<UGHPlayerSession>() : nullptr;
+        return FText::FromString(FString::Printf(TEXT("飞船  燃料 %d"), Session ? Session->State().Ship.Fuel : 0));
+    }
+    if (Walker.IsValid() && Walker->AntiGravity().Active())
+        return FText::FromString(FString::Printf(TEXT("反重力  %.1f 秒"), Walker->AntiGravity().SecondsLeft()));
     const FText Name = GH::Pack::Label(HeldEntry());
     if (!HasTerrainTool()) return Name;
     const auto Tool = GH::Planet::TerrainTool(Walker->HeldItem()).GetValue();
@@ -29,6 +37,14 @@ FText SGHPlanetView::HeldItemHint() const
     using GH::Pack::EEntry;
     const auto* Character = Walker.Get();
     const auto Held = Character ? Character->HeldItem() : EGHHeldItem::Empty;
+    if (Character && (Character->IsPiloting() || Character->AntiGravity().Active()))
+        return FText::Format(LOCTEXT("FlightControl", "W A S D 移动    {0} 上升    C 下降    {1}"),
+            Preferences->Label(EKeys::SpaceBar), Character->IsPiloting() ?
+                INVTEXT("O 降落    每 10 秒消耗 1 燃料") : INVTEXT("P 关闭"));
+    if (Character && Held == EGHHeldItem::Empty && Character->AntiGravity().EquippedPack() &&
+        !Character->Mount().IsMounted() && Character->CanFlyHere())
+        return FText::FromString(FString::Printf(TEXT("P 反重力    续航 %.1f 秒    保护区外起飞"),
+            Character->AntiGravity().SecondsLeft()));
     if (bNetworkPlayer && IsMouseLook() && Character &&
         GH::Planet::CanMelee(Held) && !Character->Mount().IsMounted())
     {

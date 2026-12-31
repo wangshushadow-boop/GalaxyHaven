@@ -239,7 +239,7 @@ namespace GH::Planet
                 Input.Health = Pawn->Health();
                 const auto Travel = Pawn->GetTraversal(&Input.TravelPhase);
                 if (Input.Health <= 0) Input.Base = EBase::Down;
-                else if (Pawn->Mount().IsMounted()) Input.Base = EBase::Mounted;
+                else if (Pawn->Mount().IsMounted() || Pawn->IsPiloting()) Input.Base = EBase::Mounted;
                 else if (Travel == EGHTraversal::Roll) Input.Base = EBase::Roll;
                 else if (Travel == EGHTraversal::Slide) Input.Base = EBase::Slide;
                 else if (Travel == EGHTraversal::Climb) Input.Base = EBase::Climb;
@@ -288,7 +288,7 @@ namespace GH::Planet
                 {
                     if (!GH::Mount::ApplyPose(Body,Pose)) Trace.Reason = TEXT("MountSkeleton");
                 }
-                else if ((Plan.Base == EBase::Travel && !Pawn->GetCharacterMovement()->IsFalling()) || Plan.Base == EBase::Slide)
+                else if (Plan.Base == EBase::Slide || (Plan.Base == EBase::Travel && Pawn->GetCharacterMovement()->IsMovingOnGround()))
                     AdjustTravelPose(Body,Pose);
                 Work.Apply(Body,Pose,Input,Plan,Library,Trace);
                 if (Plan.Base == EBase::Roll && Trace.Clip.IsNone()) AdjustTravelPose(Body,Pose);

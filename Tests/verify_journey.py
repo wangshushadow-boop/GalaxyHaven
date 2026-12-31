@@ -26,10 +26,10 @@ QUICK_CASES = ("Server", "JourneyIsolation", "Catalog", "TransactionReplay")
 JOURNEY = ("AirCombo", "HitFeedback", "HitControl", "HitRace", "MeleeInput", "MeleeCancel", "ArcheryInput", "Firearms", "ArcheryParty", "WildArchery", "ArcheryQuiver", "Archery", "ArcheryInterrupt", "WeaponArt", "PoseMix", "ProductionPose", "CraftAndWear", "HarvestRace", "FightAndLoot", "QuestTradeSkill", "TransactionReplay", "Mill", "BridgeWorkshop",
            "Actions", "Mount", "BeastAI", "PackHunt", "FieldHunt", "GatherQuest", "GatherOff", "WorkOrder", "Guard", "MultiHit", "JourneyIsolation", "Catalog", "CatalogReject")
 RECOVERY = ("FlightRecovery", "HomeTransfer")
-PUBLIC_CASES = ("Freight", "CharacterStore", "PlanetTravel", "FlightRecovery", "HubProtection", "FieldProtection", "Plaza", "A2Restore")
-NETWORK_CASES = ("Freight", "PlanetTravel", *RECOVERY, "PlayerSettings", "PoseFallback", "WorkPose", "ToolPose", "Traversal", "Gait", "Climb", "PackActions", "Terrain", "HomeReopen", "FieldPack", "Hotbar", "Wildlife")
+PUBLIC_CASES = ("AntiGravity", "ShipPilot", "Freight", "CharacterStore", "PlanetTravel", "FlightRecovery", "HubProtection", "FieldProtection", "Plaza", "A2Restore")
+NETWORK_CASES = ("AntiGravity", "Freight", "PlanetTravel", *RECOVERY, "PlayerSettings", "PoseFallback", "WorkPose", "ToolPose", "Traversal", "Gait", "Climb", "PackActions", "Terrain", "HomeReopen", "FieldPack", "Hotbar", "Wildlife")
 ITEM_RULES = ("Inventory.ItemCatalog", "Inventory.ItemReferences", "Inventory.EquipmentCraft")
-SERVER = (*ITEM_RULES, "Server.SaveIsolation", "Server.HomeRights", "Server.Farm", "Server.MarketTrade", "Inventory.Layout", "Inventory.EquipmentSlots", "Server.Philox", "Server.PlanetTravel", "Server.TrainingFight", "Server.OrderLoss",
+SERVER = (*ITEM_RULES, "Planet.GravityCell", "Server.SaveIsolation", "Server.HomeRights", "Server.Farm", "Server.MarketTrade", "Inventory.Layout", "Inventory.EquipmentSlots", "Server.Philox", "Server.PlanetTravel", "Server.TrainingFight", "Server.OrderLoss",
           "Server.ProductionPose", "Server.JourneyRoutes", "Journey.CatalogRules")
 
 
@@ -39,6 +39,7 @@ DEBUG_CASES = ("DebugSave", "HitDebug", "DebugAnimation", "DebugAnimationJoin", 
 
 SERVER_CASES = {
     "HubProtection": ("Server.PlanetProtection", "Server.Growth"),
+    "ShipPilot": ("Server.ShipPilot",),
     "CharacterStore": ("Server.CharacterStore",),
     "Plaza": ("Server.Plaza",),
     "FieldProtection": ("Server.PlanetProtection",),
@@ -65,11 +66,13 @@ SERVER_CASES = {
 def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traffic=False, quick=False, baseline=None,
              following=()):
     args = (port, lag_ms, variance_ms, max_fps, build_traffic, quick, baseline)
-    if case == "CharacterStore":
+    if case in ("CharacterStore", "ShipPilot"):
         run_id = secrets.token_hex(16).upper()
         folder = ROOT / "Saved/Automation" / run_id
         folder.mkdir(parents=True)
         try:
+            if case == "ShipPilot":
+                return run_session(editor, case, *args, restart=(run_id, 1))
             for step in range(3):
                 if step:
                     # 第二轮模拟主库未写入封存，第三轮恢复写入。仅操作本次测试专服的隔离存档。
@@ -165,7 +168,7 @@ def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traff
 def server_flags(case, automation, server_tests, build_traffic):
     # 旧建造、战斗样本保留在显式测试家园，公共流程使用正式默认入口。
     flags = []
-    if case in ("FieldProtection", "Freight"):
+    if case in ("FieldProtection", "Freight", "AntiGravity"):
         flags.append("-GHPlanet=A1")
     elif case not in PUBLIC_CASES:
         flags.extend(["-GHTestHome", "-GHPlanet=H1"])
@@ -248,9 +251,9 @@ def server_flags(case, automation, server_tests, build_traffic):
                       f"-ExecCmds={automation} ^GalaxyHaven.Server.HomeScene$"])
     if case in ("FieldPack", "Hotbar", "PlayerSettings"):
         flags.append("-GHFullBag")
-    if case in ("AllItems", "Firearms"):
+    if case in ("AllItems", "Firearms", "AntiGravity"):
         flags.append("-GHAllItems")
-    if case == "AllItems":
+    if case in ("AllItems", "AntiGravity"):
         flags.append("-GHWildPeace")
     if case in ("Mill", "FacilityVariant"):
         flags.append("-GHPlatformStock")
@@ -396,7 +399,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
         if restart:
             if step:
                 start("Client1", address, "-game", "-windowed", "-RenderOffscreen", "-ResX=1000", "-ResY=720")
-            return wait_for_tests([(log, "GalaxyHaven.Server.CharacterStore")], processes, timeout=180)
+            return wait_for_tests([(log, f"GalaxyHaven.Server.{case}")], processes, timeout=180)
         if case in RECOVERY:
             # 延迟客户端确认，确保专服可在提交前和提交后落地前分别注入断线。
             for visit in range(1, 5):
@@ -577,7 +580,7 @@ if __name__ == "__main__":
     local = ROOT.parent / "ThirdPart/UnrealEngine"
     if not os.environ.get("UE_ROOT") and not (root / "Engine").is_dir() and (local / "Engine").is_dir():
         root = local
-    scenarios = ("Server", "HubProtection", "FieldProtection", "ContactServer", "TrainingServer", "WildServer", "FieldHuntServer", "WildCombat", *JOURNEY, *EFFECT_CASES, *NETWORK_CASES)
+    scenarios = ("Server", "ShipPilot", "HubProtection", "FieldProtection", "ContactServer", "TrainingServer", "WildServer", "FieldHuntServer", "WildCombat", *JOURNEY, *EFFECT_CASES, *NETWORK_CASES)
     if args.suite:
         try:
             cases = select_cases(args.suite, args.level, args.changed_since, ROOT, tools)

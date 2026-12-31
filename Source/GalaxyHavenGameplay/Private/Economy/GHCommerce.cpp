@@ -62,7 +62,7 @@ void UGHCommerceComponent::ServerRequest_Implementation(const FGHCommerceRequest
     const auto* Station = AGHFieldStation::StationAt(*GetWorld(), EGHStationSite::Service);
     auto& Session = *PC->Session;
     const auto& Live = Session.State();
-    if (!Slot || Slot->Online.Get() != PC || PC->bWriteFailed || !Session.IsBound() || !State ||
+    if (!Slot || Slot->Online.Get() != PC || Slot->Flight.Id.IsValid() || PC->bWriteFailed || !Session.IsBound() || !State ||
         Slot->Current != State->GetChart().Generation.PlanetId || !State->Planet().Scene() ||
         !State->Planet().Scene()->IsReady() || !IsValid(Pawn) || Pawn->GetController() != PC ||
         Pawn->Health() <= 0 || !IsValid(Station) || Station != Live.Camp.Get() || !Station->InReach(*Pawn))
@@ -105,7 +105,10 @@ void UGHCommerceComponent::ServerRequest_Implementation(const FGHCommerceRequest
             Session.PublishSettlement(Record.Journal);
             if (bQueued) Session.PublishRewards(Record);
             Inventory.PublishSavedLayout(MoveTemp(Record.Bag));
-            Message = bQueued ? INVTEXT("退货已转入服务站待领，可按背包余量分次取回。") : INVTEXT("交易已结算。");
+            if (bQueued) Message = INVTEXT("货物已转入服务站待领，可按背包余量分次取回。");
+            else if (Intent.Action == A::Ship) Message = INVTEXT("已付货款及运费，到站后请在本站市场签收。");
+            else if (Intent.Action == A::Receive) Message = INVTEXT("已签收，货物已入包。");
+            else Message = INVTEXT("交易已结算。");
         }
         else Message = FText::FromString(Error);
     }

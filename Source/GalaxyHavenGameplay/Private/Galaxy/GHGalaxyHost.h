@@ -27,6 +27,7 @@ struct FGHPlayerSlot
         FGuid Id;
         FString Destination;
         double Deadline = 0.;
+        TOptional<FGHFlightPlan> Plan{};
     };
     enum class ELogin { Refused, Redirect, Prepare };
 
@@ -52,6 +53,9 @@ struct FGHGalaxyHost
 {
     GH::Home::FRegistry Homes;
     TSet<FString> FailedHomes; // 隔离或正在卸载的家园，在旧世界销毁前禁止复开。
+    GH::Transit::FQuote CheckFlight(int32 Id, const FString& From, const FString& To,
+        const FGHFlightPlan& Plan, const FGHJournal& Journal);
+    void RefreshHomes();
     bool Vacant(const FString& Planet) const;
     void Retire(const FString& Planet);
     uint32 Seed = 0;

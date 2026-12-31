@@ -6,6 +6,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/World.h"
+#include "GameFramework/CharacterMovementComponent.h"
 
 namespace GH::Mount
 {
@@ -38,10 +39,10 @@ namespace GH::Mount
     bool ApplyPose(USkeletalMeshComponent& Body, TArray<FTransform>& Pose)
     {
         auto* Player = Cast<AGHPlanetCharacter>(Body.GetOwner());
-        if (!Player || !Player->Mount().IsMounted() || !Body.GetSkeletalMeshAsset()) return false;
+        if (!Player || (!Player->Mount().IsMounted() && !Player->IsPiloting()) || !Body.GetSkeletalMeshAsset()) return false;
 
         const double Speed = Player->GetVelocity().Dot(Player->GetActorForwardVector());
-        if (auto* Wheel = Player->FindComponentByTag<UDynamicMeshComponent>(TEXT("MountWheel")))
+        if (auto* Wheel = Player->FindComponentByTag<UDynamicMeshComponent>(TEXT("MountWheel")); Wheel && Wheel->IsVisible())
         {
             // 轮缘沿地面滚动，使用角色的实际前向速度，静止时不会原地空转。
             const double Angle = Speed * Player->GetWorld()->GetDeltaSeconds() / 29.;
@@ -74,7 +75,7 @@ namespace GH::Mount
         Limbs[3].EndTurn = FRotationMatrix::MakeFromXY(-FVector::RightVector,-FVector::UpVector).ToQuat();
 
         // 消除跑步动画的交替迈步和根部起伏。下马后恢复动画蓝图本帧求得的姿态。
-        const double Lean = .15 + .15*FMath::Clamp(Speed/Player->Mount().SpeedLimit(),0.,1.);
+        const double Lean = .15 + .15*FMath::Clamp(Speed/FMath::Max(1.f, Player->GetCharacterMovement()->GetMaxSpeed()),0.,1.);
         const auto& Ref = Bones.GetRefBonePose();
         for (int32 I = 1; I < Pose.Num(); ++I)
         {

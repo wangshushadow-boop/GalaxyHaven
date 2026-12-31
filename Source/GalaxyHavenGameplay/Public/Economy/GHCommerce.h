@@ -8,7 +8,19 @@ struct FGHCharacterRecord;
 struct FGHJournal;
 
 UENUM()
-enum class EGHCommerceAction : uint8 { Refresh, Farm, SellRegional, List, Buy, Cancel, Claim };
+enum class EGHCommerceAction : uint8 { Refresh, Farm, SellRegional, List, Buy, Ship, Receive, Cancel, Claim };
+
+USTRUCT()
+struct GALAXYHAVENGAMEPLAY_API FGHDeliveryTerms
+{
+    GENERATED_BODY()
+    UPROPERTY() FString Origin;
+    UPROPERTY() FString Destination;
+    UPROPERTY() int32 Fee = 0;
+    UPROPERTY() int32 Seconds = 0;
+
+    bool operator==(const FGHDeliveryTerms&) const = default;
+};
 
 // 区域行显示剩余收购量，玩家行按整单成交。客户端只看到是否属于本人，不下发账号。
 USTRUCT()
@@ -23,6 +35,25 @@ struct GALAXYHAVENGAMEPLAY_API FGHMarketEntry
     UPROPERTY() bool bMine = false;
     UPROPERTY() bool bRegional = false;
     UPROPERTY() bool bSold = false;
+    UPROPERTY() FGHDeliveryTerms Delivery;
+    UPROPERTY() int64 ArrivesAt = 0;
+    UPROPERTY() bool bArrived = false;
+    UPROPERTY() bool bAvailable = false;
+
+    // 已售单只对待收款的卖家和待签收的买家可见。
+    bool Incoming() const { return bSold && !bMine; }
+
+    // 两端用同一份规则解释报价。提交时专服重新读单、报价并校验意图。
+    EGHCommerceAction ActionAt(int64 Now) const
+    {
+        using A = EGHCommerceAction;
+        if (!bAvailable) return A::Refresh;
+        if (bMine) return bSold || Now >= ExpiresAt ? A::Claim : A::Cancel;
+        if (Incoming()) return bArrived || Now >= ArrivesAt ? A::Receive : A::Refresh;
+        if (Now >= ExpiresAt) return A::Refresh;
+        if (bRegional) return A::SellRegional;
+        return Delivery.Origin == Delivery.Destination ? A::Buy : A::Ship;
+    }
 };
 
 USTRUCT()
@@ -32,6 +63,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHCommerceRequest
     UPROPERTY() EGHCommerceAction Action = EGHCommerceAction::Refresh;
     UPROPERTY() EGHFarmAction FarmAction = EGHFarmAction::BuildField;
     UPROPERTY() FGHFarmTerms FarmTerms;
+    UPROPERTY() FGHDeliveryTerms Delivery;
     UPROPERTY() int64 Id = 0;
     UPROPERTY() int64 ExpiresAt = 0;
     UPROPERTY() int32 Material = INDEX_NONE;
@@ -54,7 +86,7 @@ struct FGHRegionalDemand
 namespace GH::Commerce
 {
     GALAXYHAVENGAMEPLAY_API TConstArrayView<FGHRegionalDemand> Demand();
-    inline constexpr int32 MaxQuantity = 99, MaxUnitPrice = 10000, SellerLimit = 8, ListingHours = 24;
+    inline constexpr int32 MaxQuantity = 99, MaxUnitPrice = 10000, SellerLimit = 8, ShipmentLimit = 8, ListingHours = 24;
 
     DECLARE_DELEGATE_RetVal_FourParams(bool, FRead, uint32, int32, const FString&, TArray<FGHMarketEntry>&);
     DECLARE_DELEGATE_RetVal_SixParams(FString, FTrade, uint32, int32, const FString&, const FGHCommerceRequest&,
