@@ -88,6 +88,7 @@ int32 UGHJourney::Submit(FGHJourneyRequest Request, int32 PressId, AActor* Targe
     const auto& Journal = State();
     Request.Journal = Journal.Revision;
     auto* Pawn = CastChecked<APlayerController>(GetOwner())->GetPawn<AGHPlanetCharacter>();
+    if (!IsValid(Pawn) || !Pawn->CanSendInput()) return 0;
     if (Action == EGHAction::StartRecipe || Action == EGHAction::Collect)
     {
         if (Request.PlaceId == INDEX_NONE)
@@ -109,7 +110,7 @@ int32 UGHJourney::Submit(FGHJourneyRequest Request, int32 PressId, AActor* Targe
     }
     Request.Resource = IsValid(Journal.Camp) ? Journal.Camp->Revision : 0;
     Request.Building = StateActor->Planet().Structures().Revision();
-    Input.Capture(Request, Pawn, PressId, Target);
+    Input.Capture(Request, *Pawn, PressId, Target);
     Sent = MoveTemp(Request);
     ServerAct(Sent);
     return Sent.Id;
@@ -118,6 +119,13 @@ int32 UGHJourney::Submit(FGHJourneyRequest Request, int32 PressId, AActor* Targe
 void UGHJourney::ServerAct_Implementation(FGHJourneyRequest Request)
 {
     if (!Session || !Session->IsBound() || GetNetMode() != NM_DedicatedServer || !Authority.IsBound()) return;
+    // 请求号随控制器单调递增。重新绑定会话后，旧号仍过期，旧回执不再可读。
+    if (Binding != Session->BindingId())
+    {
+        Binding = Session->BindingId();
+        Receipts.Reset();
+        PendingWork = {};
+    }
     if (Request.Id <= Highest)
     {
         // 等待中的同一请求沿用原回执。不同内容仍交给去重逻辑拒绝。
@@ -125,8 +133,9 @@ void UGHJourney::ServerAct_Implementation(FGHJourneyRequest Request)
         return Respond(Request, {});
     }
     Highest = Request.Id;
+    const uint32 Original = Binding;
     const auto Result = Authority.Execute(*Session, Request);
-    if (PendingWork.Id != Request.Id) Respond(Request, Result);
+    if (Session->BindingId() == Original && PendingWork.Id != Request.Id) Respond(Request, Result);
 }
 
 bool UGHJourney::DeferWork(const FGHJourneyRequest& Request)
@@ -142,7 +151,7 @@ void UGHJourney::FinishWork(int32 Id, EGHResult Result)
     if (!Id || PendingWork.Id != Id) return;
     const auto Request = PendingWork;
     PendingWork = {};
-    if (IsRegistered() && IsValid(Session) && Session->IsBound()) Respond(Request, Result);
+    if (IsRegistered() && IsValid(Session) && Session->BindingId() == Binding) Respond(Request, Result);
 }
 
 void UGHJourney::Respond(const FGHJourneyRequest& Request, TOptional<EGHResult> Result)

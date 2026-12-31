@@ -97,7 +97,7 @@ bool FGHStockEditTest::RunTest(const FString&)
             if (Writer && !Run->bReplay)
             {
                 Run->bReplay=true;
-                Pawn->Construction().ServerQueryBuild(Run->Operation);
+                Pawn->Construction().ServerQueryBuild(Pawn->ControlId(), Run->Operation);
                 return false;
             }
             UE_LOG(LogTemp,Display,TEXT("NetworkStockEdit OK player=%d builder=%d rev=3 rod=%d wood=%d"),

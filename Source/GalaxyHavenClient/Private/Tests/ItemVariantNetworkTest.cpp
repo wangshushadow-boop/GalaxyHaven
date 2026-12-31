@@ -315,17 +315,17 @@ namespace GH::ItemVariantTest
                     if (Beast->Counterattacks() != 2) return false;
                     // 同帧松开再按下，旧按压的迟到松键不能解除新防御。
                     const int32 Previous = GuardPress;
-                    Guard->EndSwordGuard(*Local, Previous, Moves.Life(), Local->Hands().HeldEntry());
+                    Guard->EndSwordGuard(*Local, Previous, Moves.Life(), Local->Hands().HeldEntry(), Local->ControlId());
                     GuardPress = Guard->BeginSwordGuard(*Local);
                     if (GuardPress <= Previous) return Fail(TEXT("二次举剑复用了旧按压号"));
-                    Guard->EndSwordGuard(*Local, Previous, Moves.Life(), Local->Hands().HeldEntry());
+                    Guard->EndSwordGuard(*Local, Previous, Moves.Life(), Local->Hands().HeldEntry(), Local->ControlId());
                     Step = EStep::RaiseAgain;
                     break;
                 }
                 if (Local->Health() != Wounded + 4 || Beast->Health() != HealthLimit() - 40)
                     return Fail(TEXT("重放或持剑招架改变生命"));
                 // 不等空闲帧复制，专服必须先松防再接受攻击。
-                Guard->EndSwordGuard(*Local, GuardPress, Moves.Life(), Local->Hands().HeldEntry());
+                Guard->EndSwordGuard(*Local, GuardPress, Moves.Life(), Local->Hands().HeldEntry(), Local->ControlId());
                 return Strike(*Journey, EStep::Riposte);
             }
             case EStep::Riposte:

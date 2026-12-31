@@ -7,6 +7,7 @@ class AGHFieldStation;
 class AGHPlanetCharacter;
 class UGHInventoryComponent;
 class UGHPlayerSession;
+class FGHWorkBoard;
 struct FGHOffer;
 struct FWorkTicket;
 struct FWorkClaim;
@@ -34,8 +35,8 @@ public:
 
 private:
     static EGHResult StartWithWorker(UGHPlayerSession& Session, const GH::Journey::Server::FContext& C);
-    static EGHResult ProcessWork(UGHPlayerSession& Session, const FWorkTicket& Ticket, const FWorkSnapshot& Snapshot);
+    static EGHResult ProcessWork(FGHWorkBoard& Board, const FWorkTicket& Ticket, const FWorkSnapshot& Snapshot);
     static EGHResult CommitOrder(UGHPlayerSession& Session, UGHInventoryComponent& Inventory,
         AGHPlanetCharacter& Actor, int32 PlaceId, EGHAction Action, const FGHOffer* Recipe,
-        const FWorkSnapshot& Expected, const AGHFieldStation* Assigned = nullptr);
+        const FWorkSnapshot& Expected, TFunctionRef<bool(const AGHFieldStation&)> Authorized);
 };

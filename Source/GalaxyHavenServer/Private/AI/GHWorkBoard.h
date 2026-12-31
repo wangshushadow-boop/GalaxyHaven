@@ -27,6 +27,8 @@ struct FWorkTicket
     int32 PlaceId = 0;
     TWeakObjectPtr<AGHPlanetCharacter> Employer;
     int32 EmployerLife = 0;
+    uint32 EmployerControl = 0;
+    uint32 Binding = 0;
     bool bDispatched = false;
     bool operator==(const FWorkTicket& Other) const;
 };

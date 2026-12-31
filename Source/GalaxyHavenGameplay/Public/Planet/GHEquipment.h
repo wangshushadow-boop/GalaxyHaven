@@ -112,14 +112,14 @@ private:
     bool ApplyHeldEntry(GH::Pack::EEntry Entry, const UGHInventoryComponent* Bag);
     uint16 EquipRequest = 0;
     UFUNCTION(Server, Reliable)
-    void ServerEquip(uint8 Entry, int32 CatalogVersion, uint16 Request);
+    void ServerEquip(uint32 Control, uint8 Entry, int32 CatalogVersion, uint16 Request);
     UFUNCTION(Client, Reliable)
-    void ClientRestoreHands(uint8 Entry, uint16 Request);
+    void ClientRestoreHands(uint32 Control, uint8 Entry, uint16 Request);
 
     UPROPERTY(Replicated)
     bool bCarrying = false;
     UFUNCTION(Server, Reliable)
-    void ServerCarry(bool bEnable);
+    void ServerCarry(uint32 Control, bool bEnable);
     UFUNCTION(NetMulticast, Unreliable)
     void ReceiveGesture(FGHWorkCue Cue);
     int32 GestureSerial = 0;

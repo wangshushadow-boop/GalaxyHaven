@@ -74,21 +74,22 @@ public:
         const FVector* ExpectedHit = nullptr, FText* Feedback = nullptr);
 
     int32 SubmitTerrain(const FGHTerrainRequest& Request);
+    void ResetSession() { LastOperation = 0; LastCut = {}; }
 
 private:
+    friend class FGHHomeSceneTest;
     friend class FGHFirstFlightTest;
     AGHPlanetCharacter& Character() const;
 
     UFUNCTION(Server, Reliable)
-    void ServerEditTerrain(const FGHTerrainRequest& Request, int32 Operation);
+    void ServerEditTerrain(uint32 Control, const FGHTerrainRequest& Request, int32 Operation);
 
     UFUNCTION(Client, Reliable)
-    void ClientBrushResult(bool bSuccess, const FText& Message);
+    void ClientBrushResult(uint32 Control, bool bSuccess, const FText& Message);
 
     bool DrillObject(const FHitResult& Hit, const FGHTerrainRequest& Request,
         const GH::Planet::FTerrainBrush& Brush, FText& Feedback);
-    int32 NextOperation = 0;
-    int32 LastProcessed = 0;
+    int32 LastOperation = 0;
     GH::Planet::FDrillStroke LastCut;
     double NextEditTime = 0;
 };

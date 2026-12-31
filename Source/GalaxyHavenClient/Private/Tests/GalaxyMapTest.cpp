@@ -2550,7 +2550,7 @@ bool FGHWorkPoseTest::RunTest(const FString&)
             {
                 TestEqual(TEXT("新掉落的包裹只有一套外观"),TInlineComponentArray<UStaticMeshComponent*>(Item).Num(),3);
                 TestEqual(TEXT("扔出一份木材"),Stock.Quantity(GH::Inventory::Wood),Run->Wood-1);
-                Local->ServerPickUp(Item);
+                Local->ServerPickUp(Local->ControlId(), Local->Actions().Life(), Item);
                 ++Run->Step;
             }
             break;

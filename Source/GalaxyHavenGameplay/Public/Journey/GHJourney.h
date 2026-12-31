@@ -91,6 +91,7 @@ private:
     FGHReceipt Reply;
     FGHJourneyRequest Sent;
     FGHJourneyRequest PendingWork;
+    uint32 Binding = 0;
     void Respond(const FGHJourneyRequest& Request, TOptional<EGHResult> Result);
     FGHMotionInput Input;
     friend class FGHFieldHuntTest;

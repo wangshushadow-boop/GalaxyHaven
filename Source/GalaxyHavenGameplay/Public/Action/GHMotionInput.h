@@ -20,6 +20,8 @@ struct GALAXYHAVENGAMEPLAY_API FGHMotionIntent
     UPROPERTY() TObjectPtr<AGHPlanetCharacter> Fighter;
     UPROPERTY() TObjectPtr<AActor> Target;
     UPROPERTY() int32 Life = 0;
+    UPROPERTY() uint32 Control = 0;
+    void Capture(AGHPlanetCharacter& Actor);
     bool Matches(const AGHPlanetCharacter& Actor) const;
     bool operator==(const FGHMotionIntent&) const = default;
 };
@@ -27,7 +29,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHMotionIntent
 // 控制器跨角色存在。新角色不能沿用旧角色的按压目标或预测回执。
 struct FGHMotionInput
 {
-    void Capture(FGHJourneyRequest& Request, AGHPlanetCharacter* Pawn,
+    void Capture(FGHJourneyRequest& Request, AGHPlanetCharacter& Pawn,
         int32 PressId, AActor* Target);
     void Resolve(const FGHReceipt& Receipt, AActor* Owner) const;
 
@@ -38,4 +40,5 @@ private:
     TWeakObjectPtr<AActor> ChargeTarget;
     int32 ChargeEncounter = 0;
     int32 PredictingLife = 0;
+    uint32 PredictingControl = 0;
 };

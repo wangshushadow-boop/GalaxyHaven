@@ -7,11 +7,13 @@
 #include "EngineUtils.h"
 #include "Production/GHProductionPlans.h"
 #include "Engine/World.h"
+#include "Galaxy/GHGalaxyGameState.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Players/GHPlayerSession.h"
 #include "Journey/GHJourneyService.h"
+#include "Journey/GHJourneyHandlers.h"
 #include "Production/GHProductionService.h"
 #include "Misc/AutomationTest.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -32,7 +34,38 @@ namespace GH::WorkTests
         AGHPlanetCharacter* Pawn;
         UGHPlayerSession* Session;
         UGHInventoryComponent* Bag;
+
+        FGHJourneyRequest Request(A Action) const
+        {
+            const auto& J = Session->State();
+            const auto& Order = J.Production.Places[0].Order;
+            FGHJourneyRequest Intent;
+            Intent.Motion.Capture(*Pawn);
+            Intent.Action = Action;
+            Intent.Journal = J.Revision;
+            Intent.OrderId = Order.Id;
+            Intent.OrderStage = Order.Stage;
+            Intent.Inventory = Bag->GetSnapshot().Revision;
+            Intent.Layout = Bag->GetSnapshot().Layout.Version;
+            if (Action == A::StartRecipe)
+            {
+                auto* World = Session->GetWorld();
+                Intent.DefinitionId = SawPlank;
+                Intent.CatalogVersion = Journey::SelectDefinition(*World->GetGameState<AGHGalaxyGameState>(), Action, SawPlank).Version;
+                Intent.PriceVersion = Offers::QuoteVersion(Action, World, Intent.CatalogVersion);
+            }
+            return Intent;
+        }
     };
+
+    static bool Reserved(const FGHJournal& J)
+    {
+        const auto Pending = J.PendingGrants();
+        if (Pending.Orders.Num() != 1) return false;
+        const auto& Order = Pending.Orders[0];
+        // H1 公共工位不随租约封存，只预留成品，不预留重复退料。
+        return Order.Delivery.IsValidIndex(Plank) && Order.Delivery[Plank] == 1 && Order.Alternative.IsEmpty();
+    }
 
     // 静态夹具只验证同帧占位竞争。后半段从真实玩家请求驱动行走、撤销和重试。
     static AGHPlanetCharacter* AtSlot(AGHFieldStation& Station, double Side)
@@ -73,7 +106,7 @@ namespace GH::WorkTests
         int32 Journal = 0, Inventory = 0, Layout = 0, InitialWood = 0;
         TOptional<FWorkAssignment> Abandoned;
         TOptional<FWorkAssignment> Expiring;
-        FGHProductionOrder Planned;
+        FGHProductionOrder Manual;
         bool bCancelled = false, bWalking = false, bArrived = false;
 
         ~FRun()
@@ -128,7 +161,7 @@ bool FGHWorkBoardTest::RunTest(const FString&)
         if (!TestTrue(TEXT("玩家共享营地，工单各自独立"), Subsystem && !Workplace.Station &&
             Observer.Session->State().Camp == &Camp && !Observer.Session->State().Production.Places[0].Order.Id)) return true;
         auto& Board = Subsystem->Board();
-        if (Run->Planned.Id)
+        if (Run->Manual.Id)
         {
             const auto& Order = Workplace.Order;
             for (auto* Worker : TActorRange<AGHPlanetCharacter>(World))
@@ -150,15 +183,19 @@ bool FGHWorkBoardTest::RunTest(const FString&)
                 }
                 else if (!Run->bArrived)
                 {
+                    if (!TestTrue(TEXT("代工与手动开工的扣料、预留和版本增量一致"),
+                        Order.Stage == Run->Manual.Stage && Reserved(J) && J.Revision == Run->Journal + 4 &&
+                        Bag.Revision == Run->Inventory + 5 && Bag.Layout.Version == Run->Layout + 5 &&
+                        Bag.Quantity(Wood) == Run->InitialWood - 4)) return true;
                     Run->bArrived = FGHWorkSlots::Arrived(Camp, *Worker);
                     Worker->Destroy(); // 已提交后工人消失，完工仍归原计时器。
                 }
             }
             if (Order.Stage != EGHOrder::Ready) return false;
-            TestTrue(TEXT("代工重试仅提交一次，工时、材料及产出与手动试算一致"),
-                Run->bCancelled && Run->bWalking && Run->bArrived && Order.Id == Run->Planned.Id &&
-                Order.DurationMs == Run->Planned.DurationMs && Order.Inputs == Run->Planned.Inputs &&
-                Order.Outputs == Run->Planned.Outputs && J.Revision == Run->Journal + 5 &&
+            TestTrue(TEXT("代工重试仅提交一次，工时、材料及产出与手动开工一致"),
+                Run->bCancelled && Run->bWalking && Run->bArrived && Order.Id == Run->Manual.Id &&
+                Order.DurationMs == Run->Manual.DurationMs && Order.Inputs == Run->Manual.Inputs &&
+                Order.Outputs == Run->Manual.Outputs && Order.HomeId == Run->Manual.HomeId && J.Revision == Run->Journal + 5 &&
                 Bag.Revision == Run->Inventory + 5 && Bag.Layout.Version == Run->Layout + 5 &&
                 Bag.Quantity(Wood) == Run->InitialWood - 4 && Bag.Quantity(Plank) == 1 &&
                 !Observer.Session->State().Production.Places[0].Order.Id);
@@ -225,6 +262,26 @@ bool FGHWorkBoardTest::RunTest(const FString&)
                 J.Revision == Run->Journal && Bag.Revision == Run->Inventory && !Workplace.Order.Id)) return true;
             First.SetActorLocation(Here);
 
+            const auto BeforeControl = Owner.Request(A::StartRecipe);
+            const auto BeforeTicket = Board.Authorize(Session, First, Camp, A::StartRecipe, SawPlank);
+            if (!TestTrue(TEXT("换控前可认领"), BeforeTicket.IsSet())) return true;
+            const auto Previous = Board.TryClaim(BeforeTicket->JobId, First);
+            if (!TestTrue(TEXT("换控前可占位"), Previous && Board.TryOccupy(Previous->Claim))) return true;
+            auto* PC = Owner.Pawn->GetController();
+            PC->UnPossess();
+            PC->Possess(Owner.Pawn);
+            if (!TestTrue(TEXT("同人同角色重新接管，未提交的旧票与迟到开工均无效"),
+                Owner.Pawn->ControlId() != BeforeControl.Motion.Control && Owner.Pawn->Actions().Life() == BeforeControl.Motion.Life &&
+                Execute(*Previous) == R::Stale && FGHJourneyService::Decide(Session, BeforeControl) == R::Stale &&
+                J.Revision == Run->Journal && Bag.Revision == Run->Inventory && !Workplace.Order.Id)) return true;
+            const auto Manual = Owner.Request(A::StartRecipe);
+            auto Wrong = Manual;
+            Wrong.Motion.Capture(*Observer.Pawn);
+            if (!TestTrue(TEXT("不能借另一角色开工"), FGHJourneyService::Decide(Session, Wrong) == R::Stale)) return true;
+            Wrong = Manual;
+            --Wrong.Motion.Life;
+            if (!TestTrue(TEXT("旧生命请求不能开工"), FGHJourneyService::Decide(Session, Wrong) == R::Stale)) return true;
+
             const auto Job = Board.Authorize(Session, First, Camp, A::StartRecipe, SawPlank);
             if (!TestTrue(TEXT("开工授权绑定会话与工人"), Job && !Board.TryClaim(Job->JobId, Second) &&
                 !Board.Revoke(*Observer.Session, Job->JobId))) return true;
@@ -268,7 +325,8 @@ bool FGHWorkBoardTest::RunTest(const FString&)
             const auto Replayed = Execute(*Start);
             Owner.Bag->WearChanged = MoveTemp(OriginalWear);
             if (!TestTrue(TEXT("穿戴观察到整笔开工，重放不重复通知"), Notifications == 1 && bCommittedTogether)) return true;
-            if (!TestTrue(TEXT("重复提交只扣一次，开工锁定材料与时长"), Started == R::Success &&
+            if (!TestTrue(TEXT("同帧代工先提交，手动开工与重放不再扣料"), Started == R::Success &&
+                FGHJourneyService::Decide(Session, Manual) == R::Stale &&
                 Replayed == R::Success && Execute(Forged) == R::Stale && J.Revision == Run->Journal + 1 &&
                 Bag.Revision == Run->Inventory + 1 && Bag.Layout.Version == Run->Layout + 1 &&
                 Bag.Quantity(Wood) == Run->InitialWood - 2 && !Bag.Quantity(Plank) && Camp.IsOperating() &&
@@ -322,13 +380,11 @@ bool FGHWorkBoardTest::RunTest(const FString&)
             ChangePlanks(*Owner.Bag, -Capacity) && Execute(*Full) == R::NoRoom)) return true;
 
         // 在同一帧按同一份就绪快照竞争。玩家仍经原判定入口，工人另行申请取件授权。
-        FGHJourneyRequest Intent;
-        Intent.Action = A::Collect;
-        Intent.Journal = J.Revision;
-        Intent.OrderId = Workplace.Order.Id;
-        Intent.OrderStage = Workplace.Order.Stage;
-        Intent.Inventory = Bag.Revision;
-        Intent.Layout = Bag.Layout.Version;
+        auto Intent = Owner.Request(A::Collect);
+        --Intent.Motion.Life;
+        if (!TestTrue(TEXT("旧生命请求不能领取"), FGHJourneyService::Decide(Session, Intent) == R::Stale &&
+            Workplace.Order.Stage == EGHOrder::Ready && !Bag.Quantity(Plank))) return true;
+        Intent.Motion.Capture(*Owner.Pawn);
         Intent.PlaceId = MAX_int32;
         if (!TestTrue(TEXT("不认识的工位不能回退到营地领取"), FGHJourneyService::Decide(Session, Intent) == R::Stale &&
             Workplace.Order.Stage == EGHOrder::Ready && !Bag.Quantity(Plank))) return true;
@@ -348,19 +404,51 @@ bool FGHWorkBoardTest::RunTest(const FString&)
             Execute(*Full) == R::NoRoom && Execute(EmptyWorker) == R::Stale &&
             J.Revision == Run->Journal + 3 && Bag.Quantity(Plank) == 1)) return true;
         UE_LOG(LogTemp, Display, TEXT("ServerWorkBoard OK owner=%d order=1 wood=2 plank=1 retry=1 replay=1 race=1"), Owner.Id);
-        // H1 仅在开发测试可用。通过会话快照注入已雇农工，不改变正式租约或支付规则。
-        auto Next = Bag;
-        Run->Planned = Workplace.Order;
-        const auto* Line = GH::Offers::ResolveDefinition(A::StartRecipe, SawPlank, World);
-        if (!TestTrue(TEXT("同初始账本手动开工试算"), GH::Production::PlanOrder(
-            A::StartRecipe, Line, 0, Next, Run->Planned, World) == R::Success)) return true;
+        // 走换星的会话交接边界。刻意复用相同组件和角色，不依赖清理定时器、工人消失或库存变化。
+        Run->First = AtSlot(Camp, 60.);
+        if (!TestTrue(TEXT("交接前工人到场"), Run->First.IsValid())) return true;
+        const auto Before = Board.Authorize(Session, *Run->First.Get(), Camp, A::StartRecipe, SawPlank);
+        if (!TestTrue(TEXT("交接前获得授权"), Before.IsSet())) return true;
+        const auto Previous = Board.TryClaim(Before->JobId, *Run->First.Get());
+        if (!TestTrue(TEXT("交接前工位已占用"), Previous && Board.TryOccupy(Previous->Claim))) return true;
         FGHSessionSnapshot Saved;
+        FGHPlayerInventory Stock;
         Session.ReleasePlayer(Saved);
+        Owner.Bag->ReleasePlayer(Stock);
+        Owner.Bag->RestorePlayer(FGHPlayerInventory(Stock));
+        Session.RestorePlayer(FGHSessionSnapshot(Saved));
+        Owner.Bag->BindEquipment(*Owner.Pawn);
+        if (!TestTrue(TEXT("交接后旧票不能扣料，已完成回执不跨会话重放"),
+            Execute(*Previous) == R::Stale && Execute(*Full) == R::Stale && Bag.Revision == Run->Inventory + 4 &&
+            J.Revision == Run->Journal + 3 && !Camp.IsOperating())) return true;
+
+        // 同一 H1 账本先走手动生产入口，隔离玩家手势，再恢复快照让客户端发起真实代工。
+        const auto Rival = Board.Authorize(Session, *Run->First.Get(), Camp, A::StartRecipe, SawPlank);
+        if (!TestTrue(TEXT("新会话可以重新派工"), Rival.IsSet())) return true;
+        const auto Waiting = Board.TryClaim(Rival->JobId, *Run->First.Get());
+        if (!TestTrue(TEXT("认领时工单仍可开工"), Waiting && Board.TryOccupy(Waiting->Claim))) return true;
+        const auto Manual = Owner.Request(A::StartRecipe);
+        const auto& State = *World->GetGameState<AGHGalaxyGameState>();
+        const auto Recipe = GH::Journey::SelectDefinition(State, Manual.Action, SawPlank, Manual.CatalogVersion);
+        if (!TestTrue(TEXT("同帧手动先提交，代工失效，只扣一笔并预留交付"),
+            FGHProductionService::Execute(Session, {*Owner.Pawn, State, Manual, J, Recipe}) == R::Success &&
+            Execute(*Waiting) == R::Stale &&
+            J.Production.Places[0].Order.Stage == EGHOrder::Running && Reserved(J) && J.Revision == Run->Journal + 4 &&
+            Bag.Revision == Run->Inventory + 5 && Bag.Layout.Version == Run->Layout + 5 &&
+            Bag.Quantity(Wood) == Run->InitialWood - 4 && Camp.IsOperating())) return true;
+        Run->First->Destroy();
+        Run->Manual = J.Production.Places[0].Order;
+        FGHSessionSnapshot Discard;
+        FGHPlayerInventory Inventory;
+        Session.ReleasePlayer(Discard);
+        Owner.Bag->ReleasePlayer(Inventory);
+        Owner.Bag->RestorePlayer(MoveTemp(Stock));
         auto& Farm = Saved.Journal.Production.Farm;
         Farm.Field.bBuilt = Farm.bHired = true;
         Farm.ChangedAt = 1;
         Farm.MaterialLimit = Bag.MaterialLimit;
         Session.RestorePlayer(MoveTemp(Saved));
+        Owner.Bag->BindEquipment(*Owner.Pawn);
         return false;
     }));
     return true;

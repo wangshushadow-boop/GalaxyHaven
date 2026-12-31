@@ -20,6 +20,7 @@ EGHResult FGHJourneyService::Decide(UGHPlayerSession& Session, const FGHJourneyR
         !State->Planet().Scene()->IsReady() || !Player->HasAuthority() ||
         World->GetNetMode() != NM_DedicatedServer) return EGHResult::Invalid;
 
+    if (!Request.Motion.Matches(*Player)) return EGHResult::Stale;
     if (!GH::Home::Allowed(*PC, EGHHomeRight::Visit)) return EGHResult::Blocked;
     const auto Kind = Route(Request.Action);
     if (Kind == ERoute::Invalid) return EGHResult::Invalid;
@@ -45,6 +46,7 @@ EGHResult FGHJourneyService::Decide(UGHPlayerSession& Session, const FGHJourneyR
     }
 
     auto* Camp = Session.State().Camp.Get();
+    const auto Binding = Session.BindingId();
     EGHResult Result;
     switch (Kind)
     {
@@ -52,7 +54,7 @@ EGHResult FGHJourneyService::Decide(UGHPlayerSession& Session, const FGHJourneyR
     case ERoute::Melee: return GH::Combat::HandleMelee(*Player, Request);
     case ERoute::Training: return GH::Combat::HandleTraining(*Player, Request.Action, Request.Motion, Camp);
     case ERoute::Mount: return GH::Mount::HandleRide(*Player, Request.Action, Camp);
-    case ERoute::Skill: return GH::Skills::HandleDash(*Player, Request.Motion, Request.DefinitionId, Session.State().Skills);
+    case ERoute::Skill: return GH::Skills::HandleDash(*Player, Request.DefinitionId, Session.State().Skills);
     case ERoute::Learning: Result = GH::Skills::Purchase(Session, Context); break;
     case ERoute::Quest: Result = GH::Quests::HandleQuest(Session, Context); break;
     case ERoute::Trade: Result = GH::Economy::Trade(Session, Context); break;
@@ -64,6 +66,7 @@ EGHResult FGHJourneyService::Decide(UGHPlayerSession& Session, const FGHJourneyR
     case ERoute::Production: Result = FGHProductionService::Execute(Session, Context); break;
     default: return EGHResult::Invalid;
     }
-    if (Result == EGHResult::Success && IsValid(Camp)) GH::Action::ShowWorkGesture(*Player, *Camp, Request.Action);
+    if (Result == EGHResult::Success && IsValid(Camp) && IsValid(Player) && Binding == Session.BindingId() &&
+        Request.Motion.Matches(*Player)) GH::Action::ShowWorkGesture(*Player, *Camp, Request.Action);
     return Result;
 }

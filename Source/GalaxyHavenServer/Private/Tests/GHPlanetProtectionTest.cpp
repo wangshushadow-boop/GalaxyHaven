@@ -72,8 +72,7 @@ bool FGHPlanetProtectionTest::RunTest(const FString&)
         FGHJourneyRequest Attack;
         Attack.Action = EGHAction::Charge;
         Attack.Id = 1;
-        Attack.Motion.Fighter = Pawn;
-        Attack.Motion.Life = Pawn->Actions().Life();
+        Attack.Motion.Capture(*Pawn);
         Attack.Motion.PressEntry = Pawn->Hands().HeldEntry();
         TestTrue(TEXT("禁止蓄力，无残留动作或扣料"), FGHJourneyService::Decide(*Session, Attack) == EGHResult::Blocked &&
             !Pawn->Actions().AuthorityFrame().PressId && Bag->GetSnapshot().Revision == Stock);
@@ -94,6 +93,7 @@ bool FGHPlanetProtectionTest::RunTest(const FString&)
         StandAt(*Service);
         FGHJourneyRequest Request;
         Request.Id = 2;
+        Request.Motion.Capture(*Pawn);
         if (!TestTrue(TEXT("柜台可打开但不可登船或召唤"),
             !Station::AtPort(*Pawn) && !Station::AtTraining(*Pawn) &&
             FGHJourneyService::Decide(*Session, Request) == EGHResult::Success &&

@@ -71,6 +71,7 @@ namespace
         FGHJourneyRequest Intent;
         Intent.Id = 1;
         Intent.Action = EGHAction::Loot;
+        Intent.Motion.Capture(Pawn);
         Intent.Journal = J.Revision;
         Intent.Inventory = Stock.Revision;
         Intent.Layout = Stock.Layout.Version;

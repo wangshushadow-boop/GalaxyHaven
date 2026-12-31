@@ -171,6 +171,7 @@ namespace GH::JourneyIsolation
             {
                 if (!Instance || Moves.Current() != EGHMotion::Idle || Beast->Health() != 60) return false;
                 FGHJourneyRequest Collect;
+                Collect.Motion.Capture(*Local);
                 Collect.Action = A::Collect;
                 Collect.Id = Held.Id + 1;
                 Collect.Journal = State.Revision;

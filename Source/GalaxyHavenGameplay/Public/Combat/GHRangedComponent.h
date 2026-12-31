@@ -29,7 +29,7 @@ struct FGHBowPose
     UPROPERTY() double FiredAt = -1.;
     UPROPERTY() float Strength = 0;
     // 仅公开是否还能搭箭以及本次射击的冷却终点，箭袋数量仍只复制给持有人。
-    UPROPERTY() bool bHasArrow = true;
+    UPROPERTY() bool bHasArrow = false;
     UPROPERTY() double ReadyAt = 0.;
 };
 
@@ -61,6 +61,7 @@ public:
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     bool GetUse(float& Phase, FVector& Target) const;
 
+    void ResetControl(bool bSameOwner);
     void Reload();
     void UseFirearm(FVector TargetPoint, bool bReload = false);
     DECLARE_MULTICAST_DELEGATE_ThreeParams(FOnSurfaceHit, AGHPlanetCharacter&, FVector, FVector);
@@ -104,9 +105,9 @@ public:
     FVector ShotDirection(FVector TargetPoint) const;
     // 释放与取消共用同一可靠通道，重复或过期编号不再生效。
     UFUNCTION(Server, Reliable)
-    void ServerEndBow(int32 Request, bool bShoot, FVector_NetQuantize10 TargetPoint);
+    void ServerEndBow(uint32 Control, int32 Request, bool bShoot, FVector_NetQuantize10 TargetPoint);
     UFUNCTION(Server, Reliable)
-    void ServerMakeArrows(int32 ExpectedRevision);
+    void ServerMakeArrows(uint32 Control, int32 ExpectedRevision);
 
 private:
     virtual void InitializeComponent() override;
@@ -114,7 +115,7 @@ private:
     void StopUse();
     AGHPlanetCharacter& Character() const;
     UFUNCTION(Client, Reliable)
-    void ClientRefill(const FText& Message);
+    void ClientRefill(uint32 Control, const FText& Message);
 
     friend class FGHArcheryTest;
     friend class FGHDebugCombatTest;
@@ -122,11 +123,11 @@ private:
     FText Notice;
     double NoticeUntil = 0.;
     UFUNCTION(Server, Reliable)
-    void ServerBeginBow(int32 Request, int32 Life, int32 Seat, FVector_NetQuantizeNormal Direction);
+    void ServerBeginBow(uint32 Control, int32 Request, int32 Life, int32 Seat, FVector_NetQuantizeNormal Direction);
     UFUNCTION(Server, Unreliable)
-    void ServerAimBow(int32 Request, uint16 Sample, FVector_NetQuantizeNormal Direction);
+    void ServerAimBow(uint32 Control, int32 Request, uint16 Sample, FVector_NetQuantizeNormal Direction);
     UFUNCTION(Client, Reliable)
-    void ClientRejectBow(int32 Request, EGHBowBlock Block);
+    void ClientRejectBow(uint32 Control, int32 Request, EGHBowBlock Block);
     UPROPERTY(ReplicatedUsing=OnRep_Bow) FGHBowPose Bow;
     UFUNCTION() void OnRep_Bow(const FGHBowPose& Previous);
     UPROPERTY(Replicated) int32 Shots = 0;
@@ -148,7 +149,7 @@ private:
     float SightWeight = 0.f;
     FTimerHandle DrawWatch;
     TOptional<FVector> PendingBowTarget;
-    void FinishBowShot(int32 Request);
+    void FinishBowShot(uint32 Control, int32 Request);
     void CheckDraw();
     EGHBowBlock DrawBlock(FVector Direction) const;
     void StartDraw(int32 Request, FVector Direction);
@@ -173,17 +174,17 @@ private:
     UGHInventoryComponent* ValidateFirearm(uint8 Entry, int32 Life) const;
     void StartFirearm(const GH::Pack::FRangedProfile& Gun, FVector TargetPoint, bool bReload);
     void QueueAutoReload(const gametools::combat::Magazine& Magazine);
-    void AutoReload(uint8 Entry, int32 Life);
-    void StartReload(const GH::Pack::FRangedProfile& Gun, uint8 Entry, int32 Life);
-    void FinishReload(uint8 Entry, int32 Life);
+    void AutoReload(uint32 Control, uint8 Entry, int32 Life);
+    void StartReload(uint32 Control, const GH::Pack::FRangedProfile& Gun, uint8 Entry, int32 Life);
+    void FinishReload(uint32 Control, uint8 Entry, int32 Life);
     UFUNCTION(Client, Reliable)
-    void ClientAutoReload(uint8 Entry, int32 Life, float Started, float Duration);
+    void ClientAutoReload(uint32 Control, uint8 Entry, int32 Life, float Started, float Duration);
     UFUNCTION(Server, Reliable)
-    void ServerFirearm(uint8 Entry, int32 Life, uint32 Request, bool bReload, FVector_NetQuantize10 TargetPoint);
+    void ServerFirearm(uint32 Control, uint8 Entry, int32 Life, uint32 Request, bool bReload, FVector_NetQuantize10 TargetPoint);
     UFUNCTION(NetMulticast, Unreliable)
     void MulticastSurfaceHit(AActor* Moving, FVector_NetQuantize10 Point, FVector_NetQuantizeNormal Normal);
     UFUNCTION(Client, Reliable)
-    void ClientRejectFirearm(uint32 Request);
+    void ClientRejectFirearm(uint32 Control, uint32 Request);
     UFUNCTION(Server, Unreliable)
-    void ServerGunSight(uint8 Entry, FVector_NetQuantizeNormal Direction);
+    void ServerGunSight(uint32 Control, uint8 Entry, FVector_NetQuantizeNormal Direction);
 };

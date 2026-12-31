@@ -30,22 +30,24 @@ EGHResult FGHProductionService::StartWithWorker(UGHPlayerSession& Session, const
     auto* Board = FindWorkBoard(Session.GetWorld());
     auto* Station = C.Journal.Camp.Get();
     const auto& Intent = C.Intent;
-    const auto& Order = C.Journal.Production.Places[0].Order;
+    const auto Binding = Session.BindingId();
     if (!Board || !IsValid(Station) || !Station->InReach(C.Player) ||
         !GH::Home::Allowed(C.Player, EGHHomeRight::Manage)) return R::Blocked;
+    const auto& Order = C.Journal.Production.Places[0].Order;
     if (Order.Id != Intent.OrderId || Order.Stage != Intent.OrderStage) return R::Stale;
     if (!GH::Production::CanStartOrder(Order)) return R::Busy;
     auto* Journey = Session.GetOwner()->FindComponentByClass<UGHJourney>();
     if (!Journey || Journey->HasPendingWork()) return R::Busy;
-    const auto Life = C.Player.Actions().Life();
     auto* Worker = FGHWorkSlots::SpawnWorker(*Station);
     if (!IsValid(Worker)) return R::NotReady;
 
     // 生成角色会触发场景回调。保留发起时的授权、工单和报价，抵达后只能按这一笔请求提交。
     const auto* Inventory = UGHInventoryComponent::ForPlayer(C.Player);
-    const auto Checked = Inventory && IsValid(Journey) && IsValid(Station) && C.Player.GetController() == Session.GetOwner() &&
-        C.Player.Actions().Life() == Life && C.Journal.Camp == Station ?
+    auto Checked = Inventory && IsValid(Station) && C.Journal.Camp == Station ?
         GH::Players::CheckTransaction(C, &Inventory->GetSnapshot(), true) : R::Stale;
+    if (Checked == R::Success && (!IsValid(Worker) || !IsValid(Journey) || Session.BindingId() != Binding ||
+        !Intent.Motion.Matches(C.Player) || C.Player.GetController() != Session.GetOwner() ||
+        C.Journal.Camp != Station)) Checked = R::Stale;
     if (Checked == R::Success)
     {
         const FWorkSnapshot Expected{Intent.Journal, Intent.Inventory, Intent.Layout, Intent.OrderId,
@@ -54,7 +56,7 @@ EGHResult FGHProductionService::StartWithWorker(UGHPlayerSession& Session, const
         if (Ticket && UGHWorkApproach::Start(*Ticket, *Journey, Intent)) return R::Busy;
         if (Ticket) Board->Revoke(Session, Ticket->JobId);
     }
-    if (IsValid(Worker)) Worker->Destroy();
+    if (IsValid(Worker) && !Worker->GetController()) Worker->Destroy();
     return Checked == R::Success ? R::Blocked : Checked;
 }
 
@@ -77,17 +79,18 @@ EGHResult FGHProductionService::ExecuteWork(const FWorkTicket& Ticket, const FWo
 
     // 先匹配完整凭据和回执。只有新提交需要访问工人、设施与当前工单。
     if (const auto Existing = Board->BeginSubmission(Ticket, Snapshot, Claim)) return *Existing;
-    const auto Result = ProcessWork(*Session, Ticket, Snapshot);
+    const auto Result = ProcessWork(*Board, Ticket, Snapshot);
     Board->FinishSubmission(Ticket.JobId, Result);
     return Result;
 }
 
-EGHResult FGHProductionService::ProcessWork(UGHPlayerSession& Session, const FWorkTicket& Ticket, const FWorkSnapshot& Snapshot)
+EGHResult FGHProductionService::ProcessWork(FGHWorkBoard& Board, const FWorkTicket& Ticket, const FWorkSnapshot& Snapshot)
 {
     using namespace GH::Journey;
     using namespace GH::Journey::Server;
     using R = EGHResult;
 
+    auto& Session = *Ticket.Session.Get();
     auto& Worker = *Ticket.Worker.Get();
     auto& Station = *Ticket.Station.Get();
     const auto& J = Session.State();
@@ -106,8 +109,8 @@ EGHResult FGHProductionService::ProcessWork(UGHPlayerSession& Session, const FWo
         if (GH::Offers::QuoteVersion(Ticket.Action, World, Selection.Version) != Snapshot.PriceVersion) return R::Stale;
     }
     const auto Result = CommitOrder(Session, *Inventory, Worker, Ticket.PlaceId, Ticket.Action, Selection.Line,
-        Snapshot, &Station);
-    if (Result == R::Success && Ticket.Session.IsValid())
+        Snapshot, [&](const AGHFieldStation& Selected) { return &Selected == &Station && Board.IsAuthorized(Ticket); });
+    if (Result == R::Success && Ticket.Session.IsValid() && Session.BindingId() == Ticket.Binding)
     {
         // 库存提交可能触发同步回调，手势不能落到重生后的工人身上。
         if (Ticket.Worker.IsValid() && Worker.Actions().Life() == Ticket.WorkerLife && Ticket.Station.IsValid())
@@ -115,7 +118,8 @@ EGHResult FGHProductionService::ProcessWork(UGHPlayerSession& Session, const FWo
         if (auto* Owner = Session.GetOwner(); IsValid(Owner))
         {
             auto* Employer = Ticket.Employer.Get();
-            if (Ticket.bDispatched && Employer && Employer->Actions().Life() == Ticket.EmployerLife &&
+            if (Ticket.bDispatched && Employer && Employer->MatchesControl(Ticket.EmployerControl) &&
+                Employer->Actions().Life() == Ticket.EmployerLife &&
                 Employer->GetController() == Owner && Ticket.Station.IsValid())
                 GH::Action::ShowWorkGesture(*Employer, Station, Ticket.Action);
             Owner->ForceNetUpdate();

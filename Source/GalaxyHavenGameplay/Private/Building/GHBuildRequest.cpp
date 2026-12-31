@@ -152,38 +152,40 @@ int32 UGHConstructionComponent::SubmitWinchControl(EGHBuildAction Action)
 int32 UGHConstructionComponent::SubmitBuild(const FGHBuildRequest& Request)
 {
     auto& Pawn = Character();
-    if (!Pawn.IsLocallyControlled() || Pawn.HasAuthority() || NextBuildOperation == MAX_int32) return 0;
+    if (!Pawn.CanSendInput() || LastOperation == MAX_int32) return 0;
     if (Request.Action == EGHBuildAction::Block && GH::Building::Block::IsShot(GH::Building::Block::ETool(Request.BlockTool)) &&
         Pawn.HeldItem() == EGHHeldItem::BlockGun) Pawn.Hands().StartUse(Request.Hit);
 #if WITH_DEV_AUTOMATION_TESTS
     if (GH::Building::Baseline::Enabled())
     {
         // 用本机时钟量到首次回执，查询和重放不重复计时。
-        BuildSent.Remove(NextBuildOperation+1-64);
-        BuildSent.Emplace(NextBuildOperation+1,TPair<double,EGHBuildPattern>(FPlatformTime::Seconds(),Request.Pattern));
+        BuildSent.Remove(LastOperation+1-64);
+        BuildSent.Emplace(LastOperation+1,TPair<double,EGHBuildPattern>(FPlatformTime::Seconds(),Request.Pattern));
     }
 #endif
-    ServerBuild(Request, ++NextBuildOperation);
-    return NextBuildOperation;
+    ServerBuild(Pawn.ControlId(), Request, ++LastOperation);
+    return LastOperation;
 }
 
-void UGHConstructionComponent::ServerQueryBuild_Implementation(int32 Operation)
+void UGHConstructionComponent::ServerQueryBuild_Implementation(uint32 Control, int32 Operation)
 {
-    if (Operation <= 0) return;
+    if (Operation <= 0 || !Character().MatchesControl(Control)) return;
     // 查询不创建回执、不消耗操作号，也不触发施工或动作。
     if (const auto* Receipt = BuildReceipts.Find(Operation))
     {
         const auto& R = Receipt->Reply;
-        ClientBuildResult(Operation,R.PieceId,R.Revision,uint8(R.Result),true,R.Action,R.InventoryRevision);
+        ClientBuildResult(Control, Operation,R.PieceId,R.Revision,uint8(R.Result),true,R.Action,R.InventoryRevision);
         return;
     }
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    ClientBuildResult(Operation,0,State ? State->Planet().Structures().Revision() : 0,
+    ClientBuildResult(Control, Operation,0,State ? State->Planet().Structures().Revision() : 0,
         uint8(GH::Building::EPlacement::Stale),true,EGHBuildAction::Place,0);
 }
 
-void UGHConstructionComponent::ServerBuild_Implementation(const FGHBuildRequest& Request, int32 Operation)
+void UGHConstructionComponent::ServerBuild_Implementation(uint32 Control, const FGHBuildRequest& Request, int32 Operation)
 {
+    auto& Pawn = Character();
+    if (!Pawn.MatchesControl(Control)) return;
     // 可靠 RPC 在同一角色通道按序到达。先查回执再复核版本，窗口外的旧号也不能再次执行。
     FGHBuildReply Reply;
     Reply.Operation = Operation;
@@ -200,18 +202,17 @@ void UGHConstructionComponent::ServerBuild_Implementation(const FGHBuildRequest&
             Reply.Action = Request.Action;
         }
     }
-    else if (Operation > 0 && Operation <= LastProcessedBuild)
+    else if (Operation > 0 && Operation <= LastOperation)
     {
         // 已处理但回执已过期。按查询落空回应，不重放动作，也不占用新的操作号。
         Reply.Result = GH::Building::EPlacement::Stale;
         Reply.Revision = State ? State->Planet().Structures().Revision() : 0;
         Reply.bReplay = true;
     }
-    else if (Operation > 0 && LastProcessedBuild < MAX_int32 && Operation == LastProcessedBuild + 1)
+    else if (Operation > 0 && LastOperation < MAX_int32 && Operation == LastOperation + 1)
     {
-        LastProcessedBuild = Operation;
+        LastOperation = Operation;
         Reply.Action = Request.Action;
-        auto& Pawn = Character();
         const auto* Controller = Pawn.GetController();
 #if WITH_DEV_AUTOMATION_TESTS
         const auto* Inventory = GH::Building::Baseline::Enabled() ? UGHInventoryComponent::ForPlayer(Pawn) : nullptr;
@@ -226,6 +227,7 @@ void UGHConstructionComponent::ServerBuild_Implementation(const FGHBuildRequest&
             (!Request.IsBlueprintAction() && !Sync->Covers(FBox(Request.Hit,Request.Hit), 1.))))
             Reply.Result = GH::Building::EPlacement::Stale;
         else if (BuildAuthority.IsBound()) Reply.Result = BuildAuthority.Execute(Pawn, Request, Reply.PieceId);
+        if (!Pawn.MatchesControl(Control)) return;
         if (Reply.Result == GH::Building::EPlacement::Ready && State && State->Planet().Role() == EGHPlanetRole::Home &&
             !GH::Players::CommitCharacter(Pawn.GetController())) return;
 #if WITH_DEV_AUTOMATION_TESTS
@@ -257,12 +259,13 @@ void UGHConstructionComponent::ServerBuild_Implementation(const FGHBuildRequest&
         *GetOwner()->GetName(), Operation, Request.TargetId, Request.Kind, Request.Revision, Request.TerrainRevision,
         int32(Reply.Result), Reply.PieceId, Reply.Revision, Reply.bReplay, int32(Reply.Action),
         *BuildFeedback(Reply.Action,Reply.Result).ToString());
-    ClientBuildResult(Operation, Reply.PieceId, Reply.Revision, uint8(Reply.Result), Reply.bReplay, Reply.Action, Reply.InventoryRevision);
+    ClientBuildResult(Control, Operation, Reply.PieceId, Reply.Revision, uint8(Reply.Result), Reply.bReplay, Reply.Action, Reply.InventoryRevision);
 }
 
-void UGHConstructionComponent::ClientBuildResult_Implementation(int32 Operation, int32 PieceId, int32 Revision,
+void UGHConstructionComponent::ClientBuildResult_Implementation(uint32 Control, int32 Operation, int32 PieceId, int32 Revision,
     uint8 Result, bool bReplay, EGHBuildAction Action, int32 InventoryRevision)
 {
+    if (!Character().MatchesControl(Control)) return;
     const auto Status = static_cast<GH::Building::EPlacement>(Result);
 #if WITH_DEV_AUTOMATION_TESTS
     if (const auto* Sent = BuildSent.Find(Operation))

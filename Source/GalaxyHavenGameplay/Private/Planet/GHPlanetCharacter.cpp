@@ -288,15 +288,29 @@ void AGHPlanetCharacter::BeginPlay()
 void AGHPlanetCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+    DOREPLIFETIME_CONDITION(AGHPlanetCharacter, ControlEpoch, COND_OwnerOnly);
     DOREPLIFETIME(AGHPlanetCharacter, Traversal);
     DOREPLIFETIME(AGHPlanetCharacter, ShipPhase);
     DOREPLIFETIME_CONDITION(AGHPlanetCharacter, AirJumpStarted, COND_SimulatedOnly);
     DOREPLIFETIME(AGHPlanetCharacter, SprintOverride);
 }
 
+bool AGHPlanetCharacter::MatchesControl(uint32 Control) const
+{
+    const auto* OwnerController = GetController();
+    return Control && Control == ControlEpoch && !IsActorBeingDestroyed() && IsValid(OwnerController) &&
+        !OwnerController->IsActorBeingDestroyed() && OwnerController->GetPawn() == this &&
+        (HasAuthority() || IsLocallyControlled());
+}
+
 void AGHPlanetCharacter::PossessedBy(AController* NewController)
 {
+    if (!++ControlEpoch) ++ControlEpoch;
     Super::PossessedBy(NewController);
+    const bool bSameOwner = SkillOwner.Get() == NewController;
+    Ranged().ResetControl(bSameOwner);
+    ResetTools();
+    if (!bSameOwner) Actions().NextSwordParryMs = 0;
     Abilities->InitAbilityActorInfo(this, this);
     TConstArrayView<int32> Learned;
     if (auto* PC = Cast<APlayerController>(NewController))
@@ -310,31 +324,52 @@ void AGHPlanetCharacter::PossessedBy(AController* NewController)
             *NewController->GetName(), *GetName());
 }
 
+void AGHPlanetCharacter::ResetTools()
+{
+    Construction().ResetSession();
+    TerrainTool().ResetSession();
+    Hands().ReleaseEquipment();
+    FeedbackUntil = 0.;
+    bRejected = false;
+}
+
+// 只通知新操作者。即使同帧换回原角色、Controller 没发生可见变化，也要丢弃旧预测。
+void AGHPlanetCharacter::OnRep_ControlEpoch()
+{
+    Actions().ResetPrediction();
+    Ranged().ResetControl(false);
+    ResetTools();
+}
+
 void AGHPlanetCharacter::OnRep_Controller()
 {
     Super::OnRep_Controller();
     if (!IsLocallyControlled())
     {
+        if (GetLocalRole() == ROLE_SimulatedProxy) ControlEpoch = 0;
+        Actions().ResetPrediction();
         Construction().ResetSession();
-        Actions().Clear();
     }
     Abilities->InitAbilityActorInfo(this, this);
 }
 
-void AGHPlanetCharacter::ServerPickUp_Implementation(AGHGroundItem* Item, int32 DrawRequest)
+void AGHPlanetCharacter::ServerPickUp_Implementation(uint32 Control, int32 Life, AGHGroundItem* Item, int32 DrawRequest)
 {
+    if (!MatchesControl(Control) || Life != Actions().Life()) return;
     // 旧拾取请求不能取消之后才开始的拉弓。
-    if (Ranged().DrawingBow() && Ranged().BowRequest() != DrawRequest) return ClientPickupFailed(EGHResult::Stale);
+    if (Ranged().DrawingBow() && Ranged().BowRequest() != DrawRequest) return ClientPickupFailed(Control, EGHResult::Stale);
     auto* Bag = UGHInventoryComponent::ForPlayer(*this);
-    if (!Bag) return ClientPickupFailed(EGHResult::Stale);
+    if (!Bag) return ClientPickupFailed(Control, EGHResult::Stale);
     const auto Result = Bag->PickUp(Item);
-    if (Result != EGHResult::Success) return ClientPickupFailed(Result);
+    if (Result != EGHResult::Success) return ClientPickupFailed(Control, Result);
+    if (!MatchesControl(Control) || Life != Actions().Life()) return;
     Ranged().CancelBow();
     Hands().ShowGesture(EGHWorkGesture::Pickup);
 }
 
-void AGHPlanetCharacter::ClientPickupFailed_Implementation(EGHResult Result)
+void AGHPlanetCharacter::ClientPickupFailed_Implementation(uint32 Control, EGHResult Result)
 {
+    if (!MatchesControl(Control)) return;
     ShowToolFeedback(false, GH::Interaction::Failure(GH::Interaction::EVerb::PickUp, Result), 2.);
 }
 
@@ -346,10 +381,9 @@ void AGHPlanetCharacter::UnPossessed()
     {
         if (auto* Bag = PC->FindComponentByClass<UGHInventoryComponent>()) Bag->UnbindEquipment(*this);
     }
-    Construction().ResetSession();
     SetDebugSprint(0.f);
     CancelActions();
-    Hands().ReleaseEquipment();
+    ResetTools();
     Ranged().SetArrowAvailability(false);
     WinchTool().Release(TEXT("unpossessed"));
     Super::UnPossessed();

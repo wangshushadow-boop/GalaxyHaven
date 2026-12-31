@@ -948,6 +948,7 @@ namespace GH::JourneyTests
                 // 已连接的 Open 不改变版本，连续请求使原领取回执离开缓存。
                 FGHJourneyRequest Open;
                 Open.Action = Action::Open;
+                Open.Motion = Request.Motion;
                 Open.Journal = State.Revision;
                 Open.Inventory = Bag.Revision;
                 Open.Layout = Bag.Layout.Version;

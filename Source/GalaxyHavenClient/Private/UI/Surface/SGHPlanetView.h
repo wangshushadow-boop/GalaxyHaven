@@ -318,6 +318,7 @@ private:
     TWeakObjectPtr<UGHDistantPlanet> DistantPlanet;
     TStrongObjectPtr<UMaterialInterface> TerrainMaterial;
     TWeakObjectPtr<AGHPlanetCharacter> Walker;
+    uint32 WalkerControl = 0;
     GH::Planet::FExplorerSuit Suit;
     GH::Planet::FWalkInput Walk;
     bool bCharacterFailed = false;

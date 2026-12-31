@@ -76,11 +76,7 @@ bool FGHSkillGrantTest::RunTest(const FString&)
             Intent.DefinitionId = Id;
             Intent.CatalogVersion = Catalog.Version;
             Intent.PriceVersion = GH::Offers::QuoteVersion(Action, World, Catalog.Version);
-            if (Action == A::Dash)
-            {
-                Intent.Motion.Fighter = Pawn;
-                Intent.Motion.Life = Pawn->Actions().Life();
-            }
+            Intent.Motion.Capture(*Pawn);
             return FGHJourneyService::Decide(*Session, Intent);
         };
 
@@ -111,6 +107,11 @@ bool FGHSkillGrantTest::RunTest(const FString&)
             Pawn->DashCooldownMs(Dash) > 0)) return false;
         const int64 Cooldown = Pawn->DashCooldownMs(Dash);
         const int32 Stamina = Pawn->Stamina();
+        FGHJourneyRequest Prior;
+        Prior.Action = A::Dash;
+        Prior.DefinitionId = Dash;
+        Prior.CatalogVersion = Catalog.Version;
+        Prior.Motion.Capture(*Pawn);
         PC->UnPossess();
         if (!TestTrue(TEXT("释放控制时解除两个订阅，保留背包"),
             !Bag->WearChanged.IsBound() && !Bag->ArrowAvailabilityChanged.IsBound() &&
@@ -122,6 +123,26 @@ bool FGHSkillGrantTest::RunTest(const FString&)
             Pawn->KnowsDash(Dash) && !Pawn->HasSkill(LightStep) && Pawn->DashCooldownMs(Dash) == Cooldown &&
             Request(A::Dash, Dash) == R::Cooldown && Journal.Wallet.Balance == Balance &&
             Journal.Revision == Before + 4)) return false;
+
+        Prior.Id = ++Sequence;
+        if (!TestTrue(TEXT("同人同角色同生命重新接管，旧控制期的首次请求仍须拒绝"),
+            Prior.Motion.Life == Pawn->Actions().Life() && Prior.Motion.Control != Pawn->ControlId() &&
+            FGHJourneyService::Decide(*Session, Prior) == R::Stale && Pawn->Stamina() == Stamina &&
+            Pawn->DashCooldownMs(Dash) == Cooldown)) return false;
+
+        auto& Moves = Pawn->Actions();
+        if (!TestTrue(TEXT("新控制期开始一次蓄力"), Moves.Press(++Sequence, nullptr))) return false;
+        Prior.Motion.ChargeId = Sequence;
+        Prior.DefinitionId = Prior.CatalogVersion = 0;
+        for (auto Action : {A::CancelCharge, A::ReleaseCharge})
+        {
+            Prior.Action = Action;
+            Prior.Id = ++Sequence;
+            if (!TestTrue(TEXT("旧控制期的取消和松键不得清空同编号的新按压"),
+                FGHJourneyService::Decide(*Session, Prior) == R::Stale &&
+                Moves.AuthorityFrame().PressId == Prior.Motion.ChargeId)) return false;
+        }
+        Moves.CancelPress(Prior.Motion.ChargeId);
 
         Replacement = World->SpawnActor<AGHPlanetCharacter>(Origin + FVector(0, 150, 0), FRotator::ZeroRotator);
         if (!TestNotNull(TEXT("创建新角色"), Replacement)) return false;
@@ -140,13 +161,12 @@ bool FGHSkillGrantTest::RunTest(const FString&)
         Old.DefinitionId = Dash;
         Old.CatalogVersion = Catalog.Version;
         Old.Journal = Journal.Revision;
-        Old.Motion.Fighter = Pawn;
-        Old.Motion.Life = Pawn->Actions().Life();
+        Old.Motion.Capture(*Pawn);
         Old.Id = ++Sequence;
         if (!TestTrue(TEXT("相同生命代次的旧角色不能施放"),
             FGHJourneyService::Decide(*Session, Old) == R::Stale)) return false;
-        Old.Motion.Fighter = Replacement;
-        Old.Motion.Life = Replacement->Actions().Life() - 1;
+        Old.Motion.Capture(*Replacement);
+        --Old.Motion.Life;
         Old.Id = ++Sequence;
         if (!TestTrue(TEXT("上一条生命的施放不消耗当前技能"),
             FGHJourneyService::Decide(*Session, Old) == R::Stale && !Replacement->DashCooldownMs(Dash))) return false;

@@ -23,11 +23,11 @@ public:
     UGHSwordGuard();
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     int32 BeginSwordGuard(AGHPlanetCharacter& Fighter);
-    void EndSwordGuard(AGHPlanetCharacter& Fighter, int32 Press, int32 Life, uint8 Entry);
+    void EndSwordGuard(AGHPlanetCharacter& Fighter, int32 Press, int32 Life, uint8 Entry, uint32 Control);
     const FGHGuardReceipt& LastGuard() const { return GuardReceipt; }
 
 private:
-    UFUNCTION(Server, Reliable) void ServerSwordGuard(AGHPlanetCharacter* Fighter, bool bRaised, int32 Press, int32 ExpectedLife, uint8 Entry);
+    UFUNCTION(Server, Reliable) void ServerSwordGuard(AGHPlanetCharacter* Fighter, bool bRaised, int32 Press, int32 ExpectedLife, uint8 Entry, uint32 Control);
     UPROPERTY(Replicated) FGHGuardReceipt GuardReceipt;
     int32 GuardSequence = 0;
 };

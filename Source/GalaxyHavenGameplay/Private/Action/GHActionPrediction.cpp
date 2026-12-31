@@ -77,9 +77,9 @@ void UGHActions::Predict(EGHAction Command, int32 Request, int32 PressId, int32 
     PredictionId = Request;
 }
 
-void UGHActions::OnRep_Life()
+void UGHActions::ResetPrediction()
 {
-    // 旧生命的回执会被输入端丢弃，不能继续等待它清除本地预测。
+    // 旧控制期或旧生命的回执会被丢弃，切换时主动清空本地预测。
     Clear();
     Confirmed = {};
 }

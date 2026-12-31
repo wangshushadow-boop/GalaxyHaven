@@ -70,7 +70,7 @@ void UGHEquipmentComponent::EquipEntry(GH::Pack::EEntry Entry)
 {
     using namespace GH::Pack;
     auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
-    if (!Pawn.IsLocallyControlled()) return;
+    if (!Pawn.CanSendInput()) return;
     const int32 Version = ItemCatalogVersion();
     if (Entry != EEntry::Empty)
     {
@@ -80,18 +80,19 @@ void UGHEquipmentComponent::EquipEntry(GH::Pack::EEntry Entry)
     if (!CanEquip(HandItem(Entry)) || !SetHeldEntry(Entry)) return;
     Pawn.ShowToolFeedback(true, FText::GetEmpty(), 0.);
     // 换装与使用请求保持在同一角色的可靠通道上。
-    if (!Pawn.HasAuthority()) ServerEquip(uint8(Entry), Version, ++EquipRequest);
+    ServerEquip(Pawn.ControlId(), uint8(Entry), Version, ++EquipRequest);
 }
 
-void UGHEquipmentComponent::ServerEquip_Implementation(uint8 Entry, int32 CatalogVersion, uint16 Request)
+void UGHEquipmentComponent::ServerEquip_Implementation(uint32 Control, uint8 Entry, int32 CatalogVersion, uint16 Request)
 {
     using namespace GH::Pack;
     const int32 Version = ItemCatalogVersion();
+    if (!CastChecked<AGHPlanetCharacter>(GetOwner())->MatchesControl(Control)) return;
     const bool bMatch = Entry == uint8(EEntry::Empty) || (Version && Version == CatalogVersion);
     const EEntry Item = EEntry(Entry);
     const bool bAccepted = bMatch && CanEquip(HandItem(Item)) &&
         (Entry == HeldEntry() || SetHeldEntry(Item));
-    if (!bAccepted) ClientRestoreHands(HeldEntry(), Request);
+    if (!bAccepted) ClientRestoreHands(Control, HeldEntry(), Request);
 #if WITH_DEV_AUTOMATION_TESTS
     if (FParse::Param(FCommandLine::Get(), TEXT("GHItemVariantTest")))
         UE_LOG(LogTemp, Display, TEXT("Equipment authority entry=%u version=%d accepted=%d"),
@@ -99,10 +100,11 @@ void UGHEquipmentComponent::ServerEquip_Implementation(uint8 Entry, int32 Catalo
 #endif
 }
 
-void UGHEquipmentComponent::ClientRestoreHands_Implementation(uint8 Entry, uint16 Request)
+void UGHEquipmentComponent::ClientRestoreHands_Implementation(uint32 Control, uint8 Entry, uint16 Request)
 {
     // 上一次被拒的纠正不能覆盖随后已经预测的换装。
-    if (Request == EquipRequest) SetHeldEntry(GH::Pack::EEntry(Entry));
+    if (Request == EquipRequest && CastChecked<AGHPlanetCharacter>(GetOwner())->MatchesControl(Control))
+        SetHeldEntry(GH::Pack::EEntry(Entry));
 }
 
 bool UGHEquipmentComponent::SetHeldEntry(GH::Pack::EEntry Entry)
@@ -124,6 +126,15 @@ bool UGHEquipmentComponent::EquipMelee(GH::Pack::EEntry Entry)
 void UGHEquipmentComponent::ReleaseEquipment()
 {
     bCarrying = false;
+    EquipRequest = 0;
+    // 接管者不再接收模拟代理的手持复制。直接清除旁观姿态，不能触发旧按压或拉弓的取消 RPC。
+    if (!GetOwner()->HasAuthority())
+    {
+        const auto Previous = State;
+        State = {};
+        InterruptGesture();
+        return OnRep_State(Previous);
+    }
     ApplyHeldEntry(GH::Pack::EEntry::Empty, nullptr);
     // 清除原背包提供的穿戴与扩容外观，恢复角色初生时的基础装束。
     SetWorn(GetDefault<UGHEquipmentComponent>()->Worn(), false);
@@ -170,14 +181,15 @@ void UGHEquipmentComponent::StartUse(FVector Target)
 void UGHEquipmentComponent::PreviewCarry(bool bEnable)
 {
     const auto* Pawn = CastChecked<AGHPlanetCharacter>(GetOwner());
-    if (!Pawn->IsLocallyControlled() || bCarrying == bEnable) return;
+    if (!Pawn->CanSendInput() || bCarrying == bEnable) return;
     bCarrying = bEnable;
-    if (!Pawn->HasAuthority()) ServerCarry(bEnable);
+    ServerCarry(Pawn->ControlId(), bEnable);
 }
 
-void UGHEquipmentComponent::ServerCarry_Implementation(bool bEnable)
+void UGHEquipmentComponent::ServerCarry_Implementation(uint32 Control, bool bEnable)
 {
-    bCarrying = bEnable && CastChecked<AGHPlanetCharacter>(GetOwner())->Actions().Allows(EGHMotion::Tool);
+    const auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
+    if (Pawn.MatchesControl(Control)) bCarrying = bEnable && Pawn.Actions().Allows(EGHMotion::Tool);
 }
 
 void UGHEquipmentComponent::ShowGesture(EGHWorkGesture Gesture, FVector Target)

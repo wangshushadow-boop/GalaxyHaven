@@ -26,6 +26,5 @@ namespace GH::Mount
 
 namespace GH::Skills
 {
-    EGHResult HandleDash(AGHPlanetCharacter& Player, const FGHMotionIntent& Intent,
-        int32 SkillId, const FGHSkillBook& Skills);
+    EGHResult HandleDash(AGHPlanetCharacter& Player, int32 SkillId, const FGHSkillBook& Skills);
 }

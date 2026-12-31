@@ -204,8 +204,7 @@ namespace GH::BeastTests
                 Pending = FGHJourneyRequest{};
                 Pending.Id = Journey->LastRequest().Id + 1;
                 Pending.Action = EGHAction::Charge;
-                Pending.Motion.Fighter = Local;
-                Pending.Motion.Life = Local->Actions().Life();
+                Pending.Motion.Capture(*Local);
                 Pending.Motion.Target = Beast;
                 Pending.Building = State->Planet().Structures().Revision();
                 Pending.PriceVersion = GH::Offers::QuoteVersion(Pending.Action,World);

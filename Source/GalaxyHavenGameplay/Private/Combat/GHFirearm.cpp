@@ -40,7 +40,7 @@ void UGHRangedComponent::UseFirearm(FVector TargetPoint, bool bReload)
 {
     const auto& Pawn = Character();
     const uint8 Entry = Pawn.Hands().HeldEntry();
-    if (GetNetMode()!=NM_Client || !Pawn.IsLocallyControlled() || Pawn.HeldItem()!=EGHHeldItem::Firearm ||
+    if (!Pawn.CanSendInput() || Pawn.HeldItem()!=EGHHeldItem::Firearm ||
         GunRequest==uint32(MAX_int32) || GetWorld()->GetTimeSeconds()<NextFire ||
         Reloading() || Pawn.Hands().IsCarrying() || !Pawn.Actions().Allows(EGHMotion::Tool)) return;
     // 翻滚等动作可能取消自动装填，空匣再次按开火也能接回换弹。
@@ -53,7 +53,7 @@ void UGHRangedComponent::UseFirearm(FVector TargetPoint, bool bReload)
     if (bReload) TargetPoint = FVector::ZeroVector;
     // 本机只预测动作，弹匣和伤害等待服务端回执。
     StartFirearm(*Gun,TargetPoint,bReload);
-    ServerFirearm(Entry,Pawn.Actions().Life(),++GunRequest,bReload,TargetPoint);
+    ServerFirearm(Pawn.ControlId(), Entry,Pawn.Actions().Life(),++GunRequest,bReload,TargetPoint);
 }
 
 void UGHRangedComponent::StartFirearm(const GH::Pack::FRangedProfile& Gun, FVector TargetPoint, bool bReload)
@@ -80,42 +80,42 @@ UGHInventoryComponent* UGHRangedComponent::ValidateFirearm(uint8 Entry, int32 Li
     return Bag;
 }
 
-void UGHRangedComponent::ServerFirearm_Implementation(uint8 Entry, int32 Life, uint32 Request,
+void UGHRangedComponent::ServerFirearm_Implementation(uint32 Control, uint8 Entry, int32 Life, uint32 Request,
     bool bReload, FVector_NetQuantize10 TargetPoint)
 {
     // 开火与装填共用可靠通道。拒绝过的请求也不能等冷却结束后再次执行。
-    if (Request<=GunRequest || Request>uint32(MAX_int32)) return;
-    GunRequest = Request;
     auto& Pawn = Character();
+    if (!Pawn.MatchesControl(Control) || Request<=GunRequest || Request>uint32(MAX_int32)) return;
+    GunRequest = Request;
     // 自动换弹回执到达前的重复按键不能打断已开始的换弹动作。
     if (Firearm.bReload && Entry == Pawn.Hands().HeldEntry() && Life == Pawn.Actions().Life())
     {
-        ClientAutoReload(Entry,Life,Firearm.Started,Firearm.Duration);
+        ClientAutoReload(Control, Entry,Life,Firearm.Started,Firearm.Duration);
         return;
     }
     auto* Bag = ValidateFirearm(Entry,Life);
-    if (!Bag || GetWorld()->GetTimeSeconds()<NextFire) return ClientRejectFirearm(Request);
+    if (!Bag || GetWorld()->GetTimeSeconds()<NextFire) return ClientRejectFirearm(Control, Request);
     const auto* Gun = RangedProfile();
-    if (!Gun) return ClientRejectFirearm(Request);
+    if (!Gun) return ClientRejectFirearm(Control, Request);
     auto Magazine = ReadMagazine(Gun,Bag->Ammunition());
     // 客户端已将空匣按键转成装填。服务端只执行与请求一致的动作。
     const auto Requested = bReload ? MagazineAction::Reload : MagazineAction::Fire;
-    if (Magazine.use(bReload) != Requested) return ClientRejectFirearm(Request);
-    if (bReload) return StartReload(*Gun,Entry,Life);
+    if (Magazine.use(bReload) != Requested) return ClientRejectFirearm(Control, Request);
+    if (bReload) return StartReload(Control, *Gun,Entry,Life);
     // 客户端只指定瞄准点。射向、有效射程和沿途首个命中由专服从当前枪口复核。
     const FVector Ray = ShotDirection(TargetPoint);
     if (!AllowsShot(Ray,Gun) || GH::Planet::Protected(*GetWorld(), Pawn.GetActorLocation()))
-        return ClientRejectFirearm(Request);
+        return ClientRejectFirearm(Control, Request);
     const FVector Origin = ShotOrigin(Gun);
     const double Range = Gun->RangeCm.Get(GetWorld());
     const double Radius = Gun->RadiusCm.Get(GetWorld());
-    if (!GH::Archery::EnsureShot(*GetWorld(), Origin, Ray, Range, Radius) ||
-        !Bag->CommitMagazine(Gun->MagazineIndex,Magazine.spent))
-        return ClientRejectFirearm(Request);
+    const FGHArrowSource Source(Pawn);
+    if (!GH::Archery::EnsureShot(*GetWorld(), Origin, Ray, Range, Radius) || !Source.Get() ||
+        Inventory() != Bag || !Bag->CommitMagazine(Gun->MagazineIndex,Magazine.spent))
+        return ClientRejectFirearm(Control, Request);
     StartFirearm(*Gun,TargetPoint,false);
     const int32 ShotId = ++GunShots;
     QueueAutoReload(Magazine);
-    const FGHArrowSource Source(Pawn);
     const int32 Power = int32(Gun->Damage.Get(GetWorld()));
     double Distance = 0.;
     FHitResult Surface;
@@ -156,33 +156,33 @@ void UGHRangedComponent::QueueAutoReload(const gametools::combat::Magazine& Maga
     if (!Magazine.auto_reload()) return;
     const auto& Pawn = Character();
     const auto Callback = FTimerDelegate::CreateUObject(this, &UGHRangedComponent::AutoReload,
-        Pawn.Hands().HeldEntry(), Pawn.Actions().Life());
+        Pawn.ControlId(), Pawn.Hands().HeldEntry(), Pawn.Actions().Life());
     const float Delay = FMath::Max(.01f,float(NextFire - GetWorld()->GetTimeSeconds()));
     GetWorld()->GetTimerManager().SetTimer(ReloadTimer,Callback,Delay,false);
 }
 
-void UGHRangedComponent::AutoReload(uint8 Entry, int32 Life)
+void UGHRangedComponent::AutoReload(uint32 Control, uint8 Entry, int32 Life)
 {
-    if (Firearm.bReload) return;
+    if (!Character().MatchesControl(Control) || Firearm.bReload) return;
     const auto* Bag = ValidateFirearm(Entry,Life);
     const auto* Gun = RangedProfile();
     if (!Bag || !Gun || !ReadMagazine(Gun,Bag->Ammunition()).auto_reload()) return;
-    StartReload(*Gun,Entry,Life);
+    StartReload(Control, *Gun,Entry,Life);
     // 持枪者平时预测动作，装备状态只复制给旁观者，自动换弹需单独通知持枪者。
-    ClientAutoReload(Entry,Life,Firearm.Started,Firearm.Duration);
+    ClientAutoReload(Control, Entry,Life,Firearm.Started,Firearm.Duration);
 }
 
-void UGHRangedComponent::StartReload(const GH::Pack::FRangedProfile& Gun, uint8 Entry, int32 Life)
+void UGHRangedComponent::StartReload(uint32 Control, const GH::Pack::FRangedProfile& Gun, uint8 Entry, int32 Life)
 {
     StartFirearm(Gun,FVector::ZeroVector,true);
-    const auto Callback = FTimerDelegate::CreateUObject(this,&UGHRangedComponent::FinishReload,Entry,Life);
+    const auto Callback = FTimerDelegate::CreateUObject(this,&UGHRangedComponent::FinishReload, Control, Entry, Life);
     GetWorld()->GetTimerManager().SetTimer(ReloadTimer,Callback,GunDuration(),false);
 }
 
-void UGHRangedComponent::ClientAutoReload_Implementation(uint8 Entry, int32 Life, float Started, float Duration)
+void UGHRangedComponent::ClientAutoReload_Implementation(uint32 Control, uint8 Entry, int32 Life, float Started, float Duration)
 {
     const auto& Pawn = Character();
-    if (Pawn.Hands().HeldEntry()!=Entry || Pawn.Actions().Life()!=Life || Pawn.Health()<=0) return;
+    if (!Pawn.MatchesControl(Control) || Pawn.Hands().HeldEntry()!=Entry || Pawn.Actions().Life()!=Life || Pawn.Health()<=0) return;
     const FGHFirearmPose Previous = Firearm;
     Firearm.Entry = Entry;
     Firearm.bReload = true;
@@ -192,9 +192,9 @@ void UGHRangedComponent::ClientAutoReload_Implementation(uint8 Entry, int32 Life
     OnRep_Firearm(Previous);
 }
 
-void UGHRangedComponent::FinishReload(uint8 Entry, int32 Life)
+void UGHRangedComponent::FinishReload(uint32 Control, uint8 Entry, int32 Life)
 {
-    if (!Firearm.bReload || Character().Hands().HeldEntry()!=Entry) return;
+    if (!Character().MatchesControl(Control) || !Firearm.bReload || Character().Hands().HeldEntry()!=Entry) return;
     // 动作结束才扣备弹。按缺口装填，剩余不足一匣时只装实际取到的数量。
     const auto* Gun = RangedProfile();
     if (auto* Bag = ValidateFirearm(Entry,Life); Bag && Gun)
@@ -209,9 +209,9 @@ void UGHRangedComponent::FinishReload(uint8 Entry, int32 Life)
     GetOwner()->ForceNetUpdate();
 }
 
-void UGHRangedComponent::ClientRejectFirearm_Implementation(uint32 Request)
+void UGHRangedComponent::ClientRejectFirearm_Implementation(uint32 Control, uint32 Request)
 {
-    if (Character().HeldItem()==EGHHeldItem::Firearm && Request==GunRequest)
+    if (Character().MatchesControl(Control) && Character().HeldItem()==EGHHeldItem::Firearm && Request==GunRequest)
     {
         Firearm.bReload = false;
         LocalStart = -1.;
@@ -221,20 +221,22 @@ void UGHRangedComponent::ClientRejectFirearm_Implementation(uint32 Request)
 
 void UGHRangedComponent::AimFirearm(FVector Direction)
 {
-    if (Character().HeldItem()!=EGHHeldItem::Firearm || GetNetMode()!=NM_Client) return;
+    const auto& Pawn = Character();
+    if (!Pawn.CanSendInput() || Pawn.HeldItem()!=EGHHeldItem::Firearm) return;
     const double Now = GetWorld()->GetTimeSeconds();
     const bool ChangedAim = Firearm.Sight.IsNearlyZero()!=Direction.IsNearlyZero();
     const bool Same = Firearm.Sight.Equals(Direction,.01);
-    Firearm.Entry = Character().Hands().HeldEntry();
+    Firearm.Entry = Pawn.Hands().HeldEntry();
     Firearm.Sight = Direction;
     if (!ChangedAim && (Now < NextSight || (Same && Now < NextSight+.25))) return;
     NextSight = Now + .075;
-    ServerGunSight(Firearm.Entry, Direction);
+    ServerGunSight(Pawn.ControlId(), Firearm.Entry, Direction);
 }
 
-void UGHRangedComponent::ServerGunSight_Implementation(uint8 Entry, FVector_NetQuantizeNormal Direction)
+void UGHRangedComponent::ServerGunSight_Implementation(uint32 Control, uint8 Entry, FVector_NetQuantizeNormal Direction)
 {
-    if (Character().HeldItem() != EGHHeldItem::Firearm || Character().Hands().HeldEntry() != Entry) return;
+    const auto& Pawn = Character();
+    if (!Pawn.MatchesControl(Control) || Pawn.HeldItem() != EGHHeldItem::Firearm || Pawn.Hands().HeldEntry() != Entry) return;
     if (!Direction.IsNearlyZero() && !AllowsShot(Direction, RangedProfile())) return;
     Firearm.Entry = Entry;
     Firearm.Sight = Direction;

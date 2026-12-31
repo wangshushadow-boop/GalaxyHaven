@@ -93,6 +93,7 @@ namespace GH::Building
 
     private:
         FObjectKey SubmittedBy;
+        uint32 SubmittedControl = 0;
         int32 Id = 0;
         EStatus Phase = EStatus::Waiting;
         EPlacement Outcome = EPlacement::Invalid;

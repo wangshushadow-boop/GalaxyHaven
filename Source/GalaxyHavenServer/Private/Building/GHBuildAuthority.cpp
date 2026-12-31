@@ -34,7 +34,9 @@ EPlacement FGHBuildAuthority::Decide(AGHPlanetCharacter& Player, const FGHBuildR
     if (Request.Action == EGHBuildAction::Reel || Request.Action == EGHBuildAction::Release)
         return Player.WinchTool().Decide(Request, PieceId);
     // 旧火可能先烧断支撑。沿用下面的版本检查，拒绝基于旧结构的修复或施工。
+    const auto Control = Player.ControlId();
     State->Planet().Structures().AdvanceBurns();
+    if (!Player.MatchesControl(Control)) return EPlacement::Stale;
     if (Request.PlacementRevision != PlacementVersion(*Player.GetWorld())) return EPlacement::Stale;
     if (State->Planet().Structures().Revision() == MAX_int32) return EPlacement::Invalid;
     // 先检查射线和作用半径。各工具仍要复核真实命中，组合和跨距在提交前再检查全部构件。

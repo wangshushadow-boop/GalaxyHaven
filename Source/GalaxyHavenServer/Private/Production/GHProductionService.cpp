@@ -14,12 +14,17 @@
 
 EGHResult FGHProductionService::CommitOrder(UGHPlayerSession& Session, UGHInventoryComponent& Inventory,
     AGHPlanetCharacter& Actor, int32 PlaceId, EGHAction Action, const FGHOffer* Recipe,
-    const FWorkSnapshot& Expected, const AGHFieldStation* Assigned)
+    const FWorkSnapshot& Expected, TFunctionRef<bool(const AGHFieldStation&)> Authorized)
 {
     using R = EGHResult;
     const auto& J = Session.State();
-    const auto* Place = J.Production.Find(PlaceId);
-    if (!Place || Expected.OrderId != Place->Order.Id || Expected.OrderStage != Place->Order.Stage) return R::Stale;
+    const auto CurrentPlace = [&]()
+    {
+        const auto* Place = J.Production.Find(PlaceId);
+        return Place && Expected.OrderId == Place->Order.Id && Expected.OrderStage == Place->Order.Stage ? Place : nullptr;
+    };
+    const auto* Place = CurrentPlace();
+    if (!Place) return R::Stale;
     if (!GH::Home::Allowed(*Session.GetOwner(), EGHHomeRight::Manage)) return R::Blocked;
     // 撤星后主星只代领本人的成品或退料，不能借失厂工位开新单。
     if (PlaceId && !GH::Planet::CanBuild(*Actor.GetWorld()) &&
@@ -28,7 +33,11 @@ EGHResult FGHProductionService::CommitOrder(UGHPlayerSession& Session, UGHInvent
     const auto Option = GH::Production::WorkOption(&Actor, J, Action, Recipe ? Recipe->FacilityId : 0, PlaceId);
     if (!Option.Available()) return Option.Status();
     const auto* Station = Option.Selected<AGHFieldStation>();
-    if (!Station || !Station->Serves(Session) || (Assigned && Assigned != Station)) return R::Stale;
+    // 视线查询可能同步加载场景。重新取工位并按发起来源复核授权，不能沿用回调前的对象。
+    Place = CurrentPlace();
+    if (!Place || !Station || !Station->Serves(Session) || !Authorized(*Station) ||
+        !GH::Players::TransactionMatches({Action, Expected.Journal, Expected.Inventory, Expected.Layout}, J,
+            &Inventory.GetSnapshot())) return R::Stale;
     auto Bag = Inventory.GetSnapshot();
     auto Candidate = *Place;
     auto& Order = Candidate.Order;
@@ -53,12 +62,19 @@ EGHResult FGHProductionService::Execute(UGHPlayerSession& Session, const GH::Jou
 
     const auto& Intent = C.Intent;
     const auto& J = Session.State();
+    const auto Binding = Session.BindingId();
+    const auto Current = [&]
+    {
+        return Binding && Session.BindingId() == Binding && Intent.Motion.Matches(C.Player) &&
+            UGHInventoryComponent::ForPlayer(C.Player) == Inventory;
+    };
     if (J.Production.Farm.bHired && !Intent.PlaceId && Intent.Action == EGHAction::StartRecipe &&
         GH::Planet::IsHome(C.State.Planet().Role()))
         return StartWithWorker(Session, C);
     if (Intent.Action != EGHAction::BuildMill)
         return CommitOrder(Session, *Inventory, C.Player, Intent.PlaceId, Intent.Action, C.Selection.Line,
-            {Intent.Journal, Intent.Inventory, Intent.Layout, Intent.OrderId, Intent.OrderStage});
+            {Intent.Journal, Intent.Inventory, Intent.Layout, Intent.OrderId, Intent.OrderStage},
+            [&](const AGHFieldStation&) { return Current(); });
 
     if (!GH::Home::Allowed(*Session.GetOwner(), EGHHomeRight::Manage)) return R::Blocked;
     if (Intent.PlaceId || Intent.OrderId || Intent.OrderStage != EGHOrder::Idle) return R::Invalid;
@@ -72,7 +88,7 @@ EGHResult FGHProductionService::Execute(UGHPlayerSession& Session, const GH::Jou
     if (Payment != R::Success) return Payment;
     return Plan.Commit<AGHFieldStation>(C.Player, Site.Transform, EGHHomeRight::Manage, [&]
     {
-        return Session.IsBound() && J.Revision == Revision &&
+        return Current() && J.Revision == Revision &&
             Intent.Building == C.State.Planet().Structures().Revision();
     }, [&](AGHFieldStation& Mill)
     {

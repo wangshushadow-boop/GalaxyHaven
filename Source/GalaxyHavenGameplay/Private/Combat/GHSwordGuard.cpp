@@ -17,26 +17,26 @@ void UGHSwordGuard::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLif
 
 int32 UGHSwordGuard::BeginSwordGuard(AGHPlanetCharacter& Fighter)
 {
-    if (GetNetMode() != NM_Client || Fighter.GetController() != GetOwner()) return 0;
+    if (!Fighter.CanSendInput() || Fighter.GetController() != GetOwner()) return 0;
     GuardSequence = FMath::Max(GuardSequence, GuardReceipt.Press);
     if (GuardSequence == MAX_int32) return 0;
-    ServerSwordGuard(&Fighter, true, ++GuardSequence, Fighter.Actions().Life(), Fighter.Hands().HeldEntry());
+    ServerSwordGuard(&Fighter, true, ++GuardSequence, Fighter.Actions().Life(), Fighter.Hands().HeldEntry(), Fighter.ControlId());
     return GuardSequence;
 }
 
-void UGHSwordGuard::EndSwordGuard(AGHPlanetCharacter& Fighter, int32 Press, int32 Life, uint8 Entry)
+void UGHSwordGuard::EndSwordGuard(AGHPlanetCharacter& Fighter, int32 Press, int32 Life, uint8 Entry, uint32 Control)
 {
-    if (Press > 0 && Press == GuardSequence)
-        ServerSwordGuard(&Fighter, false, Press, Life, Entry);
+    if (Press > 0 && Press == GuardSequence && Fighter.MatchesControl(Control))
+        ServerSwordGuard(&Fighter, false, Press, Life, Entry, Control);
 }
 
 void UGHSwordGuard::ServerSwordGuard_Implementation(AGHPlanetCharacter* Fighter, bool bRaised, int32 Press,
-    int32 ExpectedLife, uint8 Entry)
+    int32 ExpectedLife, uint8 Entry, uint32 Control)
 {
     const auto* Session = GetOwner()->FindComponentByClass<UGHPlayerSession>();
     if (GetNetMode() != NM_DedicatedServer || !Session || !Session->IsBound() || Press <= 0) return;
-    const bool bCurrent = IsValid(Fighter) && CastChecked<APlayerController>(GetOwner())->GetPawn() == Fighter &&
-        Fighter->Hands().HeldEntry() == Entry;
+    if (!IsValid(Fighter) || Fighter->GetController() != GetOwner() || !Fighter->MatchesControl(Control)) return;
+    const bool bCurrent = Fighter->Hands().HeldEntry() == Entry;
     if (!bRaised)
     {
         if (bCurrent && GuardReceipt.Press == Press && GuardReceipt.Serial)

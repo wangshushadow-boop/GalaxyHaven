@@ -177,6 +177,7 @@ namespace GH::CatalogLateJoin
                     return Fail(TEXT("晚加入者收到他人进度或拒绝时库存变化"));
                 if (Step == EStep::Sync)
                 {
+                    Purchase.Motion.Capture(*Pawn);
                     Purchase.Action = A::Trade;
                     Purchase.Id = Session->LastRequest().Id + 1;
                     Purchase.Journal = J.Revision;

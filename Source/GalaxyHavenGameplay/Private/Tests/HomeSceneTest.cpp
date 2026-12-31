@@ -791,6 +791,33 @@ bool FGHHomeSceneTest::RunTest(const FString&)
         {
             if (bMissingBag)
             {
+                // 用被拒的真实请求占用序号，无需修改起始场景。重绑前后的首号相同。
+                auto& Build = Walker->Construction();
+                auto& Tool = Walker->TerrainTool();
+                const auto Submit = [&](uint32 Control)
+                {
+                    Build.ServerBuild_Implementation(Control, {}, 1);
+                    Tool.ServerEditTerrain_Implementation(Control, {}, 1);
+                };
+                const uint32 Previous = Walker->ControlId();
+                Submit(Previous);
+                if (!TestTrue(TEXT("建造与地形各自记录首次请求"), Build.BuildReceipts.Contains(1) &&
+                    Build.LastOperation == 1 && Tool.LastOperation == 1)) return true;
+                Tool.LastCut.Id = 7;
+                Player->UnPossess();
+                Player->Possess(Walker);
+                Submit(Previous);
+                Walker->ShowToolFeedback(true, FText::GetEmpty(), 0.);
+                Tool.ClientBrushResult_Implementation(Previous, false, INVTEXT("旧笔刷回执"));
+                Build.ServerQueryBuild_Implementation(Previous, 1);
+                Build.ClientBuildResult_Implementation(Previous, 1, 7, 1, uint8(GH::Building::EPlacement::Ready),
+                    true, EGHBuildAction::Place, 1);
+                if (!TestTrue(TEXT("旧施工与迟到回执不能占号或恢复钻切笔画"), Previous != Walker->ControlId() &&
+                    !Build.LastOperation && Build.BuildReceipts.IsEmpty() && !Build.GetBuildReply().Operation &&
+                    !Tool.LastOperation && !Tool.LastCut.Id && !Walker->WasToolRejected())) return true;
+                Submit(Walker->ControlId());
+                if (!TestTrue(TEXT("角色重绑后可重新使用两个首号"), Build.BuildReceipts.Contains(1) &&
+                    Build.LastOperation == 1 && Tool.LastOperation == 1)) return true;
                 Visit->FailedPlayer = Player;
                 auto* Component = Player->FindComponentByClass<UGHInventoryComponent>();
                 if (!TestNotNull(TEXT("注入前存在库存"), Component)) return true;

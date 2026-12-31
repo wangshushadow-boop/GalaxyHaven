@@ -19,7 +19,10 @@ int32 FPlacementSequence::Submit(AGHPlanetCharacter& Pawn, const FGHBuildRequest
     if (Pending() || !InCoverage(Pawn, Request)) return 0;
     const int32 Operation = Pawn.Construction().SubmitBuild(Request);
     if (Operation)
+    {
+        SubmittedControl = Pawn.ControlId();
         Await(Operation, FPlatformTime::Seconds() + GH::Debug::Read(Pawn.GetWorld(), EGHParam::BuildReply), &Pawn);
+    }
     return Operation;
 }
 
@@ -30,8 +33,8 @@ void FPlacementSequence::Update(AGHPlanetCharacter& Pawn, APlayerController* Pla
     const auto* Bag = Player ? Player->FindComponentByClass<UGHInventoryComponent>() : nullptr;
     const int32 SceneRevision = State && State->Planet().Structures().IsReady() ? State->Planet().Structures().Revision() : INDEX_NONE;
     const int32 InventoryRevision = Bag ? Bag->GetSnapshot().Revision : INDEX_NONE;
-    const auto* Current = Player && Player->GetPawn() == &Pawn ? &Pawn : nullptr;
+    const auto* Current = Player && Player->GetPawn() == &Pawn && Pawn.MatchesControl(SubmittedControl) ? &Pawn : nullptr;
     auto& Component = Pawn.Construction();
     if (Poll(Component.GetBuildReply(), SceneRevision, InventoryRevision, FPlatformTime::Seconds(), Current))
-        Component.ServerQueryBuild(Pending());
+        Component.ServerQueryBuild(SubmittedControl, Pending());
 }

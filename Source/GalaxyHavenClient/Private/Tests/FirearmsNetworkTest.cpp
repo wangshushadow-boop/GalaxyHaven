@@ -212,7 +212,7 @@ namespace GH::FirearmTest
                 if (Index == 0)
                 {
                     // 越过冷却后直接重发原编号，绕过本机节流，由专服识别重复请求。
-                    Ranged.ServerFirearm(Hands.HeldEntry(),Local->Actions().Life(),Ranged.GunRequest,false,
+                    Ranged.ServerFirearm(Local->ControlId(), Hands.HeldEntry(),Local->Actions().Life(),Ranged.GunRequest,false,
                         Beast->GetActorLocation());
                     if (!Mouse(EKeys::RightMouseButton,true)) return Fail(TEXT("腰射后举枪失败"));
                     Wait = Now+.6;

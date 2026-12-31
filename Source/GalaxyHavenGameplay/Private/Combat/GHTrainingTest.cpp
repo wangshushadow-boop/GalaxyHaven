@@ -947,7 +947,23 @@ bool FGHTrainingTest::RunTest(const FString&)
         SwingTo(160);
         System->SetNumericAttributeBase(UGHVitals::GetHealthAttribute(), 1);
         Counter();
+        auto* Incoming = World->SpawnActor<APlayerController>();
+        if (!TestNotNull(TEXT("倒地接管者"), Incoming)) return false;
+        auto* IncomingSession = NewObject<UGHPlayerSession>(Incoming);
+        IncomingSession->RegisterComponent();
+        FGHSessionSnapshot Book;
+        Book.Journal.Skills.RecordLearning(DefaultDash);
+        IncomingSession->RestorePlayer(MoveTemp(Book));
+        const auto DownLife = Moves.Life();
+        Incoming->Possess(Walker);
+        TestTrue(TEXT("倒地换人恢复已学能力，不能提前使用或学习"),
+            !Walker->Health() && Moves.Life() == DownLife && Walker->KnowsDash(DefaultDash) &&
+            !Walker->TryDash(DefaultDash) && !Walker->GrantSkill(3002));
         Walker->ReturnToLanding();
+        TestTrue(TEXT("原地复活保留新控制者的技能和账本"), Moves.Life() == DownLife + 1 && Walker->Health() &&
+            Walker->KnowsDash(DefaultDash) && IncomingSession->State().Skills.Learned.Num() == 1);
+        Player->Possess(Walker);
+        Incoming->Destroy();
         SwingTo(300);
         TestTrue(TEXT("攻击者倒地和原地重生不补第二段"), Beast->Health() == 100 && !Moves.Swing.Serial);
 

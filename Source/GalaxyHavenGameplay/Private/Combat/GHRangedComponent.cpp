@@ -98,13 +98,31 @@ bool UGHRangedComponent::AllowsShot(FVector Direction, const GH::Pack::FRangedPr
         -FMath::Sin(FMath::DegreesToRadians(Profile->BackToleranceDeg.Get(GetWorld())));
 }
 
+void UGHRangedComponent::ResetControl(bool bSameOwner)
+{
+    // 更换操作者时丢弃旧请求和旁观姿态，不向新持有者发送取消。原持有者重绑不能缩短射击间隔。
+    auto& Timers = GetWorld()->GetTimerManager();
+    Timers.ClearTimer(DrawWatch);
+    Timers.ClearTimer(ReloadTimer);
+    PendingBowTarget.Reset();
+    LastRequest = 0;
+    GunRequest = 0;
+    Bow = {};
+    Firearm = {};
+    PreviewBow({}, 0.f);
+    ReleasedAt = LocalStart = -1.;
+    NextSight = NoticeUntil = 0.;
+    if (!bSameOwner) NextShot = NextFire = 0.;
+    Bow.ReadyAt = NextShot;
+}
+
 void UGHRangedComponent::Reload()
 {
     const auto Item = Character().HeldItem();
     if (Item == EGHHeldItem::Firearm) return UseFirearm(FVector::ZeroVector, true);
-    if (Item != EGHHeldItem::Bow || !Character().IsLocallyControlled()) return;
+    if (Item != EGHHeldItem::Bow || !Character().CanSendInput()) return;
     if (DrawingBow()) return NotifyBow(INVTEXT("拉弓时无法制箭"));
-    if (const auto* Bag = Inventory()) ServerMakeArrows(Bag->GetSnapshot().Revision);
+    if (const auto* Bag = Inventory()) ServerMakeArrows(Character().ControlId(), Bag->GetSnapshot().Revision);
 }
 
 void UGHRangedComponent::Equipped(const UGHInventoryComponent& Bag)

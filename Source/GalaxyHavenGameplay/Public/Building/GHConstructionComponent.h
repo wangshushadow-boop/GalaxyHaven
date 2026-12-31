@@ -10,7 +10,7 @@ class AGHPlanetCharacter;
 struct FGHStockPayment;
 namespace GH::Building { struct FBlockPlan; }
 
-// 随角色存活。建造、方块与绞盘共用一条按序处理的请求流和回执窗口。
+// 每次接管角色，建造、方块与绞盘共用新的操作序号和回执窗口。
 UCLASS()
 class GALAXYHAVENGAMEPLAY_API UGHConstructionComponent : public UActorComponent
 {
@@ -20,7 +20,7 @@ public:
     UGHConstructionComponent();
 
     void SetBuildMode(bool bActive);
-    void ResetSession() { BuildCenter.Reset(); }
+    void ResetSession();
     GH::Interaction::FSiteArea GetBuildArea() const;
     GH::Building::EPlacement TracePlacement(FVector Eye, FVector Aim, FHitResult& Hit, int32* SnapTarget = nullptr) const;
     GH::Building::EPlacement PreviewSpanPoint(FVector Eye, FVector Aim, FGHBuildRequest& Anchor,
@@ -42,10 +42,10 @@ public:
     const FGHBuildReply& GetBuildReply() const { return LastBuildReply; }
 
     UFUNCTION(Server, Reliable)
-    void ServerBuild(const FGHBuildRequest& Request, int32 Operation);
+    void ServerBuild(uint32 Control, const FGHBuildRequest& Request, int32 Operation);
 
     UFUNCTION(Server, Reliable)
-    void ServerQueryBuild(int32 Operation);
+    void ServerQueryBuild(uint32 Control, int32 Operation);
 
     // 由服务端模块注册。共享模块不依赖专属模块。
     DECLARE_DELEGATE_RetVal_ThreeParams(GH::Building::EPlacement, FBuildDecision,
@@ -57,10 +57,11 @@ private:
     TOptional<FVector> BuildCenter;
     uint32 BuildSession = 0;
     UFUNCTION(Server, Reliable)
-    void ServerSetBuildMode(bool bActive, uint32 Session);
+    void ServerSetBuildMode(uint32 Control, bool bActive, uint32 Session);
     UFUNCTION(Client, Reliable)
-    void ClientBuildCenter(uint32 Session, FVector Center);
+    void ClientBuildCenter(uint32 Control, uint32 Session, FVector Center);
 
+    friend class FGHHomeSceneTest;
     friend class FGHBuildAuthority;
     friend class UGHBlueprintComponent;
     GH::Building::EPlacement PreviewTarget(FVector Eye, FVector Aim, GH::Building::FPiece& Plan,
@@ -74,13 +75,13 @@ private:
         GH::Building::FPiece& Preview, FGHBuildRequest& Actual, GH::Building::FBlockPlan* Out) const;
 
     UFUNCTION(Client, Reliable)
-    void ClientBuildResult(int32 Operation, int32 PieceId, int32 Revision, uint8 Result, bool bReplay, EGHBuildAction Action, int32 InventoryRevision);
+    void ClientBuildResult(uint32 Control, int32 Operation, int32 PieceId, int32 Revision, uint8 Result,
+        bool bReplay, EGHBuildAction Action, int32 InventoryRevision);
 
-    int32 NextBuildOperation = 0;
+    int32 LastOperation = 0;
 #if WITH_DEV_AUTOMATION_TESTS
     TMap<int32,TPair<double,EGHBuildPattern>> BuildSent;
 #endif
-    int32 LastProcessedBuild = 0;
     struct FBuildReceipt
     {
         FGHBuildReply Reply;

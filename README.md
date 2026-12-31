@@ -397,6 +397,8 @@ H1 测试家园默认使用湿润地貌。用 `--planet H1 --planet-template Ari
 
 ### 角色动作与现场调参
 
+专服在每次接管角色时更新控制代次，复活时单独更新生命代次。重新接管同一角色也会清空旧按压、手持姿态和工具请求。同一操作者保留技能冷却，倒地换人后按新技能簿恢复能力，复活前禁止施放。代工票和回执只在原会话内有效。更新此版本时需同步重建客户端和专服。
+
 [姿态选择](Source/GalaxyHavenClient/Private/Animation/GHPoseResolver.cpp)先确定移动、骑乘或翻滚，再选择上身战斗、工具、手势和搬运。连招按真实起招实例衔接，举盾和双段从服务端启动快照取时间窗。伤害、地形和交易仍由专服提交。营地采木和采矿、制作、开工、建厂与领取成功后才发短手势。机器在还有人加工时持续运转，离开设施不打断已开的工单。晚加入只恢复公开运转状态。
 
 设置 `UE_ROOT`，将本机已授权的工作动作包放在平级 `data/TheImmersiveTemplate`，近战包放在 `data/BasicMultiplayerMeleeComb`。新工作树先构建编辑器，再按需运行以下命令。脚本使用独立临时工程，输出到本地 `Content/Characters/Mannequins/Anims/Construction` 和 `Combat`，检查结果写到 `Saved/Logs/GHAnimationBake.json`。资源清单修改后用 `--write-map` 刷新客户端映射并重新构建。

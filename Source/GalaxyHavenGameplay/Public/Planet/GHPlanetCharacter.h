@@ -57,6 +57,10 @@ public:
     virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
     virtual void PossessedBy(AController* NewController) override;
     virtual void OnRep_Controller() override;
+    // 每次接管建立新控制期，复活仅改变生命代次。零表示尚未收到控制权。
+    uint32 ControlId() const { return ControlEpoch; }
+    bool MatchesControl(uint32 Control) const;
+    bool CanSendInput() const { return GetNetMode() == NM_Client && MatchesControl(ControlEpoch); }
     int32 Health() const;
     void DrainHealth(int32 Applied, int32 RateBp);
     EGHDefenseOutcome ReceiveCounterattack(const AActor& Attacker, const FGHCounterInput& Rules);
@@ -86,9 +90,9 @@ public:
     UGHTerrainToolComponent& TerrainTool() const { return *Terrain; }
     void CancelActions();
     UFUNCTION(Server, Reliable)
-    void ServerPickUp(AGHGroundItem* Item, int32 DrawRequest = 0);
+    void ServerPickUp(uint32 Control, int32 Life, AGHGroundItem* Item, int32 DrawRequest = 0);
     UFUNCTION(Client, Reliable)
-    void ClientPickupFailed(EGHResult Result);
+    void ClientPickupFailed(uint32 Control, EGHResult Result);
     EGHHeldItem HeldItem() const { return Equipment->HeldItem(); }
     UGHEquipmentComponent& Hands() const { return *Equipment; }
     UGHRangedComponent& Ranged() const { return *RangedWeapons; }
@@ -115,8 +119,12 @@ public:
     virtual void UnPossessed() override;
 
 private:
+    UPROPERTY(ReplicatedUsing=OnRep_ControlEpoch) uint32 ControlEpoch = 0;
+    UFUNCTION() void OnRep_ControlEpoch();
+    void ResetTools();
     int32 AIDashSkill = 0;
     bool CanUseSkill(int32 SkillId) const;
+    bool InstallSkill(int32 SkillId);
     bool RestoreSkills(TConstArrayView<int32> Learned);
     bool SyncSkills(TConstArrayView<int32> Learned);
     TWeakObjectPtr<AController> SkillOwner;

@@ -166,7 +166,7 @@ void UGHRangedComponent::StartDraw(int32 Request, FVector Direction)
 
 bool UGHRangedComponent::BeginBow(FVector Direction)
 {
-    if (!Character().IsLocallyControlled() || GetNetMode()!=NM_Client ||
+    if (!Character().CanSendInput() ||
         DrawingBow() || LastRequest == MAX_int32) return false;
     const auto Block = DrawBlock(Direction);
     if (Block != EGHBowBlock::None)
@@ -175,14 +175,14 @@ bool UGHRangedComponent::BeginBow(FVector Direction)
         return false;
     }
     StartDraw(LastRequest+1,Direction);
-    ServerBeginBow(Bow.Request,DrawLife,DrawSeat,Direction);
+    ServerBeginBow(Character().ControlId(), Bow.Request,DrawLife,DrawSeat,Direction);
     return true;
 }
 
-void UGHRangedComponent::ServerBeginBow_Implementation(int32 Request, int32 Life, int32 Seat, FVector_NetQuantizeNormal Direction)
+void UGHRangedComponent::ServerBeginBow_Implementation(uint32 Control, int32 Request, int32 Life, int32 Seat, FVector_NetQuantizeNormal Direction)
 {
     auto& Pawn = Character();
-    if (Request <= LastRequest) return;
+    if (!Pawn.MatchesControl(Control) || Request <= LastRequest) return;
     LastRequest = Request;
     const auto Block = DrawingBow() || Pawn.Actions().Life()!=Life ? EGHBowBlock::Busy :
         Pawn.Mount().SeatRevision()!=Seat ? EGHBowBlock::Seat : DrawBlock(Direction);
@@ -190,7 +190,7 @@ void UGHRangedComponent::ServerBeginBow_Implementation(int32 Request, int32 Life
     {
         UE_LOG(LogGHArchery,Verbose,TEXT("reject id=%d seat=%d/%d life=%d/%d cooldown=%.3f"),
             Request,Seat,Pawn.Mount().SeatRevision(),Life,Pawn.Actions().Life(),NextShot-GetWorld()->GetTimeSeconds());
-        ClientRejectBow(Request,Block);
+        ClientRejectBow(Control, Request,Block);
         return;
     }
     StartDraw(Request,Direction.GetSafeNormal());
@@ -198,7 +198,7 @@ void UGHRangedComponent::ServerBeginBow_Implementation(int32 Request, int32 Life
 
 void UGHRangedComponent::AimBow(FVector Direction)
 {
-    if (!DrawingBow() || GetNetMode()!=NM_Client || !Character().IsLocallyControlled()) return;
+    if (!DrawingBow() || !Character().CanSendInput()) return;
     if (const auto Block = DrawBlock(Direction); Block != EGHBowBlock::None) return CancelBow(Block);
     Bow.Direction = Direction;
     const double Now = GH::Archery::InputTime(*GetOwner());
@@ -206,13 +206,14 @@ void UGHRangedComponent::AimBow(FVector Direction)
     if (Now < NextAim || (SentDirection.Equals(Direction,.002) && Now < NextAim+2.*BowRules.AimPeriod)) return;
     NextAim = Now+BowRules.AimPeriod;
     SentDirection = Direction;
-    ServerAimBow(Bow.Request,++AimSample,Direction);
+    ServerAimBow(Character().ControlId(), Bow.Request,++AimSample,Direction);
 }
 
-void UGHRangedComponent::ServerAimBow_Implementation(int32 Request, uint16 Sample, FVector_NetQuantizeNormal Direction)
+void UGHRangedComponent::ServerAimBow_Implementation(uint32 Control, int32 Request, uint16 Sample, FVector_NetQuantizeNormal Direction)
 {
     const double Now = GetWorld()->GetTimeSeconds();
-    if (!DrawingBow() || Request!=Bow.Request || PendingBowTarget || Sample <= AimSample || Now < NextAim) return;
+    if (!Character().MatchesControl(Control) || !DrawingBow() || Request != Bow.Request ||
+        PendingBowTarget || Sample <= AimSample || Now < NextAim) return;
     NextAim = Now+BowRules.AimPeriod*.75;
     AimSample = Sample;
     if (const auto Block = DrawBlock(Direction); Block != EGHBowBlock::None) return CancelBow(Block);
@@ -230,7 +231,7 @@ void UGHRangedComponent::CancelBow(EGHBowBlock Block)
 {
     if (!DrawingBow()) return;
     auto& Pawn = Character();
-    if (!Pawn.HasAuthority() && !Pawn.IsLocallyControlled()) return;
+    if (!Pawn.HasAuthority() && !Pawn.CanSendInput()) return;
     const int32 Request = Bow.Request;
     UE_LOG(LogGHArchery,Verbose,TEXT("cancel id=%d world=%.3f seat=%d life=%d"),Request,
         GetWorld()->GetTimeSeconds(),Pawn.Mount().SeatRevision(),Pawn.Actions().Life());
@@ -241,14 +242,14 @@ void UGHRangedComponent::CancelBow(EGHBowBlock Block)
         PendingBowTarget.Reset();
         GetWorld()->GetTimerManager().ClearTimer(DrawWatch);
         Pawn.ForceNetUpdate();
-        if (Pawn.GetController()) ClientRejectBow(Request,Block);
+        if (Pawn.GetController()) ClientRejectBow(Pawn.ControlId(), Request,Block);
     }
-    else ServerEndBow(Request,false,FVector::ZeroVector);
+    else ServerEndBow(Pawn.ControlId(), Request,false,FVector::ZeroVector);
 }
 
 void UGHRangedComponent::ReleaseBowAt(FVector TargetPoint)
 {
-    if (!DrawingBow() || GetNetMode()!=NM_Client || !Character().IsLocallyControlled()) return;
+    if (!DrawingBow() || !Character().CanSendInput()) return;
     const FVector Direction = ShotDirection(TargetPoint);
     if (const auto Block = DrawBlock(Direction); Block != EGHBowBlock::None) return CancelBow(Block);
     NoticeUntil = 0.;
@@ -261,7 +262,7 @@ void UGHRangedComponent::ReleaseBowAt(FVector TargetPoint)
     const int32 Request = Bow.Request;
     UE_LOG(LogGHArchery,Verbose,TEXT("release id=%d ready=%.3f"),Request,NextShot);
     Bow.Request = 0;
-    ServerEndBow(Request,true,TargetPoint);
+    ServerEndBow(Character().ControlId(), Request,true,TargetPoint);
 }
 
 bool UGHRangedComponent::Shoot(FVector Direction)
@@ -270,13 +271,14 @@ bool UGHRangedComponent::Shoot(FVector Direction)
     auto* Bag = Inventory();
     if (!Bag || !Bag->GetSnapshot().Layout.Has(GH::Pack::EEntry::Bow) || Shots==MAX_int32 ||
         GetWorld()->GetTimeSeconds() < NextShot) return false;
+    const FGHArrowSource Source(*Pawn);
     const FTransform Launch(Direction.Rotation(),ShotOrigin());
     if (!GH::Archery::EnsureShot(*GetWorld(), Launch.GetLocation(), Direction, BowRules.Range, BowRules.Radius))
         return false;
     auto* Arrow = GetWorld()->SpawnActorDeferred<AGHArrow>(AGHArrow::StaticClass(),Launch,Pawn,Pawn,
         ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
     if (!Arrow) return false;
-    if (!Bag->SpendArrow())
+    if (!Source.Get() || Inventory() != Bag || !Bag->SpendArrow())
     {
         Arrow->Destroy();
         return false;
@@ -292,7 +294,7 @@ bool UGHRangedComponent::Shoot(FVector Direction)
     Arrow->Power = GH::Archery::Draw(Bow).power(Bow.Strength, BowRules.Power, BowRules.Bonus);
     Arrow->bFullDraw = Bow.Strength >= 1.f;
     Arrow->ShotId = Shots + 1;
-    Arrow->Source = FGHArrowSource(*Pawn);
+    Arrow->Source = Source;
     Arrow->Scope = FGHTargetScope(*Pawn);
     Arrow->Effect = BowRules.Effect;
     Arrow->Fired = GetWorld()->GetTimeSeconds();
@@ -306,37 +308,40 @@ bool UGHRangedComponent::Shoot(FVector Direction)
     return true;
 }
 
-void UGHRangedComponent::ServerEndBow_Implementation(int32 Request, bool bShoot, FVector_NetQuantize10 TargetPoint)
+void UGHRangedComponent::ServerEndBow_Implementation(uint32 Control, int32 Request, bool bShoot, FVector_NetQuantize10 TargetPoint)
 {
     // 首次松弦已锁定落点。等待起拉期间不再接受同号释放或取消，专服仍能主动中断。
-    if (!DrawingBow() || Request!=Bow.Request || PendingBowTarget) return;
+    if (!Character().MatchesControl(Control) || !DrawingBow() || Request!=Bow.Request || PendingBowTarget) return;
     if (!bShoot) return CancelBow();
     GetWorld()->GetTimerManager().ClearTimer(DrawWatch);
     PendingBowTarget = FVector(TargetPoint);
-    FinishBowShot(Request);
+    FinishBowShot(Control, Request);
 }
 
-void UGHRangedComponent::FinishBowShot(int32 Request)
+void UGHRangedComponent::FinishBowShot(uint32 Control, int32 Request)
 {
-    if (!DrawingBow() || Request!=Bow.Request || !PendingBowTarget) return;
+    if (!Character().MatchesControl(Control) || !DrawingBow() || Request!=Bow.Request || !PendingBowTarget) return;
     // 等待期间角色可能移动或转向。发射前用最新出箭点重算射向并复核射界。
     const FVector Direction = ShotDirection(*PendingBowTarget);
     if (const auto Block = DrawBlock(Direction); Block != EGHBowBlock::None) return CancelBow(Block);
     if (const double Wait = BowDrawWait(); Wait > 0.)
     {
-        const auto Fire = FTimerDelegate::CreateUObject(this,&UGHRangedComponent::FinishBowShot,Request);
+        const auto Fire = FTimerDelegate::CreateUObject(this,&UGHRangedComponent::FinishBowShot, Control, Request);
         GetWorld()->GetTimerManager().SetTimer(DrawWatch,Fire,float(Wait),false);
         return;
     }
-    if (!Shoot(Direction)) return CancelBow(EGHBowBlock::Busy);
+    const bool bFired = Shoot(Direction);
+    // 生成箭体会触发场景回调，回到当前栈时可能已换人或重新拉弓。
+    if (!IsValid(this) || !Character().MatchesControl(Control) || Bow.Request != Request) return;
+    if (!bFired) return CancelBow(EGHBowBlock::Busy);
     PendingBowTarget.Reset();
     Bow.Request = 0;
     GetOwner()->ForceNetUpdate();
 }
 
-void UGHRangedComponent::ClientRejectBow_Implementation(int32 Request, EGHBowBlock Block)
+void UGHRangedComponent::ClientRejectBow_Implementation(uint32 Control, int32 Request, EGHBowBlock Block)
 {
-    if (Request != LastRequest) return;
+    if (!Character().MatchesControl(Control) || Request != LastRequest) return;
     if (Block != EGHBowBlock::None && (DrawingBow() || ReleasedAt >= 0.))
         NotifyBow(GH::Archery::Reason(Block));
     Bow.Request = 0;
@@ -363,26 +368,26 @@ void UGHRangedComponent::SetArrowAvailability(bool bHasArrow)
     GetOwner()->ForceNetUpdate();
 }
 
-void UGHRangedComponent::ServerMakeArrows_Implementation(int32 ExpectedRevision)
+void UGHRangedComponent::ServerMakeArrows_Implementation(uint32 Control, int32 ExpectedRevision)
 {
     const auto& Pawn = Character();
-    if (!Pawn.HasAuthority() || Pawn.HeldItem() != EGHHeldItem::Bow) return;
+    if (!Pawn.HasAuthority() || !Pawn.MatchesControl(Control) || Pawn.HeldItem() != EGHHeldItem::Bow) return;
     auto* Bag = Inventory();
     const auto* Profile = RangedProfile();
     if (!Bag || !Profile) return;
     if (!Pawn.Actions().Allows(EGHMotion::Interact))
-        return ClientRefill(INVTEXT("请在步行且未拉弓时制箭"));
-    if (ExpectedRevision != Bag->GetSnapshot().Revision) return ClientRefill(INVTEXT("背包已变化，请重新制箭"));
+        return ClientRefill(Control, INVTEXT("请在步行且未拉弓时制箭"));
+    if (ExpectedRevision != Bag->GetSnapshot().Revision) return ClientRefill(Control, INVTEXT("背包已变化，请重新制箭"));
     const int32 Limit = int32(Profile->Capacity.Get(GetWorld()));
-    if (Bag->ArrowCount() >= Limit) return ClientRefill(INVTEXT("箭袋已满"));
+    if (Bag->ArrowCount() >= Limit) return ClientRefill(Control, INVTEXT("箭袋已满"));
     const int32 WoodCost = int32(GH::Debug::Read(GetWorld(), Profile->Wood));
     const int32 Bundle = int32(GH::Debug::Read(GetWorld(), Profile->Bundle));
     const int32 Added = Bag->MakeArrows(ExpectedRevision, WoodCost, Bundle, Limit);
-    if (!Added) return ClientRefill(INVTEXT("制箭失败，请检查木材和背包"));
-    ClientRefill(FText::Format(INVTEXT("已补充 {0} 支箭"), FText::AsNumber(Added)));
+    if (!Added) return ClientRefill(Control, INVTEXT("制箭失败，请检查木材和背包"));
+    ClientRefill(Control, FText::Format(INVTEXT("已补充 {0} 支箭"), FText::AsNumber(Added)));
 }
 
-void UGHRangedComponent::ClientRefill_Implementation(const FText& Message)
+void UGHRangedComponent::ClientRefill_Implementation(uint32 Control, const FText& Message)
 {
-    if (Character().HeldItem() == EGHHeldItem::Bow) NotifyBow(Message);
+    if (Character().MatchesControl(Control) && Character().HeldItem() == EGHHeldItem::Bow) NotifyBow(Message);
 }

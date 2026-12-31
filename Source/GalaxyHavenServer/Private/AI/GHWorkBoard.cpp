@@ -33,7 +33,8 @@ bool FWorkTicket::operator==(const FWorkTicket& Other) const
         Station.HasSameIndexAndSerialNumber(Other.Station) && Scene.HasSameIndexAndSerialNumber(Other.Scene) &&
         Action == Other.Action && DefinitionId == Other.DefinitionId && PlaceId == Other.PlaceId && OrderId == Other.OrderId &&
         ExpiresAt == Other.ExpiresAt && Employer.HasSameIndexAndSerialNumber(Other.Employer) &&
-        EmployerLife == Other.EmployerLife && bDispatched == Other.bDispatched;
+        EmployerLife == Other.EmployerLife && EmployerControl == Other.EmployerControl &&
+        Binding == Other.Binding && bDispatched == Other.bDispatched;
 }
 
 bool FWorkClaim::operator==(const FWorkClaim& Other) const
@@ -51,7 +52,8 @@ bool FGHWorkBoard::IsAuthorized(const FWorkTicket& Ticket) const
     const auto* Employer = Ticket.Employer.Get();
     if (!State || Current->GetTimeSeconds() >= Ticket.ExpiresAt ||
         !Ticket.Scene.IsValid() || State->Planet().Scene() != Ticket.Scene.Get() || !Ticket.Scene->IsReady() ||
-        Ticket.Scene->IsActorBeingDestroyed() || !Session || GH::Players::FindOnlineSession(Employer, Current) != Session ||
+        Ticket.Scene->IsActorBeingDestroyed() || !Session || Session->BindingId() != Ticket.Binding ||
+        GH::Players::FindOnlineSession(Employer, Current) != Session || !Employer->MatchesControl(Ticket.EmployerControl) ||
         Employer->Health() <= 0 || Employer->Actions().Life() != Ticket.EmployerLife ||
         !IsLiveWorker(Ticket.Worker.Get(), Current, Ticket.WorkerLife) ||
         !Station || Station->IsActorBeingDestroyed() || Station->GetWorld() != Current || !Station->Serves(*Session))
@@ -88,7 +90,7 @@ TOptional<FWorkTicket> FGHWorkBoard::Authorize(UGHPlayerSession& Session, AGHPla
         Dispatch->OrderId != Place->Order.Id || Dispatch->OrderStage != Place->Order.Stage))) return {};
     FWorkTicket Ticket{LastJob + 1, &Session, &Worker, Worker.Actions().Life(), &Station,
         State->Planet().Scene(), Action, DefinitionId, Place->Order.Id, Until, Place->Id,
-        Employer, Employer->Actions().Life(), Dispatch != nullptr};
+        Employer, Employer->Actions().Life(), Employer->ControlId(), Session.BindingId(), Dispatch != nullptr};
     if (!FMath::IsFinite(Until) || !IsAuthorized(Ticket)) return {};
     if (Action == EGHAction::StartRecipe)
     {
@@ -224,7 +226,8 @@ TOptional<EGHResult> FGHWorkBoard::BeginSubmission(const FWorkTicket& Ticket, co
     Sweep();
     auto* Job = Jobs.Find(Ticket.JobId);
     // 同号不同内容不能夺走真正持有者的工位，也不能读取之前的回执。
-    if (!Job || !Claim.Serial || Job->Work.Ticket != Ticket || Job->Work.Claim != Claim ||
+    if (!Job || !Claim.Serial || !Ticket.Session.IsValid() || Ticket.Session->BindingId() != Ticket.Binding ||
+        Job->Work.Ticket != Ticket || Job->Work.Claim != Claim ||
         Job->Work.Snapshot != Snapshot) return EGHResult::Stale;
     if (Job->Receipt) return *Job->Receipt;
     if (Job->bExecuting) return EGHResult::Busy;
@@ -268,7 +271,8 @@ void FGHWorkBoard::Sweep()
         const auto& Ticket = Job.Work.Ticket;
         // 已完成的任务保留原回执，不用新工单阶段重判已完成的操作。
         const bool bExpired = Job.Receipt ?
-            Now >= Ticket.ExpiresAt || !GH::Players::IsOnlineSession(Ticket.Session.Get(), World.Get()) :
+            Now >= Ticket.ExpiresAt || !GH::Players::IsOnlineSession(Ticket.Session.Get(), World.Get()) ||
+                Ticket.Session->BindingId() != Ticket.Binding :
             !IsAuthorized(Ticket);
         if (bExpired)
         {

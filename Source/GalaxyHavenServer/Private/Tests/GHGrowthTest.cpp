@@ -80,8 +80,7 @@ bool FGHGrowthTest::RunTest(const FString&)
             }
             Intent.CatalogVersion = Journey::SelectDefinition(*Game, Action, Id).Version;
             Intent.PriceVersion = Offers::QuoteVersion(Action, World, Intent.CatalogVersion);
-            Intent.Motion.Fighter = User.Pawn;
-            Intent.Motion.Life = User.Pawn->Actions().Life();
+            Intent.Motion.Capture(*User.Pawn);
             return FGHJourneyService::Decide(*User.Session, Intent);
         };
         auto& Owner = Users[0];

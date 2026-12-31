@@ -190,8 +190,8 @@ private:
     int64 ImpactSequence = 0;
     UFUNCTION(Client, Reliable) void ClientImpact(const FGHImpactEvent& Event);
     UFUNCTION(NetMulticast, Unreliable) void MulticastImpact(const FGHImpactEvent& Event);
-    UPROPERTY(ReplicatedUsing=OnRep_Life) int32 LifeId = 1;
-    UFUNCTION() void OnRep_Life();
+    UPROPERTY(ReplicatedUsing=ResetPrediction) int32 LifeId = 1;
+    UFUNCTION() void ResetPrediction();
     UPROPERTY(Replicated) FGHCounterReport Counter;
     int32 Poise = INDEX_NONE;
     FGHGuardRules Guard;

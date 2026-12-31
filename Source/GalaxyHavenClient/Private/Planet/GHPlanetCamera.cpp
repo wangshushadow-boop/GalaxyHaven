@@ -27,11 +27,12 @@ void SGHPlanetView::UpdateSceneCamera(const FGeometry& Geometry)
         }
         return;
     }
-    // 网络重生时可能直接换 Pawn，也可能先失去旧角色。旧角色不得继续接收输入。
+    // 同一帧内重新接管原角色也必须丢弃旧输入和施工回执等待。
     const bool bChanged = bNetworkPlayer && (Walker.IsStale() ||
-        (Walker.IsValid() && (!Player.IsValid() || Player->GetPawn() != Walker.Get() || !Walker->IsLocallyControlled())));
+        (Walker.IsValid() && (!Player.IsValid() || Player->GetPawn() != Walker.Get() || !Walker->MatchesControl(WalkerControl))));
     if (bChanged || (Camera.OnSurface() && !Camera.Actor()))
     {
+        if (bChanged) Placements = {};
         const bool bReturn = Camera.OnSurface();
         ReleaseCamera();
         Camera.RequestLanding(bReturn);
@@ -54,7 +55,7 @@ void SGHPlanetView::UpdateSceneCamera(const FGeometry& Geometry)
     if (bNetworkPlayer)
     {
         const auto* Pawn = Cast<AGHPlanetCharacter>(Player->GetPawn());
-        if (!Pawn || !Pawn->IsLocallyControlled()) return;
+        if (!Pawn || !Pawn->CanSendInput()) return;
     }
     auto* Material = TerrainMaterial.Get();
     if (!Material) return;
@@ -116,6 +117,7 @@ FReply SGHPlanetView::ToggleLanding()
         Walker = bNetworkPlayer ? Cast<AGHPlanetCharacter>(Player->GetPawn()) : Scene->Land(*Player.Get());
         bLandingFailed = !Walker.IsValid();
         if (bLandingFailed) return FReply::Handled();
+        WalkerControl = Walker->ControlId();
         bCharacterFailed = !Suit.Attach(*Walker.Get());
         if (bCharacterFailed)
         {

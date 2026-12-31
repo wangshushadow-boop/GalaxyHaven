@@ -139,13 +139,13 @@ struct FGHDashCast
 {
     FGameplayAbilitySpecHandle Handle;
     FGHSkillDefinition Skill;
-    TWeakObjectPtr<AController> Owner;
+    uint32 Control;
     int32 Life;
     bool bCommitted = false;
 
     bool Current(const AGHPlanetCharacter& Pawn) const
     {
-        return IsValid(&Pawn) && Pawn.IsCombatant() && Owner.Get() == Pawn.GetController() &&
+        return IsValid(&Pawn) && Pawn.IsCombatant() && Pawn.MatchesControl(Control) &&
             Life == Pawn.Actions().Life() && Pawn.Health() > 0;
     }
 };
@@ -315,7 +315,13 @@ bool AGHPlanetCharacter::CanUseSkill(int32 SkillId) const
 
 bool AGHPlanetCharacter::GrantSkill(int32 SkillId)
 {
-    if (!CanUseSkill(SkillId) || Health() <= 0 || HasSkill(SkillId)) return false;
+    return Health() > 0 && !HasSkill(SkillId) && InstallSkill(SkillId);
+}
+
+// 已学技能随控制权恢复，倒地只限制新学习和施放。
+bool AGHPlanetCharacter::InstallSkill(int32 SkillId)
+{
+    if (!CanUseSkill(SkillId)) return false;
     const auto* Definition = GH::Skills::Resolve(GetWorld(), SkillId);
     if (!Definition) return false;
     const auto Ability = SkillClass(Definition->Behavior);
@@ -374,7 +380,7 @@ bool AGHPlanetCharacter::SyncSkills(TConstArrayView<int32> Learned)
             });
         for (const int32 Id : Plan->grant)
         {
-            if (GrantSkill(Id)) continue;
+            if (InstallSkill(Id)) continue;
             RevokeSkills(*Abilities, All);
             return false;
         }
@@ -404,11 +410,11 @@ int64 AGHPlanetCharacter::DashCooldownMs(int32 SkillId) const
 bool AGHPlanetCharacter::TryDash(int32 SkillId, bool* bInsufficientStamina)
 {
     if (bInsufficientStamina) *bInsufficientStamina = false;
-    if (!CanUseSkill(SkillId) || PendingDash) return false;
+    if (Health() <= 0 || !CanUseSkill(SkillId) || PendingDash) return false;
     const auto* Definition = GH::Skills::Resolve(GetWorld(),SkillId);
     if (!Definition || !Definition->Supports(EGHAction::Dash)) return false;
     FGHDashCast Attempt{FindSkill(*Abilities, SkillId, GetDefault<UGHDashAbility>()), *Definition,
-        GetController(), Actions().Life()};
+        ControlId(), Actions().Life()};
     if (const auto* Session = IsPlayerControlled() ? GetController()->FindComponentByClass<UGHPlayerSession>() : nullptr)
     {
         const auto& Log = Session->State().Quest;

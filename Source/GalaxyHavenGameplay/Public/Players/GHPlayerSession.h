@@ -66,6 +66,8 @@ public:
     void ReleasePlayer(FGHSessionSnapshot& Out);
     void EnterCamp(AGHFieldStation& Camp);
     bool IsBound() const { return bBound; }
+    // 同一组件重新承接角色时，离开前的异步作业和回执不再有效。
+    uint32 BindingId() const { return bBound ? Binding : 0; }
     int64 PlayedMs() const;
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
@@ -111,5 +113,6 @@ private:
     EGHResult CommitTransfer(UGHInventoryComponent& Inventory, TFunctionRef<EGHResult(FGHInventorySnapshot&)> Transfer);
     EGHResult CommitHarvest(const FGHInventorySnapshot& Before, const FGHInventorySnapshot& Next);
     double JoinedAt = 0.;
+    uint32 Binding = 0;
     bool bBound = false;
 };

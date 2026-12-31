@@ -43,7 +43,7 @@ void SGHPlanetView::SetSwordGuard(bool bRaised)
     if (Walker.IsValid() && GuardPress)
     {
         if (auto* Guard = Player.IsValid() ? Player->FindComponentByClass<UGHSwordGuard>() : nullptr)
-            Guard->EndSwordGuard(*Walker.Get(), GuardPress, GuardLife, GuardEntry);
+            Guard->EndSwordGuard(*Walker.Get(), GuardPress, GuardLife, GuardEntry, WalkerControl);
     }
     ClearSwordGuard();
 }
@@ -153,7 +153,7 @@ void SGHPlanetView::UpdateCombatFocus()
     if (GuardLife)
     {
         if (!bCombat || Walker->Hands().HeldEntry() != GuardEntry ||
-            GuardLife != Walker->Actions().Life() || Walker->GetTraversal() != EGHTraversal::None ||
+            !Walker->MatchesControl(WalkerControl) || GuardLife != Walker->Actions().Life() || Walker->GetTraversal() != EGHTraversal::None ||
             (Walker->Actions().IsPredicting() && Walker->Actions().Current() == EGHMotion::Dash))
             SetSwordGuard(false);
         else UpdateSwordGuard();
