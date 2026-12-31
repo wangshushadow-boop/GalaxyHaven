@@ -5,7 +5,7 @@
 
 namespace GH::Coop
 {
-    static void GuildStore(FPanel& P, const FGHCharter& G, bool bCanShip)
+    static void GuildStore(FPanel& P, const FGHCharter& G, bool bCanShip, const FGHInventoryReservation& Pending)
     {
         using namespace UIStyle;
         using A = EGuild;
@@ -32,6 +32,14 @@ namespace GH::Coop
             const auto Offer = [&](A Action, int32 Count)
             {
                 if (Count <= 0) return;
+                if (Action == A::Withdraw)
+                {
+                    // 数量上限只给出候选值，按专服的格位和交付预留规则逐笔试算。
+                    Inventory::FAmounts Delta{};
+                    Delta[Item] = Count;
+                    auto Candidate = P.Bag;
+                    if (Pending.PlanMaterials(Candidate, Delta) != Inventory::EChange::Success) return;
+                }
                 FString Label;
                 if (Action == A::Ship)
                 {
@@ -85,7 +93,7 @@ namespace GH::Coop
             P.Button(TEXT("下一页"), A::Refresh, INDEX_NONE, State.Page + 1);
     }
 
-    void GuildPanel(FPanel& P, const FGHGuild& State)
+    void GuildPanel(FPanel& P, const FGHGuild& State, const FGHInventoryReservation& Pending)
     {
         using namespace UIStyle;
         using A = EGuild;
@@ -137,7 +145,7 @@ namespace GH::Coop
         if (C.bHub && bLeader && Ally && Ally->Leader == C.Peer && !Ally->bDepot &&
             !Ally->Builder.IsEmpty() && Ally->Builder != C.Me)
             P.Button(FString::Printf(TEXT("协助盟会 · 投入 %d 木板"), GuildPlanks), A::Assist);
-        GuildStore(P, *G, G->bDepot || (Ally && Ally->bDepot));
+        GuildStore(P, *G, G->bDepot || (Ally && Ally->bDepot), Pending);
         GuildLedger(P, State, G->EntryCount);
     }
 }

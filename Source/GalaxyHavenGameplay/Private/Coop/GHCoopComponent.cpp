@@ -36,14 +36,25 @@ namespace GH::Coop
         }
     }
 
-    static void Filter(EGHCoopTopic Topic, FGHCoopState& S, const FContext& C)
+    static FGHCoopState SnapshotFor(EGHCoopTopic Topic, const FGHCoopState& Live, const FContext& C)
     {
+        FGHCoopState Snapshot;
+        Snapshot.Revision = Live.PublicRevision(Topic);
         switch (Topic)
         {
-        case EGHCoopTopic::Expedition: FilterExpedition(S.Expedition, C.Me); break;
-        case EGHCoopTopic::Guild: FilterGuild(S.Guild, C.Me, C.Peer); break;
-        case EGHCoopTopic::Frontier: FilterFrontier(S.Frontier, C.Me); break;
+        case EGHCoopTopic::Expedition:
+            Snapshot.Expedition = Live.Expedition;
+            FilterExpedition(Snapshot.Expedition, C.Me);
+            break;
+        case EGHCoopTopic::Guild:
+            Snapshot.Guild = GuildView(Live.Guild, C.Me, C.Peer);
+            break;
+        case EGHCoopTopic::Frontier:
+            Snapshot.Frontier = Live.Frontier;
+            FilterFrontier(Snapshot.Frontier, C.Me);
+            break;
         }
+        return Snapshot;
     }
 
     static const AGHInventoryPlayerController* RescueController(const AActor* Player)
@@ -145,9 +156,7 @@ void UGHCoopComponent::ServerRequest_Implementation(const FGHCoopIntent& Intent)
     if (!Live) return ClientResult(Topic, {}, {}, {}, 0, INVTEXT("协作进度暂时无法读取或保存，请稍后刷新。"));
     auto Reply = [&](const FText& Message)
     {
-        auto Snapshot = *Live;
-        Snapshot.Revision = Live->PublicRevision(Topic);
-        Filter(Topic, Snapshot, C);
+        auto Snapshot = SnapshotFor(Topic, *Live, C);
         if (Topic == EGHCoopTopic::Guild && Snapshot.Guild.Find(C.Me))
         {
             const int32 Page = !Intent.Action && Intent.Revision == Live->Revision ? Intent.Quantity : 0;

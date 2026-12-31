@@ -34,6 +34,15 @@ bool FGHHomeRightsTest::RunTest(const FString&)
         !Deed.Allows(Friend, R::Manage, 11));
     TestTrue(TEXT("协作者不能取物"), Act(A::Collaborate) && Deed.Allows(Friend, R::Build, 11) &&
         Deed.Allows(Friend, R::Dismantle, 11) && !Deed.Allows(Friend, R::Manage, 11));
+    FRegistry Registry;
+    Registry.Names = {Owner, Friend};
+    Registry.Sites.Add(Deed);
+    auto& Expired = Registry.Sites[0];
+    Expired.Until = 1;
+    TestTrue(TEXT("定时器封存前已拒绝准入，查询不改动产权"),
+        !Registry.CanEnter(0, Deed.Id) && !Registry.CanEnter(1, Deed.Id) &&
+        !Expired.bSealed && !Expired.bSealPending && Expired.Revision == Deed.Revision);
+    TestFalse(TEXT("专服时间不可用时拒绝经营"), Deed.Allows(Owner, R::Manage, 0));
     TestTrue(TEXT("撤销权限立即阻止抵达"), Act(A::Revoke) && !Deed.Allows(Friend, R::Visit, 11));
     TestTrue(TEXT("续租按原到期时间顺延"), Act(A::Renew, 500) && Balance == 1000 && Deed.Until == 1209610);
     const auto Lease = Deed;

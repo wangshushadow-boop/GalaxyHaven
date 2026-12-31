@@ -55,5 +55,6 @@ private:
 
 namespace GH::Home
 {
-    GALAXYHAVENGAMEPLAY_API bool Allowed(const AActor& Actor, EGHHomeRight Right);
+    // 同一次同步结算可传入已采样的专服时间。跨帧或开星后必须重新核验。
+    GALAXYHAVENGAMEPLAY_API bool Allowed(const AActor& Actor, EGHHomeRight Right, TOptional<int64> At = {});
 }

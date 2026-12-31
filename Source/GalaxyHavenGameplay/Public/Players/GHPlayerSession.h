@@ -76,7 +76,7 @@ public:
     void CommitWallet(const FGHWallet& Wallet);
     void PublishSettlement(const FGHJournal& Saved);
     void PublishRewards(FGHCharacterRecord& Saved);
-    FString TendFarm(UGHInventoryComponent& Inventory, TOptional<EGHFarmAction> Action, int64 Now);
+    FString TendFarm(UGHInventoryComponent& Inventory, EGHFarmAction Action);
     void AdvanceFarm(UGHInventoryComponent& Inventory, bool bStockChanged = false);
     void FarmSaved() { PendingFarmEvents.Reset(); }
     void CommitLearning(FGHSkillBook&& Skills, const FGHWallet& Wallet);
@@ -102,6 +102,8 @@ private:
     FTimerHandle RewardTimer;
     FGHProductionRuntime Work;
     void BindInventory();
+    int64 AuthorizedFarmTime(const UGHInventoryComponent& Inventory) const;
+    FString ApplyFarm(UGHInventoryComponent& Inventory, TOptional<EGHFarmAction> Action, int64 Now);
     EGHResult CommitTransfer(UGHInventoryComponent& Inventory, TFunctionRef<EGHResult(FGHInventorySnapshot&)> Transfer);
     EGHResult CommitHarvest(const FGHInventorySnapshot& Before, const FGHInventorySnapshot& Next);
     double JoinedAt = 0.;

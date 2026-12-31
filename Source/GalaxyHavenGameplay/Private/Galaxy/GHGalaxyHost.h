@@ -56,6 +56,7 @@ struct FGHGalaxyHost
     GH::Home::FRegistry Homes;
     // 同一银河的各个世界共用副本、组织和战区，只有主星定时推进。
     TMap<EGHCoopTopic, FGHCoopState> Coop;
+    bool bFrontierPublished = false;
     void AdvanceCoop();
     TSet<FString> FailedHomes; // 隔离或正在卸载的家园，在旧世界销毁前禁止复开。
     GH::Transit::FQuote CheckFlight(int32 Id, const FString& From, const FString& To,

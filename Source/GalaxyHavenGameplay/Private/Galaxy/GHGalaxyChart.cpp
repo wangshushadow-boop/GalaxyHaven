@@ -168,7 +168,8 @@ bool FGHGalaxyChart::HasFrontier() const
 bool FGHGalaxyChart::UpdateFrontier(const FGHFrontier* Zone)
 {
     auto* Node = Planets.FindByPredicate(IsFrontierNode);
-    if (!Node || (Zone && !Zone->Valid())) return false;
+    // 权威状态在读档和提交时已完整校验，星图只核对战区目标。
+    if (!Node || (Zone && !Zone->HasValidTarget())) return false;
     // 到期结算写库失败时，先撤下旧控制人，也不能提前开放下一局。
     const auto Phase = Zone ? Zone->Phase : EGHFrontierPhase::Offline;
     const FString Occupier = Phase == EGHFrontierPhase::Occupied ? Zone->Winner : FString();

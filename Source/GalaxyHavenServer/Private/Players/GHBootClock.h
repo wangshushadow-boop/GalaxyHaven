@@ -14,7 +14,7 @@ namespace GH::Time
     {
     public:
         bool Start(FSQLiteDatabase& Database, bool& bInterrupted);
-        void Stop(FSQLiteDatabase& Database) const;
+        bool Stop(FSQLiteDatabase& Database) const;
         int64 Now() const;
     private:
         int64 OriginMs = 0;

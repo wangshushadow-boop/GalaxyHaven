@@ -75,7 +75,7 @@ FText AGHInventoryGameMode::Join(AGHInventoryPlayerController& Player, const FSt
     const auto& Planet = State->GetChart().Generation.PlanetId;
     if (Host->Worlds.FindRef(Planet).Get() != GetWorld()) return INVTEXT("目标星球已关闭，请重新连接。");
     if (FGHCharacterRecord::Read.IsBound() && Host->Homes.Names.IsEmpty())
-        return INVTEXT("无法读取家园产权，请检查存档。");
+        return INVTEXT("无法读取银河存档，请确认主库与到期库配套、版本正确且未被其他专服占用。");
     auto& Slot = Host->Players.FindOrAdd(Id);
     if (Slot.Current.IsEmpty() && Slot.Online.IsExplicitlyNull() && FGHCharacterRecord::Read.IsBound())
     {

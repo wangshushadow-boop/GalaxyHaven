@@ -92,14 +92,14 @@ namespace GH::Coop
             }
             const auto& Bag = Inventory->GetSnapshot();
             const auto& Log = Session->State();
-            if (Serial == Owner->Serial && BagRevision == Bag.Revision && Journal == Log.Revision) return;
+            const FGHAssetVersion Current(Log, Bag);
+            if (Serial == Owner->Serial && Assets == Current) return;
             const auto* Game = Owner->GetWorld()->GetGameState<AGHGalaxyGameState>();
             if (!Game) return;
             if (Topic != Owner->Current) Scroll->ScrollToStart();
             Topic = Owner->Current;
             Serial = Owner->Serial;
-            BagRevision = Bag.Revision;
-            Journal = Log.Revision;
+            Assets = Current;
             NextRefresh = 0;
             Body->ClearChildren();
             if (Owner->Me.IsEmpty()) return;
@@ -115,7 +115,7 @@ namespace GH::Coop
             switch (Topic)
             {
             case EGHCoopTopic::Expedition: ExpeditionPanel(P, S.Expedition); break;
-            case EGHCoopTopic::Guild: GuildPanel(P, S.Guild); break;
+            case EGHCoopTopic::Guild: GuildPanel(P, S.Guild, Log.PendingGrants()); break;
             case EGHCoopTopic::Frontier: FrontierPanel(P, S.Frontier); break;
             }
         }
@@ -128,7 +128,7 @@ namespace GH::Coop
         TSharedPtr<SScrollBox> Scroll;
         EGHCoopTopic Topic = EGHCoopTopic::Expedition;
         uint32 Serial = 0;
-        int32 BagRevision = 0, Journal = 0;
+        FGHAssetVersion Assets;
         int64 NextRefresh = 0;
     };
 

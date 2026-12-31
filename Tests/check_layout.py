@@ -302,23 +302,25 @@ class WorkspaceTest(unittest.TestCase):
             workspace.build_target(ROOT / "Engine", workspace.Linux, name)
             self.assertEqual(run.call_args.args[:5], ("bash", scripts / "Linux/Build.sh", name, "Linux", "Development"))
 
+    @patch.object(workspace, "run_server")
     @patch.object(workspace, "run")
     @patch.object(workspace, "engine", return_value=ROOT / "Engine")
     @patch.object(Path, "is_file", return_value=True)
-    def test_launch(self, exists, engine, run):
+    def test_launch(self, exists, engine, run, server):
         for host, binary in ((workspace.Win64, "UnrealEditor.exe"), (workspace.Linux, "UnrealEditor")):
             editor = ROOT / "Engine/Binaries" / host.name / binary
             with patch.object(workspace, "host_platform", return_value=host):
                 for mode, flag in (("editor", None), ("client", "-game"), ("server", "-server")):
                     with patch.object(sys, "argv", ["workspace.py", "run", mode]):
                         workspace.main()
-                    self.assertEqual(run.call_args.args[:2], (editor, workspace.PROJECT))
+                    command = (server if mode == "server" else run).call_args.args
+                    self.assertEqual(command[:2], (editor, workspace.PROJECT))
                     if flag:
-                        self.assertIn(flag, run.call_args.args)
+                        self.assertIn(flag, command)
                 with patch.object(sys, "argv", ["workspace.py", "run", "server", "--seed", "0"]):
                     workspace.main()
-                self.assertIn("/Engine/Maps/Entry?GalaxySeed=0", run.call_args.args)
-                self.assertIn("-server", run.call_args.args)
+                self.assertIn("/Engine/Maps/Entry?GalaxySeed=0", server.call_args.args)
+                self.assertIn("-server", server.call_args.args)
 
     @patch.object(workspace, "run_multiplayer")
     @patch.object(workspace, "ensure_world_data")
@@ -332,23 +334,25 @@ class WorkspaceTest(unittest.TestCase):
                 flags = launch.call_args.args[1]
                 self.assertEqual(any(flag.startswith("-GHCharacters=") for flag in flags), not option)
 
+    @patch.object(workspace, "run_server")
     @patch.object(workspace, "run")
     @patch.object(workspace, "engine", return_value=ROOT / "Engine")
     @patch.object(Path, "is_file", return_value=True)
-    def test_planet_launch(self, exists, engine, run):
+    def test_planet_launch(self, exists, engine, run, server):
         def launch(mode, *args):
             with patch.object(sys, "argv", ["workspace.py", "run", mode, *args]):
                 workspace.main()
-            return [arg for arg in run.call_args.args if str(arg).startswith("-GHPlanet")]
+            command = (server if mode == "server" else run).call_args.args
+            return [arg for arg in command if str(arg).startswith("-GHPlanet")]
 
         # 脚本只检查命令行格式。星球是否可登陆、允许的模板和直径由专服目录判断。
         self.assertEqual(launch("server", "--diameter", "210"), ["-GHPlanetDiameter=210"])
         self.assertEqual(launch("server", "--planet", "A2", "--planet-template", "Forest", "--diameter", "500"),
                          ["-GHPlanet=A2", "-GHPlanetTemplate=Forest", "-GHPlanetDiameter=500"])
         self.assertEqual(launch("server", "--planet", "D6"), ["-GHPlanet=D6"])
-        self.assertNotIn("-GHTestHome", run.call_args.args)
+        self.assertNotIn("-GHTestHome", server.call_args.args)
         launch("server", "--planet", "H1", "--planet-template", "Arid")
-        self.assertIn("-GHTestHome", run.call_args.args)
+        self.assertIn("-GHTestHome", server.call_args.args)
         launch("client", "--test-home")
         self.assertIn("-GHTestHome", run.call_args.args)
         for args in (("client", "--planet", "A2"), ("server", "--diameter", "4294967496"),
@@ -400,8 +404,9 @@ class WorkspaceTest(unittest.TestCase):
             server = Mock()
             server.poll.return_value = None
 
-            def launch(args, cwd, env):
+            def launch(args, cwd, env, **options):
                 if "-server" in args:
+                    self.assertTrue(options.get("start_new_session") or options.get("creationflags"))
                     Path(args[-1].split("=", 1)[1]).write_bytes(
                         b"LogTrace: Control listening on port 1985\n"
                         b"LogNet: Name:GameNetDriver Def:GameNetDriver IpNetDriver_0 IpNetDriver listening on port 7778\r\n")
@@ -439,7 +444,12 @@ class WorkspaceTest(unittest.TestCase):
             return 0
 
         first.wait.side_effect = last.wait.side_effect = close_window
-        server.wait.side_effect = lambda timeout: 0 if request().is_file() else 1
+        def saved(timeout):
+            self.assertTrue(request().is_file())
+            request().with_suffix(".ok").touch()
+            return 0
+
+        server.wait.side_effect = saved
         with tempfile.TemporaryDirectory() as directory, patch.object(workspace, "ROOT", Path(directory)), \
              patch.dict(os.environ, {"GH_SERVER_STOP_FILE": "stale"}):
             workspace.run_multiplayer("UE", ["-server", "-GHCharacters=a+b"], play_clients=2)
@@ -455,9 +465,35 @@ class WorkspaceTest(unittest.TestCase):
         server.poll.return_value = None
         server.wait.side_effect = [subprocess.TimeoutExpired("UE", 30), 1]
         with tempfile.TemporaryDirectory() as directory, self.assertRaisesRegex(ValueError, "未能正常关闭"):
-            workspace.stop_server(server, Path(directory) / "stop")
+            workspace.stop_server(server, Path(directory))
         server.kill.assert_called_once()
         self.assertEqual(server.wait.call_count, 2)
+
+    def test_missing_stop_receipt(self):
+        server = Mock()
+        server.poll.return_value = None
+        server.wait.return_value = 0
+        with tempfile.TemporaryDirectory() as directory, self.assertRaisesRegex(ValueError, "未确认正常停服"):
+            workspace.stop_server(server, Path(directory))
+        server.kill.assert_not_called()
+
+    def test_standalone_interrupt_waits_for_save(self):
+        # 真实子进程延迟回执，确认启动器等待落库期间仍保留本次会话。
+        child = """
+import os, pathlib, time
+stop = pathlib.Path(os.environ["GH_SERVER_STOP_FILE"])
+limit = time.monotonic() + 5
+while not stop.exists() and time.monotonic() < limit:
+    time.sleep(.01)
+time.sleep(.35)
+assert stop.exists() and pathlib.Path(".galaxyhaven/7777.session").exists()
+stop.with_suffix(".ok").touch()
+"""
+        with tempfile.TemporaryDirectory() as directory, patch.object(workspace, "ROOT", Path(directory)), \
+             patch.object(Path, "home", return_value=Path(directory)), patch.object(workspace, "time") as clock:
+            clock.sleep.side_effect = KeyboardInterrupt
+            workspace.run_server(sys.executable, "-c", child, environment=workspace.standalone_env("server", 7777, 1))
+            self.assertFalse((Path(directory) / ".galaxyhaven/7777.session").exists())
 
     @patch("subprocess.Popen")
     @patch.object(workspace, "wait_for_server", return_value="127.0.0.1:7779")

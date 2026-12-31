@@ -43,7 +43,7 @@ EGHResult UGHPlayerSession::CommitTransfer(UGHInventoryComponent& Inventory,
 {
     if (!bBound || GetNetMode() != NM_DedicatedServer || Inventory.GetOwner() != GetOwner()) return EGHResult::NotReady;
     const int64 Now = GH::Time::Now();
-    if (!GH::Home::Allowed(*GetOwner(), EGHHomeRight::Manage)) return EGHResult::Blocked;
+    if (!GH::Home::Allowed(*GetOwner(), EGHHomeRight::Manage, Now)) return EGHResult::Blocked;
     const auto& Current = Inventory.GetSnapshot();
     auto Bag = Current;
     auto Next = Journal.Production.Farm;
@@ -72,12 +72,29 @@ EGHResult UGHPlayerSession::CommitTransfer(UGHInventoryComponent& Inventory,
     });
 }
 
+// 租期检查、批次推进和流水记录使用同一时刻。零表示没有经营权限。
+int64 UGHPlayerSession::AuthorizedFarmTime(const UGHInventoryComponent& Inventory) const
+{
+    if (!bBound || GetNetMode() != NM_DedicatedServer || Inventory.GetOwner() != GetOwner() ||
+        GH::Planet::Role(*GetWorld()) != EGHPlanetRole::Home) return 0;
+    const int64 Now = GH::Time::Now();
+    return GH::Home::Allowed(*GetOwner(), EGHHomeRight::Manage, Now) ? Now : 0;
+}
+
+FString UGHPlayerSession::TendFarm(UGHInventoryComponent& Inventory, EGHFarmAction Action)
+{
+    const int64 Now = AuthorizedFarmTime(Inventory);
+    if (!Now) return TEXT("仅主人可经营家园。");
+    return ApplyFarm(Inventory, Action, Now);
+}
+
 // 登录和容量变动需要尝试复工。平时仅在批次到期时才复制库存试算。
 void UGHPlayerSession::AdvanceFarm(UGHInventoryComponent& Inventory, bool bStockChanged)
 {
     auto& Farm = Journal.Production.Farm;
-    if (!bBound || Farm.Empty() || !GH::Home::Allowed(*GetOwner(), EGHHomeRight::Manage)) return;
-    const int64 Now = GH::Time::Now();
+    if (Farm.Empty()) return;
+    const int64 Now = AuthorizedFarmTime(Inventory);
+    if (!Now) return;
     const bool bClockBehind = Now < Farm.ChangedAt;
     if (bClockBehind && !bStockChanged) return;
     if (bClockBehind || (!bStockChanged && !bFarmRetry && !Farm.NeedsAdvance(Now)))
@@ -86,17 +103,14 @@ void UGHPlayerSession::AdvanceFarm(UGHInventoryComponent& Inventory, bool bStock
         return;
     }
     // 复工被交付预留阻止时可能没有下一批到期，保留重试信号直到结算成功。
-    const FString Error = TendFarm(Inventory, {}, Now);
+    const FString Error = ApplyFarm(Inventory, {}, Now);
     if (!Error.IsEmpty() && !bFarmRetry)
         UE_LOG(LogTemp, Warning, TEXT("农场保留原批次，等待下次结算：%s"), *Error);
     bFarmRetry = !Error.IsEmpty();
 }
 
-FString UGHPlayerSession::TendFarm(UGHInventoryComponent& Inventory, TOptional<EGHFarmAction> Action, int64 Now)
+FString UGHPlayerSession::ApplyFarm(UGHInventoryComponent& Inventory, TOptional<EGHFarmAction> Action, int64 Now)
 {
-    if (!bBound || GetNetMode() != NM_DedicatedServer || Inventory.GetOwner() != GetOwner() ||
-        GH::Planet::Role(*GetWorld()) != EGHPlanetRole::Home || !GH::Home::Allowed(*GetOwner(), EGHHomeRight::Manage))
-        return TEXT("当前不能经营家园。");
     if (!Inventory.HasChest()) return TEXT("请先在家园建造私人箱子并存入物资。");
     if (!Journal.CanAdvance()) return TEXT("请先结清待交付工单。");
 

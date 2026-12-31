@@ -34,17 +34,16 @@ namespace GH::Home
         }
     }
 
-    bool FRegistry::CanEnter(int32 Slot, const FString& Id)
+    // 查询按截止秒直接拒绝访问，封存写入由银河定时器和产权操作推进。
+    bool FRegistry::CanEnter(int32 Slot, const FString& Id) const
     {
         const auto* Definition = GetDefault<UGHPlanetCatalog>()->Find(Id);
         if (!Definition || Definition->Role != EGHPlanetRole::Home) return Definition != nullptr;
-        const int64 Now = GH::Time::Now();
-        Advance(Now);
         const auto* Site = Find(Id);
-        return Names.IsValidIndex(Slot) && Site && Site->Allows(Names[Slot], EGHHomeRight::Visit, Now);
+        return Names.IsValidIndex(Slot) && Site && Site->Allows(Names[Slot], EGHHomeRight::Visit, GH::Time::Now());
     }
 
-    bool Allowed(const AActor& Actor, EGHHomeRight Right)
+    bool Allowed(const AActor& Actor, EGHHomeRight Right, TOptional<int64> At)
     {
         const auto* World = Actor.GetWorld();
         if (!World) return false;
@@ -61,15 +60,13 @@ namespace GH::Home
             const auto* Site = Component ? Component->Find(Id) : nullptr;
             return Site && Site->bCanVisit && Permits(Site->bOwner, Site->Access, Right);
         }
-        auto* Host = FGHGalaxyHost::For(*World);
+        const auto* Host = FGHGalaxyHost::For(*World);
         const int32 Slot = PC->AuthenticatedSlot();
         if (!Host || Host->FailedHomes.Contains(Id) || !Host->Homes.Names.IsValidIndex(Slot)) return false;
-        const int64 Now = GH::Time::Now();
-        Host->Homes.Advance(Now);
         const auto* Player = Host->Players.Find(Slot);
         const auto* Site = Host->Homes.Find(Id);
         return Site && Player && Player->Online.Get() == PC &&
-            Site->Allows(Host->Homes.Names[Slot], Right, Now);
+            Site->Allows(Host->Homes.Names[Slot], Right, At ? *At : GH::Time::Now());
     }
 
     // 已授权的角色按名字保留。即便重启换了同伴，撤权前也不能把旧授权转给新角色。
@@ -105,20 +102,22 @@ const FGHHomeView* UGHHomeComponent::Find(const FString& Id) const
 void UGHHomeComponent::Refresh()
 {
     const auto* PC = Cast<AGHInventoryPlayerController>(GetOwner());
-    auto* Host = FGHGalaxyHost::For(*GetWorld());
+    const auto* Host = FGHGalaxyHost::For(*GetWorld());
     if (!PC || !PC->Session->IsBound() || !Host || !Host->Homes.Names.IsValidIndex(PC->PlayerSlot)) return;
     const auto& Me = Host->Homes.Names[PC->PlayerSlot];
     const auto* Slot = Host->Players.Find(PC->PlayerSlot);
     if (!Slot || Slot->Online.Get() != PC) return;
     const int64 Now = GH::Time::Now();
-    Host->Homes.Advance(Now);
     const auto Terms = GH::Home::Offer();
     Homes.SetNum(Host->Homes.Sites.Num());
     for (int32 I = 0; I < Homes.Num(); ++I)
     {
         auto& View = Homes[I];
         const auto& Site = Host->Homes.Sites[I];
-        if (!View.Id.IsEmpty() && View.Revision == Site.Revision && View.bExpired == Site.Expired(Now)) continue;
+        const bool bExpired = Site.Expired(Now);
+        const bool bCanVisit = Site.Allows(Me, EGHHomeRight::Visit, Now);
+        if (View.Id == Site.Id && View.Revision == Site.Revision && View.bExpired == bExpired &&
+            View.bCanVisit == bCanVisit) continue;
         View.Id = Site.Id;
         View.TemplateId = Site.TemplateId;
         View.Revision = Site.Revision;
@@ -128,10 +127,10 @@ void UGHHomeComponent::Refresh()
         View.Days = Terms.Days;
         View.bOwner = Site.Owner == Me;
         View.bFree = Site.Owner.IsEmpty();
-        View.bExpired = Site.Expired(Now);
+        View.bExpired = bExpired;
         View.bFrozen = Site.bFrozen;
-        View.bSealPending = Site.bSealPending;
-        View.bCanVisit = Site.Allows(Me, EGHHomeRight::Visit, Now);
+        View.bSealPending = bExpired && !Site.bSealed;
+        View.bCanVisit = bCanVisit;
         View.Gate = View.bCanVisit ? Site.Gate : FString();
         View.Access = View.bOwner || Site.Guest == Me ? Site.Access : EGHHomeAccess::None;
         View.Peer = View.bOwner ? GH::Home::PeerFor(Host->Homes, Site, PC->PlayerSlot) : FString();

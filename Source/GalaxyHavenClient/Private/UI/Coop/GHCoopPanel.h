@@ -38,7 +38,7 @@ namespace GH::Coop
     };
 
     void ExpeditionPanel(FPanel& P, const FGHExpedition& State);
-    void GuildPanel(FPanel& P, const FGHGuild& State);
+    void GuildPanel(FPanel& P, const FGHGuild& State, const FGHInventoryReservation& Pending);
     void FrontierPanel(FPanel& P, const FGHFrontier& State);
     TSharedRef<SWidget> CoopPanel(TWeakObjectPtr<UGHCoopComponent> Owner);
 }

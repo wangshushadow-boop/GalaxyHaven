@@ -13,10 +13,9 @@ namespace GH::Combat
 
     EGHResult HandleHunt(const GH::Journey::Server::FContext& C)
     {
-        auto* Camp = C.Journal.Camp.Get();
-        if (C.Player.Ranged().DrawingBow()) return R::Blocked;
-        if (!IsValid(Camp)) return R::NotReady;
         if (!C.Player.Actions().Allows(EGHMotion::Interact)) return R::Blocked;
+        auto* Camp = C.Journal.Camp.Get();
+        if (!IsValid(Camp)) return R::NotReady;
         if (!AGHFieldStation::AtTraining(C.Player)) return R::TooFar;
         if (C.Intent.Journal < C.Journal.QuestChanged || C.Intent.Journal > C.Journal.Revision) return R::Stale;
         if (!C.Journal.Quest.CanSummon()) return R::Blocked;

@@ -18,12 +18,15 @@ class FGHCharacterStore
 {
 public:
     explicit FGHCharacterStore(const FString& Names);
-    ~FGHCharacterStore()
+    ~FGHCharacterStore() { Close(); }
+    bool Close()
     {
-        if (!Galaxy) return;
-        Calendar.Stop(Database);
+        if (!Galaxy) return true;
+        const bool bSaved = Calendar.Stop(Database) && ChangedOne();
         Expiries.Close();
         Database.Close();
+        Galaxy.Reset();
+        return bSaved;
     }
     int64 ServerSeconds() const { return Calendar.Now(); }
     bool Read(uint32 Seed, int32 Slot, FGHCharacterRecord& Out);
@@ -40,6 +43,8 @@ public:
     FString TradeMarket(uint32 Seed, int32 Slot, const FString& Planet, const FGHCommerceRequest& Request,
         FGHCharacterRecord& Record, const FGHJournal& Live);
 private:
+    friend class FGHSaveIsolation;
+    bool OpenFiles(const FString& Dir, uint32 Seed);
     bool OpenGuildLedger();
     bool WriteGuildLedger(const FGHGuild& Guild, int64 Revision);
     static bool SerializeRecord(FArchive& Stream, UScriptStruct* Type, void* Data);
@@ -52,7 +57,6 @@ private:
     bool OpenMarket(uint32 Seed, int32 Slot, int64 Now);
     GH::Time::FServerCalendar Calendar;
     bool WriteRow(int32 Slot, FGHCharacterRecord& Record);
-    bool OpenHomeExpiry(const FString& File);
     FSQLiteDatabase Database;
     FSQLiteDatabase Expiries;
     TArray<FString> Players;

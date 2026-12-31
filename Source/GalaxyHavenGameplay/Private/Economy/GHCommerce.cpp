@@ -66,12 +66,12 @@ void UGHCommerceComponent::ServerRequest_Implementation(const FGHCommerceRequest
     const auto Role = State->Planet().Role();
     if (Role == EGHPlanetRole::Home)
     {
-        if (!GH::Home::Allowed(*PC, EGHHomeRight::Manage)) return Reply(INVTEXT("仅主人可经营家园。"));
-        if (bRefresh) return Reply(FText::GetEmpty());
+        if (bRefresh) return Reply(GH::Home::Allowed(*PC, EGHHomeRight::Manage) ?
+            FText::GetEmpty() : INVTEXT("仅主人可经营家园。"));
         if (Intent.Action != A::Farm || !FGHCharacterRecord::Write.IsBound())
             return Reply(INVTEXT("当前无法经营家园。"));
         if (Intent.FarmTerms != Terms) return Reply(INVTEXT("经营条件已更新，请核对后重试。"));
-        const FString Error = Session.TendFarm(Inventory, Intent.FarmAction, GH::Time::Now());
+        const FString Error = Session.TendFarm(Inventory, Intent.FarmAction);
         if (!Error.IsEmpty()) return Reply(FText::FromString(Error));
         if (GH::Players::CommitCharacter(PC)) Reply(INVTEXT("家园经营已更新。"));
         return;

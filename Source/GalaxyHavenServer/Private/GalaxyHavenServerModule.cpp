@@ -15,6 +15,7 @@
 #include "Economy/GHCommerce.h"
 #include "Coop/GHCoopComponent.h"
 #include "Misc/CommandLine.h"
+#include "Misc/FileHelper.h"
 #include "Journey/GHJourneyService.h"
 
 class FGalaxyHavenServerModule final : public IModuleInterface
@@ -24,9 +25,9 @@ public:
     {
         if (IsRunningDedicatedServer())
         {
-            const FString StopFile = FPlatformMisc::GetEnvironmentVariable(TEXT("GH_SERVER_STOP_FILE"));
+            StopFile = FPlatformMisc::GetEnvironmentVariable(TEXT("GH_SERVER_STOP_FILE"));
             if (!StopFile.IsEmpty())
-                StopTicker = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([StopFile](float)
+                StopTicker = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([this](float)
                 {
                     if (!IFileManager::Get().FileExists(*StopFile)) return true;
                     FPlatformMisc::RequestExit(false, TEXT("GalaxyHaven launcher"));
@@ -75,6 +76,11 @@ public:
         GH::Coop::ReadGuildLedger.Unbind();
         FGHCharacterRecord::Read.Unbind();
         FGHCharacterRecord::Write.Unbind();
+        // 启动器同时检查退出码和本次回执，停服标记未落库时不能报告成功。
+        if (Store && !Store->Close())
+            UE_LOG(LogTemp, Error, TEXT("无法记录正常停服，下次启动将按中断恢复。"));
+        else if (!StopFile.IsEmpty() && !FFileHelper::SaveStringToFile(TEXT("ok"), *(StopFile + TEXT(".ok"))))
+            UE_LOG(LogTemp, Error, TEXT("无法写入停服回执。"));
         Store.Reset();
         GH::Players::Identify.Unbind();
         GH::Debug::StopAuthority();
@@ -84,6 +90,7 @@ public:
         FGHRewardQueue::Resume.Unbind();
     }
 private:
+    FString StopFile;
     FTSTicker::FDelegateHandle StopTicker;
     TUniquePtr<FGHCharacterStore> Store;
     FDelegateHandle DefeatHandle;

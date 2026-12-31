@@ -118,7 +118,9 @@ namespace GH::Coop
                 Live = nullptr;
             }
         }
-        if (Topic == EGHCoopTopic::Frontier) PublishFrontier(Host, Live ? &Live->Frontier : nullptr);
+        // 正常变更由 Commit 发布。只读路径只负责首次上线、故障撤下和恢复。
+        if (Topic == EGHCoopTopic::Frontier && Host.bFrontierPublished != (Live != nullptr))
+            PublishFrontier(Host, Live ? &Live->Frontier : nullptr);
         return Live;
     }
 

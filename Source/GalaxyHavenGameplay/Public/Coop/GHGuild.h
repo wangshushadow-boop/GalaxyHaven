@@ -88,5 +88,5 @@ namespace GH::Coop
     extern GALAXYHAVENGAMEPLAY_API FReadGuildLedger ReadGuildLedger;
     GALAXYHAVENGAMEPLAY_API FString ApplyGuild(FGHGuild& State, const FContext& C, FEffect& Effect);
     GALAXYHAVENGAMEPLAY_API bool AdvanceGuild(FGHGuild& State, int64 Now);
-    GALAXYHAVENGAMEPLAY_API void FilterGuild(FGHGuild& State, const FString& Me, const FString& Peer);
+    GALAXYHAVENGAMEPLAY_API FGHGuild GuildView(const FGHGuild& State, const FString& Me, const FString& Peer);
 }

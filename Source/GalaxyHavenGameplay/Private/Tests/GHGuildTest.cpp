@@ -73,8 +73,7 @@ bool FGHGuildTest::RunTest(const FString&)
     if (!TestTrue(TEXT("两会共同签约才生效"), Run(Max, A::Create) && !Run(Max, A::Accept) &&
         Run(Eve, A::Propose) && !Run(Max, A::Propose) && !State.Ally(*State.Find(Max)) && Run(Max, A::Accept) &&
         State.Ally(*State.Find(Max)) == State.Find(Eve) && !Run(Max, A::Withdraw, 1))) return false;
-    auto View = State;
-    FilterGuild(View, Max, Eve);
+    auto View = GuildView(State, Max, Eve);
     const auto* Shared = View.Ally(*View.Find(Max));
     TestTrue(TEXT("只共享货站，不向盟友下发仓库和账本"), Shared && Shared->bDepot &&
         Shared->Stock.IsEmpty() && !Shared->Id && !Shared->EntryCount && !Shared->Shipment.At);
@@ -83,10 +82,11 @@ bool FGHGuildTest::RunTest(const FString&)
     C.Planet = TEXT("A1");
     if (!TestTrue(TEXT("可经盟友货站托运到本会"), Run(Max, A::Ship, 8) &&
         State.Find(Max)->Shipment.At == C.Now + Price.Seconds && !State.Find(Eve)->Shipment.At)) return false;
-    View = State;
-    FilterGuild(View, Eve, Max);
+    View = GuildView(State, Eve, Max);
     TestTrue(TEXT("盟友看不到货单和待写流水"), View.Find(Max) &&
-        !View.Find(Max)->Shipment.At && View.Pending.IsEmpty() && View.Ledger.IsEmpty());
+        !View.Find(Max)->Shipment.At && View.Pending.IsEmpty() && View.Ledger.IsEmpty() &&
+        State.Find(Max)->Shipment.At && State.Pending.Num() == 1);
+    TestTrue(TEXT("无关角色不会收到其他公会的信息"), GuildView(State, TEXT("guest"), {}).Charters.IsEmpty());
     auto Single = State;
     const int64 Arrival = C.Now + Price.Seconds;
     TestTrue(TEXT("跳过未到期批次，第二个公会到站也能触发结算"),

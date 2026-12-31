@@ -32,7 +32,7 @@ namespace GH::Home
             return Sites.FindByPredicate([&](const auto& Site){ return Site.Id == Id; });
         }
         void Advance(int64 Now);
-        bool CanEnter(int32 Slot, const FString& Id);
+        bool CanEnter(int32 Slot, const FString& Id) const;
     private:
         int64 LastCheck = -1;
     };

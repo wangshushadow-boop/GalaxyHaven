@@ -168,7 +168,7 @@ except sqlite3.OperationalError as error:
         self.assertEqual(result.returncode, 73)
         with closing(sqlite3.connect(expiry, isolation_level=None)) as log, \
                 closing(sqlite3.connect(self.path, isolation_level=None)) as db:
-            read = sql("SELECT revision,until FROM HomeExpiry")
+            read = sql("SELECT revision,until FROM HomeExpiry WHERE id=")
             self.assertIsNone(log.execute(read, ("H3",)).fetchone())
             revision, until = log.execute(read, ("H2",)).fetchone()
             self.assertEqual(db.execute(self.read, ("H2",)).fetchone(),

@@ -94,19 +94,19 @@ namespace GH::Coop
         return !State.Pending.IsEmpty();
     }
 
-    void FilterGuild(FGHGuild& State, const FString& Me, const FString& Peer)
+    FGHGuild GuildView(const FGHGuild& State, const FString& Me, const FString& Peer)
     {
         const auto* Mine = State.Find(Me);
         const auto* Other = State.Find(Peer);
         const auto* Ally = Mine ? State.Ally(*Mine) : nullptr;
         // 盟友只共享货站使用权，不下发对方仓库、在途货单或账目。
-        TArray<FGHCharter> Visible;
+        FGHGuild View;
         for (const auto& G : State.Charters)
         {
-            if (&G == Mine) Visible.Add(G);
+            if (&G == Mine) View.Charters.Add(G);
             else if (&G == Ally || &G == Other)
             {
-                auto& Public = Visible.AddDefaulted_GetRef();
+                auto& Public = View.Charters.AddDefaulted_GetRef();
                 Public.Leader = G.Leader;
                 if (G.Member == Peer) Public.Member = Peer;
                 if (G.Invitation == Me) Public.Invitation = Me;
@@ -118,8 +118,7 @@ namespace GH::Coop
                 }
             }
         }
-        State = {};
-        State.Charters = MoveTemp(Visible);
+        return View;
     }
 
     FString ApplyGuild(FGHGuild& State, const FContext& C, FEffect& Effect)

@@ -33,8 +33,9 @@ void AGHGalaxyGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
     DOREPLIFETIME(AGHGalaxyGameState, Chart);
 }
 
-void GH::Coop::PublishFrontier(const FGHGalaxyHost& Host, const FGHFrontier* Zone)
+void GH::Coop::PublishFrontier(FGHGalaxyHost& Host, const FGHFrontier* Zone)
 {
+    Host.bFrontierPublished = Zone != nullptr;
     for (const auto& Pair : Host.Worlds)
     {
         const auto* World = Pair.Value.Get();
@@ -56,14 +57,14 @@ void AGHGalaxyGameState::PublishChart()
         return;
     }
     Chart = MoveTemp(Next);
-    if (const auto* Host = FGHGalaxyHost::For(*GetWorld()))
-        if (const auto* State = Host->Coop.Find(EGHCoopTopic::Frontier);
-            State && !State->bInterrupted)
-        {
-            const int64 Now = State->ServerTime();
-            if (Now > 0 && (!State->Frontier.Until || Now < State->Frontier.Until))
-                Chart.UpdateFrontier(&State->Frontier);
-        }
+    if (auto* Host = FGHGalaxyHost::For(*GetWorld()); Host && Host->bFrontierPublished)
+    {
+        const auto& State = Host->Coop.FindChecked(EGHCoopTopic::Frontier);
+        const int64 Now = State.ServerTime();
+        if (Now > 0 && (!State.Frontier.Until || Now < State.Frontier.Until))
+            Chart.UpdateFrontier(&State.Frontier);
+        else GH::Coop::PublishFrontier(*Host, nullptr);
+    }
     WorldCatalogs->Publish(Chart.Generation.PlanetId);
     if (auto* Store = GetWorld()->GetSubsystem<UGHDebugTuning>())
     {

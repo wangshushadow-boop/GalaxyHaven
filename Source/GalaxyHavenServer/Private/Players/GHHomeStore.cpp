@@ -99,24 +99,6 @@ namespace
     }
 }
 
-bool FGHCharacterStore::OpenHomeExpiry(const FString& File)
-{
-    // 主库独占锁也保护同一银河的到期记录。已建产权表的存档不能用空日志代替丢失的记录。
-    FSQLitePreparedStatement Query;
-    if (!Query.Create(Database, TEXT("SELECT 1 FROM sqlite_master WHERE type='table' AND name='Homes'"), Prepare))
-        return false;
-    const auto Result = Query.Step(nullptr);
-    if (Result != Step::Row && Result != Step::Done) return false;
-    const bool bNew = Result == Step::Done;
-    using Mode = ESQLiteDatabaseOpenMode;
-    const FString Path = File + TEXT(".expiry");
-    return Expiries.Open(*Path, bNew ? Mode::ReadWriteCreate : Mode::ReadWrite) &&
-        Expiries.Execute(TEXT("PRAGMA synchronous=FULL")) &&
-        (bNew ? Expiries.Execute(TEXT("CREATE TABLE IF NOT EXISTS HomeExpiry(id TEXT PRIMARY KEY,")
-            TEXT("revision INTEGER NOT NULL CHECK(revision>0),until INTEGER NOT NULL CHECK(until>0)) WITHOUT ROWID")) :
-            Expiries.Execute(TEXT("SELECT revision,until FROM HomeExpiry LIMIT 0")));
-}
-
 // 整机异常重启且无法核实时，只冻结旧租约。永久产权和已封存家园不受影响。
 bool FGHCharacterStore::CreateHomes(bool bInterrupted)
 {

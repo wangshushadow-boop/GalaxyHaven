@@ -12,6 +12,7 @@ import tempfile
 import unittest
 
 import verify_journey as journey
+from test_home_store import sql
 from verify_journey import workspace
 
 
@@ -25,8 +26,9 @@ class CharacterStoreTest(unittest.TestCase):
         source = journey.ROOT / "Source/GalaxyHavenServer/Private/Players/GHCharacterStore.cpp"
         code = source.read_text(encoding="utf-8")
         version = int(re.search(r"SaveVersion = (\d+);", code)[1])
-        statements = re.findall(r'TEXT\("((?:CREATE TABLE|SELECT |INSERT INTO)[^"]+Characters[^"]*)"\)', code)
-        create, read, write = statements
+        create = sql("CREATE TABLE IF NOT EXISTS Characters")
+        read = sql("SELECT version,crc,data FROM Characters")
+        write = sql("INSERT INTO Characters")
         path = self.folder / "world.sqlite"
         with closing(sqlite3.connect(path, isolation_level=None)) as db:
             db.execute(create)

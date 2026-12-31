@@ -462,24 +462,50 @@ def choose_clients():
         print("请输入 1 或 2。")
 
 
-def stop_server(server, request):
+def server_session():
+    session = Path(tempfile.mkdtemp(prefix="NetDebug-", dir=log_directory()))
+    print("本次联调日志", session, flush=True)
+    return session
+
+
+def start_server(args, env, session):
+    # Ctrl+C 由启动器处理，避免终端同时中断 UE 的保存流程。
+    group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
+    env["GH_SERVER_STOP_FILE"] = str(session / "stop")
+    log = session / "Server.log"
+    return subprocess.Popen([*args, f"-abslog={log}"], cwd=ROOT, env=env, **group), log
+
+
+def stop_server(server, session):
     # Windows 的 terminate 会跳过 UE 模块析构，必须让专服自己完成存档和关服。
     try:
         if server.poll() is None:
-            request.touch()
+            (session / "stop").touch()
         if server.wait(timeout=30) != 0:
-            raise ValueError(f"专服异常退出，请检查 {request.parent / 'Server.log'}")
+            raise ValueError(f"专服异常退出，请检查 {session / 'Server.log'}")
+        if not (session / "stop.ok").is_file():
+            raise ValueError(f"专服未确认正常停服，请检查存档和 {session / 'Server.log'}")
     except (OSError, subprocess.TimeoutExpired) as error:
         if server.poll() is None:
             server.kill()
             server.wait()
-        raise ValueError(f"专服未能正常关闭，请检查 {request.parent / 'Server.log'}") from error
+        raise ValueError(f"专服未能正常关闭，请检查 {session / 'Server.log'}") from error
+
+
+def run_server(*args, environment):
+    session = server_session()
+    with environment as env:
+        server, _ = start_server(args, env, session)
+        try:
+            while server.poll() is None:
+                time.sleep(.25)
+        except KeyboardInterrupt:
+            print("正在保存并关闭专服……", flush=True)
+        stop_server(server, session)
 
 
 def run_multiplayer(editor, server_args, *, play_clients=None, debug_window=False, debug_web=False, replay=None, record=False):
-    session = Path(tempfile.mkdtemp(prefix="NetDebug-", dir=log_directory()))
-    print("本次联调日志", session, flush=True)
-    stop_file = session / "stop"
+    session = server_session()
     clients = []
 
     players = player_tickets(play_clients or 2)
@@ -500,8 +526,8 @@ def run_multiplayer(editor, server_args, *, play_clients=None, debug_window=Fals
                                       auto_open=debug_window and name == "Client1")
             args = (*args, *flags)
         if name == "Server":
-            env["GH_SERVER_STOP_FILE"] = str(stop_file)
-        elif "-GHTestHome" in server_args:
+            return start_server([editor, PROJECT, *args, no_mcp], env, session)
+        if "-GHTestHome" in server_args:
             args = (*args, "-GHTestHome")
         if name == "Client2":
             args = (*args, "-GHSecondPlayer")
@@ -542,10 +568,10 @@ def run_multiplayer(editor, server_args, *, play_clients=None, debug_window=Fals
             if process.poll() is None:
                 process.terminate()
         if server.poll() is None:
-            stop_server(server, stop_file)
+            stop_server(server, session)
         raise
     if play_clients is not None:
-        stop_server(server, stop_file)
+        stop_server(server, session)
 
 
 def check_data_sources():
@@ -712,7 +738,8 @@ def main():
                       "-ini:Engine:[/Script/OnlineSubsystemUtils.IpNetDriver]:MaxPortCountToTry=0", *server_flags])
             if args.test_home:
                 flags.append("-GHTestHome")
-            run(editor, PROJECT, *flags, environment=standalone_env(args.mode, port, args.slot or 1))
+            launch = run_server if args.mode == "server" else run
+            launch(editor, PROJECT, *flags, environment=standalone_env(args.mode, port, args.slot or 1))
         else:
             run(editor, PROJECT, *(["-GHTestHome"] if args.test_home else []))
         return

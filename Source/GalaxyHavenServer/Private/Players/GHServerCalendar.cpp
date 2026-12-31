@@ -56,13 +56,12 @@ namespace GH::Time
         return Sample() / 1000;
     }
 
-    void FServerCalendar::Stop(FSQLiteDatabase& Database) const
+    bool FServerCalendar::Stop(FSQLiteDatabase& Database) const
     {
         FSQLitePreparedStatement Save;
         const int64 At = Sample();
-        if (!At || !Save.Create(Database, TEXT("UPDATE Calendar SET stopped=?1 WHERE id=1"), ESQLitePreparedStatementFlags::None) ||
-            !Save.SetBindingValueByIndex(1, At) || !Save.Execute())
-            UE_LOG(LogTemp, Warning, TEXT("未能确认正常停服，下一次启动将按中断恢复。"));
+        return At && Save.Create(Database, TEXT("UPDATE Calendar SET stopped=?1 WHERE id=1"), ESQLitePreparedStatementFlags::None) &&
+            Save.SetBindingValueByIndex(1, At) && Save.Execute();
     }
 }
 
@@ -90,7 +89,9 @@ bool FGHCalendarRecoveryTest::RunTest(const FString&)
     else TestTrue(TEXT("没有启动标识时拒绝猜测剩余租期"), bInterrupted);
 
     const int64 Last = Restart.Now();
-    Restart.Stop(Db);
+    TestTrue(TEXT("只读主库不能确认停服"), Db.Execute(TEXT("PRAGMA query_only=ON")) &&
+        !Restart.Stop(Db) && Db.Execute(TEXT("PRAGMA query_only=OFF")));
+    TestTrue(TEXT("停服记录已写入"), Restart.Stop(Db));
     if (!Db.Execute(TEXT("UPDATE Calendar SET boot='other'")) || !Reboot.Start(Db, bInterrupted)) return false;
     TestTrue(TEXT("正常停服后不早于上次停服时间"), !bInterrupted && Reboot.Now() >= Last);
     TestTrue(TEXT("整机异常重启后不能确认未结租约与挂单"),
