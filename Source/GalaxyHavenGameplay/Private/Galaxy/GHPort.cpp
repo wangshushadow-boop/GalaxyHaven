@@ -9,7 +9,7 @@
 
 bool FGHGalaxyHost::PrepareGateTarget(int32 Id, const FString& Planet)
 {
-    if (!GetDefault<UGHPlanetCatalog>()->IsFreightStop(Planet) || !Homes.CanEnter(Id, Planet)) return false;
+    if (!GetDefault<UGHPlanetCatalog>()->IsFreightStop(Planet) || !CanEnter(Id, Planet)) return false;
     auto* World = Open(Planet);
     if (!World) return false;
     // 空服按需安装地表，只准备常驻站点。已有场景须通过与降落相同的站点检查。

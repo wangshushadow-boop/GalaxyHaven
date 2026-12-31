@@ -105,7 +105,7 @@ private:
     bool bFarmRetry = false;
     FTimerHandle RewardTimer;
     FGHProductionRuntime Work;
-    void BindInventory();
+    UGHInventoryComponent* BindInventory();
     int64 AuthorizedFarmTime(const UGHInventoryComponent& Inventory) const;
     FString ApplyFarm(UGHInventoryComponent& Inventory, TOptional<EGHFarmAction> Action, int64 Now);
     EGHResult CommitTransfer(UGHInventoryComponent& Inventory, TFunctionRef<EGHResult(FGHInventorySnapshot&)> Transfer);

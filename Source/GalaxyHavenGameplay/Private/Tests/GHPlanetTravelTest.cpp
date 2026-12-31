@@ -13,51 +13,53 @@ bool FGHPlanetTravelTest::RunTest(const FString&)
     const FString Hub = TEXT("C"), Hill = TEXT("B1");
     FGHPlayerSlot Traveler;
     TestTrue(TEXT("首次只能登录入口星球"),
-        Traveler.Admit(Hill, Hub, {}, 0.) == ELogin::Refused && Traveler.Admit(Hub, Hub, {}, 0.) == ELogin::Prepare);
+        Traveler.Admit(Hill, Hub, {}, 0.).Result == ELogin::Refused && Traveler.Admit(Hub, Hub, {}, 0.).Result == ELogin::Prepare);
     auto& Snapshot = Traveler.Offline.Emplace();
     Traveler.Arrive(Hub, Snapshot);
     Snapshot.Session.Journal.Wallet.Balance = 7;
     const FGuid Outbound = FGuid::NewGuid();
     Traveler.Flight = {Outbound, Hill, 60.};
     TestTrue(TEXT("目的地、航班号和 60 秒期限均须匹配"),
-        Traveler.Admit(Hub, Hub, Outbound, 1.) == ELogin::Refused &&
-        Traveler.Admit(Hill, Hub, FGuid::NewGuid(), 2.) == ELogin::Refused &&
-        Traveler.Admit(Hill, Hub, {}, 3.) == ELogin::Refused &&
-        Traveler.Admit(Hill, Hub, Outbound, 60.) == ELogin::Refused);
+        Traveler.Admit(Hub, Hub, Outbound, 1.).Result == ELogin::Refused &&
+        Traveler.Admit(Hill, Hub, FGuid::NewGuid(), 2.).Result == ELogin::Refused &&
+        Traveler.Admit(Hill, Hub, {}, 3.).Result == ELogin::Refused &&
+        Traveler.Admit(Hill, Hub, Outbound, 60.).Result == ELogin::Refused);
     TestTrue(TEXT("来源重登撤销未提交航班"),
-        Traveler.Admit(Hub, Hub, {}, 61.) == ELogin::Prepare && !Traveler.Flight.Id.IsValid());
+        Traveler.Admit(Hub, Hub, {}, 61.).Result == ELogin::Prepare && !Traveler.Flight.Id.IsValid());
 
     const FGuid Retry = FGuid::NewGuid();
-    Traveler.Flight = {Retry, Hill, 121.};
+    Traveler.Flight = {Retry, Hill, 121., FGHFlightPlan{}};
+    const auto Stale = Traveler.Admit(Hill, Hub, Outbound, 62.);
+    const auto Accepted = Traveler.Admit(Hill, Hub, Retry, 63.);
     TestTrue(TEXT("旧请求不能占用同一目的地的新航班，准备期间原星快照不变"),
-        Traveler.Admit(Hill, Hub, Outbound, 62.) == ELogin::Refused &&
-        Traveler.Admit(Hill, Hub, Retry, 63.) == ELogin::Prepare &&
+        Stale.Result == ELogin::Refused && !Stale.Plan && Accepted.Result == ELogin::Prepare &&
+        Accepted.Plan && Accepted.Deadline == 121. && !Traveler.Flight.Plan &&
         Traveler.Current == Hub && Traveler.Offline && Traveler.Offline->Session.Journal.Wallet.Balance == 7 &&
-        Traveler.Admit(Hill, Hub, Retry, 64.) == ELogin::Refused);
+        Traveler.Admit(Hill, Hub, Retry, 64.).Result == ELogin::Refused);
     Traveler.Online = GetMutableDefault<AGHInventoryPlayerController>();
-    TestTrue(TEXT("落地准备期间不可重复登录"), Traveler.Admit(Hub, Hub, {}, 65.) == ELogin::Refused);
+    TestTrue(TEXT("落地准备期间不可重复登录"), Traveler.Admit(Hub, Hub, {}, 65.).Result == ELogin::Refused);
     Traveler.Online.Reset();
-    TestTrue(TEXT("准备失败重登仍归原星"), Traveler.Admit(Hub, Hub, {}, 66.) == ELogin::Prepare &&
+    TestTrue(TEXT("准备失败重登仍归原星"), Traveler.Admit(Hub, Hub, {}, 66.).Result == ELogin::Prepare &&
         Traveler.Current == Hub && Traveler.Offline && Traveler.Offline->Session.Journal.Wallet.Balance == 7);
 
     Traveler.Arrive(Hill, Snapshot);
     const FGuid Inbound = FGuid::NewGuid();
     Traveler.Flight = {Inbound, Hub, 130.};
     TestTrue(TEXT("返航提交前在期限内普通登录入口，仍重定向至资源星并撤销航班"),
-        Traveler.Admit(Hub, Hub, {}, 71.) == ELogin::Redirect &&
-        Traveler.Admit(Hub, Hub, Inbound, 72.) == ELogin::Refused &&
-        Traveler.Current == Hill && Traveler.Admit(Hill, Hub, {}, 73.) == ELogin::Prepare);
+        Traveler.Admit(Hub, Hub, {}, 71.).Result == ELogin::Redirect &&
+        Traveler.Admit(Hub, Hub, Inbound, 72.).Result == ELogin::Refused &&
+        Traveler.Current == Hill && Traveler.Admit(Hill, Hub, {}, 73.).Result == ELogin::Prepare);
     const FGuid Return = FGuid::NewGuid();
     Traveler.Flight = {Return, Hub, 140.};
     TestTrue(TEXT("有效返航只授权一次，落地前不提前改写归属"),
-        Traveler.Admit(Hub, Hub, Return, 81.) == ELogin::Prepare && Traveler.Current == Hill &&
-        Traveler.Admit(Hub, Hub, Return, 82.) == ELogin::Refused);
+        Traveler.Admit(Hub, Hub, Return, 81.).Result == ELogin::Prepare && Traveler.Current == Hill &&
+        Traveler.Admit(Hub, Hub, Return, 82.).Result == ELogin::Refused);
     Traveler.Arrive(Hub, Snapshot);
     TestTrue(TEXT("提交后重登留在目标星，不能重放航班或直达其他星"),
         Traveler.Current == Hub && Snapshot.Session.Journal.Wallet.Balance == 7 &&
-        Traveler.Admit(Hub, Hub, {}, 83.) == ELogin::Prepare &&
-        Traveler.Admit(Hub, Hub, Return, 84.) == ELogin::Refused &&
-        Traveler.Admit(TEXT("H1"), Hub, {}, 85.) == ELogin::Refused);
+        Traveler.Admit(Hub, Hub, {}, 83.).Result == ELogin::Prepare &&
+        Traveler.Admit(Hub, Hub, Return, 84.).Result == ELogin::Refused &&
+        Traveler.Admit(TEXT("H1"), Hub, {}, 85.).Result == ELogin::Refused);
 
     const FString Home = TEXT("H2");
     FGHGalaxyHost Host;
@@ -119,6 +121,10 @@ bool FGHPlanetTravelTest::RunTest(const FString&)
     Ship.Fuel = 8;
     TestTrue(TEXT("报价不提前扣油或移动货物"), Host.CheckFlight(0, TEXT("A1"), Hill, Plan, TravelBag, Log).Fuel == 8 &&
         Ship.Fuel == 8 && Ship.Quantity == 16);
+    auto Candidate = Log;
+    Host.CheckFlight(0, TEXT("A1"), Hill, Plan, TravelBag, Log).Apply(Candidate);
+    TestTrue(TEXT("落地只结算候选日志，原星不扣油"), Candidate.Ship.Fuel == 0 && Ship.Fuel == 8 &&
+        Candidate.Revision == Log.Revision + 1 && Candidate.Wallet.Balance == Log.Wallet.Balance);
     Plan.Quantity = 1;
     TestFalse(TEXT("少报载量不能减少燃料消耗"), Host.CheckFlight(0, Hub, Hill, Plan, TravelBag, Log).Valid());
     Plan.Quantity = Ship.Quantity;
@@ -162,7 +168,7 @@ bool FGHPlanetTravelTest::RunTest(const FString&)
     Guest.Flight = {Return, Hub, FPlatformTime::Seconds() + 60.};
     TestFalse(TEXT("返航途中不能提前把归属改为主星"), Host.Vacant(Home));
     TestTrue(TEXT("验票时仍从家园出发"),
-        Guest.Admit(Hub, Hub, Return, FPlatformTime::Seconds()) == ELogin::Prepare && Guest.Current == Home);
+        Guest.Admit(Hub, Hub, Return, FPlatformTime::Seconds()).Result == ELogin::Prepare && Guest.Current == Home);
     Guest.Online = GetMutableDefault<AGHInventoryPlayerController>();
     TestFalse(TEXT("验票到完成落地期间不能回收"), Host.Vacant(Home));
     Guest.Arrive(Hub, Pending);

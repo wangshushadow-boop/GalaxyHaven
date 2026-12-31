@@ -25,10 +25,11 @@ void UGHPlayerSession::RestorePlayer(FGHSessionSnapshot&& Saved)
     Rewards = MoveTemp(Saved.Rewards);
     Rewards.Refresh(Journal.Loot);
     Journal.Camp = Saved.Camp.Get();
-    BindInventory();
+    auto* Bag = BindInventory();
     Work.Restore(*this, Saved.Production);
     bBound = true;
     if (Rewards.HasDeferred()) FGHRewardQueue::Resume.ExecuteIfBound(*this);
+    if (Bag) AdvanceFarm(*Bag, true);
 }
 
 int64 UGHPlayerSession::PlayedMs() const

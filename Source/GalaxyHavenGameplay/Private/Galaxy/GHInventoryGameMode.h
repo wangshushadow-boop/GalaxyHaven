@@ -22,7 +22,7 @@ public:
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
     int32 AuthenticatedSlot() const { return PlayerSlot; }
     bool WriteCharacter(const FGHInventorySnapshot& Bag, const FGHJournal& Journal, bool bForce);
-    bool SaveCharacter(bool bForce = false);
+    bool SaveCharacter(bool bLeaving = false);
     bool CommitLanding();
     void ReturnToHub();
     void RejectLanding(const FText& Reason);
@@ -35,6 +35,8 @@ private:
     friend class UGHCoopComponent;
     UFUNCTION(Server, Reliable)
     void ServerIdentify(const FString& Ticket, int32 ItemsVersion);
+    FText Join(const FString& Ticket);
+    bool Leave();
     void Disconnect();
     void AfterSimulation(UWorld* World, ELevelTick TickType, float Delta);
     void MarkCharacterSaved(const FGHInventorySnapshot& Bag, const FGHJournal& Journal);
@@ -63,12 +65,6 @@ private:
     void ClientLandingFailed(const FText& Reason);
 };
 
-struct FGHOfflinePlayer
-{
-    FGHPlayerInventory Inventory;
-    FGHSessionSnapshot Session;
-};
-
 UCLASS()
 class AGHInventoryGameMode : public AGameModeBase
 {
@@ -81,11 +77,4 @@ public:
     virtual void HandleStartingNewPlayer_Implementation(APlayerController* NewPlayer) override;
     virtual bool PlayerCanRestart_Implementation(APlayerController* Player) override;
     virtual void Logout(AController* Exiting) override;
-    FString CheckOfflineLimits(int32 Wood, int32 Material) const;
-
-private:
-    friend class AGHInventoryPlayerController;
-    FText Join(AGHInventoryPlayerController& Player, const FString& Ticket);
-    FText FinishJoin(AGHInventoryPlayerController& Player);
-    bool Leave(AGHInventoryPlayerController& Player);
 };

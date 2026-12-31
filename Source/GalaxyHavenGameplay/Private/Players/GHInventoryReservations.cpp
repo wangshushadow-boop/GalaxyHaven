@@ -22,18 +22,18 @@ EGHResult FGHJournal::PlanSettlement(FGHInventorySnapshot& Bag, int64 Coins, con
     return Materials == FAmounts{} ? EGHResult::Success : InventoryResult(PendingGrants().PlanMaterials(Bag, Materials));
 }
 
-void UGHPlayerSession::BindInventory()
+UGHInventoryComponent* UGHPlayerSession::BindInventory()
 {
-    if (auto* Bag = GetOwner()->FindComponentByClass<UGHInventoryComponent>())
+    auto* Bag = GetOwner()->FindComponentByClass<UGHInventoryComponent>();
+    if (!Bag) return nullptr;
+    Bag->Reservations.BindWeakLambda(this, [this]{ return Journal.PendingGrants(); });
+    if (GetOwner()->HasAuthority())
     {
-        Bag->Reservations.BindWeakLambda(this, [this]{ return Journal.PendingGrants(); });
-        if (GetOwner()->HasAuthority())
-        {
-            Bag->CommitHarvest.BindUObject(this, &UGHPlayerSession::CommitHarvest);
-            Bag->CommitTransfer.BindUObject(this, &UGHPlayerSession::CommitTransfer);
-            Bag->LimitsChanged.BindWeakLambda(this, [this, Bag]{ AdvanceFarm(*Bag, true); });
-        }
+        Bag->CommitHarvest.BindUObject(this, &UGHPlayerSession::CommitHarvest);
+        Bag->CommitTransfer.BindUObject(this, &UGHPlayerSession::CommitTransfer);
+        Bag->LimitsChanged.BindWeakLambda(this, [this, Bag]{ AdvanceFarm(*Bag, true); });
     }
+    return Bag;
 }
 
 EGHResult UGHPlayerSession::CommitHarvest(const FGHInventorySnapshot& Before, const FGHInventorySnapshot& Next)

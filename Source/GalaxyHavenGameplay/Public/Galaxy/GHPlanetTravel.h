@@ -28,6 +28,7 @@ private:
     UFUNCTION(Client, Reliable)
     void ClientBoarding(int32 Seconds);
     bool AtPort(bool bRequireGround) const;
+    void ScheduleDeparture(const FString& Planet, const FGHFlightPlan& Plan, int32 Seconds);
     void Depart(const FString& Planet, const FGHFlightPlan& Plan, bool bReady);
     void ResolvePort(EGHPortAction Action, const FString& Target, int32 Material, int32 Quantity,
         FGHAssetVersion Assets, int64 Deed);

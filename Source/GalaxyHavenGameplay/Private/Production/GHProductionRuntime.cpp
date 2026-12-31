@@ -76,9 +76,12 @@ void FGHProductionRuntime::SetOperating(UGHPlayerSession& Session, const FGHWork
 
 void FGHProductionRuntime::Restore(UGHPlayerSession& Session, const TMap<int32, FGHPausedWork>& Saved)
 {
-    for (auto& Place : Session.Journal.Production.Places)
+    auto& Journal = Session.Journal;
+    for (auto& Place : Journal.Production.Places)
     {
         if (Place.bLost) continue;
+        if (!Place.Id && !Journal.Camp && Place.Order.Stage == EGHOrder::Running)
+            Journal.Camp = AGHFieldStation::StationAt(*Session.GetWorld(), EGHStationSite::Service);
         const auto Info = Saved.FindRef(Place.Id);
         Place.Station = Info.Station.Get();
         if (Place.Id && (!Place.Station || !Place.Station->HasSupport())) Lost(Session, Place);

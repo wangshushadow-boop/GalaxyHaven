@@ -22,19 +22,22 @@ void FGHPlanetHold::Exchange(FGHOfflinePlayer& Data)
     Receipts.SwapReceipts(Data.Session.Rewards);
 }
 
-FGHPlayerSlot::ELogin FGHPlayerSlot::Admit(const FString& Planet, const FString& Entry, FGuid FlightId, double Now)
+FGHPlayerSlot::FAdmission FGHPlayerSlot::Admit(const FString& Planet, const FString& Entry, FGuid FlightId, double Now)
 {
-    if (Planet.IsEmpty() || !Online.IsExplicitlyNull() || (!Current.IsEmpty() && !Offline)) return ELogin::Refused;
+    if (Planet.IsEmpty() || !Online.IsExplicitlyNull() || (!Current.IsEmpty() && !Offline)) return {ELogin::Refused};
+    FAdmission Admission{ELogin::Prepare};
     if (FlightId.IsValid())
     {
         if (!Offline || Flight.Id != FlightId || Flight.Destination != Planet || Now >= Flight.Deadline)
-            return ELogin::Refused;
+            return {ELogin::Refused};
+        Admission = {ELogin::Prepare, Flight.Deadline, MoveTemp(Flight.Plan)};
     }
-    else if (Planet != Entry && Planet != Current) return ELogin::Refused;
+    else if (Planet != Entry && Planet != Current) return {ELogin::Refused};
+    else if (!Current.IsEmpty() && Planet != Current) Admission.Result = ELogin::Redirect;
 
-    // 同一许可只接纳一次。普通重登撤销在途航班，即使入口恰好也是返程目的地。
+    // 只在验票成功后交出航单和原期限。普通重登撤销旧票。
     Flight = {};
-    return !FlightId.IsValid() && !Current.IsEmpty() && Planet != Current ? ELogin::Redirect : ELogin::Prepare;
+    return Admission;
 }
 
 FString FGHPlayerSlot::CheckArrival(const UWorld& World, const FString& Planet, const FGHInventorySnapshot& Bag,

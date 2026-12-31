@@ -6,6 +6,12 @@
 #include "Galaxy/GHInventoryGameMode.h"
 #include "GHGalaxyHost.generated.h"
 
+struct FGHOfflinePlayer
+{
+    FGHPlayerInventory Inventory;
+    FGHSessionSnapshot Session;
+};
+
 // 只保存星球本地状态。玩家移动时仓库和设施不离开原来的物理世界。
 struct FGHPlanetHold
 {
@@ -39,12 +45,19 @@ struct FGHPlayerSlot
     FString Current;
     FFlight Flight;
 
+    FText Load(uint32 Seed, int32 Id, const FString& Entry);
     void Restore(FGHCharacterRecord&& Record);
     bool RestoreHome(UWorld& World, const FString& Planet);
     void FinishRecovery(const FString& Id, UGHPlayerSession& Session, FGHCharacterRecord&& Saved);
     FGHCharacterRecord Capture(const UGHPlayerSession& Session, const FGHInventorySnapshot& Bag,
         const FGHAmmunition& Ammo, const FGHJournal& Journal) const;
-    ELogin Admit(const FString& Planet, const FString& Entry, FGuid FlightId, double Now);
+    struct FAdmission
+    {
+        ELogin Result;
+        double Deadline = 0.;
+        TOptional<FGHFlightPlan> Plan{};
+    };
+    FAdmission Admit(const FString& Planet, const FString& Entry, FGuid FlightId, double Now);
     FString CheckArrival(const UWorld& World, const FString& Planet, const FGHInventorySnapshot& Bag,
         const FGHJournal& Journal) const;
     void Arrive(const FString& Planet, FGHOfflinePlayer& Data);
@@ -60,7 +73,19 @@ struct FGHGalaxyHost
     void AdvanceCoop();
     TSet<FString> FailedHomes; // 隔离或正在卸载的家园，在旧世界销毁前禁止复开。
     void SetHomeIsolation(const FString& Planet, bool bIsolated);
-    GH::Transit::FQuote CheckFlight(int32 Id, const FString& From, const FString& To,
+    struct FFare : GH::Transit::FQuote
+    {
+        int64 BalanceAfter = 0;
+        int32 FuelAfter = 0;
+        void Apply(FGHJournal& Journal) const;
+    };
+    bool CanEnter(int32 Id, const FString& Planet) const
+    {
+        return !FailedHomes.Contains(Planet) && Homes.CanEnter(Id, Planet);
+    }
+    FText TakeArrival(AGHInventoryPlayerController& Player, const TOptional<FGHFlightPlan>& Plan,
+        const UGHPlanetLanding& Landing, FGHOfflinePlayer& Out);
+    FFare CheckFlight(int32 Id, const FString& From, const FString& To,
         const FGHFlightPlan& Plan, const FGHInventorySnapshot& Bag, const FGHJournal& Journal);
     void RefreshHomes();
     bool Vacant(const FString& Planet) const;

@@ -133,8 +133,32 @@ namespace GH::Debug
             if (!Bag || !Session || !Bag->GetSnapshot().Revision) continue;
             if (auto Error = CheckPlayer(Bag->GetSnapshot(),Session->State()); !Error.IsEmpty()) return Error;
         }
-        if (const auto* Mode = World->GetAuthGameMode<AGHInventoryGameMode>())
-            return Mode->CheckOfflineLimits(Amount(P::WoodLimit), Amount(P::MaterialLimit));
+
+        const auto* Host = Game && World->GetAuthGameMode<AGHInventoryGameMode>() ? FGHGalaxyHost::For(*World) : nullptr;
+        if (!Host) return {};
+        const auto& Planet = Game->GetChart().Generation.PlanetId;
+        for (const auto& [Id, Slot] : Host->Players)
+        {
+            if (Slot.Current == Planet)
+            {
+                if (!Slot.Offline) continue;
+                auto Error = CheckPlayer(Slot.Offline->Inventory.Snapshot, Slot.Offline->Session.Journal);
+                if (!Error.IsEmpty()) return Error;
+            }
+            else if (const auto* Local = Slot.Holds.Find(Planet))
+            {
+                // 离星玩家在本星只保有箱子，随身物品在抵达时复核。
+                FGHInventorySnapshot Chest;
+                Chest.WoodLimit = Amount(P::WoodLimit);
+                Chest.MaterialLimit = Amount(P::MaterialLimit);
+                const auto* Owner = Slot.Online.Get();
+                const auto* Bag = Owner ? Owner->FindComponentByClass<UGHInventoryComponent>() : nullptr;
+                Chest.bFreeTerrain = Slot.Offline ? Slot.Offline->Inventory.Snapshot.bFreeTerrain :
+                    Bag && Bag->GetSnapshot().bFreeTerrain;
+                Chest.Chest = Local->Chest;
+                if (auto Error = CheckPlayer(Chest, {}); !Error.IsEmpty()) return Error;
+            }
+        }
         return {};
     }
 }

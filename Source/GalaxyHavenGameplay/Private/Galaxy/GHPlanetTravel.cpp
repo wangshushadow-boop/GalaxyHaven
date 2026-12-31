@@ -18,7 +18,7 @@ UGHPlanetTravel::UGHPlanetTravel()
 void UGHPlanetTravel::Visit(const FString& Planet, EGHRoute Route)
 {
     if (bWaiting || GetNetMode() != NM_Client || !GetDefault<UGHPlanetCatalog>()->Find(Planet)) return;
-    const auto* PC = Cast<APlayerController>(GetOwner());
+    const auto* PC = Cast<AGHInventoryPlayerController>(GetOwner());
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     if (!PC || !PC->GetPawn() || !State) return;
     const auto& Chart = State->GetChart();
@@ -36,14 +36,12 @@ void UGHPlanetTravel::Visit(const FString& Planet, EGHRoute Route)
         Feedback = FText::FromString(FString::Printf(TEXT("请靠近星港登船区，距星港 %.1f 米。"), Meters));
         return;
     }
-    const auto* Session = PC->FindComponentByClass<UGHPlayerSession>();
     const auto* Homes = PC->FindComponentByClass<UGHHomeComponent>();
-    const auto* Inventory = PC->FindComponentByClass<UGHInventoryComponent>();
-    if (!Session || !Homes || !Inventory) return;
+    if (!Homes) return;
     FGHFlightPlan Plan;
     Plan.Route = Route;
-    Plan.Quantity = GH::Transit::Payload(Inventory->GetSnapshot(), Session->State());
-    Plan.Material = Session->State().Ship.Material;
+    Plan.Quantity = GH::Transit::Payload(PC->Inventory->GetSnapshot(), PC->Session->State());
+    Plan.Material = PC->Session->State().Ship.Material;
     if (const auto* Site = Homes->Find(Chart.Generation.PlanetId)) Plan.FromRevision = Site->Revision;
     if (const auto* Site = Homes->Find(Planet)) Plan.ToRevision = Site->Revision;
     bWaiting = true;
@@ -75,13 +73,19 @@ void UGHPlanetTravel::ServerVisit_Implementation(const FString& Planet, const FG
     if (bLaunching) return;
     if (GetNetMode() != NM_DedicatedServer || !GetDefault<UGHPlanetCatalog>()->Find(Planet))
         return ClientResult(INVTEXT("目的地不可用"));
-    // 不在网络分发或世界遍历期间增加引擎世界上下文。
+    ScheduleDeparture(Planet, Plan, 0);
+}
+
+// 开星必须离开网络分发和世界遍历，候船结束后仍走相同的权威复核。
+void UGHPlanetTravel::ScheduleDeparture(const FString& Planet, const FGHFlightPlan& Plan, int32 Seconds)
+{
     bLaunching = true;
-    FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateWeakLambda(this, [this, Planet, Plan](float)
+    if (Seconds) ClientBoarding(Seconds);
+    FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateWeakLambda(this, [this, Planet, Plan, Seconds](float)
     {
-        Depart(Planet, Plan, false);
+        Depart(Planet, Plan, Seconds > 0);
         return false;
-    }));
+    }), float(Seconds));
 }
 
 bool UGHPlanetTravel::AtPort(bool bRequireGround) const
@@ -106,17 +110,7 @@ void UGHPlanetTravel::Depart(const FString& Planet, const FGHFlightPlan& Plan, b
     const auto Fare = Host->CheckFlight(PC->PlayerSlot, Slot->Current, Planet, Plan,
         PC->Inventory->GetSnapshot(), PC->Session->State());
     if (!Fare.Valid()) return ClientResult(INVTEXT("航线不可用，请检查通行权、货量、燃料和余额。"));
-    if (!bReady && Fare.Seconds > 0)
-    {
-        bLaunching = true;
-        ClientBoarding(Fare.Seconds);
-        FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateWeakLambda(this, [this, Planet, Plan](float)
-        {
-            Depart(Planet, Plan, true);
-            return false;
-        }), float(Fare.Seconds));
-        return;
-    }
+    if (!bReady && Fare.Seconds > 0) return ScheduleDeparture(Planet, Plan, Fare.Seconds);
     const auto* Target = Host->Open(Planet);
     if (!Target) return ClientResult(INVTEXT("目标星球未就绪，请稍后重试。"));
     if (const auto Error = Slot->CheckArrival(*Target, Planet, PC->Inventory->GetSnapshot(), PC->Session->State());

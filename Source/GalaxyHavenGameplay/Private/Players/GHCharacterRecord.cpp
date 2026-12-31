@@ -213,6 +213,18 @@ bool FGHCharacterRecord::RecoverRetired(uint32 Seed, int32 Slot, const FString& 
     return true;
 }
 
+FText FGHPlayerSlot::Load(uint32 Seed, int32 Id, const FString& Entry)
+{
+    if (!Current.IsEmpty() || !Online.IsExplicitlyNull() || !FGHCharacterRecord::Read.IsBound()) return {};
+    FGHCharacterRecord Saved;
+    if (!FGHCharacterRecord::Read.Execute(Seed, Id, Saved))
+        return INVTEXT("无法读取角色存档，请检查存档版本或其他专服是否占用。");
+    if (Saved.Planet.IsEmpty()) return {};
+    if (!Saved.RecoverRetired(Seed, Id, Entry)) return INVTEXT("下架星球物资未结清，请重新登录。");
+    Restore(MoveTemp(Saved));
+    return {};
+}
+
 void FGHPlayerSlot::Restore(FGHCharacterRecord&& Record)
 {
     Current = MoveTemp(Record.Planet);
@@ -272,11 +284,12 @@ void AGHInventoryPlayerController::AfterSimulation(UWorld* World, ELevelTick, fl
     ReturnToHub();
 }
 
-bool AGHInventoryPlayerController::SaveCharacter(bool bForce)
+bool AGHInventoryPlayerController::SaveCharacter(bool bLeaving)
 {
     if (bWriteFailed) return false;
+    if (bLeaving) Session->AdvanceFarm(*Inventory);
     if (!FGHCharacterRecord::Write.IsBound() || !Session->IsBound()) return true;
-    bWriteFailed = !WriteCharacter(Inventory->GetSnapshot(), Session->State(), bForce);
+    bWriteFailed = !WriteCharacter(Inventory->GetSnapshot(), Session->State(), bLeaving);
     return !bWriteFailed;
 }
 
