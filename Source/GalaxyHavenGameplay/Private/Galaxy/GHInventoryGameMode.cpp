@@ -6,6 +6,7 @@
 #include "Galaxy/GHShipComponent.h"
 #include "Home/GHHome.h"
 #include "Economy/GHCommerce.h"
+#include "Coop/GHCoopComponent.h"
 #include "Debug/GHBusinessValidation.h"
 #include "Inventory/GHItemCatalog.h"
 #include "Journey/GHJourney.h"
@@ -278,6 +279,7 @@ AGHInventoryPlayerController::AGHInventoryPlayerController()
     CreateDefaultSubobject<UGHDebugComponent>(TEXT("DebugTools"));
 #endif
     CreateDefaultSubobject<UGHCommerceComponent>(TEXT("Commerce"));
+    CreateDefaultSubobject<UGHCoopComponent>(TEXT("Coop"));
     CreateDefaultSubobject<UGHHomeComponent>(TEXT("Home"));
     CreateDefaultSubobject<UGHShipComponent>(TEXT("Ship"));
     CreateDefaultSubobject<UGHPlanetTravel>(TEXT("PlanetTravel"));

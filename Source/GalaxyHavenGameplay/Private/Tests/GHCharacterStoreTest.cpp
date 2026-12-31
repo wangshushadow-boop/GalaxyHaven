@@ -3,6 +3,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Abilities/GHSkillCatalog.h"
 #include "Combat/GHRangedWeapons.h"
+#include "Coop/GHCoopComponent.h"
 #include "Data/GHBusinessDefaults.h"
 #include "Economy/GHCommerce.h"
 #include "Engine/Engine.h"
@@ -174,6 +175,17 @@ bool FGHCharacterStoreTest::RunTest(const FString&)
     if (!Host || !GH::Home::Save.IsBound() || !GH::Home::LoadRegistry.IsBound() ||
         !GH::Home::LoadRegistry.Execute(Host->Seed, Registry) || Registry.Names.Num() != 2) return false;
 
+    if (!Coop::Read.IsBound() || !Coop::Write.IsBound()) return false;
+    constexpr auto Guild = EGHCoopTopic::Guild;
+    FGHCoopState Group;
+    if (!Coop::Read.Execute(Host->Seed, Guild, Group)) return false;
+    if (Step)
+    {
+        const auto* Saved = Group.Guild.Find(Registry.Names[0]);
+        if (!TestTrue(TEXT("专服重启换槽后，公会仓和流水跟随原角色"), Group.Revision == 2 && Saved &&
+            Saved->Leader == Registry.Names[0] && Saved->Stock[Inventory::Plank] == 1 && Saved->Ledger.Num() == 1))
+            return false;
+    }
     constexpr int32 Cargo = 5011;
     FGHCharacterRecord Visitor;
     if (!TestTrue(TEXT("交换登录槽位后新角色仍为空档"), FGHCharacterRecord::Read.Execute(
@@ -223,6 +235,34 @@ bool FGHCharacterStoreTest::RunTest(const FString&)
         // 在独立测试库真实往返一次。原料、成品、已领单和货运不会互相覆盖。
         auto Owner = Record;
         Owner.Planet = Host->Entry;
+        {
+            Coop::FContext C;
+            C.Me = Registry.Names[1];
+            C.Planet = Owner.Planet;
+            C.bHub = true;
+            C.Now = Group.Updated = 100;
+            C.Action = uint8(Coop::EGuild::Create);
+            Coop::FEffect Effect;
+            if (Group.Revision || !Coop::ApplyGuild(Group.Guild, C, Effect).IsEmpty()) return false;
+            ++Group.Revision;
+            if (!Coop::Write.Execute(Host->Seed, Guild, Group, 1, C, Effect, nullptr)) return false;
+            auto Depositor = Owner;
+            C.Action = uint8(Coop::EGuild::Deposit);
+            C.Material = Inventory::Plank;
+            C.Quantity = 1;
+            if (!Coop::ApplyGuild(Group.Guild, C, Effect).IsEmpty() ||
+                Owner.Journal.PendingGrants().PlanMaterials(Depositor.Bag, Effect.Materials) != Inventory::EChange::Success)
+                return false;
+            ++Group.Revision;
+            Depositor.Journal.SettleBalance(Depositor.Journal.Wallet.Balance, Depositor.Journal.Wallet.PlayedMs);
+            FGHCharacterRecord Stored;
+            if (!TestTrue(TEXT("公会仓与个人材料同事务，错误角色、缺失快照和重放均拒绝"),
+                !Coop::Write.Execute(Host->Seed, Guild, Group, 0, C, Effect, &Depositor) &&
+                !Coop::Write.Execute(Host->Seed, Guild, Group, 1, C, Effect, nullptr) &&
+                Coop::Write.Execute(Host->Seed, Guild, Group, 1, C, Effect, &Depositor) &&
+                !Coop::Write.Execute(Host->Seed, Guild, Group, 1, C, Effect, &Depositor) &&
+                FGHCharacterRecord::Read.Execute(Host->Seed, 1, Stored) && !Stored.Bag.Quantity(C.Material))) return false;
+        }
         {
             auto Parcel = Owner;
             auto& Site = Parcel.Assets.Add(TEXT("H2"));

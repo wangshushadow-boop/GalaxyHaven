@@ -13,7 +13,7 @@ PLAYERS = Path(__file__).resolve().parents[1] / "Source/GalaxyHavenServer/Privat
 
 
 def sql(prefix):
-    for file in ("GHCharacterStore.cpp", "GHHomeStore.cpp", "GHMarketStore.cpp", "GHFarmStore.cpp"):
+    for file in ("GHCharacterStore.cpp", "GHHomeStore.cpp", "GHMarketStore.cpp", "GHFarmStore.cpp", "GHCoopStore.cpp"):
         code = (PLAYERS / file).read_text(encoding="utf-8")
         code = re.sub(r'"\)\s+TEXT\("', "", code)
         for statement in re.findall(r'TEXT\("([^"]+)"\)', code):

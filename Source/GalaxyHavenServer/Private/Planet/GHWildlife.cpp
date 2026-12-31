@@ -51,7 +51,11 @@ void UGHWildlife::Start()
     if (!Home || !Home->IsReady() || Scene.IsValid() || GH::Planet::Role(*GetWorld()) == EGHPlanetRole::Hub) return;
     const int32 SpeciesCount = State->Catalogs().Monsters().WildMonsterIds.Num();
     if (!SpeciesCount) return;
-    FieldHunt.Start(State->Catalogs().Quests().FieldRules);
+    // 救援和讨伐共享野外贡献规则。正式资源星即使没有常驻讨伐委托也要记录助攻。
+    const auto& QuestRules = State->Catalogs().Quests().FieldRules;
+    auto Credits = QuestRules;
+    if (!Credits && State->Planet().Role() == EGHPlanetRole::Resource) Credits.Emplace();
+    FieldHunt.Start(Credits);
     Scene = Home;
     Home->OnDestroyed.AddDynamic(this, &ThisClass::Stop);
     Radius = Habitat->Terrain()->Radius() * 100.;
@@ -73,7 +77,7 @@ void UGHWildlife::Start()
         Pack.Start(*Home, 1);
         NextAssignment = 0.;
     }
-    bFieldTargets = FieldHunt.TracksAssists() && FParse::Param(FCommandLine::Get(), TEXT("GHFieldTargets"));
+    bFieldTargets = QuestRules.IsSet() && FParse::Param(FCommandLine::Get(), TEXT("GHFieldTargets"));
     Warmup = 0;
     if (bFightTest || bArcheryTest || Pack.IsActive() || bFieldTargets)
     {
@@ -84,7 +88,7 @@ void UGHWildlife::Start()
     bTracing |= TraceNumber > 0;
 #endif
     if (!CostRun.Configure(bPeaceful || bFightTest || bArcheryTest || Pack.IsActive() ||
-        FieldHunt.TracksAssists() || bTracing)) return;
+        QuestRules.IsSet() || bTracing)) return;
     if (CostRun.Count) AdvanceStep = &ThisClass::AdvanceCost;
 #endif
     GetWorld()->GetTimerManager().SetTimer(Timer, this, AdvanceStep, float(StepSeconds), true);

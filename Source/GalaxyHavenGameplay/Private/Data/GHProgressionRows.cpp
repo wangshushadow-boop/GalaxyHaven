@@ -112,7 +112,7 @@ FString GH::Quests::FQuestRows::Read(Data::EWorldFixture Fixture)
     if (Fixture == Data::EWorldFixture::FieldHunt)
     {
         Extra = TEXT("FieldHunt/Quests");
-        FieldRules = FGHFieldHuntRules{15., 3000.};
+        FieldRules.Emplace();
     }
 #endif
     return Data::Read(TEXT("World/Quests"), Quests, Extra);

@@ -29,6 +29,7 @@ private:
     friend class UGHPlanetTravel;
     friend class UGHHomeComponent;
     friend class UGHCommerceComponent;
+    friend class UGHCoopComponent;
     UFUNCTION(Server, Reliable)
     void ServerIdentify(const FString& Ticket, int32 ItemsVersion);
     void Disconnect();

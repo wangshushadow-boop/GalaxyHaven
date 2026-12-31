@@ -3,6 +3,7 @@
 #include "UI/Journey/GHWorkPanel.h"
 #include "Debug/GHDebug.h"
 #include "Economy/GHCommerce.h"
+#include "UI/Coop/GHCoopPanel.h"
 #include "Journey/GHJourneyPlans.h"
 #include "Engine/World.h"
 #include "UI/GHUIStyle.h"
@@ -198,14 +199,23 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
     const TWeakObjectPtr<UGHCommerceComponent> Trade = Role == EGHPlanetRole::TestHome ? nullptr :
         Player->FindComponentByClass<UGHCommerceComponent>();
     const auto Switch = ActionButton("CampCommerce", TAttribute<FText>::CreateLambda([this,bHome]{
-        if (bCommerceOpen) return INVTEXT("返回服务站");
+        if (CampPage == ECampPage::Commerce) return INVTEXT("返回服务站");
         return bHome ? INVTEXT("家园经营") : INVTEXT("星际市场");
     }), [this,Trade]{
-        bCommerceOpen = !bCommerceOpen;
-        if (bCommerceOpen && Trade.IsValid() && !Trade->bWaiting) Trade->Request({});
+        CampPage = CampPage == ECampPage::Commerce ? ECampPage::Services : ECampPage::Commerce;
+        if (CampPage == ECampPage::Commerce && Trade.IsValid()) Trade->Request({});
         return FReply::Handled();
     }, Cyan);
     if (!Trade.IsValid()) Switch->SetVisibility(EVisibility::Collapsed);
+    const TWeakObjectPtr<UGHCoopComponent> Coop = bHome ? nullptr : Player->FindComponentByClass<UGHCoopComponent>();
+    const auto Group = ActionButton("CampCoop", TAttribute<FText>::CreateLambda([this]{
+        return CampPage == ECampPage::Coop ? INVTEXT("返回服务站") : INVTEXT("银河协作");
+    }), [this,Coop]{
+        CampPage = CampPage == ECampPage::Coop ? ECampPage::Services : ECampPage::Coop;
+        if (CampPage == ECampPage::Coop && Coop.IsValid()) Coop->Request(Coop->Current);
+        return FReply::Handled();
+    }, Gold);
+    if (!Coop.IsValid()) Group->SetVisibility(EVisibility::Collapsed);
 
     return SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
         .BorderBackgroundColor(Ink.CopyWithNewOpacity(.52f)).Padding(16).Cursor(EMouseCursor::Default)
@@ -292,9 +302,10 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
                         ]
                         + SVerticalBox::Slot()
                         [
-                            SNew(SWidgetSwitcher).WidgetIndex_Lambda([this]{return bCommerceOpen ? 1 : 0;})
+                            SNew(SWidgetSwitcher).WidgetIndex_Lambda([this]{return int32(CampPage);})
                             + SWidgetSwitcher::Slot()[Services]
                             + SWidgetSwitcher::Slot()[CommercePanel(Trade, bHome)]
+                            + SWidgetSwitcher::Slot()[GH::Coop::CoopPanel(Coop)]
                         ]
                         + SVerticalBox::Slot().AutoHeight().Padding(6,6,6,2)
                         [
@@ -302,12 +313,15 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
                             + SHorizontalBox::Slot().VAlign(VAlign_Center)
                             [
                                 SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular",12))
-                                .ColorAndOpacity(Gold).AutoWrapText(true).Text_Lambda([this,Journal,Trade]{
-                                    if (bCommerceOpen && Trade.IsValid())
+                                .ColorAndOpacity(Gold).AutoWrapText(true).Text_Lambda([this,Journal,Trade,Coop]{
+                                    if (CampPage == ECampPage::Coop && Coop.IsValid())
+                                        return Coop->bWaiting ? INVTEXT("正在同步协作进度…") : Coop->Feedback;
+                                    if (CampPage == ECampPage::Commerce && Trade.IsValid())
                                         return Trade->bWaiting ? INVTEXT("正在与服务站同步…") : Trade->Feedback;
                                     return Journal.IsValid() ? ReplyText(*Journal.Get()) : INVTEXT("正在同步营地信息");
                                 })
                             ]
+                            + SHorizontalBox::Slot().AutoWidth().Padding(0,0,6,0)[Group]
                             + SHorizontalBox::Slot().AutoWidth()[Switch]
                         ]
                     ]

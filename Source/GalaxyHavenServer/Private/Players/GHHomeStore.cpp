@@ -172,5 +172,5 @@ bool FGHCharacterStore::CommitHome(uint32 Seed, int32 Slot, FGHCharacterRecord& 
     const auto& Site = Change.Site;
     if (!Galaxy || *Galaxy != Seed || Site.Revision <= 0) return false;
     if (!Change.World && !Site.Owner.IsEmpty() && !NotExpired(Expiries, Site.Id, Site.Revision - 1)) return false;
-    return CommitChange(Seed, Slot, Record, [&]{ return StoreChange(Database, Change); });
+    return CommitChange(Seed, Slot, &Record, [&]{ return StoreChange(Database, Change); });
 }

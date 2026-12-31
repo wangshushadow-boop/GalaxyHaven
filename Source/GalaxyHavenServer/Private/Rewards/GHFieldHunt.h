@@ -17,6 +17,7 @@ class FGHFieldHunt
         int32 Accepted;
         double LastHitTime;
         TWeakObjectPtr<UGHPlayerSession> Session;
+        int64 Rescue; // 命中时锁定副本，新队伍不能继承旧伤害。
     };
 
 public:

@@ -29,21 +29,17 @@ namespace
         }
         return true;
     }
+}
 
-    void SerializeCharacter(FArchive& Stream, FGHCharacterRecord& Record)
-    {
-        int32 Schema = GH::Pack::ItemIndexVersion();
-        Stream << Schema;
-        if (Stream.IsError() || !Schema || Schema != GH::Pack::ItemIndexVersion())
-        {
-            Stream.SetError();
-            return;
-        }
-        FObjectAndNameAsStringProxyArchive Archive(Stream, false);
-        Archive.ArNoDelta = true;
-        FGHCharacterRecord::StaticStruct()->SerializeItem(Archive, &Record, nullptr);
-        if (Archive.IsError()) Stream.SetError();
-    }
+bool FGHCharacterStore::SerializeRecord(FArchive& Stream, UScriptStruct* Type, void* Data)
+{
+    int32 Schema = GH::Pack::ItemIndexVersion();
+    Stream << Schema;
+    if (Stream.IsError() || !Schema || Schema != GH::Pack::ItemIndexVersion()) return false;
+    FObjectAndNameAsStringProxyArchive Archive(Stream, false);
+    Archive.ArNoDelta = true;
+    Type->SerializeItem(Archive, Data, nullptr);
+    return !Archive.IsError() && !Stream.IsError();
 }
 
 FGHCharacterStore::FGHCharacterStore(const FString& Names)
@@ -119,13 +115,13 @@ bool FGHCharacterStore::Read(uint32 Seed, int32 Slot, FGHCharacterRecord& Out)
         !Query.GetColumnValueByIndex(1, CRC) || !Query.GetColumnValueByIndex(2, Data) ||
         Data.IsEmpty() || Data.Num() > MaxRecordBytes || uint32(CRC) != FCrc::MemCrc32(Data.GetData(), Data.Num())) return false;
     FMemoryReader Stream(Data, true);
-    SerializeCharacter(Stream, Out);
-    return !Stream.IsError() && Stream.AtEnd() && Out.Bag.Layout.RestoreCapacity() && Out.Valid();
+    return SerializeRecord(Stream, FGHCharacterRecord::StaticStruct(), &Out) && Stream.AtEnd() &&
+        Out.Bag.Layout.RestoreCapacity() && Out.Valid();
 }
 
 bool FGHCharacterStore::Write(uint32 Seed, int32 Slot, FGHCharacterRecord Record)
 {
-    if (!Record.FarmEvents.IsEmpty()) return CommitChange(Seed, Slot, Record);
+    if (!Record.FarmEvents.IsEmpty()) return CommitChange(Seed, Slot, &Record);
     return Players.IsValidIndex(Slot) && Galaxy && *Galaxy == Seed && Record.Valid() && WriteRow(Slot, Record);
 }
 
@@ -138,16 +134,16 @@ bool FGHCharacterStore::ChangedOne()
         Count.GetColumnValueByIndex(0, Changed) && Changed == 1;
 }
 
-// 产权、挂单或区域成交必须恰好变更一行。条件失效时，连同本次人物结算一起回滚。
-bool FGHCharacterStore::CommitChange(uint32 Seed, int32 Slot, FGHCharacterRecord& Record, TFunction<bool()> Change)
+// 每次条件写入必须恰好改变一行。纯协作进度没有人物快照，也遵守同一事务边界。
+bool FGHCharacterStore::CommitChange(uint32 Seed, int32 Slot, FGHCharacterRecord* Record, TFunction<bool()> Change)
 {
-    if (!Galaxy || *Galaxy != Seed || !Players.IsValidIndex(Slot) || !Record.Valid() ||
+    if (!Galaxy || *Galaxy != Seed || !Players.IsValidIndex(Slot) || (Record ? !Record->Valid() : !Change) ||
         !Database.Execute(TEXT("BEGIN IMMEDIATE"))) return false;
     bool bCommitted = false;
     ON_SCOPE_EXIT { if (!bCommitted) Database.Execute(TEXT("ROLLBACK")); };
     if (Change && (!Change() || !ChangedOne())) return false;
-    if (!Record.FarmEvents.IsEmpty() && !WriteFarmEvents(Slot, Record)) return false;
-    bCommitted = WriteRow(Slot, Record) && Database.Execute(TEXT("COMMIT"));
+    if (Record && !Record->FarmEvents.IsEmpty() && !WriteFarmEvents(Slot, *Record)) return false;
+    bCommitted = (!Record || WriteRow(Slot, *Record)) && Database.Execute(TEXT("COMMIT"));
     return bCommitted;
 }
 
@@ -155,8 +151,8 @@ bool FGHCharacterStore::WriteRow(int32 Slot, FGHCharacterRecord& Record)
 {
     TArray<uint8> Data;
     FMemoryWriter Stream(Data, true);
-    SerializeCharacter(Stream, Record);
-    if (Stream.IsError() || Data.IsEmpty() || Data.Num() > MaxRecordBytes) return false;
+    if (!SerializeRecord(Stream, FGHCharacterRecord::StaticStruct(), &Record) ||
+        Data.IsEmpty() || Data.Num() > MaxRecordBytes) return false;
     // 单行单语句即事务。背包、运单、工单和钱包不能分开覆盖。
     FSQLitePreparedStatement Save;
     return Save.Create(Database, TEXT("INSERT INTO Characters VALUES(?1,?2,?3,?4) ON CONFLICT(name) DO UPDATE SET version=excluded.version,crc=excluded.crc,data=excluded.data"), ESQLitePreparedStatementFlags::None) &&

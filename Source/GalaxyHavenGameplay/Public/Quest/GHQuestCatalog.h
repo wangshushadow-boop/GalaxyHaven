@@ -39,8 +39,8 @@ struct GALAXYHAVENGAMEPLAY_API FGHQuestDefinition : public FGHQuestTerms
 // 与委托目录一起发布，专服登记命中和结算贡献使用同一组参数。
 struct GALAXYHAVENGAMEPLAY_API FGHFieldHuntRules
 {
-    double CreditSeconds;
-    double CreditRangeCm;
+    double CreditSeconds = 15.;
+    double CreditRangeCm = 3000.;
 
     bool HasCredit(int32 HitLife, int32 CurrentLife, double LastHitTime, double At, double DistanceSqCm) const;
 };

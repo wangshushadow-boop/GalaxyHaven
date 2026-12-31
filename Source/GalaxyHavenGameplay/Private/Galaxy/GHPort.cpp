@@ -124,7 +124,7 @@ void UGHPlanetTravel::ResolvePort(EGHPortAction Action, const FString& Target, i
     if (Action == A::Load || Action == A::Unload || Action == A::BuildGate)
     {
         using E = GH::Inventory::EChange;
-        if (Candidate.PlanMaterials(Delta) != E::Success || Live.PendingGrants().Check(Candidate) != E::Success)
+        if (Live.PendingGrants().PlanMaterials(Candidate, Delta) != E::Success)
             return ClientResult(INVTEXT("请检查材料、背包容量和工单预留。"));
     }
     if (Action == A::BuildGate && !Host->PrepareGateTarget(PC->PlayerSlot, Target))

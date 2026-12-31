@@ -207,7 +207,7 @@ FString FGHCharacterStore::TradeMarket(uint32 Seed, int32 Slot, const FString& P
     }
     int32 Pending = 0;
     if (auto Error = PlanTrade(Request, Offer, Now, Record, Live, Pending); !Error.IsEmpty()) return Error;
-    if (!CommitChange(Seed, Slot, Record, [&]
+    if (!CommitChange(Seed, Slot, &Record, [&]
     {
         return WriteTrade(Database, Players[Slot], Planet, Request, Offer, Record.Journal.Revision, Pending);
     })) return TEXT("订单已变化、挂单或托运已满，或保存失败，未结算。");

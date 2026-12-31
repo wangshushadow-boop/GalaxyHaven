@@ -100,8 +100,7 @@ namespace GH::Market
             Change[Request.Material] = Goods;
             TOptional<FGHInventorySnapshot> Candidate;
             auto& Bag = Pending ? Candidate.Emplace(Record.Bag) : Record.Bag;
-            auto Result = Bag.PlanMaterials(Change);
-            if (Result == E::Success) Result = Live.PendingGrants().Check(Bag);
+            const auto Result = Live.PendingGrants().PlanMaterials(Bag, Change);
             if (Result == E::Success && Pending)
             {
                 Record.Bag = MoveTemp(Bag);

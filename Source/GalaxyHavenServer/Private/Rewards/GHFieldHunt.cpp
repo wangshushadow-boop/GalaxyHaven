@@ -1,4 +1,5 @@
 #include "Rewards/GHFieldHunt.h"
+#include "Coop/GHCoopComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerState.h"
 #include "Galaxy/GHWorldCatalogs.h"
@@ -32,11 +33,13 @@ void FGHFieldHunt::Record(FEncounter& Encounter, const AGHWildBeast& Beast, AGHP
     auto* Session = FieldSession(&Player, Beast.GetWorld());
     if (!Session) return;
     const auto& Quests = Session->State().Quest;
-    const int32 Accepted = Quests.Entries.Num();
-    if (!Quests.MatchingDefeat(EGHQuestKind::FieldHunt, Beast.MonsterId(), Accepted)) return;
+    const int32 Count = Quests.Entries.Num();
+    const int32 Accepted = Quests.MatchingDefeat(EGHQuestKind::FieldHunt, Beast.MonsterId(), Count) ? Count : 0;
+    const int64 Rescue = GH::Coop::ActiveEvent(Player);
+    if (!Rescue && !Accepted) return;
 
     const int32 Life = Player.Actions().Life();
-    const FContribution Hit{&Player, Life, Accepted, Beast.GetWorld()->GetTimeSeconds(), Session};
+    const FContribution Hit{&Player, Life, Accepted, Beast.GetWorld()->GetTimeSeconds(), Session, Rescue};
     auto* Current = Encounter.Contributions.FindByPredicate([&](const FContribution& Previous)
     {
         return Previous.Pawn.Get() == &Player && Previous.Life == Life;
@@ -61,7 +64,7 @@ void FGHFieldHunt::Prune(FEncounter& Encounter, const AGHWildBeast* Beast, doubl
         auto* Pawn = Hit.Pawn.Get();
         auto* Session = Hit.Session.Get();
         if (!Session || FieldSession(Pawn, Beast->GetWorld()) != Session ||
-            !Session->State().Quest.MatchingDefeat(EGHQuestKind::FieldHunt, Beast->MonsterId(), Hit.Accepted)) return true;
+            (!Hit.Rescue && !Session->State().Quest.MatchingDefeat(EGHQuestKind::FieldHunt, Beast->MonsterId(), Hit.Accepted))) return true;
         // 只在击败时检查距离。有效期内短暂离开后返回仍算贡献。
         return !Rules->HasCredit(Hit.Life, Pawn->Actions().Life(), Hit.LastHitTime, CreditTime,
             DefeatPoint ? FVector::DistSquared(Pawn->GetActorLocation(), *DefeatPoint) : 0.);
@@ -93,6 +96,8 @@ void FGHFieldHunt::Defeated(FEncounter& Encounter, const AGHWildBeast& Beast, AG
     for (const auto& Hit : Hits)
     {
         const auto* Pawn = Hit.Pawn.Get();
+        if (Hit.Rescue) GH::Coop::CreditDefeat(*Pawn, Hit.Rescue);
+        if (!Hit.Accepted) continue;
         auto* Match = Recipients.FindByPredicate([&](const FBeneficiary& Entry)
         {
             return Entry.Session == Hit.Session.Get();

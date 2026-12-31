@@ -310,6 +310,12 @@ python3 Tests/verify_planets.py home 500 a2 --restore
 - [玩家会话](../Source/GalaxyHavenGameplay/Private/Players/GHSessionEconomy.cpp)在登录、批次到期、存取物资和容量变化时调度生产。专服复核预览数量和库存版本，按原库存结清到期批次，按确认数量存取，再尝试复工。三步共用同一服务端时间，库存组件校验交付预留后一次提交。满仓或缺料时也记录存取时间。时钟回拨期间的变更合并为星位上的一次待复工事件，在线、离线及租期截止结算都从追平时刻处理。[生产流水](../Source/GalaxyHavenServer/Private/Players/GHFarmStore.cpp)与角色、家园变更一起提交或回滚。
 - [经营入口](../Source/GalaxyHavenGameplay/Private/Economy/GHCommerce.cpp)下发工时和雇工费，复核服务站、权限与版本。[交易规则](../Source/GalaxyHavenServer/Private/Economy/GHMarketTrade.cpp)校验报价并试算钱货。[市场存储](../Source/GalaxyHavenServer/Private/Players/GHMarketStore.cpp)按订单或区域查询，条件更新和角色写入共用事务。成功后才发布余额与背包。
 
+### 银河协作与边境争夺
+
+- `Gameplay/Coop` 分开维护救援、公会和 F1 的规则。服务端从当前登录角色、星球和服务站构造操作上下文。击败贡献只由野外战斗提供，客户端无权指定事件、结算对象或资产增减。组织和战区都不持有家园产权。
+- 同一银河各世界共用专服进度，按主题独立读档、先处理到期再执行操作。客户端只接收本人可见的快照。首道战术指令单独持久化，双方完成下令才公开本轮结果。
+- `Server/Players` 在角色库按旧版本条件写入协作进度。涉及个人资产时，收支流水、库存和钱包在同一个事务中提交。重连按角色名恢复，旧版本请求不能重复领奖或重复入库。
+
 ### P4 交互与可选采集委托
 
 - **P4.1**　拾取、开箱、工坊共用[交互选项](../Source/GalaxyHavenGameplay/Public/Interaction/GHInteraction.h)。GameTools 按可执行性和距离排序。UE 复核角色动作、距离和遮挡。各玩法提供候选与业务条件，专服复核余量、归属和支撑。工坊按钮、玩家和工人使用同一份[工单试算](../Source/GalaxyHavenGameplay/Private/Production/GHProductionPlans.cpp)，按当前库存判断开工、领取和退料。箱子面板每次刷新只查询一次目标，常规路径只汇总一次材料。临近版本上限时，拾取和存取的预览与专服共用[库存交付检查](../Source/GalaxyHavenGameplay/Private/Inventory/GHInventoryDelivery.cpp)。不可收取的近处包裹不会遮住其他可用目标。

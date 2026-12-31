@@ -121,6 +121,12 @@ struct GALAXYHAVENGAMEPLAY_API FGHInventoryReservation
     TArray<FDelivery, TInlineAllocator<2>> Orders;
     GH::Inventory::FAmounts Gather{};
 
+    // 在可丢弃的候选背包上试算。只有物资变更和既有交付预留都通过，才可提交。
+    GH::Inventory::EChange PlanMaterials(FGHInventorySnapshot& Candidate, const GH::Inventory::FAmounts& Delta) const
+    {
+        const auto Result = Candidate.PlanMaterials(Delta);
+        return Result == GH::Inventory::EChange::Success ? Check(Candidate) : Result;
+    }
     bool NeedsCheckAfterWrite(const FGHInventorySnapshot& Bag) const;
     GH::Inventory::EChange Check(const FGHInventorySnapshot& Bag,
         const FGHInventorySnapshot* BeforeGather = nullptr) const;
