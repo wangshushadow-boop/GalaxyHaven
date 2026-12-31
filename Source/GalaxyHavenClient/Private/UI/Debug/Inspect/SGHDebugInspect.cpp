@@ -46,6 +46,7 @@ namespace GH::Debug
 void SGHDebugInspect::Construct(const FArguments&, UGHDebugComponent* Service, bool bCommands)
 {
     Component=Service;
+    bCommandPage=bCommands;
     Select(CastChecked<APlayerController>(Service->GetOwner())->GetPawn<AGHPlanetCharacter>());
     if (bCommands) Service->Receipt.AddSP(this,&SGHDebugInspect::Receipt);
     else
@@ -107,6 +108,7 @@ void SGHDebugInspect::Select(AGHPlanetCharacter* Character)
     Pending={};
     Notice.Reset();
     Selected=Character;
+    if (bCommandPage && Character && Component.IsValid()) Component->Inspect(*Character);
     bHasPose=false;
     const auto* State = Character ? Character->GetPlayerState() : nullptr;
     PlayerId=State ? State->GetPlayerId() : -1;
@@ -124,8 +126,12 @@ void SGHDebugInspect::Select(AGHPlanetCharacter* Character)
 bool SGHDebugInspect::ValidTarget() const
 {
     const auto* Pawn=Selected.Get();
-    return Component.IsValid() && Pawn && Pawn->GetPlayerState() &&
-        Pawn->GetPlayerState()->GetPlayerId()==PlayerId && Pawn->Actions().Life()==Life;
+    if (!Component.IsValid() || !Pawn || !Pawn->GetPlayerState() ||
+        Pawn->GetPlayerState()->GetPlayerId()!=PlayerId || Pawn->Actions().Life()!=Life) return false;
+    if (!bCommandPage || !Component->CanWrite()) return true;
+    const auto& Actor=Component->Inspected();
+    return Actor.Control && Actor.Source.Get()==Pawn && Actor.Life==Life &&
+        (!Pawn->IsLocallyControlled() || Actor.Matches(*Pawn));
 }
 
 void SGHDebugInspect::CycleTarget()
@@ -198,7 +204,7 @@ TSharedRef<SWidget> SGHDebugInspect::Commands()
                         }
                         Pending.Command=Cmd.Id;
                         Pending.Target=Cmd.bGlobal ? -1 : PlayerId;
-                        Pending.Life=Cmd.bGlobal ? 0 : Life;
+                        Pending.Actor=Cmd.bGlobal ? FGHActorIntent{} : Component->Inspected();
                         Pending.Argument=N;
                         Notice=FString::Printf(TEXT("确认对 %s 执行「%s」%s？  %s"),
                             Cmd.bGlobal?TEXT("全服"):*TargetLabel,Cmd.Name,
@@ -268,7 +274,7 @@ void SGHDebugInspect::Confirm()
     const auto Intent=MoveTemp(Pending);
     Pending={};
     if (Intent.Target!=-1 && !ValidTarget()) { Notice=TEXT("目标已失效，未执行"); return; }
-    Request=Component->Command(Intent.Command,Intent.Target,Intent.Life,Intent.Argument);
+    Request=Component->Command(Intent.Command,Intent.Target,Intent.Actor,Intent.Argument);
     Notice=Request ? FString::Printf(TEXT("已发送 #%d，等待专服裁决"),Request) : TEXT("未获授权或目标失效");
 }
 

@@ -99,6 +99,21 @@ bool FGHTrainingTest::RunTest(const FString&)
         TestTrue(TEXT("无效编号和野外物种召唤失败不占用营地"),
             Camp->SummonBeast(*Walker, 0) == EGHResult::Missing &&
             Camp->SummonBeast(*Walker, 6101) == EGHResult::Missing && !Camp->Beast);
+        const auto Rebind = [&] { Player->UnPossess(); Player->Possess(Walker); };
+        {
+            TWeakObjectPtr<AActor> Pending;
+            const auto Hook = World->AddOnActorPreSpawnInitialization(FOnActorSpawned::FDelegate::CreateLambda(
+                [&](AActor* Actor)
+                {
+                    if (!Actor->IsA<AGHTrainingBeast>()) return;
+                    Pending = Actor;
+                    Rebind();
+                }));
+            const auto Status = Camp->SummonBeast(*Walker, GH::Monsters::DefaultMonster);
+            World->RemoveOnActorPreSpawnInitialization(Hook);
+            if (!TestTrue(TEXT("召唤中重控撤销训练兽，不占用遭遇号"), Status == EGHResult::Stale &&
+                !Camp->Beast && !Pending.IsExplicitlyNull() && !Pending.IsValid())) return false;
+        }
         if (!TestTrue(TEXT("营地首次召唤"),
             Camp->SummonBeast(*Walker, GH::Monsters::DefaultMonster) == EGHResult::Success)) return false;
         auto* Beast = Camp->Beast.Get();
@@ -977,6 +992,50 @@ bool FGHTrainingTest::RunTest(const FString&)
         SwingTo(300);
         TestTrue(TEXT("目标换代拒绝旧攻击第二段"), Beast->Encounter() == Encounter + 1 &&
             Beast->Health() == 120 && Beast->Participants.IsEmpty());
+
+        for (const M Evade : {M::Dash, M::Roll, M::Slide})
+        {
+            ResetPlayer(100);
+            // 普攻与双段练习分别经过 AdvanceMelee 和 AdvanceSwing，均在闪避时补算第一击。
+            const bool bStarted = Evade == M::Roll ? PressFor(51, 0) && Moves.Release(51, PressGeneration, Beast) : StartSwing();
+            if (!TestTrue(TEXT("闪避前攻击起手"), bStarted)) return false;
+            Beast->HitPoints = 1;
+            Frame.StartedMs = Time - 250;
+            if (!TestTrue(TEXT("已进入闪避窗口"), Moves.Allows(Evade))) return false;
+            const FGHActionEpoch Before(*Walker);
+            const auto& Roots = Movement->CurrentRootMotion.PendingAddRootMotionSources;
+            const int32 RootCount = Roots.Num();
+            const auto Hook = AGHTrainingBeast::Defeated.AddLambda([&](AGHTrainingBeast& Target,
+                const TArray<AGHPlanetCharacter*>&)
+            {
+                if (&Target == Beast) Rebind();
+            });
+            if (Evade == M::Dash)
+                TestFalse(TEXT("结算中换控拒绝疾步"), Walker->TryDash(DefaultDash));
+            else
+            {
+                Movement->bRoll = Evade == M::Roll;
+                Movement->bSprinting = Movement->bWantsToCrouch = Evade == M::Slide;
+                Movement->Velocity = FVector::ForwardVector * (Movement->Rules().MoveSlideGate + 10.f);
+                Movement->PerformMovement(.016f);
+            }
+            AGHTrainingBeast::Defeated.Remove(Hook);
+            if (!TestTrue(TEXT("补算击败时同命重控，原闪避不扣费、不位移、不进入冷却"),
+                !Beast->Health() && !Before.Matches(*Walker) && Before.Life == Moves.Life() &&
+                Frame.Motion == M::Idle && Walker->Stamina() == 100 && !Walker->DashCooldownMs(DefaultDash) &&
+                Roots.Num() == RootCount && Step.Action == EGHTraversal::None && !Step.Cooldown)) return false;
+            Advance(82);
+        }
+        for (const auto Type : {EGHTraversal::Roll, EGHTraversal::Slide})
+        {
+            Step.Start(Type, Movement->Rules());
+            Step.Cooldown = .65f;
+            Player->UnPossess();
+            Walker->Traversal.Started -= .2;
+            Player->Possess(Walker);
+            TestTrue(TEXT("同人重绑只恢复剩余的共享闪避冷却"),
+                Step.Action == EGHTraversal::None && FMath::IsNearlyEqual(Step.Cooldown, .45f));
+        }
         Moves.Clear();
         Frame.Serial = MAX_int32;
         TestTrue(TEXT("权威序号耗尽不能复用"), !Moves.StartTraining(M::MultiHit, *Beast) &&
@@ -987,7 +1046,7 @@ bool FGHTrainingTest::RunTest(const FString&)
         Player->UnPossess();
         Replacement->Possess(Walker);
         TestTrue(TEXT("无会话的控制器不能继承技能和冷却"), !Walker->HasSkill(DefaultDash) &&
-            !Walker->DashCooldownMs(DefaultDash));
+            !Walker->DashCooldownMs(DefaultDash) && !Walker->RollCooldown());
         TestTrue(TEXT("新控制器不继承原玩家的命中贡献和预警"),
             Walker->GetController() == Replacement && !Original.Resolve(World->GetTimeSeconds()).Character &&
             !(Original == AGHTrainingBeast::FParticipant(*Walker, true)));

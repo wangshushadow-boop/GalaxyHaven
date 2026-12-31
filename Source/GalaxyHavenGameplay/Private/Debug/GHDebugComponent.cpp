@@ -4,6 +4,7 @@
 #include "Engine/NetDriver.h"
 #include "GameFramework/PlayerController.h"
 #include "Players/GHPlayerSession.h"
+#include "Planet/GHPlanetCharacter.h"
 
 UGHDebugComponent::FAuthorize UGHDebugComponent::Authorize;
 UGHDebugComponent::FDecide UGHDebugComponent::Decide;
@@ -63,6 +64,7 @@ void UGHDebugComponent::EndPlay(const EEndPlayReason::Type Reason)
         if (GEngine && Tuning()->HasOverride(EGHParam::FrameCap))
             GEngine->SetMaxFPS(float(Tuning()->Baseline(EGHParam::FrameCap)));
     }
+    Selection = {};
     Session = 0;
     bWriter = false;
     Receipt.Clear();
@@ -122,7 +124,30 @@ int32 UGHDebugComponent::Submit(const TArray<FGHDebugChange>& Changes, int32 Bas
     return Batch.Request;
 }
 
-int32 UGHDebugComponent::Command(const FString& Name, int32 Target, int32 Life, double Argument)
+// 旁观者不复制控制代次。只在有写权限的调试窗口选中远端玩家时向专服取一次快照。
+void UGHDebugComponent::Inspect(AGHPlanetCharacter& Pawn)
+{
+    Selection.Capture(Pawn);
+    if (Pawn.IsLocallyControlled()) return;
+    Selection.Control = 0;
+    if (CanWrite()) ServerInspect(&Pawn);
+}
+
+void UGHDebugComponent::ServerInspect_Implementation(AGHPlanetCharacter* Pawn)
+{
+    if (!CanWrite() || !IsValid(Pawn) || Pawn->GetWorld() != GetWorld()) return;
+    const auto Actor = FGHActorIntent::From(Pawn->GetController());
+    if (Actor.Source.Get() == Pawn) ClientInspected(Actor);
+}
+
+void UGHDebugComponent::ClientInspected_Implementation(const FGHActorIntent& Actor)
+{
+    const auto* Pawn = Selection.Source.Get();
+    if (CanWrite() && Pawn && !Pawn->IsLocallyControlled() && Actor.Source.Get() == Pawn && Actor.Life == Selection.Life)
+        Selection = Actor;
+}
+
+int32 UGHDebugComponent::Command(const FString& Name, int32 Target, const FGHActorIntent& Actor, double Argument)
 {
     if (!GH::Debug::Enabled() || !CanWrite() || Name.IsEmpty() || Name.Len() > 64 ||
         !FMath::IsFinite(Argument) || Sequence == MAX_int32) return 0;
@@ -132,7 +157,7 @@ int32 UGHDebugComponent::Command(const FString& Name, int32 Target, int32 Life, 
     Batch.Command = Name;
     Batch.Argument = Argument;
     Batch.Target = Target;
-    Batch.Life = Life;
+    Batch.Actor = Actor;
     ServerApply(Batch);
     return Batch.Request;
 }

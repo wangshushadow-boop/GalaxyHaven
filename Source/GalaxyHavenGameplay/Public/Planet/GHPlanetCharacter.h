@@ -123,6 +123,7 @@ private:
     UPROPERTY(ReplicatedUsing=OnRep_ControlEpoch) uint32 ControlEpoch = 0;
     UFUNCTION() void OnRep_ControlEpoch();
     void ResetTools(bool bSameOwner);
+    void ResetTraversal();
     void ResetLife();
     int32 AIDashSkill = 0;
     bool CanUseSkill(int32 SkillId) const;

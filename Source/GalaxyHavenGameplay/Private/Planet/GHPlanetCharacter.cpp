@@ -311,7 +311,12 @@ void AGHPlanetCharacter::PossessedBy(AController* NewController)
     Ranged().ResetControl(bSameOwner);
     ResetTools(bSameOwner);
     Hands().ReleaseEquipment();
-    if (!bSameOwner) Actions().NextSwordParryMs = 0;
+    if (!bSameOwner)
+    {
+        Traversal = {};
+        Actions().NextSwordParryMs = 0;
+    }
+    ResetTraversal();
     Abilities->InitAbilityActorInfo(this, this);
     TConstArrayView<int32> Learned;
     if (auto* PC = Cast<APlayerController>(NewController))
@@ -325,8 +330,23 @@ void AGHPlanetCharacter::PossessedBy(AController* NewController)
             *NewController->GetName(), *GetName());
 }
 
+void AGHPlanetCharacter::ResetTraversal()
+{
+    auto* Move = CastChecked<UGHPlanetMovement>(GetCharacterMovement());
+    Move->Step = {};
+    Move->bRoll = Move->bClimbJump = false;
+    Move->bSprinting = Move->bAiming = Move->bWantsToCrouch = false;
+    StopJumping();
+    if (Traversal.Cooldown <= 0.f) return;
+    const auto* Game = GetWorld()->GetGameState();
+    const double Now = Game ? Game->GetServerWorldTimeSeconds() : GetWorld()->GetTimeSeconds();
+    Move->Step.Cooldown = FMath::Clamp(Traversal.Cooldown - float(Now - Traversal.Started), 0.f, Traversal.Cooldown);
+}
+
 void AGHPlanetCharacter::ResetLife()
 {
+    Traversal = {};
+    ResetTraversal();
     ResetTools(true);
     Ranged().ResetControl(true);
     Hands().ResetLife();
@@ -343,6 +363,7 @@ void AGHPlanetCharacter::ResetTools(bool bSameOwner)
 // 只通知新操作者。即使同帧换回原角色、Controller 没发生可见变化，也要丢弃旧预测。
 void AGHPlanetCharacter::OnRep_ControlEpoch()
 {
+    ResetTraversal();
     Actions().ResetPrediction();
     Ranged().ResetControl(false);
     ResetTools(false);
@@ -394,8 +415,21 @@ void AGHPlanetCharacter::UnPossessed()
     {
         if (auto* Bag = PC->FindComponentByClass<UGHInventoryComponent>()) Bag->UnbindEquipment(*this);
     }
-    SetDebugSprint(0.f);
+    // 解除控制立即停动作。原操作者重新接管时只恢复尚未走完的共享闪避冷却。
+    const float Remaining = RollCooldown();
     CancelActions();
+    if (Remaining > 0.f)
+    {
+        Traversal.Started = GetWorld()->GetTimeSeconds();
+        Traversal.Cooldown = Remaining;
+    }
+    if (GH::Debug::Enabled())
+    {
+        Actions().InvincibleLife = Actions().InfiniteStaminaLife = 0;
+        SetDebugSprint(0.f);
+        // 反重力和飞船已在 CancelActions 中退出，剩下的调试飞行也不能交给下一位。
+        if (GetCharacterMovement()->IsFlying()) GetCharacterMovement()->SetMovementMode(MOVE_Falling);
+    }
     ResetTools(true);
     Hands().ReleaseEquipment();
     Ranged().SetArrowAvailability(false);

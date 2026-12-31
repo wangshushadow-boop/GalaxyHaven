@@ -142,7 +142,7 @@ namespace GH::Debug
                     Writer.Commands.Run(*Operator,Batch);
                 if (Reply.Ok()) Delta = FString::Printf(TEXT(" command=%s argument=%.17g"),*Batch.Command,Batch.Argument);
             }
-            else if (!Batch.Command.IsEmpty() || Batch.Target != INDEX_NONE || Batch.Life || Batch.Argument != 0.)
+            else if (!Batch.Command.IsEmpty() || Batch.Target != INDEX_NONE || Batch.Actor != FGHActorIntent{} || Batch.Argument != 0.)
                 Reply = Reject(Batch,TEXT("Invalid"),TEXT("不支持此指令或目标"),Revision);
             else
             {
@@ -159,7 +159,7 @@ namespace GH::Debug
             Reply.Request = Batch.Request;
             UE_LOG(LogTemp, Display,
                 TEXT("GHDebug write session=%d owner=%s request=%d target=%d life=%d base=%d revision=%d result=%s t=%.3f%s"),
-                Batch.Session, *Owner, Batch.Request, Batch.Target, Batch.Life, Batch.Base, Reply.Revision,
+                Batch.Session, *Owner, Batch.Request, Batch.Target, Batch.Actor.Life, Batch.Base, Reply.Revision,
                 *Reply.Status, Now, *Delta);
             if (Writer.History.Num() == 32) Writer.History.RemoveAt(0,1,EAllowShrinking::No);
             Writer.History.Add(FReceiptEntry{Batch, Reply});
@@ -327,7 +327,7 @@ namespace GH::Debug
             FGHDebugBatch Request;
             Request.Command = Name;
             Request.Target = bGlobal ? INDEX_NONE : MAX_int32-1;
-            Request.Life = bGlobal ? 0 : Pawn->Actions().Life();
+            if (!bGlobal) Request.Actor.Capture(*Pawn);
             Request.Argument = Value;
             return Commands.Run(*Operator,Request).Status == TEXT("Applied");
         };
@@ -337,14 +337,17 @@ namespace GH::Debug
             Pawn->Stamina()==75 && Command(TEXT("Stamina"),0) && Pawn->Stamina()==100 && Host->Stamina()==100 &&
             Pawn->DashCooldownMs(DefaultDash)>0);
         Pawn->Actions().Clear();
-        TestTrue(TEXT("调整单个角色"),Command(TEXT("Invincible"),1) && Command(TEXT("InfiniteStamina"),1) &&
-            Command(TEXT("SprintSpeed"),825.5) && Command(TEXT("Fly"),1) &&
-            Pawn->GetCharacterMovement()->IsFlying() && Pawn->DebugSprint()==825.5f &&
+        const auto EnableOverrides = [&]
+        {
+            return Command(TEXT("Invincible"),1) && Command(TEXT("InfiniteStamina"),1) &&
+                Command(TEXT("SprintSpeed"),825.5) && Command(TEXT("Fly"),1);
+        };
+        TestTrue(TEXT("调整单个角色"),EnableOverrides() && Pawn->GetCharacterMovement()->IsFlying() && Pawn->DebugSprint()==825.5f &&
             Host->DebugSprint()==0.f && !Host->Actions().InvincibleLife && !Host->Actions().InfiniteStaminaLife);
         FGHDebugBatch Switch;
         Switch.Command = TEXT("SprintSpeed");
         Switch.Target = MAX_int32-2;
-        Switch.Life = Host->Actions().Life();
+        Switch.Actor.Capture(*Host);
         Switch.Argument = 630.;
         TestTrue(TEXT("切换目标不串改旧目标"),Commands.Run(*Operator,Switch).Ok() &&
             Host->DebugSprint()==630.f && Pawn->DebugSprint()==825.5f);
@@ -354,6 +357,25 @@ namespace GH::Debug
             OtherWriter.Run(*Target,Switch).Status==TEXT("Busy") && Host->DebugSprint()==630.f);
         OtherWriter.Close();
         TestTrue(TEXT("注销其他连接不影响本次效果"),Host->DebugSprint()==630.f && Pawn->DebugSprint()==825.5f);
+        Switch.Target = MAX_int32-1;
+        Switch.Argument = 775.;
+        Switch.Actor.Capture(*Pawn);
+        Target->UnPossess();
+        Target->Possess(Pawn);
+        TestTrue(TEXT("同人同命重新接管，旧指令和临时效果均失效"),
+            Pawn->Actions().Life()==Switch.Actor.Life && Pawn->ControlId()!=Switch.Actor.Control &&
+            Commands.Run(*Operator,Switch).Status==TEXT("TargetGone") &&
+            !Pawn->Actions().InvincibleLife && !Pawn->Actions().InfiniteStaminaLife &&
+            !Pawn->GetCharacterMovement()->IsFlying() && Pawn->DebugSprint()==0.f);
+        Switch.Actor.Capture(*Pawn);
+        Switch.Actor.Source = Host;
+        TestTrue(TEXT("代次一致也不能换角色"),Commands.Run(*Operator,Switch).Status==TEXT("TargetGone"));
+        Switch.Actor.Source = Pawn;
+        TestTrue(TEXT("重新选择后可设置覆盖"),OtherWriter.Run(*Target,Switch).Ok());
+        Commands.Close();
+        TestTrue(TEXT("旧连接退出不撤销新接管后的覆盖"),Pawn->DebugSprint()==775.f && Host->DebugSprint()==0.f);
+        OtherWriter.Close();
+        TestTrue(TEXT("新连接能正常撤销，再次调试生效"),Pawn->DebugSprint()==0.f && EnableOverrides());
         TestTrue(TEXT("调整时间并暂停"),Command(TEXT("TimeScale"),.5,true) && Command(TEXT("Pause"),1,true) &&
             Settings->TimeDilation == .5f && Mode->IsPaused() && Commands.OwnsClock(Match));
         Operator->Destroy();

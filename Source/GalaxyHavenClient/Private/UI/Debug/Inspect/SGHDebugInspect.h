@@ -29,6 +29,7 @@ private:
     TWeakObjectPtr<UGHDebugComponent> Component;
     TWeakObjectPtr<AGHPlanetCharacter> Selected;
     int32 PlayerId = -1, Life = 0;
+    bool bCommandPage = false;
     FString TargetLabel, Notice, Argument = TEXT("1");
     FGHDebugBatch Pending;
     int32 Request = 0;

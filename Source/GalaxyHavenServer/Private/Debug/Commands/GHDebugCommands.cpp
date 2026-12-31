@@ -53,6 +53,12 @@ namespace
     }
 }
 
+AGHPlanetCharacter* FGHDebugCommands::FOverride::Current() const
+{
+    auto* Pawn = Actor.Source.Get();
+    return Pawn && Actor.Matches(*Pawn) ? Pawn : nullptr;
+}
+
 bool FGHDebugCommands::OwnsClock(const UWorld* World) const
 {
     return ClockWorld.Get() == World && (bPaused || PreviousScale.IsSet());
@@ -70,7 +76,7 @@ FGHDebugReply FGHDebugCommands::Run(APlayerController& Operator, const FGHDebugB
     const bool bSwitch = N == 0 || N == 1;
     if (Is(TEXT("TimeScale")) || Is(TEXT("Pause")))
     {
-        if (Batch.Target != INDEX_NONE || Batch.Life != 0) return Invalid();
+        if (Batch.Target != INDEX_NONE || Batch.Actor != FGHActorIntent{}) return Invalid();
         auto* Settings = World->GetWorldSettings();
         auto* Mode = World->GetAuthGameMode();
         if (!Settings || !Mode || !Operator.GetPlayerState<APlayerState>()) return Result(TEXT("Busy"),TEXT("世界未就绪"));
@@ -101,7 +107,7 @@ FGHDebugReply FGHDebugCommands::Run(APlayerController& Operator, const FGHDebugB
     }
     const bool bSprint = Is(TEXT("SprintSpeed"));
     const auto& Sprint = GH::Debug::Def(EGHParam::Sprint);
-    if (Batch.Target < 0 || Batch.Life <= 0 ||
+    if (Batch.Target < 0 || Batch.Actor.Life <= 0 ||
         (bSprint ? N != 0. && (N < Sprint.Min || N > Sprint.Max) : N != FMath::FloorToDouble(N))) return Invalid();
     APlayerController* Target = nullptr;
     for (auto It = World->GetPlayerControllerIterator(); It; ++It)
@@ -111,8 +117,8 @@ FGHDebugReply FGHDebugCommands::Run(APlayerController& Operator, const FGHDebugB
                 Target = PC;
                 break;
             }
-    auto* Pawn = Target ? Target->GetPawn<AGHPlanetCharacter>() : nullptr;
-    if (!IsValid(Pawn) || Pawn->GetController() != Target || Pawn->Actions().Life() != Batch.Life || Pawn->Health() <= 0)
+    auto* Pawn = Batch.Actor.Resolve(Target);
+    if (!Pawn || Pawn->Health() <= 0)
         return Result(TEXT("TargetGone"),TEXT("玩家已离开、倒地或换代，请重新选择"));
 
     if (Is(TEXT("GiveWood")) || Is(TEXT("GiveMetal")))
@@ -133,14 +139,12 @@ FGHDebugReply FGHDebugCommands::Run(APlayerController& Operator, const FGHDebugB
     if (bSprint || Is(TEXT("Invincible")) || Is(TEXT("InfiniteStamina")) || Is(TEXT("Fly")))
     {
         if (!bSprint && !bSwitch) return Invalid();
-        Effects.RemoveAll([](const FOverride& Active)
-            { return !Active.Player.IsValid() || Active.Player->Actions().Life() != Active.Life; });
-        auto* Active = Effects.FindByPredicate([Pawn](const FOverride& Entry){return Entry.Player.Get()==Pawn;});
+        Effects.RemoveAll([](const FOverride& Entry){ return !Entry.Current(); });
+        auto* Active = Effects.FindByPredicate([&](const FOverride& Entry){ return Entry.Actor == Batch.Actor; });
         if (!Active)
         {
             Active = &Effects.AddDefaulted_GetRef();
-            Active->Player = Pawn;
-            Active->Life = Batch.Life;
+            Active->Actor = Batch.Actor;
         }
         if (bSprint)
         {
@@ -157,7 +161,7 @@ FGHDebugReply FGHDebugCommands::Run(APlayerController& Operator, const FGHDebugB
         const bool bFlight = Is(TEXT("Fly")), bShield = Is(TEXT("Invincible"));
         auto& Owned = bFlight ? Active->bFlight : bShield ? Active->bInvincible : Active->bEndless;
         auto& Mark = bShield ? Moves.InvincibleLife : Moves.InfiniteStaminaLife;
-        if (!Owned && (bFlight ? Move->IsFlying() : Mark == Batch.Life))
+        if (!Owned && (bFlight ? Move->IsFlying() : Mark == Batch.Actor.Life))
             return Result(TEXT("Busy"),TEXT("效果不属于此调试连接"));
         if (Owned == bOn) return Result(TEXT("Unchanged"),TEXT("效果未变化"));
         if (bFlight)
@@ -166,7 +170,7 @@ FGHDebugReply FGHDebugCommands::Run(APlayerController& Operator, const FGHDebugB
                 return Result(TEXT("Busy"),TEXT("请先离开坐骑并结束移动动作"));
             if (bOn || Move->IsFlying()) Move->SetMovementMode(bOn ? MOVE_Flying : MOVE_Falling);
         }
-        else Mark = bOn ? Batch.Life : 0;
+        else Mark = bOn ? Batch.Actor.Life : 0;
         Owned = bOn;
         Pawn->ForceNetUpdate();
         return Result(TEXT("Applied"),bOn ? TEXT("临时效果已开启") : TEXT("临时效果已关闭"));
@@ -218,8 +222,8 @@ void FGHDebugCommands::Close()
 {
     for (const auto& Entry : Effects)
     {
-        auto* Pawn = Entry.Player.Get();
-        if (!Pawn || Pawn->Actions().Life() != Entry.Life) continue;
+        auto* Pawn = Entry.Current();
+        if (!Pawn) continue;
         if (Entry.bInvincible) Pawn->Actions().InvincibleLife = 0;
         if (Entry.bEndless) Pawn->Actions().InfiniteStaminaLife = 0;
         if (Entry.bSprint) Pawn->SetDebugSprint(0.f);

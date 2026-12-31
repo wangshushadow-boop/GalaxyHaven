@@ -36,11 +36,9 @@ bool UGHActions::StartTraining(EGHMotion Move, AActor& Actor)
     }
     if (Active.Instance)
     {
-        const int32 Serial = Authoritative.Serial;
         const int32 Encounter = Target->Encounter();
-        AdvanceMelee(Now(), true);
-        if (!IsValid(this) || !IsValid(&Pawn) || Authoritative.Serial != Serial ||
-            !GH::Combat::Eligible(&Actor, Pawn) || Target->Encounter() != Encounter || !Target->CanReach(Pawn)) return false;
+        if (!SettleAttack() || !GH::Combat::Eligible(&Actor, Pawn) ||
+            Target->Encounter() != Encounter || !Target->CanReach(Pawn)) return false;
     }
     Publish(Frame);
     if (Move == EGHMotion::MultiHit)
@@ -53,15 +51,6 @@ bool UGHActions::StartTraining(EGHMotion Move, AActor& Actor)
     }
     Pawn.Hands().StopUse();
     return true;
-}
-
-// 翻滚、滑铲只结算切换时刻之前的接触。倒地或失控直接 Clear，不补算任何旧攻击。
-void UGHActions::InterruptForEvade()
-{
-    if (!GetOwner()->HasAuthority()) return;
-    if (Swing.Serial) AdvanceSwing();
-    if (Active.Instance) AdvanceMelee(Now(), true);
-    Clear();
 }
 
 void UGHActions::AdvanceSwing()

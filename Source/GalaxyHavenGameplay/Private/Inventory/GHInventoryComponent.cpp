@@ -108,7 +108,9 @@ GH::Inventory::EChange FGHInventorySnapshot::PlanEquipment(int32 From, bool bEqu
 GH::Inventory::EChange UGHInventoryComponent::ChangeInventory(TFunctionRef<GH::Inventory::EChange()> Change)
 {
     using namespace GH::Inventory;
+    const int32 Revision = Snapshot.Revision, Layout = Snapshot.Layout.Version;
     const auto Pending = PendingGrants();
+    if (Snapshot.Revision != Revision || Snapshot.Layout.Version != Layout) return EChange::Stale;
     if (!Pending.NeedsCheckAfterWrite(Snapshot)) return Change();
 
     // 只在此处变更库存本身，地上物、设备状态和网络通知须在成功之后发布。
@@ -125,15 +127,17 @@ EGHResult UGHInventoryComponent::CommitSnapshot(FGHInventorySnapshot&& Next, int
 {
     using namespace GH::Inventory;
     const bool bChest = Grant == EGrant::Chest;
+    const auto Current = [&] { return Snapshot.Revision == ExpectedRevision && Snapshot.Layout.Version == ExpectedLayoutVersion; };
     if (!GetOwner()->HasAuthority() || ExpectedRevision <= 0 || ExpectedRevision == MAX_int32 ||
-        ExpectedLayoutVersion <= 0 || ExpectedLayoutVersion == MAX_int32 ||
-        Snapshot.Revision != ExpectedRevision || Snapshot.Layout.Version != ExpectedLayoutVersion ||
+        ExpectedLayoutVersion <= 0 || ExpectedLayoutVersion == MAX_int32 || !Current() ||
         Next.Revision != ExpectedRevision + 1 || Next.Layout.Version != ExpectedLayoutVersion + (bChest ? 0 : 1)) return EGHResult::Stale;
     if (Grant != EGrant::Delivery && Next.ChangesLeft() < 0) return InventoryResult(EChange::Exhausted);
-    // 工单与背包同批写入时按提交后的整组预留复核，领取一单不能释放其余工单。
+    // 工单领取须提供提交后的整组预留。实时查询预留时，回调不得转交原角色的操作或覆盖新库存。
     if (Grant == EGrant::Delivery && !Proposed) return EGHResult::Invalid;
+    const auto Actor = Proposed ? FGHActorIntent{} : FGHActorIntent::From(GetOwner());
     const auto* BeforeGather = Grant == EGrant::Gather ? &Snapshot : nullptr;
     const auto Status = Proposed ? Proposed->Check(Next, BeforeGather) : PendingGrants().Check(Next, BeforeGather);
+    if (!Current() || (Actor.Control && !Actor.Resolve(GetOwner()))) return EGHResult::Stale;
     if (Status != EChange::Success) return InventoryResult(Status);
     if (BeforeGather)
     {
@@ -587,15 +591,8 @@ bool UGHInventoryComponent::ApplyMaterials(const GH::Inventory::FAmounts& Amount
     if (Amounts == FAmounts{}) return true;
     auto Next = Snapshot;
     const auto Plan = Next.PlanMaterials(Amounts, Grant);
-    auto Result = InventoryResult(Plan);
-    if (Plan == EChange::Success)
-    {
-        const auto Actor = FGHActorIntent::From(GetOwner());
-        const int32 LayoutVersion = Snapshot.Layout.Version;
-        const auto Pending = PendingGrants();
-        Result = Actor.Control && !Actor.Resolve(GetOwner()) ? EGHResult::Stale :
-            CommitSnapshot(MoveTemp(Next), ExpectedRevision, LayoutVersion, []{}, Grant, &Pending);
-    }
+    const auto Result = Plan == EChange::Success ?
+        CommitSnapshot(MoveTemp(Next), ExpectedRevision, Snapshot.Layout.Version, []{}, Grant) : InventoryResult(Plan);
     if (Result == EGHResult::Success) return true;
     if (Result == EGHResult::Missing)
         Error = NSLOCTEXT("GHInventory", "Short", "材料不足，请先采集或从箱子取出");

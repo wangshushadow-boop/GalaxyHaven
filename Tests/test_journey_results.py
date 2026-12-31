@@ -88,7 +88,8 @@ class JourneyResultsTest(unittest.TestCase):
         self.assertIn("-GHAllItems", flags("Firearms"))
         self.assertEqual(flags("AntiGravity"), ["-GHPlanet=A1", "-GHAllItems", "-GHWildPeace"])
         self.assertIn("Planet.GravityCell", SERVER_CASES["Server"])
-        self.assertEqual(flags("ShipPilot"), ["-ExecCmds=Automation Now;RunTests ^GalaxyHaven.Server.ShipPilot$"])
+        for case in ("ShipPilot", "FarmAuthority"):
+            self.assertEqual(flags(case), [f"-ExecCmds=Automation Now;RunTests ^GalaxyHaven.Server.{case}$"])
         self.assertNotIn("-GHPlanet=H1", flags("HubProtection"))
 
     def test_anti_gravity_requires_pilot_and_observer(self):

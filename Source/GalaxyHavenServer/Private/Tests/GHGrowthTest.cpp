@@ -87,6 +87,25 @@ bool FGHGrowthTest::RunTest(const FString&)
         auto& Peer = Users[1];
         const auto& J = Owner.Session->State();
         const auto& Bag = Owner.Bag->GetSnapshot();
+        const auto Interrupt = [&](A Action, int32 Id, int32 Slot = INDEX_NONE)
+        {
+            const FGHActorIntent Original(*Owner.Pawn);
+            const auto OldBag = Bag;
+            const auto Balance = J.Wallet.Balance;
+            const int32 Revision = J.Revision;
+            const auto Reservations = Owner.Bag->Reservations;
+            Owner.Bag->Reservations.BindLambda([&]
+            {
+                auto* PC = Owner.Pawn->GetController();
+                PC->UnPossess();
+                PC->Possess(Owner.Pawn);
+                return J.PendingGrants();
+            });
+            const auto Result = Act(Owner, Action, Id, Slot);
+            Owner.Bag->Reservations = Reservations;
+            return Result == R::Stale && !Original.Matches(*Owner.Pawn) && J.Revision == Revision &&
+                J.Wallet.Balance == Balance && FGHInventorySnapshot::StaticStruct()->CompareScriptStruct(&OldBag, &Bag, 0);
+        };
         FText Error;
         Inventory::FAmounts Materials{};
         Materials[Inventory::Wood] = 3;
@@ -95,6 +114,7 @@ bool FGHGrowthTest::RunTest(const FString&)
             Owner.Bag->ApplyMaterials(Materials, Bag.Revision, Error) && J.Camp == Counter && Peer.Session->State().Camp == Counter))
             return false;
         const int32 Before = Bag.Revision;
+        if (!TestTrue(TEXT("交易结算时重控不扣木材、不入账"), Interrupt(A::Trade, 1002))) return false;
         if (!TestTrue(TEXT("不能提前学技能或制造进阶装备"), Act(Owner, A::Learn, 3004) == R::Blocked &&
             Act(Owner, A::Learn, 3005) == R::Blocked && Act(Owner, A::CraftRecipe, 2013) == R::Blocked &&
             Act(Owner, A::Accept, 5015) == R::NotReady && Bag.Revision == Before && !J.Wallet.Balance)) return false;
@@ -119,11 +139,13 @@ bool FGHGrowthTest::RunTest(const FString&)
                 Act(Owner, A::Accept, 5015) == R::Success)) return false;
         }
         const auto* PackItem = Pack::FindItem(TEXT("VoyagePack"));
-        if (!TestTrue(TEXT("已完成尚未交单不能制造，交单后扣三板两金属，穿戴后扩容六格"),
+        if (!TestTrue(TEXT("已完成尚未交单不能制造，交单后扣三板两金属"),
             PackItem && Act(Owner, A::CraftRecipe, 2013) == R::Blocked && Act(Owner, A::TurnIn, 5015) == R::Success &&
             J.Quest.Proficiency(K::Craft) == 2 && Act(Owner, A::CraftRecipe, 2013) == R::Success &&
-            Bag.Quantity(Inventory::Plank) == 1 && !Bag.Quantity(Inventory::Metal) &&
-            Act(Owner, A::Wear, 0, Bag.Layout.EquipmentSource(PackItem->Entry)) == R::Success &&
+            Bag.Quantity(Inventory::Plank) == 1 && !Bag.Quantity(Inventory::Metal))) return false;
+        const int32 PackSlot = Bag.Layout.EquipmentSource(PackItem->Entry);
+        if (!TestTrue(TEXT("穿戴结算时重控不扩容，重新提交只生效一次"),
+            Interrupt(A::Wear, 0, PackSlot) && !Bag.Layout.BonusSlots() && Act(Owner, A::Wear, 0, PackSlot) == R::Success &&
             Bag.Layout.BonusSlots() == 6 && !Peer.Bag->GetSnapshot().Layout.BonusSlots())) return false;
 
         // 把第二名玩家的已付款工单转成撤星待领单，经过真实权限、站点和库存提交。

@@ -26,6 +26,25 @@ struct FGHTravelStep
     float Limit() const;
 };
 
+// 同一包可以同时携带新输入、待合并步和补发步，三者的控制期可能不同。
+struct FGHNetworkMove final : FCharacterNetworkMoveData
+{
+    FGHActionEpoch Epoch;
+    virtual void ClientFillNetworkMoveData(const FSavedMove_Character& Saved, ENetworkMoveType Type) override;
+    virtual bool Serialize(UCharacterMovementComponent& Movement, FArchive& Ar, UPackageMap* Map, ENetworkMoveType Type) override;
+};
+
+struct FGHNetworkMoves final : FCharacterNetworkMoveDataContainer
+{
+    FGHNetworkMove Inputs[3];
+    FGHNetworkMoves()
+    {
+        NewMoveData = &Inputs[0];
+        PendingMoveData = &Inputs[1];
+        OldMoveData = &Inputs[2];
+    }
+};
+
 // 攀附和自由落体共用 MOVE_Falling。位置校正附带朝墙方向，零向量表示未攀附。
 struct FGHMoveResponse final : FCharacterMoveResponseDataContainer
 {
@@ -51,6 +70,7 @@ public:
     const TSharedPtr<const FGHMoveRules>& Snapshot() const { return Active; }
     void UseSnapshot(const TSharedPtr<const FGHMoveRules>& NewRules);
     void RefreshRules();
+    virtual void ServerMove_PerformMovement(const FCharacterNetworkMoveData& MoveData) override;
     virtual void MoveAutonomous(float TimeStamp, float Delta, uint8 Flags, const FVector& Accel) override;
     virtual void ServerMoveHandleClientError(float TimeStamp, float Delta, const FVector& Accel,
         const FVector& Location, FMovementBaseInterfaceData* Base, FName Bone, uint8 ClientMode) override;
@@ -73,6 +93,7 @@ public:
     virtual void ResetPredictionData_Server() override;
 
 private:
+    FGHNetworkMoves Moves;
     FGHMoveResponse Response;
     void UpdateClimb(AGHPlanetCharacter& Pawn, bool bWasClimbing);
     bool EnsureSweep(FVector From, FVector To, double ExtraCm) const;

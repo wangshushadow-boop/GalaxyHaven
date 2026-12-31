@@ -46,12 +46,8 @@ bool FGHDebugCommandsNetworkTest::RunTest(const FString&)
         auto* Pawn = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
         auto* Service = PC ? PC->FindComponentByClass<UGHDebugComponent>() : nullptr;
         auto* Bag = PC ? PC->FindComponentByClass<UGHInventoryComponent>() : nullptr;
-        if (!Pawn || !Pawn->GetPlayerState() || !Service || !Service->SessionId() || !Bag || !Bag->GetSnapshot().Revision)
-            return false;
-        bool bPeer = false;
-        for (auto* Other : TActorRange<AGHPlanetCharacter>(World))
-            if (Other->GetLocalRole() == ROLE_SimulatedProxy) bPeer = true;
-        if (!bPeer && !Run->Step) return false;
+        if (!Pawn || !Pawn->CanSendInput() || !Pawn->GetPlayerState() || !Service || !Service->SessionId() ||
+            !Bag || !Bag->GetSnapshot().Revision) return false;
         const bool bWriter = Service->CanWrite();
         FString Instance;
         FParse::Value(FCommandLine::Get(),TEXT("GHDebugInstance="),Instance);
@@ -61,14 +57,28 @@ bool FGHDebugCommandsNetworkTest::RunTest(const FString&)
         auto& Batch = Run->Batch;
         if (!Run->Step)
         {
+            AGHPlanetCharacter* Peer = nullptr;
+            for (auto* Other : TActorRange<AGHPlanetCharacter>(World))
+                if (Other->GetLocalRole() == ROLE_SimulatedProxy && Other->GetPlayerState())
+                {
+                    Peer = Other;
+                    break;
+                }
+            if (!Peer) return false;
+            if (Peer->ControlId()) return Fail(TEXT("控制代次不应复制给旁观者"));
+            const auto& Selection = Service->Inspected();
+            if (Selection.Source.Get()!=Peer) Service->Inspect(*Peer);
+            if (bWriter && !Selection.Control) return false;
+            if (bWriter != (Selection.Control!=0) || Selection.Life!=Peer->Actions().Life())
+                return Fail(TEXT("远端调试目标快照授权错误"));
             Run->Initial = Stock.Quantity(Wood);
             Run->Revision = Stock.Revision;
             Batch.Session = Service->SessionId();
             Batch.Target = Pawn->GetPlayerState()->GetPlayerId();
-            Batch.Life = Pawn->Actions().Life();
+            Batch.Actor.Capture(*Pawn);
             Batch.Command = TEXT("GiveWood");
             Batch.Argument = 1.;
-            Batch.Request = Service->Command(Batch.Command,Batch.Target,Batch.Life,Batch.Argument);
+            Batch.Request = Service->Command(Batch.Command,Batch.Target,Batch.Actor,Batch.Argument);
             if (bWriter != (Batch.Request > 0)) return Fail(TEXT("本地写入门禁错误"));
             if (!bWriter)
             {
@@ -107,12 +117,11 @@ bool FGHDebugCommandsNetworkTest::RunTest(const FString&)
                 ++Run->Step;
                 return false;
             };
-            const auto Next = [&](const TCHAR* Name, double Argument, int32 Life)
+            const auto Next = [&](const TCHAR* Name, double Argument)
             {
                 Batch.Command = Name;
                 Batch.Argument = Argument;
-                Batch.Life = Life;
-                Batch.Request = Service->Command(Name,Batch.Target,Life,Argument);
+                Batch.Request = Service->Command(Name,Batch.Target,Batch.Actor,Argument);
                 ++Run->Step;
                 return false;
             };
@@ -143,41 +152,43 @@ bool FGHDebugCommandsNetworkTest::RunTest(const FString&)
             case 3:
                 if (Last.bReplay) return false;
                 if (Last.Status != TEXT("Invalid")) return Fail(TEXT("同号改参应被拒绝"));
-                return Next(TEXT("GiveWood"),1.,Batch.Life+1);
+                ++Batch.Actor.Life;
+                return Next(TEXT("GiveWood"),1.);
             case 4:
                 if (Last.Status != TEXT("TargetGone")) return Fail(TEXT("错误代次未拒绝"));
-                return Next(TEXT("Unknown"),0.,Pawn->Actions().Life());
+                --Batch.Actor.Life;
+                return Next(TEXT("Unknown"),0.);
             case 5:
                 if (Last.Status != TEXT("Invalid")) return Fail(TEXT("未知命令未拒绝"));
-                return Next(TEXT("Invincible"),1.,Batch.Life);
+                return Next(TEXT("Invincible"),1.);
             case 6:
                 if (Last.Status != TEXT("Applied")) return Fail(TEXT("未开启临时效果"));
-                return Next(TEXT("Invincible"),0.,Batch.Life);
+                return Next(TEXT("Invincible"),0.);
             case 7:
                 if (Last.Status != TEXT("Applied")) return Fail(TEXT("未恢复临时效果"));
-                return Next(TEXT("Invincible"),0.,Batch.Life);
+                return Next(TEXT("Invincible"),0.);
             case 8:
                 if (Last.Status != TEXT("Unchanged") || Stock.Quantity(Wood) != Run->Initial+1 ||
                     Stock.Revision != Run->Revision+1) return Fail(TEXT("重复结算或恢复不完整"));
-                return Next(TEXT("GiveWood"),-1.,Batch.Life);
+                return Next(TEXT("GiveWood"),-1.);
             case 9:
                 if (Last.Status != TEXT("Applied")) return Fail(TEXT("回收材料失败"));
                 if (Stock.Revision == Run->Revision+1) return false;
                 if (Stock.Revision != Run->Revision+2 || Stock.Quantity(Wood) != Run->Initial)
                     return Fail(TEXT("回收后库存未恢复"));
                 if (Pawn->DebugSprint() != 0.f) return Fail(TEXT("起始快跑应继承公共速度"));
-                return Next(TEXT("SprintSpeed"),825.5,Batch.Life);
+                return Next(TEXT("SprintSpeed"),825.5);
             case 10:
                 if (Last.Status != TEXT("Applied")) return Fail(TEXT("快跑覆盖未提交"));
                 if (Pawn->DebugSprint() != 825.5f) return false;
                 if (SprintLimit() != 825.5f) return Fail(TEXT("预测限速未采用个人覆盖"));
                 for (auto* Other : TActorRange<AGHPlanetCharacter>(World))
                     if (Other != Pawn && Other->DebugSprint() != 0.f) return Fail(TEXT("快跑覆盖污染其他角色"));
-                return Next(TEXT("SprintSpeed"),4001.,Batch.Life);
+                return Next(TEXT("SprintSpeed"),4001.);
             case 11:
                 if (Last.Status != TEXT("Invalid") || Pawn->DebugSprint() != 825.5f)
                     return Fail(TEXT("越界快跑未拒绝或污染原值"));
-                return Next(TEXT("SprintSpeed"),0.,Batch.Life);
+                return Next(TEXT("SprintSpeed"),0.);
             case 12:
             {
                 if (Last.Status != TEXT("Applied")) return Fail(TEXT("快跑覆盖未清除"));
@@ -244,7 +255,7 @@ bool FGHDebugCommandsNetworkTest::RunTest(const FString&)
                 FGHBuildRequest Probe;
                 if (Pawn->Construction().PreviewDismantle(Eye,(Placed->Pose().GetLocation()-Eye).GetSafeNormal(),Hit,Probe) != EPlacement::Ready ||
                     Hit.Id != Run->Piece || Hit.GroupId) return Fail(TEXT("未从角色视线命中待拆单件"));
-                return Next(TEXT("Dismantle"),Run->Piece,Batch.Life);
+                return Next(TEXT("Dismantle"),Run->Piece);
             }
             case 14:
                 if (Last.Status != TEXT("Applied") || Last.bReplay) return Fail(*Last.Detail);
@@ -263,19 +274,19 @@ bool FGHDebugCommandsNetworkTest::RunTest(const FString&)
                 return Act(EGHAction::Open);
             case 16:
                 if (!IsValid(Camp)) return false;
-                return Next(TEXT("SpawnBeast"),0.,Batch.Life);
+                return Next(TEXT("SpawnBeast"),0.);
             case 17:
                 if (Last.Status != TEXT("Applied")) return Fail(*Last.Detail);
                 if (!IsValid(Beast) || !Beast->Encounter()) return false;
                 Run->Encounter = Beast->Encounter();
-                return Next(TEXT("RefreshBeast"),0.,Batch.Life);
+                return Next(TEXT("RefreshBeast"),0.);
             case 18:
                 if (Last.Status != TEXT("Invalid")) return Fail(TEXT("存活训练兽不应允许刷新"));
                 return Act(EGHAction::MultiHit);
             case 19:
                 if (!IsValid(Beast) || Beast->Health()!=80 || !Beast->Counterattacks() || Pawn->Health()>=100)
                     return false;
-                return Next(TEXT("Heal"),0.,Batch.Life);
+                return Next(TEXT("Heal"),0.);
             case 20:
                 if (Last.Status != TEXT("Applied")) return Fail(*Last.Detail);
                 if (Pawn->Health()!=100 || Pawn->Actions().Current()!=EGHMotion::Idle) return false;
@@ -285,13 +296,13 @@ bool FGHDebugCommandsNetworkTest::RunTest(const FString&)
                 return Act(EGHAction::MultiHit);
             case 22:
                 if (!IsValid(Beast) || Beast->Phase()!=EGHBeastPhase::Down || Beast->Health()) return false;
-                return Next(TEXT("RefreshBeast"),0.,Batch.Life);
+                return Next(TEXT("RefreshBeast"),0.);
             case 23:
                 if (Last.Status != TEXT("Applied")) return Fail(*Last.Detail);
                 if (!IsValid(Beast) || Beast->Health()!=120 || Beast->Phase()==EGHBeastPhase::Down ||
                     Pawn->Actions().Current()!=EGHMotion::Idle) return false;
                 if (Beast->Encounter()!=Run->Encounter+1) return Fail(TEXT("未恰好刷新一次训练兽"));
-                return Next(TEXT("Teleport"),0.,Batch.Life);
+                return Next(TEXT("Teleport"),0.);
             case 24:
                 if (Last.Status != TEXT("Applied")) return Fail(*Last.Detail);
                 if (!Pawn->GetCharacterMovement()->IsMovingOnGround()) return false;

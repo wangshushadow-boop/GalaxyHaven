@@ -17,6 +17,7 @@ public:
     bool IsBoarding() const { return Pending.Control && Pending.Resolve(GetOwner()); }
     FText Status() const;
 private:
+    friend class FGHFarmAuthorityTest;
     friend class FGHFlightRecoveryTest;
     friend class FGHShipPilotTest;
     UFUNCTION(Server, Reliable)

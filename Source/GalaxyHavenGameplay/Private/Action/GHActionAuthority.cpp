@@ -28,7 +28,7 @@ void UGHActions::SetSwordGuard(bool bRaised, int32 ExpectedLife)
     if (!bRaised)
     {
         CancelQueuedGuard();
-        if (GH::Actions::SwordGuard(Authoritative)) Commit(EGHMotion::Idle);
+        if (GH::Actions::SwordGuard(Authoritative)) Clear();
         return;
     }
     const auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
@@ -79,18 +79,25 @@ void UGHActions::RaiseSwordGuard()
     Pawn.Hands().StopUse();
 }
 
-void UGHActions::Commit(EGHMotion Move, const FGHSkillDefinition* Skill)
+// 切换前先结清命中。击败和场景回调可能换控、倒地或另起动作。
+bool UGHActions::SettleAttack()
 {
-    auto* Pawn = CastChecked<AGHPlanetCharacter>(GetOwner());
-    if (!Pawn->HasAuthority() || (Move == EGHMotion::Dash && !Skill)) return;
-    // 普通出手统一经 TryStartMelee，玩家按压和 AI 决策分别校验来源与目标。
-    if (Move == EGHMotion::Strike || Move == EGHMotion::Heavy) return;
-    if (Move == EGHMotion::Dash && Swing.Serial) AdvanceSwing();
-    if (Move == EGHMotion::Idle) CancelMelee(EGHMissReason::Interrupted);
-    else if (Active.Instance) AdvanceMelee(Now(), true);
-    if (Move == EGHMotion::Charge) PressRules = GH::Actions::ReadPress(*Pawn);
-    Publish(Next(Move,Skill));
-    Pawn->Hands().StopUse();
+    if (!GetOwner()->HasAuthority() || bCommittingMelee) return false;
+    if (!Swing.Serial && !Active.Instance) return true;
+    const auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
+    const FGHActionEpoch Epoch(Pawn);
+    const int32 Serial = Authoritative.Serial;
+    if (Swing.Serial) AdvanceSwing();
+    else AdvanceMelee(Now(), true);
+    return IsValid(this) && IsValid(&Pawn) && Epoch.Matches(Pawn) && Pawn.Health() > 0 &&
+        Authoritative.Serial == Serial;
+}
+
+bool UGHActions::InterruptForEvade()
+{
+    if (!SettleAttack()) return false;
+    Clear();
+    return true;
 }
 
 bool UGHActions::TryAIStrike(AActor& Target)
@@ -288,7 +295,7 @@ void UGHActions::OnHeldChange()
     CancelQueuedGuard();
     CancelMelee(EGHMissReason::Invalid);
     if (GH::Actions::SwordGuard(Authoritative))
-        Commit(EGHMotion::Idle);
+        Clear();
     else if (const int32 Id = GH::Actions::PendingPress(Authoritative))
         CancelPress(Id);
 }

@@ -114,6 +114,7 @@ public:
     bool IsWaiting() const { return bWaiting && Viewer.Resolve(GetOwner()); }
 
 private:
+    friend class FGHFarmAuthorityTest;
     friend class FGHShipPilotTest;
     FGHActorIntent Viewer;
     bool bWaiting = false;

@@ -161,14 +161,13 @@ public:
     bool StartTraining(EGHMotion Move, AActor& Actor);
     bool TryAIStrike(AActor& Target);
     void SetSwordGuard(bool bRaised, int32 ExpectedLife);
-    void InterruptForEvade();
+    bool InterruptForEvade();
     int64 HeldMs() const;
     bool Press(int32 Id, AActor* Target);
     bool Release(int32 Id, int32 Encounter, AActor* Target);
     bool CancelPress(int32 Id);
     void OnHeldChange();
     void CancelLocalMelee();
-    void Commit(EGHMotion Move, const FGHSkillDefinition* Skill = nullptr);
     void Clear();
 
     // 本地表现预测不改写服务器帧、体力、伤害或库存。
@@ -216,6 +215,7 @@ private:
         TArray<FSwingTarget, TInlineAllocator<1>> Targets;
     };
     FSwing Swing;
+    bool SettleAttack();
     void AdvanceSwing();
     bool TrySegment(FSwingTarget& Target, uint32 Segment);
     UPROPERTY(ReplicatedUsing=OnRep_Action) FGHActionFrame Authoritative;

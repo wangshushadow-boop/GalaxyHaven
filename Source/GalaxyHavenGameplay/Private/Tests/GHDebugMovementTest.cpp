@@ -4,6 +4,8 @@
 #include "Engine/World.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
+#include "Serialization/BitReader.h"
+#include "Serialization/BitWriter.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHDebugMovementTest, "GalaxyHaven.Debug.Movement",
     EAutomationTestFlags::ServerContext | EAutomationTestFlags::EngineFilter)
@@ -56,6 +58,21 @@ bool FGHDebugMovementTest::RunTest(const FString&)
     TestEqual(TEXT("晚加入且旧快照不回退"), Peer->Revision(P::Sprint), 2);
     TestEqual(TEXT("本机基线隔离"), Peer->Baseline(P::BaseFov), 100.);
     auto* Movement = NewObject<UGHPlanetMovement>();
+    // 新步、待发步与重传步不能互相借用控制代次或生命代次。
+    FGHNetworkMoves Sent, Received;
+    Sent.Inputs[0].Epoch = {128, 2};
+    Sent.Inputs[1].Epoch = {127, 2};
+    Sent.Inputs[2].Epoch = {128, 1};
+    using EMove = FCharacterNetworkMoveData::ENetworkMoveType;
+    const EMove Types[] = {EMove::NewMove, EMove::PendingMove, EMove::OldMove};
+    FBitWriter Writer(4096);
+    for (int32 I = 0; I < 3; ++I)
+        if (!TestTrue(TEXT("移动步写入代次"), Sent.Inputs[I].Serialize(*Movement, Writer, nullptr, Types[I]))) return false;
+    FBitReader Reader(Writer.GetData(), Writer.GetNumBits());
+    for (int32 I = 0; I < 3; ++I)
+        TestTrue(TEXT("不同代次的移动步逐个还原"), Received.Inputs[I].Serialize(*Movement, Reader, nullptr, Types[I]) &&
+            Received.Inputs[I].Epoch == Sent.Inputs[I].Epoch);
+
     const auto Latest = MakeShared<FGHMoveRules>(Peer);
     Movement->UseSnapshot(Latest);
     TestEqual(TEXT("重生快跑"), Movement->Rules().Sprint, 760.f);

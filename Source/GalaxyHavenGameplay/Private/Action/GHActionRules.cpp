@@ -344,12 +344,6 @@ FGHActionFrame UGHActions::Next(EGHMotion Move, const FGHSkillDefinition* Skill)
         Frame.SkillId = Skill->Id;
         Frame.DurationMs = Skill->DurationMs;
     }
-    else if (Move == EGHMotion::Charge)
-    {
-        Frame.WeaponEntry = PressRules.Melee.Shape.WeaponEntry;
-        Frame.Timing = PressRules.Timing;
-        Frame.DurationMs = PressRules.Timing.TimeoutMs;
-    }
     return Frame;
 }
 

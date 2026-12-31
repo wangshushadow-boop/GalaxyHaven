@@ -60,7 +60,8 @@ namespace GH::Players
         TFunctionRef<EGHResult(FGHInventorySnapshot&)> Plan, TFunctionRef<void()> Commit)
     {
         auto* Owner = Session.GetOwner();
-        if (!Owner || !Session.IsBound() || Owner != C.Player.GetController() || &Session.State() != &C.Journal)
+        const auto Binding = Session.BindingId();
+        if (!Owner || !Binding || Owner != C.Player.GetController() || &Session.State() != &C.Journal)
             return R::Invalid;
         auto* Inventory = UGHInventoryComponent::ForPlayer(C.Player);
         if (!Inventory) return R::Invalid;
@@ -70,8 +71,8 @@ namespace GH::Players
         auto Bag = Inventory->GetSnapshot();
         const auto Result = Plan(Bag);
         if (Result != R::Success) return Result;
-        // 库存提交会核对物品和格位版本，关联权益也必须仍是试算时的那份。
-        if (!Session.IsBound() || C.Journal.Revision != Revision ||
+        // 试算不能转交给同一角色的下一次接管，库存提交另行复核预留回调。
+        if (Session.BindingId() != Binding || C.Journal.Revision != Revision || !C.Intent.Motion.Matches(C.Player) ||
             UGHInventoryComponent::ForPlayer(C.Player) != Inventory) return R::Stale;
         using GH::Inventory::EGrant;
         return Inventory->CommitSnapshot(MoveTemp(Bag), C.Intent.Inventory, C.Intent.Layout, Commit,

@@ -492,7 +492,7 @@ namespace GH::DebugTests
                     if (!Quote || Quote->Coins!=-18) return Fail(TEXT("金属报价没有切换"));
                     // 只留一份木材，验证非默认费用下的真实背包点击和专服扣料。
                     auto* Bag = PC->FindComponentByClass<UGHInventoryComponent>();
-                    if (!Bag || !Bag->GetSnapshot().Revision || !Pawn->GetPlayerState()) return false;
+                    if (!Bag || !Bag->GetSnapshot().Revision || !Pawn->GetPlayerState() || !Pawn->CanSendInput()) return false;
                     const auto& Stock = Bag->GetSnapshot();
                     const int32 Wood = Stock.Quantity(Inventory::Wood);
                     if (bWriter)
@@ -504,7 +504,7 @@ namespace GH::DebugTests
                             if (Wood!=1)
                             {
                                 Request = Service->Command(TEXT("GiveWood"),Pawn->GetPlayerState()->GetPlayerId(),
-                                    Pawn->Actions().Life(),1-Wood);
+                                    FGHActorIntent(*Pawn),1-Wood);
                                 return false;
                             }
                         }

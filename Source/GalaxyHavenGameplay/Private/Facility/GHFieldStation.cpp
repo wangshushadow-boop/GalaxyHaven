@@ -85,9 +85,19 @@ EGHResult AGHFieldStation::SummonBeast(AGHPlanetCharacter& Player, int32 Monster
     if (!HasAuthority() || FloorId || FacilityId || Player.GetWorld() != GetWorld()) return EGHResult::Invalid;
     if (IsValid(Beast)) return EGHResult::Already;
     if (LastBeastEncounter == MAX_int32) return EGHResult::NotReady;
+    const FGHActionEpoch Summoner(Player);
+    if (!Player.IsPlayerControlled() || !Summoner.Matches(Player) || Player.Health() <= 0) return EGHResult::Stale;
+    const int32 Previous = LastBeastEncounter;
     AGHTrainingBeast* Candidate = nullptr;
-    const auto Status = AGHTrainingBeast::SpawnNear(Player, MonsterId, LastBeastEncounter + 1, Candidate);
+    const auto Status = AGHTrainingBeast::SpawnNear(Player, MonsterId, Previous + 1, Candidate);
     if (Status != EGHResult::Success) return Status;
+    // 生成回调可能换控或先完成另一场召唤。只发布原角色申请的空位。
+    if (!IsValid(this) || IsActorBeingDestroyed() || !IsValid(&Player) || !Summoner.Matches(Player) ||
+        Player.Health() <= 0 || IsValid(Beast) || LastBeastEncounter != Previous)
+    {
+        Candidate->Destroy();
+        return EGHResult::Stale;
+    }
     Beast = Candidate;
     Candidate->OnDestroyed.AddDynamic(this, &ThisClass::OnBeastDestroyed);
     ForceNetUpdate();

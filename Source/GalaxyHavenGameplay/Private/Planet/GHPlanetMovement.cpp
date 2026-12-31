@@ -57,6 +57,7 @@ namespace
             auto* Move = CastChecked<UGHPlanetMovement>(Character->GetCharacterMovement());
             Flags = (Move->bSprinting ? FLAG_Custom_0 : 0) | (Move->bAiming ? FLAG_Custom_1 : 0) |
                 (Move->bRoll ? FLAG_Custom_2 : 0) | (Move->bClimbJump ? FLAG_Custom_3 : 0);
+            Epoch = FGHActionEpoch(*CastChecked<AGHPlanetCharacter>(Character));
             Before = Move->Step;
             Rules = Move->Snapshot();
             // 合并移动会回退位置后重演前一帧，不能重复扣减自定义动作的冷却。
@@ -68,13 +69,15 @@ namespace
 
         virtual bool CanCombineWith(const FSavedMovePtr& Other, ACharacter* Character, float MaxDelta) const override
         {
-            return Rules == static_cast<const FPlanetMove&>(*Other).Rules &&
+            const auto& Next = static_cast<const FPlanetMove&>(*Other);
+            return Epoch == Next.Epoch && Rules == Next.Rules &&
                 Super::CanCombineWith(Other, Character, MaxDelta);
         }
 
         virtual void PrepMoveFor(ACharacter* Character) override
         {
             auto* Move = CastChecked<UGHPlanetMovement>(Character->GetCharacterMovement());
+            if (!Epoch.Matches(*CastChecked<AGHPlanetCharacter>(Character))) return;
             Move->UseSnapshot(Rules);
             Super::PrepMoveFor(Character);
             // 短动作恢复历史计时，攀附从服务端校正或上一步重算的结果连续推进。
@@ -82,6 +85,8 @@ namespace
             Move->Step = Before;
             Move->Step.SetClimb(Inward);
         }
+
+        FGHActionEpoch Epoch;
 
         virtual uint8 GetCompressedFlags() const override
         {
@@ -166,6 +171,22 @@ float FGHTravelStep::Limit() const
     return FMath::Max(960.f, Peak);
 }
 
+void FGHNetworkMove::ClientFillNetworkMoveData(const FSavedMove_Character& Saved, ENetworkMoveType Type)
+{
+    FCharacterNetworkMoveData::ClientFillNetworkMoveData(Saved, Type);
+    Epoch = static_cast<const FPlanetMove&>(Saved).Epoch;
+}
+
+bool FGHNetworkMove::Serialize(UCharacterMovementComponent& Movement, FArchive& Ar, UPackageMap* Map, ENetworkMoveType Type)
+{
+    if (!FCharacterNetworkMoveData::Serialize(Movement, Ar, Map, Type)) return false;
+    uint32 Life = uint32(Epoch.Life);
+    Ar.SerializeIntPacked(Epoch.Control);
+    Ar.SerializeIntPacked(Life);
+    Epoch.Life = int32(Life);
+    return !Ar.IsError();
+}
+
 bool FGHMoveResponse::Serialize(UCharacterMovementComponent& Movement, FArchive& Ar, UPackageMap* Map)
 {
     if (!FCharacterMoveResponseDataContainer::Serialize(Movement, Ar, Map)) return false;
@@ -176,6 +197,7 @@ bool FGHMoveResponse::Serialize(UCharacterMovementComponent& Movement, FArchive&
 
 UGHPlanetMovement::UGHPlanetMovement()
 {
+    SetNetworkMoveDataContainer(Moves);
     SetMoveResponseDataContainer(Response);
     ApplyRules();
 }
@@ -265,8 +287,20 @@ void UGHPlanetMovement::RefreshRules()
         int32(CharacterOwner->GetLocalRole()), Rules().Revision, Rules().Sprint, Rules().MoveRollMs, Corrections, PeakErrorCm);
 }
 
+void UGHPlanetMovement::ServerMove_PerformMovement(const FCharacterNetworkMoveData& MoveData)
+{
+    const auto* Pawn = Cast<AGHPlanetCharacter>(CharacterOwner);
+    if (!Pawn) return;
+    for (const auto& Input : Moves.Inputs)
+        if (&Input == &MoveData && Input.Epoch.Matches(*Pawn))
+            return Super::ServerMove_PerformMovement(MoveData);
+}
+
 void UGHPlanetMovement::MoveAutonomous(float TimeStamp, float Delta, uint8 Flags, const FVector& Accel)
 {
+    // 控制器未变时 UE 仍可能重放上一次接管或复活前的移动步。
+    const auto* Replay = static_cast<const FPlanetMove*>(GetCurrentReplayedSavedMove());
+    if (Replay && !Replay->Epoch.Matches(*CastChecked<AGHPlanetCharacter>(CharacterOwner))) return;
     if (Previous.IsEmpty()) return Super::MoveAutonomous(TimeStamp, Delta, Flags, Accel);
     const double Clock = GetPredictionData_Server_Character()->ServerAccumulatedClientTimeStamp;
     while (!Previous.IsEmpty() && Previous[0].Until <= Clock)
@@ -554,8 +588,13 @@ void UGHPlanetMovement::PerformMovement(float DeltaSeconds)
         if ((bSlide || (bRoll && !bWantsToCrouch)) &&
             Rider->Actions().Allows(bSlide ? EGHMotion::Slide : EGHMotion::Roll))
         {
+            bRoll = bClimbJump = false;
             // 只在服务器清除被打断的攻击。客户端的移动重放不能再次提交伤害或取消技能。
-            if (Rider->HasAuthority()) Rider->Actions().InterruptForEvade();
+            if (Rider->HasAuthority() && !Rider->Actions().InterruptForEvade())
+            {
+                ReadyCenters.Init();
+                return;
+            }
             float Stamp = 0.f;
             if (Rider->HasAuthority())
             {

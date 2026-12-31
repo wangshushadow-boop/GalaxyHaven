@@ -19,14 +19,14 @@ import workspace
 from journey_building import BUILDING, BUILDING_SERVER, GROUPS, SINGLE_BUILDER
 from journey_logs import read_log
 from journey_peers import verify_results
-from journey_plan import EFFECT_CASES, SUITES, select_cases, sessions
+from journey_plan import EFFECT_CASES, PLAYER_SAVE_CASES, SUITES, select_cases, sessions
 from journey_session import run_batch, wait_for_marker, wait_for_tests
 
 QUICK_CASES = ("Server", "JourneyIsolation", "Catalog", "TransactionReplay")
 JOURNEY = ("AirCombo", "HitFeedback", "HitControl", "HitRace", "MeleeInput", "MeleeCancel", "ArcheryInput", "Firearms", "ArcheryParty", "WildArchery", "ArcheryQuiver", "Archery", "ArcheryInterrupt", "WeaponArt", "PoseMix", "ProductionPose", "CraftAndWear", "HarvestRace", "FightAndLoot", "QuestTradeSkill", "TransactionReplay", "Mill", "BridgeWorkshop",
            "Actions", "Mount", "BeastAI", "PackHunt", "FieldHunt", "GatherQuest", "GatherOff", "WorkOrder", "Guard", "MultiHit", "JourneyIsolation", "Catalog", "CatalogReject")
 RECOVERY = ("FlightRecovery", "HomeTransfer")
-PUBLIC_CASES = ("AntiGravity", "ShipPilot", "Freight", "CharacterStore", "PlanetTravel", "FlightRecovery", "HubProtection", "FieldProtection", "Plaza", "A2Restore")
+PUBLIC_CASES = ("AntiGravity", *PLAYER_SAVE_CASES, "Freight", "CharacterStore", "PlanetTravel", "FlightRecovery", "HubProtection", "FieldProtection", "Plaza", "A2Restore")
 NETWORK_CASES = ("AntiGravity", "Freight", "PlanetTravel", *RECOVERY, "PlayerSettings", "PoseFallback", "WorkPose", "ToolPose", "Traversal", "Gait", "Climb", "PackActions", "Terrain", "HomeReopen", "FieldPack", "Hotbar", "Wildlife")
 ITEM_RULES = ("Inventory.ItemCatalog", "Inventory.ItemReferences", "Inventory.EquipmentCraft")
 SERVER = (*ITEM_RULES, "Server.Expedition", "Server.Guild", "Server.Frontier", "Server.CoopRecovery", "Planet.GravityCell", "Server.SaveIsolation", "Server.CalendarRecovery", "Server.HomeRights", "Server.Farm", "Server.MarketTrade", "Inventory.Layout", "Inventory.EquipmentSlots", "Server.Philox", "Server.PlanetTravel", "Server.TrainingFight", "Server.OrderLoss",
@@ -39,7 +39,7 @@ DEBUG_CASES = ("DebugSave", "HitDebug", "DebugAnimation", "DebugAnimationJoin", 
 
 SERVER_CASES = {
     "HubProtection": ("Server.PlanetProtection", "Server.Growth"),
-    "ShipPilot": ("Server.ShipPilot",),
+    **{case: (f"Server.{case}",) for case in PLAYER_SAVE_CASES},
     "CharacterStore": ("Server.CharacterStore",),
     "Plaza": ("Server.Plaza",),
     "FieldProtection": ("Server.PlanetProtection",),
@@ -66,12 +66,12 @@ SERVER_CASES = {
 def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traffic=False, quick=False, baseline=None,
              following=()):
     args = (port, lag_ms, variance_ms, max_fps, build_traffic, quick, baseline)
-    if case in ("CharacterStore", "ShipPilot"):
+    if case in ("CharacterStore", *PLAYER_SAVE_CASES):
         run_id = secrets.token_hex(16).upper()
         folder = ROOT / "Saved/Automation" / run_id
         folder.mkdir(parents=True)
         try:
-            if case == "ShipPilot":
+            if case in PLAYER_SAVE_CASES:
                 return run_session(editor, case, *args, restart=(run_id, 1))
             for step in range(3):
                 if step:
@@ -580,7 +580,7 @@ if __name__ == "__main__":
     local = ROOT.parent / "ThirdPart/UnrealEngine"
     if not os.environ.get("UE_ROOT") and not (root / "Engine").is_dir() and (local / "Engine").is_dir():
         root = local
-    scenarios = ("Server", "ShipPilot", "HubProtection", "FieldProtection", "ContactServer", "TrainingServer", "WildServer", "FieldHuntServer", "WildCombat", *JOURNEY, *EFFECT_CASES, *NETWORK_CASES)
+    scenarios = ("Server", *PLAYER_SAVE_CASES, "HubProtection", "FieldProtection", "ContactServer", "TrainingServer", "WildServer", "FieldHuntServer", "WildCombat", *JOURNEY, *EFFECT_CASES, *NETWORK_CASES)
     if args.suite:
         try:
             cases = select_cases(args.suite, args.level, args.changed_since, ROOT, tools)

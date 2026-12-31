@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
 #include "Subsystems/WorldSubsystem.h"
+#include "Action/GHActorIntent.h"
 #include "Debug/GHParamId.h"
 #include "GHDebug.generated.h"
 
@@ -78,7 +79,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHDebugBatch
     UPROPERTY() TArray<FGHDebugChange> Changes;
     UPROPERTY() FString Command;
     UPROPERTY() int32 Target = -1;
-    UPROPERTY() int32 Life = 0;
+    UPROPERTY() FGHActorIntent Actor;
     UPROPERTY() double Argument = 0;
     bool operator==(const FGHDebugBatch&) const = default;
 };
@@ -176,7 +177,9 @@ public:
     FString SaveDefaults();
     int32 SessionId() const { return Session; }
     int32 Submit(const TArray<FGHDebugChange>& Changes, int32 Base = INDEX_NONE);
-    int32 Command(const FString& Name, int32 Target, int32 Life, double Argument);
+    int32 Command(const FString& Name, int32 Target, const FGHActorIntent& Actor, double Argument);
+    void Inspect(AGHPlanetCharacter& Pawn);
+    const FGHActorIntent& Inspected() const { return Selection; }
     const FGHDebugReply& Last() const { return LastReply; }
     DECLARE_MULTICAST_DELEGATE_OneParam(FReceipt, const FGHDebugReply&);
     FReceipt Receipt;
@@ -195,6 +198,9 @@ public:
     UFUNCTION(Client, Reliable) void ClientSnapshot(const FGHDebugSnapshot& State, bool bWritable);
     UFUNCTION(Client, Reliable) void ClientReply(const FGHDebugReply& Reply);
 private:
+    UFUNCTION(Server, Reliable) void ServerInspect(AGHPlanetCharacter* Pawn);
+    UFUNCTION(Client, Reliable) void ClientInspected(const FGHActorIntent& Actor);
+    FGHActorIntent Selection;
     int32 Session = 0;
     int32 Sequence = 0;
     double RefreshAfter = 0;

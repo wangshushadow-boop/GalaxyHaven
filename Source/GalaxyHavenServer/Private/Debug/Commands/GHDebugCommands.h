@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "UObject/WeakObjectPtr.h"
+#include "Action/GHActorIntent.h"
 
 #if !UE_BUILD_SHIPPING
 class AGHPlanetCharacter;
@@ -19,8 +19,8 @@ struct FGHDebugCommands
 private:
     struct FOverride
     {
-        TWeakObjectPtr<AGHPlanetCharacter> Player;
-        int32 Life = 0;
+        FGHActorIntent Actor;
+        AGHPlanetCharacter* Current() const;
         bool bInvincible = false;
         bool bEndless = false;
         bool bFlight = false;

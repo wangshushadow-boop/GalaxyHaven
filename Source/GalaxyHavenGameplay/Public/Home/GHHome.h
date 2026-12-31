@@ -47,6 +47,7 @@ public:
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
     void Refresh();
 private:
+    friend class FGHFarmAuthorityTest;
     UFUNCTION()
     void OnRep_Homes() { OnHomesChanged.Broadcast(); }
     void Resolve(const FString& Id, EGHHomeAction Action, const FString& TemplateId, int64 Revision, int32 Journal);

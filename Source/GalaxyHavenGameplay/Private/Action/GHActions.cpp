@@ -7,7 +7,6 @@
 #include "GameFramework/GameStateBase.h"
 #include "Net/UnrealNetwork.h"
 #include "Planet/GHPlanetCharacter.h"
-#include "Planet/GHPlanetMovement.h"
 
 DEFINE_LOG_CATEGORY(LogGHMelee);
 
@@ -74,8 +73,11 @@ void UGHActions::Clear()
 {
     ClearBuffer();
     PredictionId = 0;
-    if (GetOwner()->HasAuthority() && (Authoritative.Motion != EGHMotion::Idle ||
-        GH::Actions::PendingPress(Authoritative))) Commit(EGHMotion::Idle);
+    if (!GetOwner()->HasAuthority() || (Authoritative.Motion == EGHMotion::Idle &&
+        !GH::Actions::PendingPress(Authoritative))) return;
+    CancelMelee(EGHMissReason::Interrupted);
+    Publish(Next(EGHMotion::Idle));
+    CastChecked<AGHPlanetCharacter>(GetOwner())->Hands().StopUse();
 }
 
 void AGHPlanetCharacter::CancelActions()
@@ -88,10 +90,6 @@ void AGHPlanetCharacter::CancelActions()
     AntiGravity().Stop();
     SetShipPhase(EGHShipPhase::Grounded);
     Hands().StopUse();
-    auto* Movement = CastChecked<UGHPlanetMovement>(GetCharacterMovement());
-    Movement->Step = {};
-    Movement->bRoll = false;
-    Movement->bClimbJump = false;
-    StopJumping();
     Traversal = {};
+    ResetTraversal();
 }

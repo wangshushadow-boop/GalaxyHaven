@@ -246,22 +246,7 @@ void UGHDashAbility::ActivateAbility(const FGameplayAbilitySpecHandle Handle, co
     // GAS 的消耗与冷却回调可能同步换控，旧技能不能把新角色推走。
     const bool bCommitted = Pending && !Pending->bCommitted && Pending->Handle == Handle &&
         Pending->Current(*Character) && CommitAbility(Handle, Info, Activation) && Pending->Current(*Character);
-    if (bCommitted)
-    {
-        Pending->bCommitted = true;
-        auto* Move = Character->GetCharacterMovement();
-        const FVector Forward = FVector::VectorPlaneProject(Character->GetActorForwardVector(),
-            Move->GetGravityDirection()).GetSafeNormal();
-        // 使用角色移动组件的根运动与碰撞校正，不能穿墙或沿世界 Z 轴冲离球面。
-        auto Dash = MakeShared<FRootMotionSource_ConstantForce>();
-        Dash->InstanceName = GH::Skills::DashRootMotion;
-        Dash->Priority = 500;
-        Dash->Duration = Pending->Skill.DurationMs / 1000.f;
-        Dash->Force = Forward * Pending->Skill.Speed;
-        Dash->AccumulateMode = ERootMotionAccumulateMode::Override;
-        Dash->FinishVelocityParams.Mode = ERootMotionFinishVelocityMode::SetVelocity;
-        Move->ApplyRootMotionSource(Dash);
-    }
+    if (bCommitted) Pending->bCommitted = true;
     EndAbility(Handle, Info, Activation, false, !bCommitted);
 }
 
@@ -428,11 +413,25 @@ bool AGHPlanetCharacter::TryDash(int32 SkillId, bool* bInsufficientStamina)
     if (bInsufficientStamina) *bInsufficientStamina = Eligibility.status == CastStatus::InsufficientResource;
     if (Eligibility.status != CastStatus::Success) return false;
 
-    TGuardValue<FGHDashCast*> Guard(PendingDash,&Attempt);
-    if (!Abilities->TryActivateAbility(Attempt.Handle, false) || !Attempt.bCommitted || !Attempt.Current(*this)) return false;
+    // 补算攻击可能同步换控。先复核，再由 GAS 一次性提交消耗和冷却。
+    TGuardValue<FGHDashCast*> Guard(PendingDash, &Attempt);
+    if (!Actions().SettleAttack() || !Attempt.Current(*this) ||
+        !Abilities->TryActivateAbility(Attempt.Handle, false) || !Attempt.bCommitted || !Attempt.Current(*this)) return false;
 
-    // 成本和冷却已由 GAS 在 CommitAbility 中一起提交，恢复从最后一次疾步开始计时。
-    Actions().Commit(EGHMotion::Dash,&Attempt.Skill);
+    auto* Move = GetCharacterMovement();
+    const FVector Forward = FVector::VectorPlaneProject(GetActorForwardVector(),
+        Move->GetGravityDirection()).GetSafeNormal();
+    // 使用角色移动组件的根运动与碰撞校正，不能穿墙或沿世界 Z 轴冲离球面。
+    auto Dash = MakeShared<FRootMotionSource_ConstantForce>();
+    Dash->InstanceName = GH::Skills::DashRootMotion;
+    Dash->Priority = 500;
+    Dash->Duration = Attempt.Skill.DurationMs / 1000.f;
+    Dash->Force = Forward * Attempt.Skill.Speed;
+    Dash->AccumulateMode = ERootMotionAccumulateMode::Override;
+    Dash->FinishVelocityParams.Mode = ERootMotionFinishVelocityMode::SetVelocity;
+    Move->ApplyRootMotionSource(Dash);
+    Actions().Publish(Actions().Next(EGHMotion::Dash, &Attempt.Skill));
+    Hands().StopUse();
     StartStaminaRecovery();
     ForceNetUpdate();
     return true;

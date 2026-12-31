@@ -8,6 +8,8 @@ from typing import NamedTuple
 from journey_building import BUILDING, GROUPS
 
 EFFECT_CASES = ("RiposteKill", "PoisonArchery", "FireArchery")
+# 使用隔离存档，单个正式角色登录即可完成，不跨进程重启。
+PLAYER_SAVE_CASES = ("ShipPilot", "FarmAuthority")
 
 
 class _Suite(NamedTuple):
@@ -21,7 +23,7 @@ SUITES = {
     "extensions": _Suite(
         ("Skill", "Equipment", "Inventory", "Crafting", "Economy", "Math", "Planet", "Terrain", "Voxel", "Quest", "Resource"),
         ("SkillServer", "ItemServer", "QuestServer", "HubProtection"),
-        ("SkillVariant", "CraftAndWear", "A2Restore", "GatherQuest", "GatherOff", "CharacterStore", "Freight", "AntiGravity", "ShipPilot"),
+        ("SkillVariant", "CraftAndWear", "A2Restore", "GatherQuest", "GatherOff", "CharacterStore", "Freight", "AntiGravity", *PLAYER_SAVE_CASES),
         ("TransactionReplay", "ItemVariant", "PackActions", "FieldPack")),
     "building": _Suite(
         ("Building", "Destruction", "Math", "Voxel"),
