@@ -198,6 +198,18 @@ bool UGHImpactRouter::FSource::Accept(int64 SequenceId)
     return true;
 }
 
+// 等待目标复制期间也可能换控。公开事件不能变成本人的镜震或飘字。
+static bool CurrentImpact(const AGHPlanetCharacter& Pawn, const FGHActionEpoch& Epoch)
+{
+    return Epoch.Control ? Epoch.Matches(Pawn) : !Pawn.IsLocallyControlled() && Pawn.Actions().Life() == Epoch.Life;
+}
+
+bool UGHImpactRouter::FCue::IsCurrent() const
+{
+    return Pawn.IsValid() && Other.IsValid() && CurrentImpact(*Pawn, Epoch) &&
+        GH::Combat::Generation(Other.Get()) == Encounter;
+}
+
 void UGHImpactRouter::Receive(AGHPlanetCharacter& Pawn, const FGHImpactEvent& Event)
 {
     if (Pawn.GetWorld()!=GetWorld() || GetWorld()->GetNetMode()!=NM_Client) return;
@@ -219,16 +231,16 @@ void UGHImpactRouter::Receive(AGHPlanetCharacter& Pawn, const FGHImpactEvent& Ev
         Wait.Until = GetWorld()->GetTimeSeconds()+Value(EGHParam::ExpireMs)*.001;
         return;
     }
-    if (Pawn.Actions().Life()!=Event.Life)
+    if (!CurrentImpact(Pawn, Event))
     {
         ++Counts.Stale;
         return;
     }
     auto& Source = Sources.FindOrAdd(&Pawn);
-    if (Source.Life!=Event.Life)
+    if (Source.Epoch != Event)
     {
         Source = {};
-        Source.Life = Event.Life;
+        Source.Epoch = Event;
     }
     if (!Source.Accept(Event.EventSeq))
     {
@@ -257,11 +269,10 @@ void UGHImpactRouter::Tick(float DeltaTime)
         Pending.RemoveAtSwap(I,1,EAllowShrinking::No);
     }
     for (auto It=Sources.CreateIterator(); It; ++It)
-        if (!It.Key().IsValid() || It.Key()->Actions().Life()!=It.Value().Life) It.RemoveCurrent();
+        if (!It.Key().IsValid() || !CurrentImpact(*It.Key(), It.Value().Epoch)) It.RemoveCurrent();
     Cues.RemoveAllSwap([Now](const FCue& Cue)
     {
-        return Now-Cue.Start >= FMath::Max(Cue.Number,Cue.Burst) || !Cue.Pawn.IsValid() || !Cue.Other.IsValid() ||
-            Cue.Pawn->Actions().Life()!=Cue.Life || GH::Combat::Generation(Cue.Other.Get())!=Cue.Encounter;
+        return Now-Cue.Start >= FMath::Max(Cue.Number,Cue.Burst) || !Cue.IsCurrent();
     },EAllowShrinking::No);
     Blades.RemoveAll([Now](const FBlade& B)
     {
@@ -397,7 +408,7 @@ void UGHImpactRouter::Present(AGHPlanetCharacter& Pawn, const FGHImpactEvent& E,
     auto& Cue = Cues.AddDefaulted_GetRef();
     Cue.Pawn = &Pawn;
     Cue.Other = Other;
-    Cue.Life = E.Life;
+    Cue.Epoch = E;
     Cue.Encounter = E.Encounter;
     Cue.Lane = int32(E.EventSeq%3)-1;
     Cue.Grade = Grade;
@@ -447,13 +458,14 @@ FGHImpactPose UGHImpactRouter::Pose(AGHPlanetCharacter& Pawn, const FGHActionVie
 {
     FGHImpactPose PoseData;
     auto* Source = Sources.Find(&Pawn);
+    const FGHActionEpoch Epoch(Pawn.IsLocallyControlled() ? Pawn.ControlId() : 0, View.Life);
     if (bStrike && View.Frame.Instance>0)
     {
-        if (!Source || Source->Life!=View.Life)
+        if (!Source || Source->Epoch != Epoch)
         {
             Source = &Sources.FindOrAdd(&Pawn);
             *Source = {};
-            Source->Life = View.Life;
+            Source->Epoch = Epoch;
         }
         const auto& Frame = View.Frame;
         const int32 Key = Frame.OriginPress ? Frame.OriginPress : -Frame.Instance;
@@ -464,7 +476,7 @@ FGHImpactPose UGHImpactRouter::Pose(AGHPlanetCharacter& Pawn, const FGHActionVie
                 Frame.Tier>=2 ? 2 : Frame.Combo==GH::Melee::LightSteps(Frame.bSword) || Frame.Tier==1 ? 1 : 0,Pawn.IsLocallyControlled());
         }
     }
-    if (!Source || Source->Life!=View.Life) return PoseData;
+    if (!Source || Source->Epoch != Epoch) return PoseData;
     const double Now = GetWorld()->GetTimeSeconds();
     if (bStrike && Source->Sequence && Now<Source->StopUntil &&
         (!Source->Press || Source->Press==View.Frame.OriginPress) &&

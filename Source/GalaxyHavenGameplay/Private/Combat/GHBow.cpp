@@ -52,7 +52,7 @@ bool UGHRangedComponent::ArrowReady() const
         return Bow.bHasArrow && (!Bow.ReadyAt || (Game && Game->GetServerWorldTimeSeconds() >= Bow.ReadyAt));
     }
     const auto* Bag = Inventory();
-    return Bag && Bag->ArrowCount() > 0 && GH::Archery::InputTime(Pawn) >= NextShot;
+    return Bag && Bag->ArrowCount() > 0 && (Pawn.HasAuthority() || CanPredictShot()) && !BowCooldown();
 }
 
 double UGHRangedComponent::BowRemaining() const
@@ -63,7 +63,7 @@ double UGHRangedComponent::BowRemaining() const
 
 double UGHRangedComponent::BowCooldown() const
 {
-    return FMath::Max(0.,NextShot-GH::Archery::InputTime(*GetOwner()));
+    return RemainingCooldown(NextShot - GH::Archery::InputTime(*GetOwner()), ControlRecovery.BowUntil);
 }
 
 double UGHRangedComponent::BowDrawWait() const
@@ -97,7 +97,7 @@ EGHBowBlock UGHRangedComponent::DrawBlock(FVector Direction) const
     if (!DrawingBow())
     {
         const double Early = Pawn.HasAuthority() ? 1./GH::Debug::Read(GetWorld(),EGHParam::BowAimHz) : 0.;
-        if (Now+Early < NextShot) return EGHBowBlock::Cooldown;
+        if (BowCooldown() > Early) return EGHBowBlock::Cooldown;
     }
     else
     {
@@ -166,8 +166,7 @@ void UGHRangedComponent::StartDraw(int32 Request, FVector Direction)
 
 bool UGHRangedComponent::BeginBow(FVector Direction)
 {
-    if (!Character().CanSendInput() ||
-        DrawingBow() || LastRequest == MAX_int32) return false;
+    if (!CanPredictShot() || DrawingBow() || LastRequest == MAX_int32) return false;
     const auto Block = DrawBlock(Direction);
     if (Block != EGHBowBlock::None)
     {
@@ -242,7 +241,7 @@ void UGHRangedComponent::CancelBow(EGHBowBlock Block)
         PendingBowTarget.Reset();
         GetWorld()->GetTimerManager().ClearTimer(DrawWatch);
         Pawn.ForceNetUpdate();
-        if (Pawn.GetController()) ClientRejectBow(DrawEpoch, Request,Block);
+        if (Pawn.GetNetConnection()) ClientRejectBow(DrawEpoch, Request,Block);
     }
     else ServerEndBow(DrawEpoch, Request,false,FVector::ZeroVector);
 }

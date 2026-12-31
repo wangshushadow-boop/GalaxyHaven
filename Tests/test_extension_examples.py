@@ -99,7 +99,7 @@ class ExtensionTest(unittest.TestCase):
         cases = select_cases("extensions", 2, None, ROOT, ROOT.parent / "GameTools")
         self.assertEqual(cases, ["SkillServer", "ItemServer", "QuestServer", "HubProtection", "SkillVariant",
                                  "CraftAndWear", "A2Restore", "GatherQuest", "GatherOff", "CharacterStore", "Freight",
-                                 "AntiGravity", "ShipPilot", "FarmAuthority"])
+                                 "AntiGravity", "ShipPilot", "FarmAuthority", "WorkTransfer"])
 
 
 if __name__ == "__main__":

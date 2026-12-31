@@ -25,6 +25,7 @@
 #include "Players/GHProgressPlans.h"
 #include "Quest/GHQuestPlans.h"
 #include "Tests/AutomationCommon.h"
+#include "Tests/GHPlayerSave.h"
 
 // 放置事务在 FinishSpawning 之前保存。直接复核候选实体是否出现在存档、下次开星能否原样重建。
 static bool RoundTripHomeFixtures()
@@ -164,10 +165,7 @@ bool FGHCharacterStoreTest::RunTest(const FString&)
 {
     using namespace GH;
     int32 Step = INDEX_NONE;
-    FString Run;
-    if (!FParse::Value(FCommandLine::Get(), TEXT("GHSaveTest="), Run) ||
-        !FParse::Value(FCommandLine::Get(), TEXT("GHSaveStep="), Step) ||
-        !FGHCharacterRecord::Read.IsBound() || !FGHCharacterRecord::Write.IsBound()) return false;
+    if (!PlayerTests::HasIsolatedSave() || !FParse::Value(FCommandLine::Get(), TEXT("GHSaveStep="), Step)) return false;
     FGHGalaxyHost* Host = nullptr;
     for (const auto& C : GEngine->GetWorldContexts())
         if (C.World() && C.World()->GetNetMode() == NM_DedicatedServer && (Host = FGHGalaxyHost::For(*C.World()))) break;

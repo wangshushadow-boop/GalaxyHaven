@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Action/GHActorIntent.h"
 #include "Components/ActorComponent.h"
 #include "Combat/GHTrainingRules.h"
 #include "Combat/GHCombatTarget.h"
@@ -209,7 +210,7 @@ private:
     struct FSwing
     {
         int32 Serial = 0;
-        int32 Life = 0;
+        FGHActionEpoch Epoch;
         int64 ProgressMs = 0;
         FGHMultiHitRules Rules;
         TArray<FSwingTarget, TInlineAllocator<1>> Targets;
@@ -245,7 +246,8 @@ private:
     // 动作时钟和窗口只读同一 Instance 的 Authoritative，不能读取后来覆盖的 PressRules。
     struct FActiveMelee
     {
-        int32 Instance = 0, Life = 0, Encounter = 0, Power = 0, DrainBp = 0;
+        FGHActionEpoch Epoch;
+        int32 Instance = 0, Encounter = 0, Power = 0, DrainBp = 0;
         int64 ProgressMs = 0;
         TWeakObjectPtr<AActor> Target;
         FGHTargetScope Scope;

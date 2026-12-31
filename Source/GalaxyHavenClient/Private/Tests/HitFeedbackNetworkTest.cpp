@@ -307,7 +307,7 @@ namespace GH::HitFeedbackTests
                     (Strike.Hit && FMath::Abs(Event.HeightCm)>100.f))
                     return Fail(TEXT("专服触及距离或命中高差不符"));
                 if (Event.OriginPress!=Press || Event.Other!=Beast || Event.Encounter!=Beast->Encounter() ||
-                    Event.Life!=Moves.Life() || Event.bSword!=Strike.Sword || Event.Combo!=1 || Event.Tier ||
+                    !Event.Matches(*Local) || Event.bSword!=Strike.Sword || Event.Combo!=1 || Event.Tier ||
                     Event.Outcome!=(Strike.Hit ? EGHImpactOutcome::Hit : EGHImpactOutcome::Miss) ||
                     Event.Reason!=(Strike.Hit ? EGHMissReason::None : EGHMissReason::Range) ||
                     Event.Applied!=(Strike.Hit ? 20 : 0) || !Event.EventSeq ||
@@ -340,7 +340,7 @@ namespace GH::HitFeedbackTests
                 {
                     const auto& Event = Remote[I];
                     if (Event.Other!=Beast || Event.Encounter!=Beast->Encounter() || Event.Applied!=20 ||
-                        Event.Life!=Peer->Actions().Life() || Event.bSword!=(I==0) || Event.Outcome!=EGHImpactOutcome::Hit ||
+                        Event.Control || Event.Life!=Peer->Actions().Life() || Event.bSword!=(I==0) || Event.Outcome!=EGHImpactOutcome::Hit ||
                         !Event.EventSeq || (I && Event.EventSeq<=Remote[0].EventSeq))
                         return Fail(TEXT("远端结算不符"));
                 }
@@ -378,12 +378,30 @@ namespace GH::HitFeedbackTests
                     Probe->GetActorLocation(),FVector::ForwardVector);
                 Event.ServerMs = FMath::FloorToInt64(1000.*World->GetGameState()->GetServerWorldTimeSeconds());
                 Event.Applied = 10;
+                const auto Baseline = Router->Stats();
+                auto Late = Event;
+                Late.EventSeq = MAX_int64;
+                Late.Control = 0;
+                Router->Receive(*Local,Late);
+                Late.Control = Event.Control + 1;
+                Router->Receive(*Local,Late);
+                ++Late.Encounter;
+                const int32 Waiting = Router->Pending.Num();
+                Router->Receive(*Local,Late);
+                const bool bQueued = Router->Pending.Num() == Waiting + 1;
+                Event.Encounter = ++Probe->Generation;
+                Router->Tick(0.f);
+                const bool bIgnored = bQueued && Router->Pending.Num() == Waiting && !Reactions &&
+                    Counts.Stale == Baseline.Stale + 3 && Counts.LocalHits == Baseline.LocalHits &&
+                    Counts.Numbers == Baseline.Numbers && Counts.AttackShakes == Baseline.AttackShakes;
+
                 UGHImpactRouter::FSource Source;
                 Router->Present(*Local,Event,Source);
                 ++Probe->Generation;
                 Router->Present(*Local,Event,Source);
                 Router->OnTargetReaction.Remove(Handle);
                 Probe->Destroy();
+                if (!bIgnored) return Fail(TEXT("公开、错控或等待目标复制的旧命中触发个人反馈"));
                 if (Reactions!=1) return Fail(TEXT("非兽目标未响应命中或重播了旧代反馈"));
                 return true;
             }

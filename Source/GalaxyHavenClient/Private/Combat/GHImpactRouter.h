@@ -84,7 +84,8 @@ public:
     {
         TWeakObjectPtr<AGHPlanetCharacter> Pawn;
         TWeakObjectPtr<AActor> Other;
-        int32 Life = 0, Encounter = 0, Lane = 0, Grade = 0;
+        FGHActionEpoch Epoch;
+        int32 Encounter = 0, Lane = 0, Grade = 0;
         FVector LocalPoint = FVector::ZeroVector, Normal = FVector::ZeroVector;
         FVector Slash = FVector::ZeroVector;
         bool bIncoming = false, bSword = false, bGuard = false, bDowned = false, bHeavy = false;
@@ -92,6 +93,7 @@ public:
         double Start = 0;
         float Burst = 0, Number = 0, Rise = 0, Size = 0;
         FString Label;
+        bool IsCurrent() const;
     };
     struct FBlade
     {
@@ -158,7 +160,7 @@ private:
     };
     struct FSource
     {
-        int32 Life = 0;
+        FGHActionEpoch Epoch;
         int64 Last = 0;
         uint64 Mask[2]{};
         bool Accept(int64 Sequence);

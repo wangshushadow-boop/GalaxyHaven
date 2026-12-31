@@ -24,14 +24,15 @@ namespace
     }
 }
 
-void FGHQuestRewards::Defeated(AGHTrainingBeast& Beast, const TArray<AGHPlanetCharacter*>& Players)
+void FGHQuestRewards::Defeated(AGHTrainingBeast& Beast, const TArray<FGHActorIntent>& Players)
 {
     const auto* Game = Beast.GetWorld()->GetGameState<AGHGalaxyGameState>();
     if (!Game || !Beast.HasAuthority() || Beast.Health() > 0) return;
     const FDefeatEvent Event{EGHMonsterSite::Camp, Beast.MonsterId(), Beast.Encounter(), Beast.Encounter()};
-    // 训练兽先按生命代次、距离和实际命中筛选参战者。这里只处理所属营地的个人结算。
-    for (const auto* Player : Players)
+    // 状态树或前一监听器可能换控。只给仍持有命中资格的原角色结算。
+    for (const auto& Participant : Players)
     {
+        const auto* Player = Participant.Current();
         auto* Session = GH::Players::FindOnlineSession(Player, Beast.GetWorld());
         if (!Session) continue;
         const auto* Camp = Session->State().Camp.Get();

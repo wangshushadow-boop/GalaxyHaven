@@ -20,6 +20,7 @@ private:
     friend class FGHFarmAuthorityTest;
     friend class FGHFlightRecoveryTest;
     friend class FGHShipPilotTest;
+    friend class FGHWorkTransferTest;
     UFUNCTION(Server, Reliable)
     void ServerVisit(const FGHActorIntent& Intent, const FString& Planet, const FGHFlightPlan& Plan);
     UFUNCTION(Server, Reliable)

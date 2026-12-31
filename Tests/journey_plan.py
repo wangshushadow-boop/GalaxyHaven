@@ -9,7 +9,7 @@ from journey_building import BUILDING, GROUPS
 
 EFFECT_CASES = ("RiposteKill", "PoisonArchery", "FireArchery")
 # 使用隔离存档，单个正式角色登录即可完成，不跨进程重启。
-PLAYER_SAVE_CASES = ("ShipPilot", "FarmAuthority")
+PLAYER_SAVE_CASES = ("ShipPilot", "FarmAuthority", "WorkTransfer")
 
 
 class _Suite(NamedTuple):

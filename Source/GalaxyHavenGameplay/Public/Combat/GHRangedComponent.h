@@ -40,6 +40,16 @@ struct FGHMagazineView
     bool bCanReload, bHasReserve;
 };
 
+// 只在接管和复活时同步给持有者，时间为专服世界时钟上的冷却终点。
+USTRUCT()
+struct FGHRangedRecovery
+{
+    GENERATED_BODY()
+    UPROPERTY() FGHActionEpoch Epoch;
+    UPROPERTY() double BowUntil = 0.;
+    UPROPERTY() double GunUntil = 0.;
+};
+
 // 装备和枪械姿态可能先后到达，只有编号与当前手持物一致时才播放。
 USTRUCT()
 struct FGHFirearmPose
@@ -115,6 +125,9 @@ private:
     virtual void InitializeComponent() override;
     void Equipped(const UGHInventoryComponent& Bag);
     void StopUse();
+    UPROPERTY(Replicated) FGHRangedRecovery ControlRecovery;
+    bool CanPredictShot() const;
+    double RemainingCooldown(double Predicted, double Until) const;
     AGHPlanetCharacter& Character() const;
     UFUNCTION(Client, Reliable)
     void ClientRefill(const FGHActionEpoch& Epoch, const FText& Message);

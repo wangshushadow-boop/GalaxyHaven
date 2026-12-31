@@ -188,9 +188,8 @@ bool FGHWildFightTest::RunTest(const FString&)
         Tick();
         const auto Hit = [&](AGHWildBeast& Target, int32 Power, EGHImpactSource Source)
         {
-            FGHImpactEvent Event;
+            FGHImpactEvent Event{FGHActionEpoch(*Player)};
             Event.Source = Source;
-            Event.Life = Player->Actions().Life();
             Event.Encounter = Target.Encounter();
             return Target.Strike(*Player, Power, Event);
         };

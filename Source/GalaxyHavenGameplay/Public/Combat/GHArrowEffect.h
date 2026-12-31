@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Action/GHActorIntent.h"
 
 class AGHPlanetCharacter;
 
@@ -22,9 +23,8 @@ struct FGHArrowSource
     AGHPlanetCharacter* Get() const;
 
 private:
-    TWeakObjectPtr<AGHPlanetCharacter> Pawn;
-    int32 Life = 0;
-    uint32 Session = 0;
+    FGHActorIntent Actor;
+    uint32 Session = 0; // 同一控制期也可单独取消飞行中的箭和持续伤害。
 };
 
 struct FGHArrowStatus

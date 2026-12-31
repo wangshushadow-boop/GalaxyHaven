@@ -64,9 +64,8 @@ bool FGHWildTacticTest::RunTest(const FString&)
         const auto Tick = [&] { AI->Simulate(Walker, Candidates); };
         const auto Hit = [&](int32 Power)
         {
-            FGHImpactEvent Event;
+            FGHImpactEvent Event{FGHActionEpoch(*Player)};
             Event.Source = EGHImpactSource::Melee;
-            Event.Life = Player->Actions().Life();
             Event.Encounter = Beast->Encounter();
             return Beast->Strike(*Player, Power, Event);
         };

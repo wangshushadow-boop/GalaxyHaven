@@ -225,7 +225,7 @@ bool UGHActions::TryStartMelee(AActor* Target, const FMeleeRelease& Shot)
     if (Target || Frame.bSword)
     {
         Active.Instance = Frame.Instance;
-        Active.Life = LifeId;
+        Active.Epoch = FGHActionEpoch(Pawn);
         Active.Encounter = GH::Combat::Generation(Target);
         Active.Target = Target;
         Active.Power = bHeavy ? Rules.Power(Shot.HeldMs) : Rules.TapPower(Frame.Combo);
@@ -256,8 +256,7 @@ void UGHActions::CancelMelee(EGHMissReason Reason)
         RefreshTickEnabled();
         return;
     }
-    FGHImpactEvent Event;
-    Event.Life = Active.Life;
+    FGHImpactEvent Event(Active.Epoch);
     Event.Instance = Active.Instance;
     Event.Encounter = Active.Encounter;
     Event.Other = Active.Target.Get();
@@ -288,7 +287,7 @@ void UGHActions::AdvanceMelee(int64 Time, bool bInterrupt)
         if (!IsValid(this) || !IsValid(&Pawn) || Active.Instance != Instance) return false;
         const bool bTargetValid = Active.Shape.bSword || (Receiver && Active.Target.Get() == Locked &&
             Receiver->Encounter() == Active.Encounter && GH::Combat::Eligible(Locked, Pawn));
-        if (bTargetValid && Frame.Instance == Instance && LifeId == Active.Life && ControlsStrike(Pawn, Frame.OriginPress) &&
+        if (bTargetValid && Frame.Instance == Instance && Active.Epoch.Matches(Pawn) && ControlsStrike(Pawn, Frame.OriginPress) &&
             !GH::Planet::Protected(*GetWorld(), Pawn.GetActorLocation()) &&
             Pawn.Health() > 0 && !Pawn.Mount().IsMounted() && Pawn.GetTraversal() == EGHTraversal::None &&
             Active.Shape.Matches(Pawn)) return true;

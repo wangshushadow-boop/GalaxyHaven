@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Action/GHActorIntent.h"
 #include "GHImpactEvent.generated.h"
 
 class AActor;
@@ -22,14 +23,16 @@ struct FGHMeleeControl
 
 // 只传已经提交的结果。反击由受击玩家发布，其余由出手玩家发布。
 USTRUCT()
-struct GALAXYHAVENGAMEPLAY_API FGHImpactEvent
+struct GALAXYHAVENGAMEPLAY_API FGHImpactEvent : public FGHActionEpoch
 {
     GENERATED_BODY()
+    FGHImpactEvent() = default;
+    explicit FGHImpactEvent(const FGHActionEpoch& Epoch) : FGHActionEpoch(Epoch) {}
+
     UPROPERTY() EGHImpactSource Source = EGHImpactSource::Melee;
     UPROPERTY() EGHImpactOutcome Outcome = EGHImpactOutcome::Hit;
     UPROPERTY() EGHMissReason Reason = EGHMissReason::None;
     UPROPERTY() TObjectPtr<AActor> Other;
-    UPROPERTY() int32 Life = 0;
     UPROPERTY() int32 Encounter = 0;
     UPROPERTY() int32 Instance = 0;
     UPROPERTY() int32 OriginPress = 0;

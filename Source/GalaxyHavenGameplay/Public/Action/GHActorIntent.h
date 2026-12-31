@@ -35,6 +35,8 @@ struct GALAXYHAVENGAMEPLAY_API FGHActorIntent : public FGHActionEpoch
     static FGHActorIntent From(const AActor* Controller);
     void Capture(AGHPlanetCharacter& Actor) { *this = FGHActorIntent(Actor); }
     bool Matches(const AGHPlanetCharacter& Actor) const;
+    // 内部回调只持有原角色快照。控制器收取的请求仍须用 Resolve 核对发送者。
+    AGHPlanetCharacter* Current() const;
     AGHPlanetCharacter* Resolve(const AActor* Controller) const;
     bool operator==(const FGHActorIntent& Other) const
     {

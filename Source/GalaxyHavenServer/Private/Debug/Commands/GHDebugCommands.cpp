@@ -53,12 +53,6 @@ namespace
     }
 }
 
-AGHPlanetCharacter* FGHDebugCommands::FOverride::Current() const
-{
-    auto* Pawn = Actor.Source.Get();
-    return Pawn && Actor.Matches(*Pawn) ? Pawn : nullptr;
-}
-
 bool FGHDebugCommands::OwnsClock(const UWorld* World) const
 {
     return ClockWorld.Get() == World && (bPaused || PreviousScale.IsSet());
@@ -139,7 +133,7 @@ FGHDebugReply FGHDebugCommands::Run(APlayerController& Operator, const FGHDebugB
     if (bSprint || Is(TEXT("Invincible")) || Is(TEXT("InfiniteStamina")) || Is(TEXT("Fly")))
     {
         if (!bSprint && !bSwitch) return Invalid();
-        Effects.RemoveAll([](const FOverride& Entry){ return !Entry.Current(); });
+        Effects.RemoveAll([](const FOverride& Entry){ return !Entry.Actor.Current(); });
         auto* Active = Effects.FindByPredicate([&](const FOverride& Entry){ return Entry.Actor == Batch.Actor; });
         if (!Active)
         {
@@ -222,7 +216,7 @@ void FGHDebugCommands::Close()
 {
     for (const auto& Entry : Effects)
     {
-        auto* Pawn = Entry.Current();
+        auto* Pawn = Entry.Actor.Current();
         if (!Pawn) continue;
         if (Entry.bInvincible) Pawn->Actions().InvincibleLife = 0;
         if (Entry.bEndless) Pawn->Actions().InfiniteStaminaLife = 0;

@@ -31,6 +31,12 @@ bool FGHActorIntent::Matches(const AGHPlanetCharacter& Actor) const
     return Source.Get() == &Actor && FGHActionEpoch::Matches(Actor);
 }
 
+AGHPlanetCharacter* FGHActorIntent::Current() const
+{
+    auto* Pawn = Source.Get();
+    return Pawn && FGHActionEpoch::Matches(*Pawn) ? Pawn : nullptr;
+}
+
 AGHPlanetCharacter* FGHActorIntent::Resolve(const AActor* Controller) const
 {
     auto* Pawn = ControlledPawn(Controller);

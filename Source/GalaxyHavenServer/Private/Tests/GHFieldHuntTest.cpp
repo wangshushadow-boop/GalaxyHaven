@@ -15,6 +15,7 @@
 #include "Quest/GHQuestPlans.h"
 #include "Misc/AutomationTest.h"
 #include "Planet/GHPlanetCharacter.h"
+#include "Players/GHOnlineSession.h"
 #include "Planet/GHWildBeast.h"
 #include "Tests/AutomationCommon.h"
 
@@ -22,7 +23,7 @@ namespace
 {
     // 仅在同一专服帧内替换测试玩家的委托。退出时恢复原野外任务，训练兽不会留在联机场景中。
     bool TrainingRecovery(FAutomationTestBase& Test, AGHPlanetCharacter& Pawn, UGHPlayerSession& Session,
-        const UGHWorldCatalogs& Catalogs)
+        AGHPlanetCharacter& Peer, UGHPlayerSession& PeerSession, const UGHWorldCatalogs& Catalogs)
     {
         using R = EGHResult;
         auto* Camp = Session.State().Camp.Get();
@@ -34,6 +35,7 @@ namespace
         Training.Camp = Camp;
         if (!Test.TestTrue(TEXT("接取训练兽委托"),
             GH::Quests::AcceptQuest(Training.Journal.Quest, Catalogs.Quests().Find(5001)) == R::Success)) return false;
+        auto PeerTraining = Training;
         Session.ReleasePlayer(Saved);
         Session.RestorePlayer(MoveTemp(Training));
         ON_SCOPE_EXIT
@@ -53,16 +55,53 @@ namespace
             return !Beast.Health();
         };
         const auto& J = Session.State();
+        TArray<FGHActorIntent> Credits;
         {
+            const auto Hook = AGHTrainingBeast::Defeated.AddLambda([&](AGHTrainingBeast& Beast, const TArray<FGHActorIntent>& Members)
+            {
+                if (&Beast == Camp->Beast) Credits = Members;
+            });
+            ON_SCOPE_EXIT { AGHTrainingBeast::Defeated.Remove(Hook); };
             TGuardValue<TArray<uint32>> Invalid(Table->Weights, TArray<uint32>{});
             if (!Test.TestTrue(TEXT("训练兽抽取失败保留资格且不写进度"),
                 Kill() && Session.RewardQueue().HasDeferred() && J.Revision == 1 && !J.Loot.Pending && !J.Quest.Get(5001).Progress))
                 return false;
         }
+        if (!Test.TestTrue(TEXT("击败资格绑定原控制期"), Credits.Num() == 1 && Credits[0].Current() == &Pawn))
+            return false;
+        {
+            // 让同营地、同委托的另一名在线玩家接管同一角色，再交付原广播，不依赖多播监听顺序。
+            auto* First = Pawn.GetController();
+            auto* Second = Peer.GetController();
+            FGHSessionSnapshot SavedPeer;
+            PeerSession.ReleasePlayer(SavedPeer);
+            PeerSession.RestorePlayer(MoveTemp(PeerTraining));
+            First->UnPossess();
+            Second->UnPossess();
+            Second->Possess(&Pawn);
+            ON_SCOPE_EXIT
+            {
+                Second->UnPossess();
+                FGHSessionSnapshot Discard;
+                PeerSession.ReleasePlayer(Discard);
+                PeerSession.RestorePlayer(MoveTemp(SavedPeer));
+                Second->Possess(&Peer);
+                First->Possess(&Pawn);
+            };
+            const auto& Other = PeerSession.State();
+            if (!Test.TestTrue(TEXT("接管者在线，只有控制代次已改变"),
+                GH::Players::FindOnlineSession(&Pawn, Pawn.GetWorld()) == &PeerSession && Other.Camp == Camp &&
+                Credits[0].Life == Pawn.Actions().Life() && !Credits[0].Current())) return false;
+            AGHTrainingBeast::Defeated.Broadcast(*Camp->Beast, Credits);
+            if (!Test.TestTrue(TEXT("换控后旧击败不发进度、掉落或补发权益"),
+                Other.Revision == 1 && !Other.Quest.Get(5001).Progress && !Other.Loot.Pending &&
+                !PeerSession.RewardQueue().HasDeferred())) return false;
+        }
         FGHSessionSnapshot Offline;
         Session.ReleasePlayer(Offline);
         Session.RestorePlayer(MoveTemp(Offline));
-        AGHTrainingBeast::Defeated.Broadcast(*Camp->Beast, TArray<AGHPlanetCharacter*>{&Pawn});
+        AGHTrainingBeast::Defeated.Broadcast(*Camp->Beast, Credits);
+        AGHTrainingBeast::Defeated.Broadcast(*Camp->Beast, TArray<FGHActorIntent>{FGHActorIntent(Pawn)});
         if (!Test.TestTrue(TEXT("恢复会话补发一次，重放同次训练兽击败不再入队"),
             !Session.RewardQueue().HasDeferred() && J.Revision == 2 && J.Quest.Get(5001).Stage == EGHQuest::Ready &&
             J.Loot.Pending == 1 && J.Loot.TableId == 7001 && J.LootChanged == 2)) return false;
@@ -178,7 +217,7 @@ bool FGHFieldHuntTest::RunTest(const FString&)
         }
         else
         {
-            if (!TrainingRecovery(*this, *Players[0].Pawn, *Players[0].Session, Catalogs)) return true;
+            if (!TrainingRecovery(*this, *Players[0].Pawn, *Players[0].Session, *Players[1].Pawn, *Players[1].Session, Catalogs)) return true;
             for (const auto& Player : Players)
             {
                 if (!TestTrue(TEXT("接单后无初始进度和待领掉落"), Player.Journal->Quest.Get(5191).MonsterId == 6101 &&

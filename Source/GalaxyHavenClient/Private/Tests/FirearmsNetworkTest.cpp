@@ -9,6 +9,7 @@
 #include "EngineUtils.h"
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "Inventory/GHInventoryComponent.h"
@@ -164,6 +165,23 @@ namespace GH::FirearmTest
                 // 首枪直接左键，验证从未按下右键也能命中。
                 if (Index == 0)
                 {
+                    if (!Ranged.CanPredictShot()) return false;
+                    if (Peer->Ranged().ControlRecovery.Epoch.Control) return Fail(TEXT("旁观者收到了持有者的冷却快照"));
+                    const auto Epoch = FGHActionEpoch(*Local);
+                    const double At = World->GetGameState()->GetServerWorldTimeSeconds();
+                    const uint32 Before = Ranged.GunRequest;
+                    auto& Recovery = Ranged.ControlRecovery;
+                    TGuardValue<FGHRangedRecovery> Restore(Recovery, FGHRangedRecovery{Epoch, At + .6, At + .3});
+                    Ranged.UseFirearm(Beast->GetActorLocation());
+                    if (Before != Ranged.GunRequest || !FMath::IsNearlyEqual(Ranged.BowCooldown(), .6))
+                        return Fail(TEXT("重绑后提前开火或弓的剩余间隔不符"));
+                    Recovery.GunUntil = At - .1;
+                    Recovery.Epoch.Control--;
+                    Ranged.UseFirearm(Beast->GetActorLocation());
+                    if (Ranged.BowCooldown() || Before != Ranged.GunRequest) return Fail(TEXT("使用了旧控制期快照"));
+                    Recovery.Epoch = {Epoch.Control, Epoch.Life - 1};
+                    Ranged.UseFirearm(Beast->GetActorLocation());
+                    if (Ranged.BowCooldown() || Before != Ranged.GunRequest) return Fail(TEXT("使用了旧生命快照"));
                     Step = EStep::Fire;
                     break;
                 }

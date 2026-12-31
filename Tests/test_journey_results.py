@@ -88,7 +88,7 @@ class JourneyResultsTest(unittest.TestCase):
         self.assertIn("-GHAllItems", flags("Firearms"))
         self.assertEqual(flags("AntiGravity"), ["-GHPlanet=A1", "-GHAllItems", "-GHWildPeace"])
         self.assertIn("Planet.GravityCell", SERVER_CASES["Server"])
-        for case in ("ShipPilot", "FarmAuthority"):
+        for case in ("ShipPilot", "FarmAuthority", "WorkTransfer"):
             self.assertEqual(flags(case), [f"-ExecCmds=Automation Now;RunTests ^GalaxyHaven.Server.{case}$"])
         self.assertNotIn("-GHPlanet=H1", flags("HubProtection"))
 

@@ -108,12 +108,25 @@ bool FGHArcheryTest::RunTest(const FString&)
         Ranged.ServerEndBow_Implementation(Previous, 9, true, Ranged.ShotOrigin() + Aim * 800.);
         if (!TestTrue(TEXT("换控时松弦尚在等待起拉"), Ranged.PendingBowTarget.IsSet())) return false;
         const FGHActorIntent FirstLoadout(*Pawn);
+        const double RebindAt = World->GetTimeSeconds();
+        Ranged.NextShot = RebindAt + .6;
+        Ranged.NextFire = RebindAt + .3;
+        PC->UnPossess();
+        PC->Possess(Pawn);
+        Pawn->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+        const auto& Recovery = Ranged.ControlRecovery;
+        if (!TestTrue(TEXT("同人重绑撤销旧松弦，弓枪保留原冷却终点"), !Previous.Matches(*Pawn) &&
+            !Ranged.PendingBowTarget && Recovery.Epoch.Matches(*Pawn) && Recovery.Epoch.Life == Previous.Life &&
+            Recovery.BowUntil == RebindAt + .6 && Recovery.GunUntil == RebindAt + .3 &&
+            Ranged.NextShot == Recovery.BowUntil && Ranged.NextFire == Recovery.GunUntil &&
+            Hands.SetHeldEntry(GH::Pack::EEntry::Bow) && Ranged.DrawBlock(Aim) == EGHBowBlock::Cooldown)) return false;
         Other->Possess(Pawn);
         Pawn->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
         const FGHActionEpoch Current(*Pawn);
         Hands.ServerCarry_Implementation(Previous, true);
         Ranged.ServerBeginBow_Implementation(Previous, 10, Seat.SeatRevision(), Aim);
         if (!TestTrue(TEXT("接管清空旧姿态，首个弓箭编号可用"), Current != Previous &&
+            Recovery.Epoch == Current && !Recovery.BowUntil && !Recovery.GunUntil && !Ranged.NextShot && !Ranged.NextFire &&
             !Hands.IsCarrying() && Hands.HeldItem() == EGHHeldItem::Empty && !Ranged.PendingBowTarget &&
             Hands.SetHeldEntry(GH::Pack::EEntry::Bow) && Begin(1))) return false;
         Ranged.ServerEndBow_Implementation(Previous, 1, false, FVector::ZeroVector);
@@ -293,7 +306,8 @@ bool FGHArcheryTest::RunTest(const FString&)
                 Pawn->ReceiveCounterattack(*Target, Hit);
                 Pawn->ReturnToLanding();
                 Pawn->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
-                if (!TestTrue(TEXT("同一控制期复活仍持原弓"), Pawn->ControlId() == Downed.Control &&
+                if (!TestTrue(TEXT("同一控制期复活更新冷却快照并保留原弓"), Gear.ControlRecovery.Epoch.Matches(*Pawn) &&
+                    Pawn->ControlId() == Downed.Control &&
                     Pawn->Actions().Life() == Downed.Life + 1 && Pawn->HeldItem() == EGHHeldItem::Bow)) return true;
                 auto& Held = Pawn->Hands();
                 Held.ServerEquip_Implementation(FGHActionEpoch(*Pawn), uint8(GH::Pack::EEntry::Empty), 0, 0);

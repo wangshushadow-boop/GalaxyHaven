@@ -10,29 +10,30 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Home/GHHome.h"
 #include "Misc/AutomationTest.h"
-#include "Misc/CommandLine.h"
 #include "Planet/GHGroundTransfer.h"
 #include "Planet/GHPlanetCatalog.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Players/GHCharacterRecord.h"
 #include "Production/GHFarmRules.h"
 #include "Tests/AutomationCommon.h"
+#include "Tests/GHPlayerSave.h"
+#include "Tests/GHWorkRequest.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHFarmAuthorityTest, "GalaxyHaven.Server.FarmAuthority",
     EAutomationTestFlags::ServerContext | EAutomationTestFlags::EngineFilter)
 
 bool FGHFarmAuthorityTest::RunTest(const FString&)
 {
-    FString Save;
-    FGuid Id;
-    if (!FParse::Value(FCommandLine::Get(), TEXT("GHSaveTest="), Save) ||
-        !FGuid::ParseExact(Save, EGuidFormats::Digits, Id) ||
-        !FGHCharacterRecord::Read.IsBound() || !FGHCharacterRecord::Write.IsBound()) return false;
+    if (!GH::PlayerTests::HasIsolatedSave()) return false;
     struct FRun
     {
         double Start = FPlatformTime::Seconds();
         bool bRequested = false;
         FGHActorIntent Departure;
+        FGHProductionOrder Manual;
+        FGHAssetVersion BeforeWork;
+        int32 Wood = 0;
+        int64 Balance = 0;
     };
     const auto Run = MakeShared<FRun>();
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Run]
@@ -88,13 +89,7 @@ bool FGHFarmAuthorityTest::RunTest(const FString&)
                 Bag->CommitSnapshot(MoveTemp(Next), Stock.Revision, Stock.Layout.Version, []{},
                     GH::Inventory::EGrant::Chest) == EGHResult::Success)) return true;
         }
-        if (!Station->InReach(*Pawn))
-        {
-            auto Anchor = Station->GetActorTransform();
-            Anchor.AddToTranslation(-Station->GetActorRightVector() * 140.);
-            GH::Planet::TransferToGround(*Pawn, Anchor, true);
-            return false;
-        }
+        if (!GH::PlayerTests::ReachStation(*Pawn, *Station)) return false;
         if (!bHome)
         {
             auto* Home = PC->FindComponentByClass<UGHHomeComponent>();
@@ -104,7 +99,7 @@ bool FGHFarmAuthorityTest::RunTest(const FString&)
             if (!Run->bRequested)
             {
                 auto Wallet = Log.Wallet;
-                Wallet.Balance = Site->Rent;
+                Wallet.Balance = int64(Site->Rent) + FGHFarmTerms::Current().HirePrice;
                 Session->CommitWallet(Wallet);
                 Home->ServerRequest(HomeId, EGHHomeAction::Rent, TEXT("Home"), Site->Revision, Log.Revision);
                 Run->bRequested = true;
@@ -118,8 +113,42 @@ bool FGHFarmAuthorityTest::RunTest(const FString&)
             Travel->ServerVisit(Before, HomeId, Plan);
             return false;
         }
+        using namespace GH::Inventory;
+        const GH::WorkTests::FParticipant Owner{PC->AuthenticatedSlot(), Pawn, Session, Bag};
+        auto* Journey = PC->FindComponentByClass<UGHJourney>();
         auto* Market = PC->FindComponentByClass<UGHCommerceComponent>();
-        if (!TestNotNull(TEXT("经营入口已注册"), Market)) return true;
+        if (!TestTrue(TEXT("经营与生产入口已注册"), Market && Journey)) return true;
+        if (Run->Manual.Id && Journey->HasPendingWork()) return false;
+        FGHCharacterRecord Saved;
+        const auto ReadHome = [&]
+        {
+            return FGHCharacterRecord::Read.Execute(Host->Seed, Owner.Id, Saved) ? Saved.Assets.Find(HomeId) : nullptr;
+        };
+        const auto Started = [&]
+        {
+            const auto& Job = Log.Production.Places[0].Order;
+            const auto Pending = Log.PendingGrants();
+            return Station->IsOperating() && Job.Id == 1 && Job.Stage == EGHOrder::Running && Job.HomeId == HomeId &&
+                Job.DefinitionId == GH::WorkTests::SawPlank && Job.DurationMs > 0 &&
+                Job.Consumed(Wood) == 2 && Job.Produced(Plank) == 1 && Stock.Quantity(Wood) == Run->Wood - 2 &&
+                Log.Wallet.Balance == Run->Balance && Log.Revision == Run->BeforeWork.Journal + 1 &&
+                Stock.Revision == Run->BeforeWork.Inventory + 1 && Stock.Layout.Version == Run->BeforeWork.Layout + 1 &&
+                Pending.Orders.Num() == 1 && Pending.Orders[0].Delivery.IsValidIndex(Plank) &&
+                Pending.Orders[0].Delivery[Plank] == 1 && Pending.Orders[0].Alternative.IsValidIndex(Wood) &&
+                Pending.Orders[0].Alternative[Wood] == 2;
+        };
+        if (Run->Manual.Id)
+        {
+            const auto& Job = Log.Production.Places[0].Order;
+            TestTrue(TEXT("正式家园代工与手动的投入、产出、工时、交付和退料预留、版本增量一致"),
+                Started() && Job.DurationMs == Run->Manual.DurationMs &&
+                Job.Inputs == Run->Manual.Inputs && Job.Outputs == Run->Manual.Outputs);
+            const auto* Site = ReadHome();
+            TestTrue(TEXT("雇佣和代工均已入库"), Site && Site->Farm.bHired && Site->Places.Num() == 1 &&
+                Site->Places[0].Order.Stage == EGHOrder::Running && Saved.Bag.Quantity(Wood) == Run->Wood - 2 &&
+                Saved.Journal.Wallet.Balance == Run->Balance);
+            return true;
+        }
         Session->EnterCamp(*Station);
         FGHCommerceRequest Order;
         Order.Action = EGHCommerceAction::Farm;
@@ -143,14 +172,41 @@ bool FGHFarmAuthorityTest::RunTest(const FString&)
                 Stock.Chest[GH::Inventory::Soil] == GH::Farm::BuildCost && Order.Assets == FGHAssetVersion(Log, Stock))) return true;
         }
         Market->ServerRequest(Current, Order);
-        TestTrue(TEXT("本次接管以同一报价建田，仅结算一次"), Log.Production.Farm.Field.bBuilt &&
+        if (!TestTrue(TEXT("本次接管以同一报价建田，仅结算一次"), Log.Production.Farm.Field.bBuilt &&
             !Stock.Chest[GH::Inventory::Soil] && Stock.Revision == Order.Assets.Inventory + 1 &&
-            Log.Revision == Order.Assets.Journal + 1);
-        FGHCharacterRecord Saved;
-        const auto* Site = FGHCharacterRecord::Read.Execute(Host->Seed, PC->AuthenticatedSlot(), Saved) ?
-            Saved.Assets.Find(HomeId) : nullptr;
-        TestTrue(TEXT("农田及扣料共同入库"), Site && Site->Farm.Field.bBuilt && Site->Chest == Stock.Chest);
-        return true;
+            Log.Revision == Order.Assets.Journal + 1)) return true;
+        const auto* Site = ReadHome();
+        if (!TestTrue(TEXT("农田及扣料共同入库"), Site && Site->Farm.Field.bBuilt && Site->Chest == Stock.Chest)) return true;
+
+        // 手动和代工均从建田后的同一快照开工。交接会撤销手动计时和占位。
+        FGHOfflinePlayer Baseline, Discard;
+        Session->ReleasePlayer(Baseline.Session);
+        Bag->ReleasePlayer(Baseline.Inventory);
+        Owner.Restore(Baseline.Session, Baseline.Inventory);
+        Run->Wood = Stock.Quantity(Wood);
+        Run->Balance = Log.Wallet.Balance;
+        Run->BeforeWork = FGHAssetVersion(Log, Stock);
+        Journey->ServerAct(Owner.Request(EGHAction::StartRecipe, 1));
+        if (!TestTrue(TEXT("未雇工时由玩家直接开工"), !Log.Production.Farm.bHired && Started())) return true;
+        Run->Manual = Log.Production.Places[0].Order;
+        Session->ReleasePlayer(Discard.Session);
+        Bag->ReleasePlayer(Discard.Inventory);
+        Owner.Restore(MoveTemp(Baseline.Session), MoveTemp(Baseline.Inventory));
+        if (!TestTrue(TEXT("恢复同一授权、材料、工位和版本"), Current.Resolve(PC) == Pawn && Log.Camp == Station &&
+            !Station->IsOperating() && Stock.Quantity(Wood) == Run->Wood && Log.Wallet.Balance == Run->Balance &&
+            Run->BeforeWork == FGHAssetVersion(Log, Stock))) return true;
+        Order.FarmAction = EGHFarmAction::Hire;
+        Order.Assets = Run->BeforeWork;
+        Market->ServerRequest(Current, Order);
+        Run->Balance -= Order.FarmTerms.HirePrice;
+        if (!TestTrue(TEXT("真实雇佣只扣报价，不耗木材，不改变背包布局"), Log.Production.Farm.bHired &&
+            Order.FarmTerms.HirePrice > 0 && Log.Wallet.Balance == Run->Balance && Stock.Quantity(Wood) == Run->Wood &&
+            Log.Revision == Order.Assets.Journal + 1 && Stock.Revision == Order.Assets.Inventory + 1 &&
+            Stock.Layout.Version == Order.Assets.Layout)) return true;
+        Run->BeforeWork = FGHAssetVersion(Log, Stock);
+        Journey->ServerAct(Owner.Request(EGHAction::StartRecipe, 2));
+        return !TestTrue(TEXT("工人到站前不扣料、不开工"), Journey->HasPendingWork() && !Station->IsOperating() &&
+            Run->BeforeWork == FGHAssetVersion(Log, Stock) && Stock.Quantity(Wood) == Run->Wood);
     }));
     return true;
 }

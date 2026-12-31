@@ -9,9 +9,8 @@ UGHActions::FOnImpact UGHActions::Impact;
 FGHImpactEvent FGHImpactEvent::Contact(AGHPlanetCharacter& Pawn, const AActor& Other,
     EGHImpactSource Kind, FVector Position, FVector Direction)
 {
-    FGHImpactEvent Event;
+    FGHImpactEvent Event{FGHActionEpoch(Pawn)};
     Event.Source = Kind;
-    Event.Life = Pawn.Actions().Life();
     Event.Other = const_cast<AActor*>(&Other);
     Event.Encounter = GH::Combat::Generation(&Other);
     if (Kind == EGHImpactSource::Melee || Kind == EGHImpactSource::Practice)
@@ -46,16 +45,22 @@ void UGHActions::PublishImpact(FGHImpactEvent Event)
     UE_LOG(LogTemp, Verbose, TEXT("GHImpact pawn=%s life=%d seq=%lld instance=%d press=%d source=%d segment=%d encounter=%d outcome=%d reason=%d applied=%d ms=%lld"),
         *Pawn->GetName(), Event.Life, Event.EventSeq, Event.Instance, Event.OriginPress, int32(Event.Source),
         Event.Segment, Event.Encounter, int32(Event.Outcome), int32(Event.Reason), Event.Applied, Event.ServerMs);
-    if (Pawn->GetNetConnection()) ClientImpact(Event);
+    // 击败广播可能同步换控。个人反馈只发给原操作者，已生效的公共命中仍对旁观者可见。
+    if (Event.Matches(*Pawn) && Pawn->GetNetConnection()) ClientImpact(Event);
     if (Event.Outcome != EGHImpactOutcome::Miss && Event.Outcome != EGHImpactOutcome::Cancelled &&
         Event.Outcome != EGHImpactOutcome::Evaded)
+    {
+        Event.Control = 0;
         MulticastImpact(Event);
+    }
 }
 
 void UGHActions::ClientImpact_Implementation(const FGHImpactEvent& Event)
 {
     auto* Pawn = CastChecked<AGHPlanetCharacter>(GetOwner());
-    if (GetNetMode() == NM_Client && Pawn->IsLocallyControlled()) Impact.Broadcast(*Pawn, Event);
+    // 生命属性可能晚于回执到达，由表现层等待对应生命。控制期不同则直接丢弃。
+    if (GetNetMode() == NM_Client && Pawn->MatchesControl(Event.Control) && Event.Life >= Life())
+        Impact.Broadcast(*Pawn, Event);
 }
 
 void UGHActions::MulticastImpact_Implementation(const FGHImpactEvent& Event)

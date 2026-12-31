@@ -5,6 +5,7 @@
 #include "Rewards/GHLootTable.h"
 
 class AGHTrainingBeast;
+struct FGHActorIntent;
 
 // Encounter 标识单只怪物的生命。Serial 是同一来源内所有受益者共享的击败序号。
 struct FDefeatEvent
@@ -24,7 +25,7 @@ struct FDefeatEligibility
 class FGHQuestRewards
 {
 public:
-    static void Defeated(AGHTrainingBeast& Beast, const TArray<class AGHPlanetCharacter*>& Players);
+    static void Defeated(AGHTrainingBeast& Beast, const TArray<FGHActorIntent>& Players);
     static void Retry(UGHPlayerSession& Session);
 
 private:

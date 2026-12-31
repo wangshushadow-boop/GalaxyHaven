@@ -4,7 +4,6 @@
 #include "Action/GHActorIntent.h"
 
 #if !UE_BUILD_SHIPPING
-class AGHPlanetCharacter;
 class APlayerController;
 struct FGHDebugBatch;
 struct FGHDebugReply;
@@ -20,7 +19,6 @@ private:
     struct FOverride
     {
         FGHActorIntent Actor;
-        AGHPlanetCharacter* Current() const;
         bool bInvincible = false;
         bool bEndless = false;
         bool bFlight = false;

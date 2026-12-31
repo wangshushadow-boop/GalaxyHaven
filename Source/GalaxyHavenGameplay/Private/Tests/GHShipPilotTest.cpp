@@ -11,23 +11,18 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Misc/AutomationTest.h"
-#include "Misc/CommandLine.h"
-#include "Planet/GHGroundTransfer.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Players/GHCharacterRecord.h"
 #include "Players/GHPlayerSession.h"
 #include "Tests/AutomationCommon.h"
+#include "Tests/GHPlayerSave.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHShipPilotTest, "GalaxyHaven.Server.ShipPilot",
     EAutomationTestFlags::ServerContext | EAutomationTestFlags::EngineFilter)
 
 bool FGHShipPilotTest::RunTest(const FString&)
 {
-    FString Save;
-    FGuid Id;
-    if (!FParse::Value(FCommandLine::Get(), TEXT("GHSaveTest="), Save) ||
-        !FGuid::ParseExact(Save, EGuidFormats::Digits, Id) ||
-        !FGHCharacterRecord::Read.IsBound() || !FGHCharacterRecord::Write.IsBound()) return false;
+    if (!GH::PlayerTests::HasIsolatedSave()) return false;
     struct FRun
     {
         double Start = FPlatformTime::Seconds();
@@ -118,13 +113,7 @@ bool FGHShipPilotTest::RunTest(const FString&)
             const bool bService = Run->Previous.Control && !Run->bServiceChecked;
             auto* Station = AGHFieldStation::StationAt(*World, bService ? EGHStationSite::Service : EGHStationSite::Port);
             if (!Station) continue;
-            if (!Station->InReach(*Pawn))
-            {
-                auto Anchor = Station->GetActorTransform();
-                Anchor.AddToTranslation(-Station->GetActorRightVector() * 140.);
-                GH::Planet::TransferToGround(*Pawn, Anchor, true);
-                return false;
-            }
+            if (!GH::PlayerTests::ReachStation(*Pawn, *Station)) return false;
             if (bService)
             {
                 if (!Move.IsMovingOnGround()) return false;

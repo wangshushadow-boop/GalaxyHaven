@@ -40,8 +40,8 @@ void UGHRangedComponent::UseFirearm(FVector TargetPoint, bool bReload)
 {
     const auto& Pawn = Character();
     const uint8 Entry = Pawn.Hands().HeldEntry();
-    if (!Pawn.CanSendInput() || Pawn.HeldItem()!=EGHHeldItem::Firearm ||
-        GunRequest==uint32(MAX_int32) || GetWorld()->GetTimeSeconds()<NextFire ||
+    if (!CanPredictShot() || Pawn.HeldItem()!=EGHHeldItem::Firearm || GunRequest==uint32(MAX_int32) ||
+        RemainingCooldown(NextFire - GetWorld()->GetTimeSeconds(), ControlRecovery.GunUntil) > 0. ||
         Reloading() || Pawn.Hands().IsCarrying() || !Pawn.Actions().Allows(EGHMotion::Tool)) return;
     // 翻滚等动作可能取消自动装填，空匣再次按开火也能接回换弹。
     const auto* Gun = RangedProfile();

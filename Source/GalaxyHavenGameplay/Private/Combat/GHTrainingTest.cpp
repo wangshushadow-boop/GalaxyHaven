@@ -578,7 +578,7 @@ bool FGHTrainingTest::RunTest(const FString&)
             TGuardValue<TObjectPtr<AGHTrainingBeast>> SwapTarget(Camp->Beast, Distant);
             int32 Defeats = 0, Awards = 0;
             const auto Handle = AGHTrainingBeast::Defeated.AddLambda([&](AGHTrainingBeast& Target,
-                const TArray<AGHPlanetCharacter*>& Members)
+                const TArray<FGHActorIntent>& Members)
             {
                 if (&Target == Distant)
                 {
@@ -953,8 +953,12 @@ bool FGHTrainingTest::RunTest(const FString&)
         Wall->DestroyComponent();
         SwingTo(140);
         TestTrue(TEXT("本段内恢复可达后首次命中"), Beast->Health() == 100);
-        Player->UnPossess();
-        Player->Possess(Walker);
+        const FGHArrowSource InFlight(*Walker);
+        TestTrue(TEXT("原控制期射手有效"), InFlight.Get() == Walker);
+        auto LateHit = FGHImpactEvent::Contact(*Walker, *Beast, EGHImpactSource::Arrow,
+            Beast->GetActorLocation(), FVector::ForwardVector);
+        Rebind();
+        TestTrue(TEXT("同人重控后旧弹道和命中均失效"), !InFlight.Get() && !Beast->Strike(*Walker, 1, LateHit));
         SwingTo(300);
         TestTrue(TEXT("重新控制不恢复旧攻击"), Beast->Health() == 100 && !Moves.Swing.Serial);
 
@@ -1006,9 +1010,12 @@ bool FGHTrainingTest::RunTest(const FString&)
             const auto& Roots = Movement->CurrentRootMotion.PendingAddRootMotionSources;
             const int32 RootCount = Roots.Num();
             const auto Hook = AGHTrainingBeast::Defeated.AddLambda([&](AGHTrainingBeast& Target,
-                const TArray<AGHPlanetCharacter*>&)
+                const TArray<FGHActorIntent>& Members)
             {
-                if (&Target == Beast) Rebind();
+                if (&Target != Beast) return;
+                TestTrue(TEXT("击败资格属于出手时的控制者"), Members.Num() == 1 && Members[0].Current() == Walker);
+                Rebind();
+                TestTrue(TEXT("同人同命重控不能恢复原击败资格"), Members.Num() == 1 && !Members[0].Current());
             });
             if (Evade == M::Dash)
                 TestFalse(TEXT("结算中换控拒绝疾步"), Walker->TryDash(DefaultDash));
@@ -1053,7 +1060,8 @@ bool FGHTrainingTest::RunTest(const FString&)
         Replacement->UnPossess();
         Replacement->Destroy();
         Player->Possess(Walker);
-        TestTrue(TEXT("同一玩家和生命代次的原贡献仍可识别"), Original.Resolve(World->GetTimeSeconds()).Character == Walker);
+        TestTrue(TEXT("原玩家重新接管也不恢复旧贡献"), !Original.Resolve(World->GetTimeSeconds()).Character &&
+            AGHTrainingBeast::FParticipant(*Walker, true).Resolve(World->GetTimeSeconds()).Character == Walker);
 
         const int32 LastEncounter = Beast->Encounter();
         {

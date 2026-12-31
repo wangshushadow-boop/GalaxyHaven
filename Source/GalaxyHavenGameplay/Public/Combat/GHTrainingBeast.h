@@ -1,12 +1,12 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Action/GHActorIntent.h"
 #include "Combat/GHBeast.h"
 #include "Combat/GHTrainingRules.h"
 #include "Combat/GHMonsterCatalog.h"
 #include "GHTrainingBeast.generated.h"
 
-class AController;
 class AGHPlanetCharacter;
 class UGHBeastBrain;
 enum class EGHResult : uint8;
@@ -34,7 +34,7 @@ public:
     virtual FGHCounterInput CounterInput() const override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
 
-    DECLARE_MULTICAST_DELEGATE_TwoParams(FOnDefeated, AGHTrainingBeast&, const TArray<AGHPlanetCharacter*>&);
+    DECLARE_MULTICAST_DELEGATE_TwoParams(FOnDefeated, AGHTrainingBeast&, const TArray<FGHActorIntent>&);
     static FOnDefeated Defeated;
 
     // 表现订阅方只在客户端模块中注册，不在专用服构建模型。
@@ -78,10 +78,8 @@ private:
     struct FParticipant
     {
         FParticipant(AGHPlanetCharacter& Character, bool bMeleeHit);
-        TWeakObjectPtr<AGHPlanetCharacter> Pawn;
-        TWeakObjectPtr<AController> Controller;
-        int32 Life;
-        // 同一控制者的同一生命只登记一次。近战须持续在场，弓箭和枪械按远程命中时限保留。
+        FGHActorIntent Actor;
+        // 同一控制期的同一生命只登记一次。近战须持续在场，弓箭和枪械按远程命中时限保留。
         bool bMelee;
         double RangedUntil = 0.;
         struct FPresence
@@ -93,7 +91,7 @@ private:
         FPresence Resolve(double At, const FVector* Center = nullptr, double RangeSq = 0.) const;
         bool operator==(const FParticipant& Other) const
         {
-            return Pawn == Other.Pawn && Controller == Other.Controller && Life == Other.Life;
+            return Actor == Other.Actor;
         }
     };
     TArray<FParticipant> Participants;

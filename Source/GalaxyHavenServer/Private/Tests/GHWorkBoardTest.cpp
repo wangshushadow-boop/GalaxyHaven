@@ -2,61 +2,36 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "AI/GHWorkApproach.h"
-#include "Data/GHOfferCatalog.h"
 #include "Engine/Engine.h"
 #include "EngineUtils.h"
 #include "Production/GHProductionPlans.h"
 #include "Engine/World.h"
+#include "Facility/GHFieldStation.h"
 #include "Galaxy/GHGalaxyGameState.h"
+#include "Galaxy/GHPlanetTravel.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "Inventory/GHInventoryComponent.h"
+#include "Players/GHOnlineSession.h"
 #include "Players/GHPlayerSession.h"
 #include "Journey/GHJourneyService.h"
 #include "Journey/GHJourneyHandlers.h"
 #include "Production/GHProductionService.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/CommandLine.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "SmartObjectComponent.h"
 #include "SmartObjectSubsystem.h"
 #include "Tests/AutomationCommon.h"
+#include "Tests/GHPlayerSave.h"
+#include "Tests/GHWorkRequest.h"
 
 namespace GH::WorkTests
 {
     using A = EGHAction;
     using R = EGHResult;
     using namespace GH::Inventory;
-    constexpr int32 SawPlank = 2001;
-
-    struct FParticipant
-    {
-        int32 Id;
-        AGHPlanetCharacter* Pawn;
-        UGHPlayerSession* Session;
-        UGHInventoryComponent* Bag;
-
-        FGHJourneyRequest Request(A Action) const
-        {
-            const auto& J = Session->State();
-            const auto& Order = J.Production.Places[0].Order;
-            FGHJourneyRequest Intent;
-            Intent.Motion.Capture(*Pawn);
-            Intent.Action = Action;
-            Intent.Journal = J.Revision;
-            Intent.OrderId = Order.Id;
-            Intent.OrderStage = Order.Stage;
-            Intent.Inventory = Bag->GetSnapshot().Revision;
-            Intent.Layout = Bag->GetSnapshot().Layout.Version;
-            if (Action == A::StartRecipe)
-            {
-                auto* World = Session->GetWorld();
-                Intent.DefinitionId = SawPlank;
-                Intent.CatalogVersion = Journey::SelectDefinition(*World->GetGameState<AGHGalaxyGameState>(), Action, SawPlank).Version;
-                Intent.PriceVersion = Offers::QuoteVersion(Action, World, Intent.CatalogVersion);
-            }
-            return Intent;
-        }
-    };
 
     static bool Reserved(const FGHJournal& J)
     {
@@ -104,8 +79,7 @@ namespace GH::WorkTests
         TWeakObjectPtr<AGHPlanetCharacter> First, Second;
         TWeakObjectPtr<UGHPlayerSession> Owner;
         int32 Journal = 0, Inventory = 0, Layout = 0, InitialWood = 0;
-        TOptional<FWorkAssignment> Abandoned;
-        TOptional<FWorkAssignment> Expiring;
+        TOptional<FWorkAssignment> Abandoned, Expiring, ExpiringReceipt;
         FGHProductionOrder Manual;
         bool bCancelled = false, bWalking = false, bArrived = false;
 
@@ -295,7 +269,8 @@ bool FGHWorkBoardTest::RunTest(const FString&)
             --Wrong.Motion.Life;
             if (!TestTrue(TEXT("旧生命请求不能开工"), FGHJourneyService::Decide(Session, Wrong) == R::Stale)) return true;
 
-            const auto Job = Board.Authorize(Session, First, Camp, A::StartRecipe, SawPlank);
+            // 同帧重放有效，三秒完工时原会话仍在线，但回执已过期。
+            const auto Job = Board.Authorize(Session, First, Camp, A::StartRecipe, SawPlank, 1.);
             if (!TestTrue(TEXT("开工授权绑定会话与工人"), Job && !Board.TryClaim(Job->JobId, Second) &&
                 !Board.Revoke(*Observer.Session, Job->JobId))) return true;
             const auto Old = Board.TryClaim(Job->JobId, First);
@@ -303,7 +278,8 @@ bool FGHWorkBoardTest::RunTest(const FString&)
                 !Board.TryClaim(Job->JobId, First) && !Board.TryClaim(Job->JobId, Second) &&
                 Board.TryOccupy(Old->Claim) && Board.Release(Old->Claim) &&
                 Board.Reassign(Session, Job->JobId, Second))) return true;
-            const auto Start = Board.TryClaim(Job->JobId, Second);
+            Run->ExpiringReceipt = Board.TryClaim(Job->JobId, Second);
+            const auto& Start = Run->ExpiringReceipt;
             if (!TestTrue(TEXT("旧工人不能释放或提交新认领"), Start && Board.TryOccupy(Start->Claim) &&
                 !Board.Release(Old->Claim) && Execute(*Old) == R::Stale)) return true;
 
@@ -367,7 +343,8 @@ bool FGHWorkBoardTest::RunTest(const FString&)
         if (!TestTrue(TEXT("开工会话与领取工人保持有效"), Run->Owner.Get() == &Session && Run->Second.IsValid()))
             return true;
         if (Workplace.Order.Stage == EGHOrder::Running) return false;
-        if (!TestTrue(TEXT("销毁与过期任务不能提交，原工单按真实时钟完工"), Execute(*Run->Abandoned) == R::Stale &&
+        if (!TestTrue(TEXT("销毁与过期任务不能提交，回执过期不影响完工"), Execute(*Run->Abandoned) == R::Stale &&
+            Run->ExpiringReceipt && Execute(*Run->ExpiringReceipt) == R::Stale &&
             Run->Expiring && Execute(*Run->Expiring) == R::Stale && !Board.Release(Run->Expiring->Claim) &&
             Workplace.Order.Stage == EGHOrder::Ready && J.Revision == Run->Journal + 2 && !Camp.IsOperating() &&
             !Bag.Quantity(Plank) && Bag.Revision == Run->Inventory + 1)) return true;
@@ -428,9 +405,7 @@ bool FGHWorkBoardTest::RunTest(const FString&)
         FGHPlayerInventory Stock;
         Session.ReleasePlayer(Saved);
         Owner.Bag->ReleasePlayer(Stock);
-        Owner.Bag->RestorePlayer(FGHPlayerInventory(Stock));
-        Session.RestorePlayer(FGHSessionSnapshot(Saved));
-        Owner.Bag->BindEquipment(*Owner.Pawn);
+        Owner.Restore(Saved, Stock);
         if (!TestTrue(TEXT("交接后旧票不能扣料，已完成回执不跨会话重放"),
             Execute(*Previous) == R::Stale && Execute(*Full) == R::Stale && Bag.Revision == Run->Inventory + 4 &&
             J.Revision == Run->Journal + 3 && !Camp.IsOperating())) return true;
@@ -455,13 +430,112 @@ bool FGHWorkBoardTest::RunTest(const FString&)
         FGHPlayerInventory Inventory;
         Session.ReleasePlayer(Discard);
         Owner.Bag->ReleasePlayer(Inventory);
-        Owner.Bag->RestorePlayer(MoveTemp(Stock));
         auto& Farm = Saved.Journal.Production.Farm;
         Farm.Field.bBuilt = Farm.bHired = true;
         Farm.ChangedAt = 1;
-        Farm.MaterialLimit = Bag.MaterialLimit;
-        Session.RestorePlayer(MoveTemp(Saved));
-        Owner.Bag->BindEquipment(*Owner.Pawn);
+        Farm.MaterialLimit = Stock.Snapshot.MaterialLimit;
+        Owner.Restore(MoveTemp(Saved), MoveTemp(Stock));
+        return false;
+    }));
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHWorkTransferTest, "GalaxyHaven.Server.WorkTransfer",
+    EAutomationTestFlags::ServerContext | EAutomationTestFlags::EngineFilter)
+
+bool FGHWorkTransferTest::RunTest(const FString&)
+{
+    using namespace GH::WorkTests;
+    if (!GH::PlayerTests::HasIsolatedSave()) return false;
+
+    struct FTransfer
+    {
+        double Start = FPlatformTime::Seconds();
+        TWeakObjectPtr<AGHPlanetCharacter> Worker;
+        TOptional<FWorkAssignment> Started, Pending;
+        int32 InitialWood = 0;
+        ~FTransfer() { if (Worker.IsValid()) Worker->Destroy(); }
+    };
+    const auto Run = MakeShared<FTransfer>();
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Run]
+    {
+        if (FPlatformTime::Seconds() - Run->Start > 150.)
+        {
+            AddError(TEXT("等待主星工单完工或跨星交接超时"));
+            return true;
+        }
+        for (const auto& Context : GEngine->GetWorldContexts())
+        {
+            auto* World = Context.World();
+            if (!World || World->GetNetMode() != NM_DedicatedServer) continue;
+            auto* PC = World->GetFirstPlayerController();
+            auto* Pawn = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
+            auto* Session = GH::Players::FindOnlineSession(Pawn, World);
+            const auto* Game = World->GetGameState<AGHGalaxyGameState>();
+            if (!Session || !Game) continue;
+            const auto& Planet = Game->GetChart().Generation.PlanetId;
+            if (Planet != (Run->Pending ? TEXT("A1") : TEXT("C"))) continue;
+            const auto* Bag = PC->FindComponentByClass<UGHInventoryComponent>();
+            if (!TestNotNull(TEXT("跨星角色持有背包"), Bag)) return true;
+            const auto& Stock = Bag->GetSnapshot();
+            const auto& J = Session->State();
+            if (Run->Pending)
+            {
+                const auto& Away = J.Production.Away;
+                if (!TestTrue(TEXT("新星会话保留主星成品预留，仅扣一次原料"),
+                    Session != Run->Pending->Ticket.Session.Get() && Away.Num() == 1 &&
+                    Away[0].Id == Run->Pending->Ticket.OrderId && Away[0].Stage == EGHOrder::Ready &&
+                    Stock.Quantity(Wood) == Run->InitialWood - 2 && !Stock.Quantity(Plank))) return true;
+                const auto Before = Stock;
+                const auto Journal = J;
+                for (const auto* Old : {&Run->Started.GetValue(), &Run->Pending.GetValue()})
+                {
+                    TestTrue(TEXT("跨星后旧开工回执和待领取票均失效"), Execute(*Old) == R::Stale);
+                    auto Rebound = *Old;
+                    Rebound.Ticket.Session = Session;
+                    Rebound.Ticket.Binding = Session->BindingId();
+                    Rebound.Ticket.Employer.Capture(*Pawn);
+                    TestTrue(TEXT("替换雇主会话也不能使用旧票"), Execute(Rebound) == R::Stale);
+                }
+                TestTrue(TEXT("跨星拒绝不改变库存、工单或日志"),
+                    FGHInventorySnapshot::StaticStruct()->CompareScriptStruct(&Before, &Stock, 0) &&
+                    FGHJournal::StaticStruct()->CompareScriptStruct(&Journal, &J, 0));
+                return true;
+            }
+            auto* Camp = AGHFieldStation::StationAt(*World, EGHStationSite::Service);
+            auto* Target = Run->Started ? AGHFieldStation::StationAt(*World, EGHStationSite::Port) : Camp;
+            if (!Camp || !Target || !Pawn->Actions().Allows(EGHMotion::Interact)) return false;
+            if (!GH::PlayerTests::ReachStation(*Pawn, *Target)) return false;
+            if (!Pawn->GetCharacterMovement()->IsMovingOnGround()) return false;
+            if (!Run->Started)
+            {
+                Session->EnterCamp(*Camp);
+                Run->Worker = AtSlot(*Camp, 60.);
+                Run->InitialWood = Stock.Quantity(Wood);
+            }
+            else if (J.Production.Places[0].Order.Stage == EGHOrder::Running) return false;
+            auto* System = World->GetSubsystem<UGHWorkSubsystem>();
+            auto* Worker = Run->Worker.Get();
+            if (!TestTrue(TEXT("主星工作板和工人就绪"), System && Worker && Camp->InReach(*Worker))) return true;
+            auto& Board = System->Board();
+            const auto Ticket = Board.Authorize(*Session, *Worker, *Camp, Run->Started ? A::Collect : A::StartRecipe,
+                SawPlank, 180.);
+            if (!TestTrue(TEXT("主星签发工作票"), Ticket.IsSet())) return true;
+            auto& Job = Run->Started ? Run->Pending : Run->Started;
+            Job = Board.TryClaim(Ticket->JobId, *Worker);
+            if (!TestTrue(TEXT("主星工人认领并占位"), Job && Board.TryOccupy(Job->Claim))) return true;
+            if (!Run->Pending)
+                return !TestTrue(TEXT("主星开工扣料"), Execute(*Job) == R::Success &&
+                    Stock.Quantity(Wood) == Run->InitialWood - 2);
+            auto* Travel = PC->FindComponentByClass<UGHPlanetTravel>();
+            if (!TestTrue(TEXT("出发前开工可重放，成品尚未领取"), Travel && Execute(*Run->Started) == R::Success &&
+                Job->Snapshot.OrderStage == EGHOrder::Ready && !Stock.Quantity(Plank))) return true;
+            FGHFlightPlan Plan;
+            Plan.Quantity = GH::Transit::Payload(Stock, J);
+            // 候船短于五秒认领期，实际离港、存档和新星登录仍由正式交接处理。
+            Travel->ScheduleDeparture(FGHActorIntent(*Pawn), TEXT("A1"), Plan, 1);
+            return !TestTrue(TEXT("已进入跨星候船"), Travel->IsBoarding());
+        }
         return false;
     }));
     return true;

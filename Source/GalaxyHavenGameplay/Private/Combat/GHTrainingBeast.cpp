@@ -224,7 +224,7 @@ bool AGHTrainingBeast::CanReach(const AGHPlanetCharacter& Character) const
 }
 
 AGHTrainingBeast::FParticipant::FParticipant(AGHPlanetCharacter& Character, bool bMeleeHit)
-    : Pawn(&Character), Controller(Character.GetController()), Life(Character.Actions().Life()), bMelee(bMeleeHit)
+    : Actor(Character), bMelee(bMeleeHit)
 {
 }
 
@@ -232,14 +232,13 @@ AGHTrainingBeast::FParticipant::FPresence AGHTrainingBeast::FParticipant::Resolv
     double At, const FVector* Center, double RangeSq) const
 {
     using namespace gametools::combat;
-    auto* Character = Pawn.Get();
-    if (!Character || !Character->IsPlayerControlled() || Character->GetController() != Controller.Get() ||
-        Character->Health() <= 0) return {};
+    auto* Character = Actor.Current();
+    if (!Character || !Character->IsPlayerControlled() || Character->Health() <= 0) return {};
 
-    const Contribution Hit{Life, Character->Actions().Life(), At, RangedUntil,
+    const Contribution Hit{Actor.Life, Character->Actions().Life(), At, RangedUntil,
         Center ? FVector::DistSquared(Character->GetActorLocation(), *Center) : 0., RangeSq, Deadline::Exclusive};
     const bool bRanged = qualifies_for_credit(Hit);
-    if (!bRanged && !(bMelee && Hit.same_life())) return {};
+    if (!bRanged && !bMelee) return {};
     return {Character, bRanged};
 }
 
@@ -269,14 +268,14 @@ void AGHTrainingBeast::RecordHit(AGHPlanetCharacter& Character, int32 Applied, b
 
 void AGHTrainingBeast::NotifyDefeat(AGHPlanetCharacter&, double DefeatTime)
 {
-    TArray<AGHPlanetCharacter*> Eligible;
+    TArray<FGHActorIntent> Eligible;
     // 贡献时限按致命伤时刻判断，控制权、生命代次和距离按结算现场复核。
     const double RewardSq = FMath::Square(GH::Debug::Read(GetWorld(), EGHParam::TrainReward));
     const FVector Center = GetActorLocation();
     for (const auto& Player : Participants)
     {
         const auto [Pawn, bRanged] = Player.Resolve(DefeatTime, &Center, RewardSq);
-        if (Pawn && (bRanged || CanReach(*Pawn))) Eligible.Add(Pawn);
+        if (Pawn && (bRanged || CanReach(*Pawn))) Eligible.Add(Player.Actor);
     }
     Participants.Reset();
     Targets.Reset();

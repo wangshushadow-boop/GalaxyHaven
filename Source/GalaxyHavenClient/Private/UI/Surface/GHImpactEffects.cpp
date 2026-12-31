@@ -414,8 +414,7 @@ void SGHPlanetView::DrawImpacts(const FGHCameraProjection& Projection, const FGe
     const auto Measure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
     for (const auto& Cue : Cues)
     {
-        if (!Cue.Pawn.IsValid() || !Cue.Other.IsValid() || Cue.Pawn->Actions().Life()!=Cue.Life ||
-            GH::Combat::Generation(Cue.Other.Get())!=Cue.Encounter) continue;
+        if (!Cue.IsCurrent()) continue;
         auto* Target = Cue.bIncoming ? static_cast<AActor*>(Cue.Pawn.Get()) : Cue.Other.Get();
         const FVector Point = Target->GetActorTransform().TransformPosition(Cue.LocalPoint);
         FVector2f Center;

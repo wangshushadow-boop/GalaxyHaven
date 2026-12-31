@@ -44,7 +44,7 @@ bool AGHBeast::Strike(AGHPlanetCharacter& Pawn, int32 Power, FGHImpactEvent& Eve
 {
     using namespace gametools::combat;
     if (!HasAuthority() || Health() <= 0 || Pawn.Health() <= 0 || DrainBp < 0 || DrainBp > full_bp ||
-        Event.Encounter != Encounter() || Event.Life != Pawn.Actions().Life() ||
+        Event.Encounter != Encounter() || !Event.Matches(Pawn) ||
         GH::Planet::Protected(*GetWorld(), GetActorLocation())) return false;
     const DamagePart Parts[]{{Power}};
     const auto Hit = resolve_strike({Parts}, {Health()});
@@ -66,7 +66,7 @@ void AGHBeast::CommitHit(AGHPlanetCharacter& Pawn, const gametools::combat::Stri
 
     // 每个目标只按实扣生命取整。击败回调可能重入或清空攻击者动作，须先完成本击恢复。
     if (DrainBp && Hit.applied > 0 && Event.Source == EGHImpactSource::Melee &&
-        Event.bSword && Event.Life == Pawn.Actions().Life())
+        Event.bSword && Event.Matches(Pawn))
         Pawn.DrainHealth(Hit.applied, DrainBp);
     if (Hit.downed_now)
     {
@@ -78,10 +78,10 @@ void AGHBeast::CommitHit(AGHPlanetCharacter& Pawn, const gametools::combat::Stri
 void AGHBeast::RangedHit(AGHPlanetCharacter& Pawn, FVector Point,
     int32 Power, int32 ShotId, EGHImpactSource Source, FVector Direction, bool bHeavy, const FGHArrowEffect& Effect)
 {
-    if (!HasAuthority() || Power < 0 || (Source != EGHImpactSource::Arrow && Source != EGHImpactSource::Firearm) ||
-        !SettleEffects()) return;
-    // 以实际弹道计算受力方向。箭离弦后即使射手绕到背面或换枪，也不改变这一击。
+    if (!HasAuthority() || Power < 0 || (Source != EGHImpactSource::Arrow && Source != EGHImpactSource::Firearm)) return;
+    // 补算毒伤可能触发击败回调，必须先记录原射手及目标代次。
     auto Event = FGHImpactEvent::Contact(Pawn, *this, Source, Point, -Direction);
+    if (!SettleEffects() || !IsValid(&Pawn)) return;
     Event.Instance = ShotId;
     const double Now = GetWorld()->GetTimeSeconds();
     const bool bContinue = RangedEncounter == Encounter() && Now <= RangedChainUntil;
@@ -99,7 +99,8 @@ void AGHBeast::RangedHit(AGHPlanetCharacter& Pawn, FVector Point,
             {360, 72, 650, 12, true}
         };
         ApplyControl(Direction, Hits[Event.Tier]);
-        if (Source == EGHImpactSource::Arrow && Effect.Kind == FGHArrowEffect::EKind::Poison && Effect.Valid())
+        if (Source == EGHImpactSource::Arrow && Effect.Kind == FGHArrowEffect::EKind::Poison &&
+            Effect.Valid() && Event.Matches(Pawn))
             ApplyPoison(Pawn, Effect);
     }
     if (IsValid(&Pawn)) Pawn.Actions().PublishImpact(Event);
@@ -138,11 +139,10 @@ bool AGHBeast::SettleEffects(const FGHArrowSource* Ending)
         auto* Shooter = Poison.Source.Get();
         if (!Shooter || Poison.Encounter != Encounter()) return ETickResult::Expired;
         // 共用实伤和击败出口，不发布直击反馈，也不更新仇恨、参战期限或连击。
-        FGHImpactEvent Event;
+        FGHImpactEvent Event{FGHActionEpoch(*Shooter)};
         Event.Source = EGHImpactSource::Poison;
         // 补算使用本跳的原定时刻，不能把贡献判定推迟到唤醒帧。
         Event.ServerMs = Poison.NextMs;
-        Event.Life = Shooter->Actions().Life();
         Event.Encounter = Poison.Encounter;
         return Strike(*Shooter, Poison.Stacks * Poison.Rules.Power, Event) && !Event.bDowned ?
             ETickResult::Applied : ETickResult::Expired;

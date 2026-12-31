@@ -4,6 +4,7 @@
 #include "Combat/GHRangedWeapons.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
+#include "GameFramework/GameStateBase.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Net/UnrealNetwork.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -28,6 +29,7 @@ void UGHRangedComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME(UGHRangedComponent, Shots);
+    DOREPLIFETIME_CONDITION(UGHRangedComponent, ControlRecovery, COND_OwnerOnly);
     DOREPLIFETIME_CONDITION(UGHRangedComponent, Bow, COND_SimulatedOnly);
     DOREPLIFETIME_CONDITION(UGHRangedComponent, Firearm, COND_SimulatedOnly);
 }
@@ -116,8 +118,27 @@ void UGHRangedComponent::ResetControl(bool bSameOwner)
     PreviewBow({}, 0.f);
     ReleasedAt = LocalStart = -1.;
     NextSight = NoticeUntil = 0.;
-    if (!bSameOwner) NextShot = NextFire = 0.;
+    const bool bAuthority = GetOwner()->HasAuthority();
+    if (!bSameOwner || !bAuthority) NextShot = NextFire = 0.;
+    if (!bAuthority) return;
+    const double Now = GetWorld()->GetTimeSeconds();
+    ControlRecovery = {FGHActionEpoch(Character()), NextShot > Now ? NextShot : 0., NextFire > Now ? NextFire : 0.};
     Bow.ReadyAt = NextShot;
+}
+
+bool UGHRangedComponent::CanPredictShot() const
+{
+    // 角色和组件复制顺序不固定。两边都到达本次接管后才可预测。
+    const auto& Pawn = Character();
+    return Pawn.CanSendInput() && ControlRecovery.Epoch == FGHActionEpoch(Pawn) && GetWorld()->GetGameState();
+}
+
+double UGHRangedComponent::RemainingCooldown(double Predicted, double Until) const
+{
+    // 弓按实际输入计时，枪按世界时间计时。只比较剩余秒数，不能直接比较不同时钟的时间戳。
+    if (Until > 0. && CanPredictShot())
+        Predicted = FMath::Max(Predicted, Until - GetWorld()->GetGameState()->GetServerWorldTimeSeconds());
+    return FMath::Max(0., Predicted);
 }
 
 void UGHRangedComponent::LoseControl()
