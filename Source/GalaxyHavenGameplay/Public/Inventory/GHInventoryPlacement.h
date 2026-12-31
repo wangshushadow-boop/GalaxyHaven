@@ -14,14 +14,14 @@ struct FGHInventoryPlacement
     FGHInventorySnapshot Next;
 
     template<class T, class Validate, class Install>
-    EGHResult Commit(AGHPlanetCharacter& Pawn, const FTransform& Pose, Validate ValidTarget, Install Bind)
+    EGHResult Commit(AGHPlanetCharacter& Pawn, const FTransform& Pose, EGHHomeRight Right, Validate ValidTarget, Install Bind)
     {
         using namespace GH::Inventory;
         using R = EGHResult;
         const auto Current = [&]
         {
             return IsValid(Bag.GetOwner()) && Bag.GetOwner()->HasAuthority() &&
-                Bag.InteractionPawn() == &Pawn && Bag.Snapshot.Revision == Revision &&
+                Bag.InteractionPawn(Right) == &Pawn && Bag.Snapshot.Revision == Revision &&
                 Bag.Snapshot.Layout.Version == Layout && Pawn.Actions().Allows(EGHMotion::Interact) && ValidTarget();
         };
         if (!Current()) return R::Stale;

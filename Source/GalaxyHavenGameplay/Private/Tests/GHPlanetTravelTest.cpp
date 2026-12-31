@@ -137,11 +137,12 @@ bool FGHPlanetTravelTest::RunTest(const FString&)
     Freight.Stage = EGHQuest::Claimed;
     TravelBag.Fractions[0] = 0;
     TestEqual(TEXT("已交付的委托不计入载荷"), GH::Transit::Payload(TravelBag, Log), 16);
-    Host.FailedHomes.Add(Home);
+    Host.SetHomeIsolation(Home, true);
     TestFalse(TEXT("目的地关闭拒绝落地"), Host.CheckFlight(0, Hub, Home, Plan, TravelBag, Log).Valid());
-    Host.FailedHomes.Reset();
     Swap(Plan.FromRevision, Plan.ToRevision);
-    TestTrue(TEXT("反向同一扇门"), Host.CheckFlight(0, Home, Hub, Plan, TravelBag, Log).Valid());
+    TestFalse(TEXT("出发地隔离拒绝登船"), Host.CheckFlight(0, Home, Hub, Plan, TravelBag, Log).Valid());
+    Host.SetHomeIsolation(Home, false);
+    TestTrue(TEXT("解除隔离后仍可使用同一扇门"), Host.CheckFlight(0, Home, Hub, Plan, TravelBag, Log).Valid());
     Deed.Guest.Reset();
     TestFalse(TEXT("来源撤权立即拒绝"), Host.CheckFlight(0, Home, Hub, Plan, TravelBag, Log).Valid());
     Deed.Guest = TEXT("guest");
@@ -171,7 +172,7 @@ bool FGHPlanetTravelTest::RunTest(const FString&)
     Guest.Arrive(Home, Pending);
     Pending.Inventory.Snapshot.Chest[0] = 7;
     Pending.Session.Journal.Wallet.Balance = 9;
-    Host.FailedHomes.Add(Home);
+    Host.SetHomeIsolation(Home, true);
     TestTrue(TEXT("隔离中不能开星或回收"), !Host.Open(Home) && !Host.Vacant(Home));
     Host.Retire(Home);
     TestTrue(TEXT("失效世界也能解除隔离，不丢离线资产"),

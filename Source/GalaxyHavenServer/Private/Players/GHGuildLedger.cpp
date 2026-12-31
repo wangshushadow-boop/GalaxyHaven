@@ -2,14 +2,6 @@
 #include "Coop/GHGuild.h"
 #include "SQLitePreparedStatement.h"
 
-bool FGHCharacterStore::OpenGuildLedger()
-{
-    return Database.Execute(TEXT("CREATE TABLE IF NOT EXISTS GuildLedger(guild INTEGER NOT NULL,seq INTEGER NOT NULL,")
-        TEXT("revision INTEGER NOT NULL,actor TEXT NOT NULL,planet TEXT NOT NULL,at_sec INTEGER NOT NULL,")
-        TEXT("action INTEGER NOT NULL,material INTEGER NOT NULL,quantity INTEGER NOT NULL,balance INTEGER NOT NULL,")
-        TEXT("fee INTEGER NOT NULL,PRIMARY KEY(guild,seq),UNIQUE(guild,revision)) WITHOUT ROWID"));
-}
-
 // 每次操作对每个受影响公会最多记一笔。发货、到站分别入账，退会和会长变更均不改变归属。
 bool FGHCharacterStore::WriteGuildLedger(const FGHGuild& Guild, int64 Revision)
 {

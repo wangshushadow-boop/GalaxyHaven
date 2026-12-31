@@ -41,14 +41,9 @@ void SGHGalaxyMap::Tick(const FGeometry&, double, float)
     if (Canvas)
     {
         if (!Canvas->HasSelection()) return;
-        const auto* Homes = Player->FindComponentByClass<UGHHomeComponent>();
-        const auto* View = Homes ? Homes->Find(Canvas->Selected().Id) : nullptr;
-        const auto* Game = Player->GetWorld()->GetGameState<AGHGalaxyGameState>();
-        const auto* Origin = Homes && Game ? Homes->Find(Game->GetChart().Generation.PlanetId) : nullptr;
         const auto* Session = Player->FindComponentByClass<UGHPlayerSession>();
         const auto* Inventory = Player->FindComponentByClass<UGHInventoryComponent>();
-        if ((View && (HomeRevision != View->Revision || bHomeExpired != View->bExpired)) ||
-            (Origin && OriginRevision != Origin->Revision) || (Session && JournalRevision != Session->State().Revision) ||
+        if ((Session && JournalRevision != Session->State().Revision) ||
             (Inventory && InventoryRevision != Inventory->GetSnapshot().Revision)) UpdateDetails();
         return;
     }
@@ -134,8 +129,9 @@ void SGHGalaxyMap::Tick(const FGeometry&, double, float)
                             const auto* Site = Map && Map->HasSelection() ? GetDefault<UGHPlanetCatalog>()->Find(Map->Selected().Id) : nullptr;
                             if (!Site) return EVisibility::Collapsed;
                             const auto* Game = PC.IsValid() ? PC->GetWorld()->GetGameState<AGHGalaxyGameState>() : nullptr;
-                            if (!Map->IsActiveSelected() && (!Game || !GetDefault<UGHPlanetCatalog>()->CanFly(
-                                Game->GetChart().Generation.PlanetId, Site->Id, Game->GetChart().HasTestHome())))
+                            if (!Map->IsActiveSelected() && (!Game || !GH::Home::Allowed(*PC.Get(), EGHHomeRight::Visit) ||
+                                !GetDefault<UGHPlanetCatalog>()->CanFly(Game->GetChart().Generation.PlanetId,
+                                    Site->Id, Game->GetChart().HasTestHome())))
                                 return EVisibility::Collapsed;
                             if (!Map->IsActiveSelected() && Site->Role == EGHPlanetRole::Home)
                             {
@@ -176,6 +172,9 @@ void SGHGalaxyMap::Tick(const FGeometry&, double, float)
         ]
     ];
     State->OnChartChanged.AddSP(Canvas.ToSharedRef(), &SGHGalaxyCanvas::RefreshSites);
+    // 隔离和恢复不会改变产权版本，出发地与目的地都以最新权限快照为准。
+    if (auto* Homes = Player->FindComponentByClass<UGHHomeComponent>())
+        Homes->OnHomesChanged.AddSP(this, &SGHGalaxyMap::UpdateDetails);
     Canvas->SelectHome();
     VisitHome(true);
 }
@@ -197,9 +196,10 @@ void SGHGalaxyMap::VisitHome(bool bLand)
 void SGHGalaxyMap::UpdateDetails()
 {
     using namespace GH::UIStyle;
+    if (!Player.IsValid() || !Canvas->HasSelection()) return;
     const auto& P = Canvas->Selected();
     const bool bCenter = P.Previous == INDEX_NONE;
-    const auto* State = Player.IsValid() ? Player->GetWorld()->GetGameState<AGHGalaxyGameState>() : nullptr;
+    const auto* State = Player->GetWorld()->GetGameState<AGHGalaxyGameState>();
     const auto* Catalog = GetDefault<UGHPlanetCatalog>();
     const auto* Site = Catalog->Find(P.Id);
     const auto Stack = SNew(SVerticalBox);

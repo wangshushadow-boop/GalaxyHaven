@@ -31,7 +31,7 @@ namespace
     }
 
     // 同一银河由主库独占锁串行启动。两份文件都不存在才允许创建新的存档标识。
-    bool BeginSavePair(FSQLiteDatabase& Main, FSQLiteDatabase& Expiry, const FString& File, uint32 Seed)
+    bool BeginSavePair(FSQLiteDatabase& Main, FSQLiteDatabase& Expiry, const FString& File, uint32 Seed, bool& bInitialize)
     {
         using Mode = ESQLiteDatabaseOpenMode;
         using EStep = ESQLitePreparedStatementStepResult;
@@ -57,10 +57,11 @@ namespace
             !Query.GetColumnValueByIndex(0, Id) || !Query.GetColumnValueByIndex(1, Ready) ||
             Query.Step(nullptr) != EStep::Done || !Query.Destroy()) return false;
 
+        bInitialize = !Ready;
         if ((Ready && IFileManager::Get().FileSize(*Log) <= 0) ||
             !Expiry.Open(*Log, Ready ? Mode::ReadWrite : Mode::ReadWriteCreate) ||
             !Expiry.Execute(TEXT("PRAGMA synchronous=FULL"))) return false;
-        if (!Ready)
+        if (bInitialize)
         {
             if (!Query.Create(Expiry, TEXT("SELECT 1 FROM sqlite_master LIMIT 1"), Flags)) return false;
             const auto Existing = Query.Step(nullptr);
@@ -130,8 +131,9 @@ bool FGHCharacterStore::Open(uint32 Seed)
 bool FGHCharacterStore::OpenFiles(const FString& Dir, uint32 Seed)
 {
     const FString File = Dir / FString::Printf(TEXT("%u.sqlite"), Seed);
-    bool bInterrupted = false;
-    if (!IFileManager::Get().MakeDirectory(*Dir, true) || !BeginSavePair(Database, Expiries, File, Seed) ||
+    bool bInitialize = false, bInterrupted = false;
+    if (!IFileManager::Get().MakeDirectory(*Dir, true) || !BeginSavePair(Database, Expiries, File, Seed, bInitialize) ||
+        !OpenCoop(bInitialize) ||
         !Database.Execute(TEXT("CREATE TABLE IF NOT EXISTS Characters (name TEXT PRIMARY KEY, version INTEGER NOT NULL, crc INTEGER NOT NULL, data BLOB NOT NULL)")) ||
         !Database.Execute(TEXT("CREATE TABLE IF NOT EXISTS FarmLedger(player TEXT NOT NULL,planet TEXT NOT NULL,")
             TEXT("revision INTEGER NOT NULL,seq INTEGER NOT NULL,action TEXT NOT NULL,at_sec INTEGER NOT NULL,")
@@ -231,14 +233,34 @@ bool FGHSaveIsolation::RunTest(const FString&)
         FGHCharacterStore Store(TEXT("pilot+guest"));
         return Store.OpenFiles(Dir, Seed) && Store.Close();
     };
+    {
+        FGHCharacterStore Store(TEXT("pilot+guest"));
+        if (!Store.OpenFiles(Dir, 8)) return false;
+        Store.MarkFinalSaveFailed();
+        TestFalse(TEXT("时钟写入成功不能抵消离线保存失败"), Store.Close());
+        TestTrue(TEXT("上次关服失败不影响新会话"), Open(8));
+    }
     if (!TestTrue(TEXT("新建和重开配对存档"), Open(1) && Open(2) && Open(1))) return false;
     {
-        FSQLiteDatabase First, Expiry;
-        if (!BeginSavePair(First, Expiry, Dir / TEXT("3.sqlite"), 3) || !First.Execute(TEXT("ROLLBACK"))) return false;
-        Expiry.Close();
-        First.Close();
+        FGHCharacterStore First(TEXT("pilot+guest"));
+        bool bInitialize = false;
+        if (!BeginSavePair(First.Database, First.Expiries, Dir / TEXT("3.sqlite"), 3, bInitialize) ||
+            !bInitialize || !First.OpenCoop(bInitialize) || !First.Database.Execute(TEXT("ROLLBACK"))) return false;
+        First.Expiries.Close();
+        First.Database.Close();
     }
     TestTrue(TEXT("首次建库中断后可继续初始化"), Open(3));
+    uint32 Seed = 3;
+    for (const auto* Table : {TEXT("Coop"), TEXT("CoopLedger"), TEXT("GuildLedger"), TEXT("CoopRecovery")})
+    {
+        const FString File = Dir / FString::Printf(TEXT("%u.sqlite"), ++Seed);
+        const FString Path = FCString::Strcmp(Table, TEXT("CoopRecovery")) == 0 ? File + TEXT(".expiry") : File;
+        FSQLiteDatabase Db;
+        if (!Open(Seed) || !Db.Open(*Path, ESQLiteDatabaseOpenMode::ReadWrite) ||
+            !Db.Execute(*FString::Printf(TEXT("DROP TABLE %s"), Table))) return false;
+        Db.Close();
+        TestFalse(*FString::Printf(TEXT("已启用的存档缺少 %s 时拒绝加载"), Table), Open(Seed));
+    }
     const FString Main = Dir / TEXT("1.sqlite"), Log = Main + TEXT(".expiry");
     const FString Other = Dir / TEXT("2.sqlite.expiry");
     if (!Files.Delete(*Log)) return false;

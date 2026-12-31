@@ -13,6 +13,7 @@ namespace GH::Coop
     {
         const FContext& C;
         const FGHInventorySnapshot& Bag;
+        FGHAssetVersion Assets;
         TSharedRef<SVerticalBox> Body;
         TWeakObjectPtr<UGHCoopComponent> Owner;
         int64& NextRefresh;
@@ -23,11 +24,12 @@ namespace GH::Coop
         {
             const uint8 Code = uint8(Action);
             const auto Topic = Owner->Current;
+            const FGHCoopIntent Intent{Topic, Code, Material, Quantity, Owner->View.Revision, Assets};
             const auto Tag = FName(*FString::Printf(TEXT("Coop%d_%d_%d_%d"), int32(Topic), int32(Code), Material, Quantity));
             return UIStyle::ActionButton(Tag, FText::FromString(Text),
-                [Weak = Owner, Shown = Owner->Serial, Topic, Code, Material, Quantity]
+                [Weak = Owner, Shown = Owner->Serial, Intent]
                 {
-                    if (Weak.IsValid() && Shown == Weak->Serial) Weak->Request(Topic, Code, Material, Quantity);
+                    if (Weak.IsValid() && Shown == Weak->Serial) Weak->Request(Intent);
                     return FReply::Handled();
                 });
         }

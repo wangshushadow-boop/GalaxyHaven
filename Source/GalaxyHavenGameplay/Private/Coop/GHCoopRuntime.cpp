@@ -68,10 +68,12 @@ namespace GH::Coop
         if (!Write.Execute(Host.Seed, Topic, Next, Id, C, Effect, Record)) return false;
         Next.bInterrupted = false;
         Next.Guild.Pending.Reset();
+        const bool bPublish = Topic == EGHCoopTopic::Frontier &&
+            (!Host.bFrontierPublished || !Live.Frontier.SameChartAs(Next.Frontier));
         Live = MoveTemp(Next);
         // 密令只回给提交者，直至本轮结束。其他操作只通知版本变化。
         if (Live.PublicRevision(Topic) != Live.Revision) return true;
-        if (Topic == EGHCoopTopic::Frontier) PublishFrontier(Host, &Live.Frontier);
+        if (bPublish) PublishFrontier(Host, &Live.Frontier);
         for (const auto& Pair : Host.Players)
             if (auto* Other = Pair.Value.Online.Get())
                 if (auto* Panel = Other->FindComponentByClass<UGHCoopComponent>())

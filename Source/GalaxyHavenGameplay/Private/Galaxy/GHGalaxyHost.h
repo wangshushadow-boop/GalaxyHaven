@@ -59,6 +59,7 @@ struct FGHGalaxyHost
     bool bFrontierPublished = false;
     void AdvanceCoop();
     TSet<FString> FailedHomes; // 隔离或正在卸载的家园，在旧世界销毁前禁止复开。
+    void SetHomeIsolation(const FString& Planet, bool bIsolated);
     GH::Transit::FQuote CheckFlight(int32 Id, const FString& From, const FString& To,
         const FGHFlightPlan& Plan, const FGHInventorySnapshot& Bag, const FGHJournal& Journal);
     void RefreshHomes();

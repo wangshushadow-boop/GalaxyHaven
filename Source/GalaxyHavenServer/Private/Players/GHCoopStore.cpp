@@ -79,17 +79,29 @@ bool FGHCharacterStore::SerializeCoop(FArchive& Stream, EGHCoopTopic Topic, FGHC
     }
 }
 
-bool FGHCharacterStore::ReadCoop(uint32 Seed, EGHCoopTopic Topic, FGHCoopState& Out)
+// 主库与 ready 同事务建表，副库允许首次初始化中断后重试。已启用的存档不能补空表。
+bool FGHCharacterStore::OpenCoop(bool bInitialize)
 {
-    if (Topic > EGHCoopTopic::Frontier || !Open(Seed) ||
-        (Topic == EGHCoopTopic::Guild && !OpenGuildLedger()) ||
-        !OpenRecovery(Expiries) ||
+    if (bInitialize && (!OpenRecovery(Expiries) ||
         !Database.Execute(TEXT("CREATE TABLE IF NOT EXISTS Coop(topic INTEGER PRIMARY KEY,revision INTEGER NOT NULL,")
             TEXT("crc INTEGER NOT NULL,data BLOB NOT NULL)")) ||
         !Database.Execute(TEXT("CREATE TABLE IF NOT EXISTS CoopLedger(topic INTEGER NOT NULL,revision INTEGER NOT NULL,")
             TEXT("player TEXT NOT NULL,planet TEXT NOT NULL,action INTEGER NOT NULL,at_sec INTEGER NOT NULL,")
-            TEXT("coins INTEGER NOT NULL,materials TEXT NOT NULL,PRIMARY KEY(topic,revision)) WITHOUT ROWID"))) return false;
+            TEXT("coins INTEGER NOT NULL,materials TEXT NOT NULL,PRIMARY KEY(topic,revision)) WITHOUT ROWID")) ||
+        !Database.Execute(TEXT("CREATE TABLE IF NOT EXISTS GuildLedger(guild INTEGER NOT NULL,seq INTEGER NOT NULL,")
+            TEXT("revision INTEGER NOT NULL,actor TEXT NOT NULL,planet TEXT NOT NULL,at_sec INTEGER NOT NULL,")
+            TEXT("action INTEGER NOT NULL,material INTEGER NOT NULL,quantity INTEGER NOT NULL,balance INTEGER NOT NULL,")
+            TEXT("fee INTEGER NOT NULL,PRIMARY KEY(guild,seq),UNIQUE(guild,revision)) WITHOUT ROWID")))) return false;
 
+    return Database.Execute(TEXT("SELECT topic,revision,crc,data FROM Coop LIMIT 0")) &&
+        Database.Execute(TEXT("SELECT topic,revision,player,planet,action,at_sec,coins,materials FROM CoopLedger LIMIT 0")) &&
+        Database.Execute(TEXT("SELECT guild,seq,revision,actor,planet,at_sec,action,material,quantity,balance,fee FROM GuildLedger LIMIT 0")) &&
+        Expiries.Execute(TEXT("SELECT topic,revision,observed,seats FROM CoopRecovery LIMIT 0"));
+}
+
+bool FGHCharacterStore::ReadCoop(uint32 Seed, EGHCoopTopic Topic, FGHCoopState& Out)
+{
+    if (Topic > EGHCoopTopic::Frontier || !Open(Seed)) return false;
     FSQLitePreparedStatement ReadState;
     if (!ReadState.Create(Database, TEXT("SELECT revision,crc,data FROM Coop WHERE topic=?1"), PrepareCoop) ||
         !ReadState.SetBindingValueByIndex(1, int32(Topic))) return false;

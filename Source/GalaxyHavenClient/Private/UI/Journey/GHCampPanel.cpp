@@ -212,7 +212,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
         return CampPage == ECampPage::Coop ? INVTEXT("返回服务站") : INVTEXT("银河协作");
     }), [this,Coop]{
         CampPage = CampPage == ECampPage::Coop ? ECampPage::Services : ECampPage::Coop;
-        if (CampPage == ECampPage::Coop && Coop.IsValid()) Coop->Request(Coop->Current);
+        if (CampPage == ECampPage::Coop && Coop.IsValid()) Coop->Request({Coop->Current});
         return FReply::Handled();
     }, Gold);
     if (!Coop.IsValid()) Group->SetVisibility(EVisibility::Collapsed);

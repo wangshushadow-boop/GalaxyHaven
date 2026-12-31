@@ -22,7 +22,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHCoopIntent
     UPROPERTY() int32 Material = INDEX_NONE;
     UPROPERTY() int32 Quantity = 0;
     UPROPERTY() int64 Revision = 0;
-    UPROPERTY() FGHAssetVersion Assets;
+    UPROPERTY() FGHAssetVersion Assets = {};
 };
 
 // 每个主题各有一份权威状态和版本，发给本人前仅填充当前主题可见的字段。
@@ -75,7 +75,7 @@ class GALAXYHAVENGAMEPLAY_API UGHCoopComponent final : public UActorComponent
     GENERATED_BODY()
 public:
     UGHCoopComponent();
-    void Request(EGHCoopTopic Topic, uint8 Action = 0, int32 Material = INDEX_NONE, int32 Quantity = 0);
+    void Request(const FGHCoopIntent& Intent);
     int64 Now() const;
     EGHCoopTopic Current = EGHCoopTopic::Expedition;
     FGHCoopState View;

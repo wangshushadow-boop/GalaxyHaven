@@ -98,18 +98,13 @@ UGHCoopComponent::UGHCoopComponent()
     SetIsReplicatedByDefault(true);
 }
 
-void UGHCoopComponent::Request(EGHCoopTopic Topic, uint8 Action, int32 Material, int32 Quantity)
+void UGHCoopComponent::Request(const FGHCoopIntent& Intent)
 {
-    if (GetNetMode() != NM_Client || bWaiting || (Action && (bStale || Current != Topic))) return;
+    if (GetNetMode() != NM_Client || bWaiting) return;
     const auto* PC = Cast<AGHInventoryPlayerController>(GetOwner());
-    if (!PC) return;
-    FGHCoopIntent Intent;
-    Intent.Topic = Topic;
-    Intent.Action = Action;
-    Intent.Material = Material;
-    Intent.Quantity = Quantity;
-    Intent.Revision = View.Revision;
-    Intent.Assets = PC->AssetVersion();
+    // 写请求沿用按钮显示时的版本。切页和刷新只读，不受资产变化影响。
+    if (!PC || (Intent.Action && (bStale || Current != Intent.Topic || View.Revision != Intent.Revision ||
+        PC->AssetVersion() != Intent.Assets))) return;
     bWaiting = true;
     ServerRequest(Intent);
 }

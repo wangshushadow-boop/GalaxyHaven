@@ -165,12 +165,11 @@ void UGHInventoryComponent::PublishSavedLayout(FGHInventorySnapshot&& Saved)
     GetOwner()->ForceNetUpdate();
 }
 
-AGHPlanetCharacter* UGHInventoryComponent::InteractionPawn() const
+AGHPlanetCharacter* UGHInventoryComponent::InteractionPawn(EGHHomeRight Right) const
 {
     auto* Pawn = Snapshot.Revision ? CastChecked<APlayerController>(GetOwner())->GetPawn<AGHPlanetCharacter>() : nullptr;
     // 失权后立即停止拾取、投放和箱子交互，不能依赖稍后才执行的返航。延迟放置提交前也经过这里。
-    return IsValid(Pawn) && Pawn->GetController() == GetOwner() &&
-        GH::Home::Allowed(*Pawn, EGHHomeRight::Visit) ? Pawn : nullptr;
+    return IsValid(Pawn) && Pawn->GetController() == GetOwner() && GH::Home::Allowed(*Pawn, Right) ? Pawn : nullptr;
 }
 
 void UGHInventoryComponent::PublishLayout()
@@ -358,7 +357,7 @@ void UGHInventoryComponent::ServerMove_Implementation(int32 From, int32 To, int3
 {
     if (GH::Pack::IsWearSlot(From) || GH::Pack::IsWearSlot(To))
     {
-        const auto* Pawn = InteractionPawn();
+        const auto* Pawn = InteractionPawn(EGHHomeRight::Visit);
         if (!Pawn || !Pawn->Hands().CanChangeWearables())
             return ClientMoveRejected(EGHResult::Blocked);
     }
@@ -404,10 +403,9 @@ GH::Interaction::FOption UGHInventoryComponent::ChestOption(FGHChestPreview* Out
 {
     using namespace GH::Inventory;
     GH::Interaction::FOption Option(GH::Interaction::EVerb::OpenChest);
-    if (const auto* Pawn = InteractionPawn(); Pawn && GH::Planet::CanBuild(*GetWorld()))
+    if (const auto* Pawn = InteractionPawn(EGHHomeRight::Manage); Pawn && GH::Planet::CanBuild(*GetWorld()))
         Option.Consider(*Pawn, Storage.Get(), {EGHParam::ChestReach}, [&]
         {
-            if (!GH::Home::Allowed(*GetOwner(), EGHHomeRight::Manage)) return EGHResult::Blocked;
             if (Storage->GetOwner() != GetOwner()) return EGHResult::Stale;
             return Storage->IsAreaActive() ? EGHResult::Success : EGHResult::NotReady;
         });
@@ -464,10 +462,9 @@ EGHResult UGHInventoryComponent::BuildChest(int32 ExpectedRevision, int32 Expect
 {
     using namespace GH::Inventory;
     using R = EGHResult;
-    auto* Pawn = InteractionPawn();
-    if (!Pawn || ExpectedRevision != Snapshot.Revision || ExpectedWoodCost != ChestCost()) return R::Stale;
-    if (!GH::Planet::CanBuild(*GetWorld()) || !GH::Home::Allowed(*GetOwner(), EGHHomeRight::Manage))
-        return R::Blocked;
+    auto* Pawn = InteractionPawn(EGHHomeRight::Manage);
+    if (!Pawn || !GH::Planet::CanBuild(*GetWorld())) return R::Blocked;
+    if (ExpectedRevision != Snapshot.Revision || ExpectedWoodCost != ChestCost()) return R::Stale;
     if (HasChest()) return R::Already;
     FGHInventoryPlacement Plan(*this);
     FAmounts Cost{};
@@ -475,11 +472,8 @@ EGHResult UGHInventoryComponent::BuildChest(int32 ExpectedRevision, int32 Expect
     if (auto Result = Plan.Next.PlanMaterials(Cost); Result != EChange::Success) return InventoryResult(Result);
     const auto Site = AGHStorageChest::FindSite(*Pawn);
     if (!Site) return R::Blocked;
-    return Plan.Commit<AGHStorageChest>(*Pawn, *Site, [&]
-        {
-            return !HasChest() && ChestCost() == ExpectedWoodCost &&
-                GH::Home::Allowed(*GetOwner(), EGHHomeRight::Manage);
-        },
+    return Plan.Commit<AGHStorageChest>(*Pawn, *Site, EGHHomeRight::Manage,
+        [&]{ return !HasChest() && ChestCost() == ExpectedWoodCost; },
         [&](AGHStorageChest& Chest)
         {
             Storage = &Chest;

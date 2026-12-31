@@ -39,4 +39,5 @@ struct GALAXYHAVENGAMEPLAY_API FGHCharacterRecord
     DECLARE_DELEGATE_RetVal_ThreeParams(bool, FWrite, uint32, int32, FGHCharacterRecord);
     static FRead Read;
     static FWrite Write;
+    static FSimpleDelegate FinalSaveFailed;
 };

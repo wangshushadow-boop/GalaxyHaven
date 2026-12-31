@@ -75,6 +75,10 @@ struct GALAXYHAVENGAMEPLAY_API FGHFrontier
     {
         return Phase == EGHFrontierPhase::Duel && (North.Order || South.Order) ? Revision - 1 : Revision;
     }
+    bool SameChartAs(const FGHFrontier& Other) const
+    {
+        return Phase == Other.Phase && (Phase != EGHFrontierPhase::Occupied || Winner == Other.Winner);
+    }
     bool HasValidTarget() const;
     bool Valid() const;
 };

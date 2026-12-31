@@ -483,7 +483,8 @@ def stop_server(server, session):
             (session / "stop").touch()
         if server.wait(timeout=30) != 0:
             raise ValueError(f"专服异常退出，请检查 {session / 'Server.log'}")
-        if not (session / "stop.ok").is_file():
+        receipt = session / "stop.ok"
+        if not receipt.is_file() or receipt.read_bytes() != b"ok":
             raise ValueError(f"专服未确认正常停服，请检查存档和 {session / 'Server.log'}")
     except (OSError, subprocess.TimeoutExpired) as error:
         if server.poll() is None:

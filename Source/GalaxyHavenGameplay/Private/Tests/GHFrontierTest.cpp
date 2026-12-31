@@ -77,11 +77,13 @@ bool FGHFrontierTest::RunTest(const FString&)
     TestTrue(TEXT("重连仍能看到已锁定密令"), Viewer.North.Order == uint8(A::Right));
     Viewer.North.Sector = -1;
     TestFalse(TEXT("拒绝越界战区存档"), Viewer.Valid());
+    const auto Duel = Zone;
     if (!TestTrue(TEXT("恢复后先移动再交火，开盾可抵伤和蓄能，不能连开"),
         Send(Two, A::Left) && Play(A::Shield, A::Fire) && Zone.North.Hull == 6 &&
         !Send(One, A::Shield) && Play(A::Fire, A::Fire) && Zone.South.Hull == 1 && Zone.North.Hull == 3)) return false;
+    TestTrue(TEXT("普通回合不重发星图"), Duel.SameChartAs(Zone));
     if (!TestTrue(TEXT("同轮互毁按平局退回，双方分别领取"),
-        Play(A::Fire, A::Fire) && Zone.Result == R::Draw && Zone.Phase == P::Recovery &&
+        Play(A::Fire, A::Fire) && Zone.Result == R::Draw && Zone.Phase == P::Recovery && !Duel.SameChartAs(Zone) &&
         Send(One, A::Claim) && Send(Two, A::Claim) && !Balance && Advance(Zone.Until))) return false;
 
     if (!TestTrue(TEXT("独占中继站可获胜，非本人不可领取"),
@@ -91,6 +93,9 @@ bool FGHFrontierTest::RunTest(const FString&)
     Viewer = Zone;
     FilterFrontier(Viewer, Two);
     TestTrue(TEXT("对手看不到奖池凭据"), Viewer.Prizes.IsEmpty());
+    TestTrue(TEXT("奖池变化不影响星图"), Zone.SameChartAs(Viewer));
+    Viewer.Winner = Two;
+    TestFalse(TEXT("占领者变化必须更新星图"), Zone.SameChartAs(Viewer));
     const int64 End = Zone.Until;
     if (!TestTrue(TEXT("复原不回滚占领结果，未领取的奖金按身份保留"),
         Advance(End) && Zone.Phase == P::Recovery && !AdvanceFrontier(Zone, End - 1) &&

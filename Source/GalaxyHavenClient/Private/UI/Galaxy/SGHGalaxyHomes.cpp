@@ -20,17 +20,11 @@ TSharedRef<SWidget> SGHGalaxyMap::HomeOptions(const FString& Id)
         Stack->AddSlot().AutoHeight().Padding(0, 6)[Label];
     };
     Stack->AddSlot().AutoHeight()[MakeCaption(FText::FromString(TEXT("私人家园  /  ") + Id), 18)];
-    HomeRevision = -1;
     if (!Player.IsValid()) return Stack;
     const TWeakObjectPtr<UGHHomeComponent> Homes = Player->FindComponentByClass<UGHHomeComponent>();
     const auto* View = Homes.IsValid() ? Homes->Find(Id) : nullptr;
     const auto* Site = GetDefault<UGHPlanetCatalog>()->Find(Id);
     const bool bHub = GH::Planet::Role(*Player->GetWorld()) == EGHPlanetRole::Hub;
-    if (View)
-    {
-        HomeRevision = View->Revision;
-        bHomeExpired = View->bExpired;
-    }
     if (!bHub) Note(TEXT("请返回中央主星办理租购、授权或转乘家园航班。"), Gold);
     if (!View || !Site)
     {
@@ -54,6 +48,11 @@ TSharedRef<SWidget> SGHGalaxyMap::HomeOptions(const FString& Id)
         }
         if (View->bFrozen)
             Note(TEXT("专服重启后无法确认剩余租期，家园已冻结。主人可退租，或等到期后回收。"), Alert);
+        else if (!View->bExpired && !View->bCanVisit && (View->bOwner || View->Access != EGHHomeAccess::None))
+        {
+            Note(TEXT("家园暂不可用，恢复后可重新前往。"), Alert);
+            return Stack;
+        }
         if (!View->bOwner && !View->bCanVisit)
         {
             Note(View->bExpired ? TEXT("家园已封存，暂不可进入。") : TEXT("已签约，须获主人邀请才能前往。"));

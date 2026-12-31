@@ -12,6 +12,7 @@
 
 FGHCharacterRecord::FRead FGHCharacterRecord::Read;
 FGHCharacterRecord::FWrite FGHCharacterRecord::Write;
+FSimpleDelegate FGHCharacterRecord::FinalSaveFailed;
 
 bool FGHCharacterRecord::Valid() const
 {
@@ -303,7 +304,7 @@ bool AGHInventoryPlayerController::WriteCharacter(const FGHInventorySnapshot& Ba
             !GH::Home::Save.Execute(Host->Seed, PlayerSlot, Record, GH::Home::FCommit{*Site, &Bytes}))
         {
             // 现场已变更但事务失败。隔离整颗星，不能由另一个玩家把未扣料的世界写回。
-            Host->FailedHomes.Add(Slot->Current);
+            Host->SetHomeIsolation(Slot->Current, true);
             return false;
         }
         Planet.MarkSaved();

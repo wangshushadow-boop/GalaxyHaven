@@ -39,13 +39,16 @@ class GALAXYHAVENGAMEPLAY_API UGHHomeComponent final : public UActorComponent
     GENERATED_BODY()
 public:
     UGHHomeComponent();
-    UPROPERTY(Replicated) TArray<FGHHomeView> Homes;
+    UPROPERTY(ReplicatedUsing=OnRep_Homes) TArray<FGHHomeView> Homes;
+    FSimpleMulticastDelegate OnHomesChanged;
     FText Feedback;
     const FGHHomeView* Find(const FString& Id) const;
     void Request(const FString& Id, EGHHomeAction Action, const FString& TemplateId = {});
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
     void Refresh();
 private:
+    UFUNCTION()
+    void OnRep_Homes() { OnHomesChanged.Broadcast(); }
     void Resolve(const FString& Id, EGHHomeAction Action, const FString& TemplateId, int64 Revision, int32 Journal);
     UFUNCTION(Server, Reliable)
     void ServerRequest(const FString& Id, EGHHomeAction Action, const FString& TemplateId, int64 Revision, int32 Journal);

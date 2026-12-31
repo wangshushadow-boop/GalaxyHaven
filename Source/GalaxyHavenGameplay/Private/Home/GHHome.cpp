@@ -115,7 +115,7 @@ void UGHHomeComponent::Refresh()
         auto& View = Homes[I];
         const auto& Site = Host->Homes.Sites[I];
         const bool bExpired = Site.Expired(Now);
-        const bool bCanVisit = Site.Allows(Me, EGHHomeRight::Visit, Now);
+        const bool bCanVisit = !Host->FailedHomes.Contains(Site.Id) && Site.Allows(Me, EGHHomeRight::Visit, Now);
         if (View.Id == Site.Id && View.Revision == Site.Revision && View.bExpired == bExpired &&
             View.bCanVisit == bCanVisit) continue;
         View.Id = Site.Id;

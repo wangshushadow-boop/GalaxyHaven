@@ -70,9 +70,9 @@ EGHResult FGHProductionService::Execute(UGHPlayerSession& Session, const GH::Jou
     if (Status != R::Success) return Status;
     const auto Payment = GH::Production::Recipe(C.Selection.Line, Plan.Next, Session.GetWorld());
     if (Payment != R::Success) return Payment;
-    return Plan.Commit<AGHFieldStation>(C.Player, Site.Transform, [&]
+    return Plan.Commit<AGHFieldStation>(C.Player, Site.Transform, EGHHomeRight::Manage, [&]
     {
-        return Session.IsBound() && J.Revision == Revision && GH::Home::Allowed(*Session.GetOwner(), EGHHomeRight::Manage) &&
+        return Session.IsBound() && J.Revision == Revision &&
             Intent.Building == C.State.Planet().Structures().Revision();
     }, [&](AGHFieldStation& Mill)
     {

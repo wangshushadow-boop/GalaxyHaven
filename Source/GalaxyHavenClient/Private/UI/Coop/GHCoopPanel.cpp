@@ -51,7 +51,7 @@ namespace GH::Coop
                 return ActionButton(FName(*FString::Printf(TEXT("CoopTab%d"), int32(Topic))), FText::FromString(Label),
                     [InOwner, Topic]
                     {
-                        if (InOwner.IsValid()) InOwner->Request(Topic);
+                        if (InOwner.IsValid()) InOwner->Request({Topic});
                         return FReply::Handled();
                     }, Cyan);
             };
@@ -69,7 +69,7 @@ namespace GH::Coop
                         + SHorizontalBox::Slot().Padding(3)[Tab(EGHCoopTopic::Frontier, TEXT("F1 边境争夺"))]
                         + SHorizontalBox::Slot().AutoWidth().Padding(3)[ActionButton("CoopRefresh", INVTEXT("刷新"), [InOwner]
                         {
-                            if (InOwner.IsValid()) InOwner->Request(InOwner->Current);
+                            if (InOwner.IsValid()) InOwner->Request({InOwner->Current});
                             return FReply::Handled();
                         })]
                     ]
@@ -88,7 +88,7 @@ namespace GH::Coop
             if (Owner->bStale || (NextRefresh && Serial == Owner->Serial && Owner->Now() >= NextRefresh))
             {
                 NextRefresh = 0;
-                return Owner->Request(Owner->Current);
+                return Owner->Request({Owner->Current});
             }
             const auto& Bag = Inventory->GetSnapshot();
             const auto& Log = Session->State();
@@ -110,7 +110,7 @@ namespace GH::Coop
             C.bHub = Game->Planet().Role() == EGHPlanetRole::Hub;
             C.bResource = Game->Planet().Role() == EGHPlanetRole::Resource;
             C.bShip = Log.Ship.bOwned;
-            FPanel P{C, Bag, Body.ToSharedRef(), Owner, NextRefresh};
+            FPanel P{C, Bag, Current, Body.ToSharedRef(), Owner, NextRefresh};
             const auto& S = Owner->View;
             switch (Topic)
             {

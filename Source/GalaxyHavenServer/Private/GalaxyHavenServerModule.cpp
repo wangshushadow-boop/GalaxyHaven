@@ -51,6 +51,7 @@ public:
             GH::Home::Save.BindRaw(Store.Get(), &FGHCharacterStore::CommitHome);
             FGHCharacterRecord::Read.BindRaw(Store.Get(), &FGHCharacterStore::Read);
             FGHCharacterRecord::Write.BindRaw(Store.Get(), &FGHCharacterStore::Write);
+            FGHCharacterRecord::FinalSaveFailed.BindRaw(Store.Get(), &FGHCharacterStore::MarkFinalSaveFailed);
         }
         GH::Players::Identify.BindStatic(&GH::Players::IdentifyPlayer);
         GH::Debug::StartAuthority();
@@ -76,10 +77,11 @@ public:
         GH::Coop::ReadGuildLedger.Unbind();
         FGHCharacterRecord::Read.Unbind();
         FGHCharacterRecord::Write.Unbind();
-        // 启动器同时检查退出码和本次回执，停服标记未落库时不能报告成功。
+        FGHCharacterRecord::FinalSaveFailed.Unbind();
         if (Store && !Store->Close())
-            UE_LOG(LogTemp, Error, TEXT("无法记录正常停服，下次启动将按中断恢复。"));
-        else if (!StopFile.IsEmpty() && !FFileHelper::SaveStringToFile(TEXT("ok"), *(StopFile + TEXT(".ok"))))
+            UE_LOG(LogTemp, Error, TEXT("无法确认角色、家园或时钟已全部保存，取消停服回执。"));
+        else if (!StopFile.IsEmpty() && !FFileHelper::SaveStringToFile(TEXT("ok"), *(StopFile + TEXT(".ok")),
+            FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
             UE_LOG(LogTemp, Error, TEXT("无法写入停服回执。"));
         Store.Reset();
         GH::Players::Identify.Unbind();

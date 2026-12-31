@@ -10,6 +10,7 @@
 #include "Galaxy/GHGalaxyHost.h"
 #include "Galaxy/GHPlanetLanding.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "Home/GHHome.h"
 #include "Misc/AutomationTest.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHPlanetCatalog.h"
@@ -100,6 +101,27 @@ bool FGHFlightRecoveryTest::RunTest(const FString&)
         auto* Travel = PC->FindComponentByClass<UGHPlanetTravel>();
         if (Step == EStep::Before)
         {
+            if (!bHome)
+            {
+                auto* Panel = PC->FindComponentByClass<UGHHomeComponent>();
+                TGuardValue<GH::Home::FRegistry> Registry(Host->Homes, GH::Home::FRegistry{});
+                TGuardValue<TArray<FGHHomeView>> Views(Panel->Homes, TArray<FGHHomeView>{});
+                Host->Homes.Names = {TEXT("pilot")};
+                auto& Site = Host->Homes.Sites.AddDefaulted_GetRef();
+                Site.Id = TEXT("H2");
+                Site.Owner = Host->Homes.Names[0];
+                Site.Gate = Entry;
+                Site.Revision = 1;
+                Panel->Refresh();
+                for (bool bIsolated : {true, false})
+                {
+                    Host->SetHomeIsolation(Site.Id, bIsolated);
+                    const auto* View = Panel->Find(Site.Id);
+                    TestTrue(TEXT("隔离启停同步更新星图权限和虫洞，不修改产权版本"),
+                        View && View->Revision == 1 && View->bCanVisit != bIsolated &&
+                        (bIsolated ? View->Gate.IsEmpty() : View->Gate == Entry));
+                }
+            }
             GH::Inventory::FAmounts Delta{};
             Delta[GH::Inventory::Wood] = 1;
             FText Error;

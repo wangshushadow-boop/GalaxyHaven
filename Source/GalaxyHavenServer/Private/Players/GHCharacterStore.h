@@ -19,14 +19,16 @@ class FGHCharacterStore
 public:
     explicit FGHCharacterStore(const FString& Names);
     ~FGHCharacterStore() { Close(); }
+    void MarkFinalSaveFailed() { bFinalSaveFailed = true; }
     bool Close()
     {
-        if (!Galaxy) return true;
+        if (!Galaxy) return false;
+        // 单个会话丢失的进度不能由后续成功写入抵消。仍保存时钟，供下次启动校时。
         const bool bSaved = Calendar.Stop(Database) && ChangedOne();
         Expiries.Close();
         Database.Close();
         Galaxy.Reset();
-        return bSaved;
+        return bSaved && !bFinalSaveFailed;
     }
     int64 ServerSeconds() const { return Calendar.Now(); }
     bool Read(uint32 Seed, int32 Slot, FGHCharacterRecord& Out);
@@ -45,7 +47,7 @@ public:
 private:
     friend class FGHSaveIsolation;
     bool OpenFiles(const FString& Dir, uint32 Seed);
-    bool OpenGuildLedger();
+    bool OpenCoop(bool bInitialize);
     bool WriteGuildLedger(const FGHGuild& Guild, int64 Revision);
     static bool SerializeRecord(FArchive& Stream, UScriptStruct* Type, void* Data);
     static bool SerializeCoop(FArchive& Stream, EGHCoopTopic Topic, FGHCoopState& Data);
@@ -62,4 +64,5 @@ private:
     TArray<FString> Players;
     bool Open(uint32 Seed);
     TOptional<uint32> Galaxy;
+    bool bFinalSaveFailed = false;
 };

@@ -429,6 +429,14 @@ class WorkspaceTest(unittest.TestCase):
             server.terminate.assert_not_called()
             server.wait.assert_not_called()
 
+    def acknowledge_stop(self, popen):
+        def saved(timeout):
+            request = Path(popen.call_args_list[0].kwargs["env"]["GH_SERVER_STOP_FILE"])
+            self.assertTrue(request.exists())
+            request.with_suffix(".ok").write_bytes(b"ok")
+            return 0
+        return saved
+
     @patch.object(workspace, "wait_for_server", return_value="127.0.0.1:7779")
     @patch("subprocess.Popen")
     def test_last_window_stops_server(self, popen, ready):
@@ -444,12 +452,7 @@ class WorkspaceTest(unittest.TestCase):
             return 0
 
         first.wait.side_effect = last.wait.side_effect = close_window
-        def saved(timeout):
-            self.assertTrue(request().is_file())
-            request().with_suffix(".ok").touch()
-            return 0
-
-        server.wait.side_effect = saved
+        server.wait.side_effect = self.acknowledge_stop(popen)
         with tempfile.TemporaryDirectory() as directory, patch.object(workspace, "ROOT", Path(directory)), \
              patch.dict(os.environ, {"GH_SERVER_STOP_FILE": "stale"}):
             workspace.run_multiplayer("UE", ["-server", "-GHCharacters=a+b"], play_clients=2)
@@ -469,12 +472,15 @@ class WorkspaceTest(unittest.TestCase):
         server.kill.assert_called_once()
         self.assertEqual(server.wait.call_count, 2)
 
-    def test_missing_stop_receipt(self):
+    def test_stop_requires_success_and_complete_receipt(self):
         server = Mock()
-        server.poll.return_value = None
-        server.wait.return_value = 0
-        with tempfile.TemporaryDirectory() as directory, self.assertRaisesRegex(ValueError, "未确认正常停服"):
-            workspace.stop_server(server, Path(directory))
+        for code, receipt in ((0, None), (0, b""), (0, b"o"), (1, b"ok")):
+            with self.subTest(code=code, receipt=receipt), tempfile.TemporaryDirectory() as directory:
+                server.poll.return_value = server.wait.return_value = code
+                if receipt is not None:
+                    (Path(directory) / "stop.ok").write_bytes(receipt)
+                with self.assertRaisesRegex(ValueError, "异常退出" if code else "未确认正常停服"):
+                    workspace.stop_server(server, Path(directory))
         server.kill.assert_not_called()
 
     def test_standalone_interrupt_waits_for_save(self):
@@ -487,7 +493,7 @@ while not stop.exists() and time.monotonic() < limit:
     time.sleep(.01)
 time.sleep(.35)
 assert stop.exists() and pathlib.Path(".galaxyhaven/7777.session").exists()
-stop.with_suffix(".ok").touch()
+stop.with_suffix(".ok").write_bytes(b"ok")
 """
         with tempfile.TemporaryDirectory() as directory, patch.object(workspace, "ROOT", Path(directory)), \
              patch.object(Path, "home", return_value=Path(directory)), patch.object(workspace, "time") as clock:
@@ -512,7 +518,7 @@ stop.with_suffix(".ok").touch()
     def check_single_client(self, mode, popen, auto_open, all_items=False):
         server, client = Mock(), Mock()
         server.poll.return_value = None
-        server.wait.return_value = 0
+        server.wait.side_effect = self.acknowledge_stop(popen)
         client.wait.return_value = 0
         popen.side_effect = [server, client]
         options = ["--debug-window", "--training"] if auto_open else []

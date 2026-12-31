@@ -30,9 +30,9 @@ TSharedRef<SWidget> SGHGalaxyMap::PortOptions(const FString& Target)
     const auto& From = Game->GetChart().Generation.PlanetId;
     const auto* Source = Homes->Find(From);
     const auto* Destination = Homes->Find(Target);
-    OriginRevision = Source ? Source->Revision : 0;
     const auto* Site = GetDefault<UGHPlanetCatalog>()->Find(Target);
     if (Game->GetChart().HasTestHome() || !Site ||
+        (Game->Planet().Role() == EGHPlanetRole::Home && (!Source || !Source->bCanVisit)) ||
         (Site->Role == EGHPlanetRole::Home && (!Destination || !Destination->bCanVisit))) return Stack;
 
     const auto Note = [&](const FString& Text, FLinearColor Color = Light)
@@ -99,7 +99,7 @@ TSharedRef<SWidget> SGHGalaxyMap::PortOptions(const FString& Target)
             })];
         }
         else if (bLinked) Note(FString::Printf(TEXT("虫洞超载 · 随行总量上限 %d 件"), GateCapacity), Gold);
-        else if (Source && Source->bOwner && Source->bCanVisit && Source->Gate.IsEmpty() &&
+        else if (Source && Source->bOwner && Source->Gate.IsEmpty() &&
             Site->Role != EGHPlanetRole::Home)
         {
             Note(FString::Printf(TEXT("建造需 %d 星币、%d 金属、%d 木板。每次通行收取维护费。"),

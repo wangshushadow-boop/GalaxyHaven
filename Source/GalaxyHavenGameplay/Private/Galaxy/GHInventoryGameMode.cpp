@@ -152,7 +152,7 @@ FText AGHInventoryGameMode::FinishJoin(AGHInventoryPlayerController& Player)
     if (!Slot->RestoreHome(*GetWorld(), Planet))
     {
         // 世界与角色记录不一致，禁止其他人把这一现场覆盖回原档。
-        Host->FailedHomes.Add(Planet);
+        Host->SetHomeIsolation(Planet, true);
         return INVTEXT("家园设施恢复失败，已取消本次交接。");
     }
     // 恢复设施可能跨过租期。航单复核已包含两端准入，无票登录只查目的地。
@@ -208,7 +208,11 @@ bool AGHInventoryGameMode::Leave(AGHInventoryPlayerController& Player)
     }
     Slot->Online.Reset();
     // 写入失败的内存候选不能用于下次登录。重读上次完整提交，避免重复扣货或发奖。
-    if (!bSaved) *Slot = {};
+    if (!bSaved)
+    {
+        FGHCharacterRecord::FinalSaveFailed.ExecuteIfBound();
+        *Slot = {};
+    }
     // 最后离开的可能是尚未绑定会话的乘客，其 Current 仍指向出发星。
     if (const auto* State = GetGameState<AGHGalaxyGameState>())
     {
@@ -386,6 +390,8 @@ bool AGHInventoryPlayerController::CommitLanding()
 void AGHInventoryPlayerController::EndPlay(const EEndPlayReason::Type Reason)
 {
     if (auto* Mode = GetWorld()->GetAuthGameMode<AGHInventoryGameMode>()) Mode->Leave(*this);
+    // 世界先于控制器销毁时，仍绑定的会话未完成最后一次保存。
+    if (HasAuthority() && Session->IsBound()) FGHCharacterRecord::FinalSaveFailed.ExecuteIfBound();
     Landing->Stop();
     Super::EndPlay(Reason);
 }

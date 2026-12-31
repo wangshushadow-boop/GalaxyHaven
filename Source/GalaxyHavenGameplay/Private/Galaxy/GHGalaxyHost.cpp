@@ -184,6 +184,14 @@ bool FGHGalaxyHost::Vacant(const FString& Planet) const
     return !FailedHomes.Contains(Planet) && !InUse(*this, Planet, Worlds.FindRef(Planet).Get());
 }
 
+void FGHGalaxyHost::SetHomeIsolation(const FString& Planet, bool bIsolated)
+{
+    if (FailedHomes.Contains(Planet) == bIsolated) return;
+    if (bIsolated) FailedHomes.Add(Planet);
+    else FailedHomes.Remove(Planet);
+    RefreshHomes();
+}
+
 void FGHGalaxyHost::Retire(const FString& Planet)
 {
     const auto Retired = Worlds.FindRef(Planet);
@@ -204,10 +212,10 @@ void FGHGalaxyHost::Retire(const FString& Planet)
     if (!Retired.IsValid())
     {
         Worlds.Remove(Planet);
-        FailedHomes.Remove(Planet);
+        SetHomeIsolation(Planet, false);
         return;
     }
-    FailedHomes.Add(Planet);
+    SetHomeIsolation(Planet, true);
     const auto Galaxy = Retired->GetSubsystem<UGHGalaxySubsystem>()->Host;
     // 等引擎退出世界遍历，且撤权返航的 ClientTravel 已送达，再释放监听端口。
     FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Retired, Planet, Galaxy](float)
@@ -223,7 +231,7 @@ void FGHGalaxyHost::Retire(const FString& Planet)
             GEngine->DestroyWorldContext(World);
             GEngine->ForceGarbageCollection(true);
         }
-        Galaxy->FailedHomes.Remove(Planet);
+        Galaxy->SetHomeIsolation(Planet, false);
         return false;
     }));
 }

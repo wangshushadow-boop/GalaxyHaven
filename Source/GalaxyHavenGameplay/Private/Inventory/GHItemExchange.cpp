@@ -1,4 +1,5 @@
 #include "Inventory/GHInventoryPlacement.h"
+#include "Home/GHHome.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "EngineUtils.h"
 #include <gametools/inventory/transfer.hpp>
@@ -83,7 +84,7 @@ namespace
 GH::Interaction::FOption UGHInventoryComponent::PickupOption() const
 {
     GH::Interaction::FOption Option(GH::Interaction::EVerb::PickUp);
-    const auto* Pawn = InteractionPawn();
+    const auto* Pawn = InteractionPawn(EGHHomeRight::Visit);
     if (!Pawn) return Option;
     const auto Pending = PendingGrants();
     for (auto* Item : TActorRange<AGHGroundItem>(GetWorld()))
@@ -108,7 +109,7 @@ static bool PlaceParcel(FGHInventoryPlacement& Plan, AGHPlanetCharacter& Pawn, c
     uint8 Material = 0, EGHShape Shape = EGHShape::None)
 {
     const auto Site = AGHGroundItem::FindSite(Pawn);
-    return Site && Plan.Commit<AGHGroundItem>(Pawn, *Site,
+    return Site && Plan.Commit<AGHGroundItem>(Pawn, *Site, EGHHomeRight::Visit,
         [&]{ return Parcel.Item() == GH::Pack::EEntry::Stock || Pawn.Hands().HeldEntry() != Parcel.Type; },
         [&](AGHGroundItem& Item)
         {
@@ -126,7 +127,7 @@ void UGHInventoryComponent::ServerDrop_Implementation(int32 Index, int32 Count, 
 bool UGHInventoryComponent::TryDrop(int32 Index, int32 Count, int32 LayoutVersion, bool bDiscard)
 {
     using namespace GH::Pack;
-    auto* Pawn = InteractionPawn();
+    auto* Pawn = InteractionPawn(EGHHomeRight::Visit);
     auto& Layout = Snapshot.Layout;
     if (!Pawn || !Pawn->Actions().Allows(EGHMotion::Interact) ||
         Layout.Version != LayoutVersion || Layout.Version >= GH::Inventory::LastRegularVersion ||
@@ -162,7 +163,7 @@ void UGHInventoryComponent::ServerDropStock_Implementation(uint8 Material, EGHSh
 
 bool UGHInventoryComponent::TryDropStock(uint8 Material, EGHShape Shape, int32 Count, int32 ExpectedRevision)
 {
-    auto* Pawn = InteractionPawn();
+    auto* Pawn = InteractionPawn(EGHHomeRight::Visit);
     const int32 Index = GH::Stock::Index(Material,Shape);
     if (!Pawn || !Pawn->Actions().Allows(EGHMotion::Interact) || Snapshot.Revision != ExpectedRevision ||
         Index == INDEX_NONE || Count <= 0 || Count > GH::Stock::Capacity) return false;
@@ -183,7 +184,7 @@ void UGHInventoryComponent::ClientDropResult_Implementation(EGHDropSource Source
 
 EGHResult UGHInventoryComponent::PickUp(AGHGroundItem* Item)
 {
-    auto* Pawn = InteractionPawn();
+    auto* Pawn = InteractionPawn(EGHHomeRight::Visit);
     if (!GetOwner()->HasAuthority() || !Pawn || !IsValid(Item)) return EGHResult::Stale;
     // 只复核请求指定的包裹。若它已被拿走，不能改捡附近的另一个包裹。
     FPickupPlan Plan;

@@ -12,6 +12,7 @@
 
 enum class EGHParam : uint16;
 enum class EGHShape : uint8;
+enum class EGHHomeRight : uint8;
 struct FGHInventoryReservation;
 
 UENUM()
@@ -249,7 +250,7 @@ protected:
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 private:
-    AGHPlanetCharacter* InteractionPawn() const;
+    AGHPlanetCharacter* InteractionPawn(EGHHomeRight Right) const;
     FGHInventoryReservation PendingGrants() const
     {
         return Reservations.IsBound() ? Reservations.Execute() : FGHInventoryReservation{};
