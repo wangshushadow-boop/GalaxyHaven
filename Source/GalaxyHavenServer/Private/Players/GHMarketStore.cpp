@@ -97,7 +97,7 @@ namespace GH::Market
 
 bool FGHCharacterStore::OpenMarket(uint32 Seed, int32 Slot)
 {
-    if (!Galaxy || *Galaxy != Seed || !Players.IsValidIndex(Slot) || GH::Commerce::Demand().IsEmpty()) return false;
+    if (!Galaxy || *Galaxy != Seed || !Players.IsValidIndex(Slot)) return false;
     if (!bMarketReady) bMarketReady = GH::Market::CreateMarket(Database);
     return bMarketReady;
 }
@@ -113,7 +113,11 @@ bool FGHCharacterStore::ReadMarket(uint32 Seed, int32 Slot, const FString& Plane
     {
         if (Demand[I].PlanetId != Planet) continue;
         FGHMarketEntry Quote;
-        if (!ReadRegion(Database, Demand[I], I, Now, Quote)) return false;
+        if (!ReadRegion(Database, Demand[I], I, Now, Quote))
+        {
+            UE_LOG(LogTemp, Error, TEXT("区域报价读取失败，已跳过 %s/%s"), *Planet, *Demand[I].Item);
+            continue;
+        }
         if (Quote.Quantity) Rows.Add(Quote);
     }
     // 分别索引本人的待结单和全服在售单。IN 按主键去重，不扫描已结历史。
@@ -144,6 +148,7 @@ FString FGHCharacterStore::TradeMarket(uint32 Seed, int32 Slot, const FString& P
     if (Request.Action == A::SellRegional)
     {
         const auto Demand = GH::Commerce::Demand();
+        if (Demand.IsEmpty()) return TEXT("区域收购已停用。");
         if (Request.Id >= 0 || Request.Id < -int64(Demand.Num()) * Quota) return TEXT("区域报价无效。");
         const int32 Index = int32((-1 - Request.Id) / Quota);
         if (Demand[Index].PlanetId != Planet || !ReadRegion(Database, Demand[Index], Index, Now, Offer))

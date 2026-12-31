@@ -61,9 +61,11 @@ struct GALAXYHAVENGAMEPLAY_API FGHFarmState
     bool Valid() const;
     bool NeedsAdvance(int64 Now) const;
     void Checkpoint(int64 Now);
+    // 只试算批次和箱内物资，整笔操作共用一次库存版本更新。
     bool Advance(FGHInventorySnapshot& Bag, int64 Now, TArray<FGHFarmEvent>* Events = nullptr);
     FString Apply(EGHFarmAction Action, FGHInventorySnapshot& Bag, int64& Balance, int64 Now,
         TArray<FGHFarmEvent>* Events = nullptr);
-    bool Recover(TArray<int32>& Chest, int64 Until = 0, TArray<FGHFarmEvent>* Events = nullptr) const;
+    // Until 限制生产，RecoveredAt 记录实际返还时间。预览只传生产截止时间。
+    bool Recover(TArray<int32>& Chest, int64 Until, int64 RecoveredAt = 0, TArray<FGHFarmEvent>* Events = nullptr) const;
     FString Describe(int64 Now) const;
 };

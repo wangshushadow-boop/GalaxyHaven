@@ -83,7 +83,7 @@ void UGHCommerceComponent::ServerRequest_Implementation(const FGHCommerceRequest
         if (Intent.Action != A::Farm || !FGHCharacterRecord::Write.IsBound())
             return Reply(INVTEXT("当前无法经营家园。"));
         if (Intent.FarmTerms != Terms) return Reply(INVTEXT("经营条件已更新，请核对后重试。"));
-        const FString Error = Session.TendFarm(Inventory, Intent.FarmAction);
+        const FString Error = Session.TendFarm(Inventory, Intent.FarmAction, FDateTime::UtcNow().ToUnixTimestamp());
         if (!Error.IsEmpty()) return Reply(FText::FromString(Error));
         if (GH::Players::CommitCharacter(PC)) Reply(INVTEXT("家园经营已更新。"));
         return;

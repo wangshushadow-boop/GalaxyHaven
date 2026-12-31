@@ -1,5 +1,4 @@
 #include "Debug/GHBusinessValidation.h"
-#include "Data/GHBusinessDefaults.h"
 #include "Data/GHDataTables.h"
 #include "Data/GHOfferRules.h"
 #include "Players/GHPlayerSession.h"
@@ -56,17 +55,6 @@ namespace GH::Debug
 
     FString ValidateBusiness(TConstArrayView<double> Values, const TBitArray<>& Seen, UWorld* World)
     {
-        // 导入和启动时读取同一批物品目录。独立物品测试只提供自身的样例材料。
-        if (!World)
-        {
-#if WITH_DEV_AUTOMATION_TESTS
-            if (!Data::UseItemFixture())
-#endif
-            {
-                if (auto Error = Data::ValidateRegionalDemand(GetDefault<UGHOfferTuning>()->RegionalDemand); !Error.IsEmpty())
-                    return Error;
-            }
-        }
         const auto* Game = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
         const auto Changed = [&Seen](P Id){ return Seen[uint16(Id)]; };
         const auto Amount = [Values](P Id){ return int32(Values[uint16(Id)]); };

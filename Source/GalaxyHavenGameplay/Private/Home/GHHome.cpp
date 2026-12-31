@@ -169,8 +169,8 @@ void UGHHomeComponent::Resolve(const FString& Id, EGHHomeAction Action, const FS
     const FString Peer = PeerFor(Host->Homes, *Site, PC->PlayerSlot);
     auto Next = *Site;
     auto Wallet = State.Wallet;
-    if (!Plan(Next, Wallet.Balance, Offer(), Name, Peer, Action, TemplateId, *Definition,
-        FDateTime::UtcNow().ToUnixTimestamp()))
+    const int64 Now = FDateTime::UtcNow().ToUnixTimestamp();
+    if (!Plan(Next, Wallet.Balance, Offer(), Name, Peer, Action, TemplateId, *Definition, Now))
         return ClientResult(INVTEXT("请检查余额、地貌、授权对象及租约状态。"));
     const bool bRecover = Action == EGHHomeAction::Recover;
     if (bRecover && !Host->Vacant(Id)) return ClientResult(INVTEXT("正在送离访客，请稍后取回。"));
@@ -195,7 +195,7 @@ void UGHHomeComponent::Resolve(const FString& Id, EGHHomeAction Action, const FS
             Refresh();
             return ClientResult(INVTEXT("请重新核对家园清单后再回收。"));
         }
-        if (!Record.RecoverHome(Id, Site->Until)) return ClientResult(INVTEXT("物资未转回，家园仍封存。"));
+        if (!Record.RecoverHome(Id, Site->Until, Now)) return ClientResult(INVTEXT("物资未转回，家园仍封存。"));
     }
     if ((bNew && !CaptureWorld(*World, Initial)) ||
         !Save.Execute(Host->Seed, PC->PlayerSlot, Record, FCommit{Next, bNew ? &Initial : nullptr, bNew}))

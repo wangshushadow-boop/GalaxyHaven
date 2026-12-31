@@ -21,27 +21,61 @@ void UGHPlayerSession::PublishRewards(FGHCharacterRecord& Saved)
     Journal.LootChanged = Saved.Journal.LootChanged;
 }
 
-// 登录、存取和容量变动需要尝试复工。平时仅在批次到期时才复制库存试算。
+// 同一时刻先用旧库存结清到期批次，再存取，最后才允许新原料或腾出的空间触发复工。
+EGHResult UGHPlayerSession::CommitTransfer(UGHInventoryComponent& Inventory,
+    TFunctionRef<EGHResult(FGHInventorySnapshot&)> Transfer)
+{
+    if (!bBound || GetNetMode() != NM_DedicatedServer || Inventory.GetOwner() != GetOwner()) return EGHResult::NotReady;
+    const int64 Now = FDateTime::UtcNow().ToUnixTimestamp();
+    if (!GH::Home::Allowed(*GetOwner(), EGHHomeRight::Manage)) return EGHResult::Blocked;
+    const auto& Current = Inventory.GetSnapshot();
+    auto Bag = Current;
+    auto Next = Journal.Production.Farm;
+    TArray<FGHFarmEvent> Events;
+    bool bChanged = Next.NeedsAdvance(Now);
+    if (bChanged && !Next.Advance(Bag, Now, &Events)) return EGHResult::Blocked;
+    if (const auto Result = Transfer(Bag); Result != EGHResult::Success) return Result;
+    if (Next.bHired && Now >= Next.ChangedAt) bChanged |= Next.Advance(Bag, Now, &Events);
+    if (bChanged && !Journal.CanAdvance()) return EGHResult::JournalLimit;
+
+    return Inventory.CommitSnapshot(MoveTemp(Bag), Current.Revision, Current.Layout.Version, [&]
+    {
+        if (bChanged)
+        {
+            Journal.Production.Farm = Next;
+            PendingFarmEvents.Append(MoveTemp(Events));
+            InventoryChanged();
+        }
+        bFarmRetry = Next.bHired && Now < Next.ChangedAt;
+    });
+}
+
+// 登录和容量变动需要尝试复工。平时仅在批次到期时才复制库存试算。
 void UGHPlayerSession::AdvanceFarm(UGHInventoryComponent& Inventory, bool bStockChanged)
 {
     auto& Farm = Journal.Production.Farm;
     if (!bBound || Farm.Empty() || !GH::Home::Allowed(*GetOwner(), EGHHomeRight::Manage)) return;
     const int64 Now = FDateTime::UtcNow().ToUnixTimestamp();
+    // UTC 回拨期间不提前结算、不丢失复工请求。即使没有活动批次，也在时钟追平后检查一次。
+    if (Now < Farm.ChangedAt)
+    {
+        bFarmRetry = Farm.bHired;
+        return;
+    }
     if (!bStockChanged && !bFarmRetry && !Farm.NeedsAdvance(Now))
     {
         Farm.Checkpoint(Now);
         return;
     }
     // 复工被交付预留阻止时可能没有下一批到期，保留重试信号直到结算成功。
-    const FString Error = TendFarm(Inventory, {});
+    const FString Error = TendFarm(Inventory, {}, Now);
     if (!Error.IsEmpty() && !bFarmRetry)
         UE_LOG(LogTemp, Warning, TEXT("农场保留原批次，等待下次结算：%s"), *Error);
     bFarmRetry = !Error.IsEmpty();
 }
 
-FString UGHPlayerSession::TendFarm(UGHInventoryComponent& Inventory, TOptional<EGHFarmAction> Action)
+FString UGHPlayerSession::TendFarm(UGHInventoryComponent& Inventory, TOptional<EGHFarmAction> Action, int64 Now)
 {
-    const int64 Now = FDateTime::UtcNow().ToUnixTimestamp();
     if (!bBound || GetNetMode() != NM_DedicatedServer || Inventory.GetOwner() != GetOwner() ||
         GH::Planet::Role(*GetWorld()) != EGHPlanetRole::Home || !GH::Home::Allowed(*GetOwner(), EGHHomeRight::Manage))
         return TEXT("当前不能经营家园。");
@@ -59,12 +93,18 @@ FString UGHPlayerSession::TendFarm(UGHInventoryComponent& Inventory, TOptional<E
         const auto Error = Next.Apply(*Action, Bag, Balance, Now, &Events);
         if (!Error.IsEmpty()) return Error;
     }
-    else if (!Next.Advance(Bag, Now, &Events))
+    else
     {
-        if (Next.NeedsAdvance(Now)) return TEXT("未能结算到期批次。");
-        Farm.MaterialLimit = Next.MaterialLimit;
-        Farm.Checkpoint(Now);
-        return {};
+        if (Bag.Revision <= 0 || Bag.Revision >= GH::Inventory::LastRegularVersion)
+            return TEXT("库存版本已用尽。");
+        if (!Next.Advance(Bag, Now, &Events))
+        {
+            if (Next.NeedsAdvance(Now)) return TEXT("未能结算到期批次。");
+            Farm.MaterialLimit = Next.MaterialLimit;
+            Farm.Checkpoint(Now);
+            return {};
+        }
+        ++Bag.Revision;
     }
 
     const auto Result = Inventory.CommitSnapshot(MoveTemp(Bag), Current.Revision, Current.Layout.Version, [&]

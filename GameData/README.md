@@ -216,7 +216,7 @@ Loot_7003,7003,"铁背兽,矿物掉落"
 
 ### 家园经营
 
-[DefaultGame.ini](../Config/DefaultGame.ini) 中 `GHOfferTuning` 的 `FieldSeconds` 和 `PenSeconds` 决定新一批谷物和鸡蛋的生产秒数（1–300）。`FarmHirePrice` 为一次雇工的星币费用。修改工时不改变在产批次的完成时间。谷种采购使用商品 1013，磨粉使用配方 2014。谷物、鸡蛋和面粉由 `RegionalDemand` 配置起始收购价（3–10000 星币）。星位必须是已配置的主星或资源星，商品必须是库存材料。同一星位的同一种材料只允许一条报价，名称和编号也不能重复指定。普通商店不再额外收购这三种商品。
+[DefaultGame.ini](../Config/DefaultGame.ini) 中 `GHOfferTuning` 的 `FieldSeconds` 和 `PenSeconds` 决定新一批谷物和鸡蛋的生产秒数（1–300）。`FarmHirePrice` 为一次雇工的星币费用。修改工时不改变在产批次的完成时间。谷种采购使用商品 1013，磨粉使用配方 2014。谷物、鸡蛋和面粉由 `RegionalDemand` 配置起始收购价（3–10000 星币）。星位必须是已配置的主星或资源星，商品必须是库存材料。同一星位的同一种材料只允许一条报价，名称和编号也不能重复指定。普通商店不再额外收购这三种商品。导表会拒绝无效报价。运行时若区域配置无效，仅停用区域收购，玩家订单结算和其他调参照常生效。
 
 ### [Shops.csv](Economy/Shops.csv)　每次交易的物品与价格
 

@@ -193,7 +193,7 @@ void UGHInventoryComponent::RefreshLimits(EGHParam Id)
     });
     if (Snapshot.Revision && Result == GH::Inventory::EChange::Success)
     {
-        ChestChanged.ExecuteIfBound();
+        LimitsChanged.ExecuteIfBound();
         GetOwner()->ForceNetUpdate();
     }
 }
@@ -287,7 +287,8 @@ void UGHInventoryComponent::ReleasePlayer(FGHPlayerInventory& Out)
     if (!GetOwner()->HasAuthority() || !Snapshot.Revision) return;
     Reservations.Unbind();
     CommitHarvest.Unbind();
-    ChestChanged.Unbind();
+    CommitTransfer.Unbind();
+    LimitsChanged.Unbind();
     WearChanged.Unbind();
     ArrowAvailabilityChanged.Unbind();
     if (HasChest() && Storage->GetOwner() == GetOwner()) Storage->SetOwner(nullptr);
@@ -512,17 +513,14 @@ void UGHInventoryComponent::ServerTransfer_Implementation(uint8 Item, bool bToCh
     if (auto Totals = Snapshot.Layout.Materials(); Result == EGHResult::Success && Totals &&
         GetOwner()->HasAuthority() && Item < MaterialCount() && Snapshot.CanTransfer())
     {
-        Result = InventoryResult(ChangeInventory([&]
+        if (!CommitTransfer.IsBound() || Snapshot.Revision != ExpectedRevision) Result = EGHResult::Stale;
+        else Result = CommitTransfer.Execute(*this, [&](FGHInventorySnapshot& Next)
         {
-            return ApplyTransfer(Snapshot, *Totals, Item, bToChest, TransferLimit(GetWorld(), Item), ExpectedRevision, Moved);
-        }));
-        if (Result == EGHResult::Success)
-        {
-            ChestChanged.ExecuteIfBound();
-            if (!GH::Players::CommitCharacter(GetOwner())) return;
-            GetOwner()->ForceNetUpdate();
-        }
-        else Moved = 0;
+            return InventoryResult(ApplyTransfer(Next, *Totals, Item, bToChest,
+                TransferLimit(GetWorld(), Item), ExpectedRevision, Moved));
+        });
+        if (Result != EGHResult::Success) Moved = 0;
+        else if (!GH::Players::CommitCharacter(GetOwner())) return;
     }
     if (!Moved && Result == EGHResult::Success) Result = EGHResult::Stale;
     ClientTransferResult(Item, Moved, Snapshot.Revision, Result);

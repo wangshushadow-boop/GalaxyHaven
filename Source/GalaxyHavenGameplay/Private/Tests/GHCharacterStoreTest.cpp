@@ -7,6 +7,7 @@
 #include "Economy/GHCommerce.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Galaxy/GHGalaxyHost.h"
 #include "EngineUtils.h"
@@ -51,6 +52,60 @@ static bool RoundTripHomeFixtures()
     return bChest && bMill;
 }
 
+// 存取请求先于到期计时器到达。旧批次只收一次，新谷种不能从上一批到期时开始生长。
+static bool DelayedFarmDeposit(FGHGalaxyHost& Host)
+{
+    using namespace GH::Inventory;
+    auto* PC = Host.Worlds.FindChecked(Host.Entry)->SpawnActor<APlayerController>();
+    if (!PC) return false;
+    ON_SCOPE_EXIT { PC->Destroy(); };
+    auto* Session = NewObject<UGHPlayerSession>(PC);
+    auto* Inventory = NewObject<UGHInventoryComponent>(PC);
+    Session->RegisterComponent();
+    Inventory->RegisterComponent();
+    const auto Seed = MaterialIndex(TEXT("Seed")), Grain = MaterialIndex(TEXT("Grain"));
+    if (Seed >= MaterialCount() || Grain >= MaterialCount()) return false;
+    FAmounts Held{};
+    Held[Seed] = 1;
+    FGHPlayerInventory Start;
+    Start.Snapshot.Revision = 1;
+    Start.Snapshot.Chest.Init(0, MaterialCount());
+    Start.Snapshot.Layout.Initialize(Held);
+    Inventory->RestorePlayer(MoveTemp(Start));
+    const auto& Bag = Inventory->GetSnapshot();
+    const int32 Revision = Bag.Revision;
+    const int64 Now = FDateTime::UtcNow().ToUnixTimestamp();
+    FGHSessionSnapshot Saved;
+    auto& Farm = Saved.Journal.Production.Farm;
+    Farm.MaterialLimit = Bag.MaterialLimit;
+    Farm.Field.bBuilt = Farm.bHired = true;
+    Farm.Field.Due = Now - 300;
+    Farm.ChangedAt = Farm.Field.Due - 1;
+    Farm.Field.Input = 1;
+    Farm.Field.Output = 4;
+    Session->RestorePlayer(MoveTemp(Saved));
+
+    auto& Transfer = Inventory->CommitTransfer;
+    const auto& Live = Session->State().Production.Farm;
+    if (!Transfer.IsBound() || Transfer.Execute(*Inventory, [](FGHInventorySnapshot&){ return EGHResult::Stale; })
+        != EGHResult::Stale || Live.Field.Settled || Bag.Chest[Grain] || Bag.Revision != Revision) return false;
+    if (Transfer.Execute(*Inventory, [&](FGHInventorySnapshot& Next)
+    {
+        ++Next.Chest[Seed];
+        Held[Seed] = -1;
+        return InventoryResult(Next.PlanMaterials(Held));
+    }) != EGHResult::Success) return false;
+    FGHPlayerSlot Slot;
+    Slot.Current = TEXT("H2");
+    const auto Record = Slot.Capture(*Session, Bag, {}, Session->State());
+    const auto& Log = Record.FarmEvents;
+    return Bag.Revision == Revision + 1 && Bag.Chest[Grain] == 4 && !Bag.Chest[Seed] && !Bag.Quantity(Seed) &&
+        Live.Field.Settled == 1 && Record.FarmPlanet == Slot.Current && Log.Num() == 2 &&
+        Log[0].Action == EGHFarmAction::Harvest && Log[0].At == Now - 300 &&
+        Log[1].Action == EGHFarmAction::Sow && Log[1].At >= Now &&
+        Live.Field.Due == Log[1].At + FGHFarmTerms::Current().FieldSeconds;
+}
+
 // 满箱旁还有一批成熟谷物。第一次领满背包后按正式角色快照重登，只能再领余额。
 static bool RoundTripFarmClaim(FGHGalaxyHost& Host, FGHCharacterRecord Record)
 {
@@ -61,9 +116,10 @@ static bool RoundTripFarmClaim(FGHGalaxyHost& Host, FGHCharacterRecord Record)
     Chest[Grain] = Record.Bag.MaterialLimit;
     Record.Drops.Reset();
     FGHCharacterRecord Recovered;
-    if (!Record.RecoverHome(TEXT("H2"), 131) || Record.FarmPlanet != TEXT("H2") ||
+    if (!Record.RecoverHome(TEXT("H2"), 131, 180) || Record.FarmPlanet != TEXT("H2") ||
         Record.FarmEvents.Num() != 1 || Record.FarmEvents[0].Action != EGHFarmAction::Harvest ||
-        Record.FarmEvents[0].Output != 4 || !FGHCharacterRecord::Write.Execute(Host.Seed, 1, Record) ||
+        Record.FarmEvents[0].At != 180 || Record.FarmEvents[0].Output != 4 ||
+        !FGHCharacterRecord::Write.Execute(Host.Seed, 1, Record) ||
         !FGHCharacterRecord::Read.Execute(Host.Seed, 1, Recovered) || !Recovered.FarmEvents.IsEmpty()) return false;
     FGHPlayerSlot Slot;
     Slot.Restore(MoveTemp(Recovered));
@@ -124,6 +180,7 @@ bool FGHCharacterStoreTest::RunTest(const FString&)
     if (!Step)
     {
         if (!TestTrue(TEXT("家园箱子、工位和占用支撑重建"), RoundTripHomeFixtures())) return false;
+        if (!TestTrue(TEXT("延迟结算、补料和开工只提交一次，失败不留流水"), DelayedFarmDeposit(*Host))) return false;
         // 首次用位置 1 持久化。模拟在 B1 结算前进程中断，只有在途订单可见。
         FGHCharacterRecord Record;
         Record.Planet = TEXT("B1");
@@ -183,9 +240,11 @@ bool FGHCharacterStoreTest::RunTest(const FString&)
             if (!TestTrue(TEXT("满仓回收分批领取，重登不重发"), RoundTripFarmClaim(*Host, Crops))) return false;
             auto Before = Crops;
             if (!TestTrue(TEXT("租期截止前成熟只交一次成品，恰在截止时成熟只退原料"),
-                Crops.RecoverHome(TEXT("H2"), 131) && Crops.RecoverHome(TEXT("H2"), 131) &&
+                Crops.RecoverHome(TEXT("H2"), 131, 200) && Crops.RecoverHome(TEXT("H2"), 131, 201) &&
+                Crops.FarmEvents.Num() == 1 && Crops.FarmEvents[0].At == 200 &&
                 Crops.Drops.Num() == 2 && Crops.Drops.Last().Material == Inventory::MaterialIndex(TEXT("Grain")) &&
-                Crops.Drops.Last().Amount == 4 && Before.RecoverHome(TEXT("H2"), 130) &&
+                Crops.Drops.Last().Amount == 4 && Before.RecoverHome(TEXT("H2"), 130, 200) &&
+                Before.FarmEvents.Num() == 1 && Before.FarmEvents[0].At == 200 &&
                 Before.Drops.Num() == 2 && Before.Drops.Last().Material == Inventory::MaterialIndex(TEXT("Seed")) &&
                 Before.Drops.Last().Amount == 1)) return false;
 
@@ -252,8 +311,8 @@ bool FGHCharacterStoreTest::RunTest(const FString&)
             if (Batch.Alternative.IsValidIndex(Inventory::Wood) && Batch.Alternative[Inventory::Wood] == 2) ++Refunds;
         if (!TestTrue(TEXT("跨星保留家园公共工位及私人设施的退料，资源星公共单只预留成品"),
             Grants.Orders.Num() == 4 && Refunds == 2)) return false;
-        if (!TestTrue(TEXT("退租重试不会重复派发物资或工单"), Owner.RecoverHome(TEXT("H2")) &&
-            Owner.RecoverHome(TEXT("H2")) && Owner.Valid() && !Owner.Assets.Contains(TEXT("H2")) &&
+        if (!TestTrue(TEXT("退租重试不会重复派发物资或工单"), Owner.RecoverHome(TEXT("H2"), 150, 200) &&
+            Owner.RecoverHome(TEXT("H2"), 150, 201) && Owner.Valid() && !Owner.Assets.Contains(TEXT("H2")) &&
             Owner.Assets.Contains(TEXT("A1")) && Owner.Drops.Num() == 2 && Owner.Drops.Last().Amount == 7 &&
             Owner.Drops.Last().Material == Inventory::Wood && Owner.Assets.Contains(Host->Entry))) return false;
         const auto& Claims = Owner.Assets.FindChecked(Host->Entry).Places;
@@ -268,7 +327,7 @@ bool FGHCharacterStoreTest::RunTest(const FString&)
         Second.Places.AddDefaulted();
         FGHCharacterRecord Recovered;
         if (!TestTrue(TEXT("相同材料连续回收且重登后仍可按来源核对"),
-            Owner.RecoverHome(TEXT("H3")) && FGHCharacterRecord::Write.Execute(Host->Seed, 1, Owner) &&
+            Owner.RecoverHome(TEXT("H3"), 150, 200) && FGHCharacterRecord::Write.Execute(Host->Seed, 1, Owner) &&
             FGHCharacterRecord::Read.Execute(Host->Seed, 1, Recovered) && Recovered.Drops.Num() == 3 &&
             Recovered.Drops[0].HomeId.IsEmpty() && Recovered.Drops[1].HomeId == TEXT("H2") &&
             Recovered.Drops[2].HomeId == TEXT("H3"))) return false;

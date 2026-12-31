@@ -13,7 +13,7 @@ TConstArrayView<FGHRegionalDemand> GH::Commerce::Demand()
         const auto& Config = GetDefault<UGHOfferTuning>()->RegionalDemand;
         if (auto Error = Data::ValidateRegionalDemand(Config); !Error.IsEmpty())
         {
-            UE_LOG(LogTemp, Error, TEXT("区域收购目录无效 %s"), *Error);
+            UE_LOG(LogTemp, Error, TEXT("DefaultGame.ini RegionalDemand 无效，已停用区域收购。%s"), *Error);
             return TArray<FGHRegionalDemand>{};
         }
         return Config;

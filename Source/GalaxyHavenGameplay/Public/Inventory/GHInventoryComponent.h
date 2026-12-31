@@ -176,8 +176,11 @@ public:
         const FGHInventoryReservation* Proposed = nullptr);
     // 仅在角色与订单已共同落库后应用随身格位。存档内的空箱子不能覆盖当前星位。
     void PublishSavedLayout(FGHInventorySnapshot&& Saved);
-    // 存取或容量调整成功后，允许经营逻辑使用最新箱内物资。
-    FSimpleDelegate ChestChanged;
+    // 会话在同一份候选库存上处理存取前后的生产，库存组件统一校验并发布。
+    DECLARE_DELEGATE_RetVal_TwoParams(EGHResult, FCommitTransfer, UGHInventoryComponent&,
+        TFunctionRef<EGHResult(FGHInventorySnapshot&)>);
+    FCommitTransfer CommitTransfer;
+    FSimpleDelegate LimitsChanged;
     // 两端读取同一份会话权益。预览只读，提交时重新取得当前预留。
     DECLARE_DELEGATE_RetVal(FGHInventoryReservation, FReservations);
     FReservations Reservations;

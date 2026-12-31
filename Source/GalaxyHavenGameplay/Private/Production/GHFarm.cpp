@@ -53,11 +53,9 @@ void FGHFarmState::Checkpoint(int64 Now)
 bool FGHFarmState::Advance(FGHInventorySnapshot& Bag, int64 Now, TArray<FGHFarmEvent>* Events)
 {
     using namespace GH::Farm;
-    if (Empty() || !Valid() || Bag.Revision <= 0 || Bag.Revision >= GH::Inventory::LastRegularVersion) return false;
+    if (Empty() || !Valid()) return false;
     const auto Store = Stock(Bag.Chest, Bag.MaterialLimit);
-    if (!Store || !GH::Farm::Advance(*this, *Store, Crop(), Feed(), Now, BatchLog(Field, Events))) return false;
-    ++Bag.Revision;
-    return true;
+    return Store && GH::Farm::Advance(*this, *Store, Crop(), Feed(), Now, BatchLog(Field, Events));
 }
 
 FString FGHFarmState::Apply(EGHFarmAction Action, FGHInventorySnapshot& Bag, int64& Balance, int64 Now,
@@ -123,11 +121,11 @@ FString FGHFarmState::Apply(EGHFarmAction Action, FGHInventorySnapshot& Bag, int
     return {};
 }
 
-bool FGHFarmState::Recover(TArray<int32>& Chest, int64 Until, TArray<FGHFarmEvent>* Events) const
+bool FGHFarmState::Recover(TArray<int32>& Chest, int64 Until, int64 RecoveredAt, TArray<FGHFarmEvent>* Events) const
 {
     using namespace GH::Farm;
     using A = EGHFarmAction;
-    if (!Valid()) return false;
+    if (!Valid() || Until < 0 || (Events && (RecoveredAt <= 0 || RecoveredAt < Until))) return false;
     if (Empty()) return true;
     auto Next = Chest;
     const auto Store = Stock(Next, MaterialLimit);
@@ -139,7 +137,7 @@ bool FGHFarmState::Recover(TArray<int32>& Chest, int64 Until, TArray<FGHFarmEven
         !GH::Farm::Recover(Farm.Pen, Store->Grain, Store->Eggs)) return false;
     const auto Return = [&](const FGHFarmBatch& Job, A Mature, A Refund)
     {
-        if (Events && Job.Due) Events->Add(FGHFarmEvent{Job.bReady ? Mature : Refund, Until ? Until : ChangedAt,
+        if (Events && Job.Due) Events->Add(FGHFarmEvent{Job.bReady ? Mature : Refund, RecoveredAt,
             Job.Settled + 1, 0, Job.bReady ? Job.Output : Job.Input, 0});
     };
     Return(Farm.Field, A::Harvest, A::ReturnSeed);

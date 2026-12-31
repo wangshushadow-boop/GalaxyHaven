@@ -55,10 +55,17 @@ bool FGHFarmTest::RunTest(const FString&)
         Events[4].Action == A::Feed && Events[4].Input == 2)) return false;
     auto Returned = Bag.Chest;
     TArray<FGHFarmEvent> Refund;
-    TestTrue(TEXT("未完批次仅退投入"), Farm.Recover(Returned, Farm.Pen.Due, &Refund) &&
-        Returned[Grain] == 4 && !Returned[Egg] && Refund.Num() == 1 && Refund[0].Action == A::ReturnFeed &&
-        Refund[0].Batch == 1 && Refund[0].Output == 2);
     const int64 Pickup = Farm.Pen.Due;
+    TestTrue(TEXT("未到截止时间不能提前结算"), !Farm.Recover(Returned, Pickup, Pickup - 1, &Refund) &&
+        Returned == Bag.Chest && Refund.IsEmpty());
+    TestTrue(TEXT("截止时未完批次仅退投入，按实际回收时刻记账"), Farm.Recover(Returned, Pickup, Pickup + 60, &Refund) &&
+        Returned[Grain] == 4 && !Returned[Egg] && Refund.Num() == 1 && Refund[0].Action == A::ReturnFeed &&
+        Refund[0].Batch == 1 && Refund[0].Output == 2 && Refund[0].At == Pickup + 60);
+    Returned = Bag.Chest;
+    Refund.Reset();
+    TestTrue(TEXT("星位下架不补产，退款时间不沿用最后一次生产时间"),
+        Farm.Recover(Returned, 0, Pickup + 90, &Refund) && Returned[Grain] == 4 && !Returned[Egg] &&
+        Refund.Num() == 1 && Refund[0].Action == A::ReturnFeed && Refund[0].At == Pickup + 90);
     if (!TestTrue(TEXT("产蛋后只收取一次"), Farm.Advance(Bag, Pickup) && Act(A::CollectEggs, Pickup) &&
         !Act(A::CollectEggs, Pickup) && Bag.Chest[Egg] == 2 && Farm.Valid())) return false;
 
@@ -78,9 +85,9 @@ bool FGHFarmTest::RunTest(const FString&)
     Limited.MaterialLimit = 2048;
     auto Preview = Limited.Chest;
     if (!TestTrue(TEXT("主星扩容不能改变原星位回收额度，清单不写流水"),
-        Away.Recover(Preview, 400) && Ledger.Num() == 3 && Away.Recover(Limited.Chest, 400, &Ledger) &&
+        Away.Recover(Preview, 400) && Ledger.Num() == 3 && Away.Recover(Limited.Chest, 400, 500, &Ledger) &&
         Preview == Limited.Chest && Preview[Grain] == 20 && Preview[Seed] == 9 && Ledger.Num() == 4 &&
-        Ledger.Last().Action == A::Harvest && Ledger.Last().Output == 4)) return false;
+        Ledger.Last().Action == A::Harvest && Ledger.Last().Output == 4 && Ledger.Last().At == Away.Field.Due)) return false;
 
     FAmounts Take{};
     Swap(Take[Grain], Bag.Chest[Grain]);

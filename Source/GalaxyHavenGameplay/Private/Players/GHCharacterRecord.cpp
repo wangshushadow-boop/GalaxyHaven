@@ -134,14 +134,14 @@ FString FGHPlanetAssets::Manifest(const TArray<int32>& Stock, TConstArrayView<FG
 }
 
 // 物资取回沿用个人待领队列，工单沿用营地交付预留。
-bool FGHCharacterRecord::RecoverHome(const FString& Id, int64 Until)
+bool FGHCharacterRecord::RecoverHome(const FString& Id, int64 Until, int64 RecoveredAt)
 {
     const FString& Hub = GetDefault<UGHPlanetCatalog>()->DefaultId;
     if (Id.IsEmpty() || Id == Hub) return false;
     auto* Site = Assets.Find(Id);
     if (!Site) return true;
     const int32 Before = FarmEvents.Num();
-    if (!Site->Farm.Recover(Site->Chest, Until, &FarmEvents)) return false;
+    if (!Site->Farm.Recover(Site->Chest, Until, RecoveredAt, &FarmEvents)) return false;
     if (FarmEvents.Num() != Before) FarmPlanet = Id;
     FGHPlanetAssets Closed;
     Assets.RemoveAndCopyValue(Id, Closed);
@@ -198,12 +198,13 @@ bool FGHCharacterRecord::RecoverRetired(uint32 Seed, int32 Slot, const FString& 
         return Site && Site->Role != EGHPlanetRole::TestHome;
     };
     if (!Open(Planet)) Planet = Entry;
+    const int64 Now = FDateTime::UtcNow().ToUnixTimestamp();
     TArray<FString> Planets;
     Assets.GetKeys(Planets);
     for (const auto& Id : Planets)
     {
         if (Open(Id)) continue;
-        if (!RecoverHome(Id) || !Write.IsBound() || !Write.Execute(Seed, Slot, *this)) return false;
+        if (!RecoverHome(Id, 0, Now) || !Write.IsBound() || !Write.Execute(Seed, Slot, *this)) return false;
         FarmEvents.Reset();
         FarmPlanet.Reset();
     }

@@ -20,7 +20,8 @@ void UGHPlayerSession::BindInventory()
         if (GetOwner()->HasAuthority())
         {
             Bag->CommitHarvest.BindUObject(this, &UGHPlayerSession::CommitHarvest);
-            Bag->ChestChanged.BindWeakLambda(this, [this, Bag]{ AdvanceFarm(*Bag, true); });
+            Bag->CommitTransfer.BindUObject(this, &UGHPlayerSession::CommitTransfer);
+            Bag->LimitsChanged.BindWeakLambda(this, [this, Bag]{ AdvanceFarm(*Bag, true); });
         }
     }
 }

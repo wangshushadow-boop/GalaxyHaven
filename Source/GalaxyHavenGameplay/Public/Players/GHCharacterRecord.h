@@ -34,7 +34,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHCharacterRecord
 
     bool Valid() const;
     bool RecoverRetired(uint32 Seed, int32 Slot, const FString& Entry);
-    bool RecoverHome(const FString& Id, int64 Until = 0);
+    bool RecoverHome(const FString& Id, int64 Until, int64 RecoveredAt);
     DECLARE_DELEGATE_RetVal_ThreeParams(bool, FRead, uint32, int32, FGHCharacterRecord&);
     DECLARE_DELEGATE_RetVal_ThreeParams(bool, FWrite, uint32, int32, FGHCharacterRecord);
     static FRead Read;

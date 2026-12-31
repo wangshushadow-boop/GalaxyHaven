@@ -32,6 +32,14 @@ bool FGHDataTablesTest::RunTest(const FString&)
     for (const auto& Entry : Registry.Types)
         Batch.Add(Entry.Key, TStrongObjectPtr<UDataTable>(FindTable(*Entry.Key)));
     TestTrue(TEXT("整批正式数据通过校验"), ValidateCandidates(Batch).IsEmpty());
+    {
+        TArray<FGHRegionalDemand> Duplicate{{TEXT("C"), TEXT("Grain"), 3}, {TEXT("C"), TEXT("148"), 4}};
+        TGuardValue<TArray<FGHRegionalDemand>> Guard(GetMutableDefault<UGHOfferTuning>()->RegionalDemand, MoveTemp(Duplicate));
+        TestTrue(TEXT("导入时拒绝同一材料的重复区域报价"), ValidateCandidates(Batch).Contains(TEXT("重复")));
+        TestTrue(TEXT("区域报价错误不影响项目配置及容量校验"),
+            ValidateProjectCapacity(TEXT("[Tuning]\nInventory.WoodLimit=4\n")).IsEmpty() &&
+            ValidateProjectCapacity(TEXT("[Tuning]\nInventory.WoodLimit=3\n")).Contains(TEXT("Inventory.WoodLimit")));
+    }
     // 即使私人工厂能生产相同材料，正式玩家也必须能在公共工位独立完成任务链。
     auto& Recipes = Batch[TEXT("Economy/Recipes")];
     const TStrongObjectPtr<UDataTable> OfficialRecipes(Recipes.Get());

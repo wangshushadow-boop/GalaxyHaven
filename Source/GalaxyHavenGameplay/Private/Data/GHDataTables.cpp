@@ -72,6 +72,9 @@ namespace GH::Data
         if (FString Error = ReadPlanetTemplate(Default->Templates[0], Template); !Error.IsEmpty()) return Error;
         return ValidateItems([]() -> FString
         {
+            // 按本批材料目录检查收购引用，运行时调参独立于区域收购配置。
+            if (auto Error = ValidateRegionalDemand(GetDefault<UGHOfferTuning>()->RegionalDemand); !Error.IsEmpty())
+                return Error;
             if (FString Error = ValidateProgression(); !Error.IsEmpty()) return Error;
             return ValidateStoredCapacity();
         });

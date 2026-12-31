@@ -33,7 +33,7 @@ bool FGHRegionalDemandTest::RunTest(const FString&)
         TestFalse(TEXT("降价后仍须为正且不超上限"), ValidateRegionalDemand(Rows).IsEmpty());
     }
     Rows.Reset();
-    TestFalse(TEXT("空表拒绝开市"), ValidateRegionalDemand(Rows).IsEmpty());
+    TestFalse(TEXT("空表禁止区域收购"), ValidateRegionalDemand(Rows).IsEmpty());
     return true;
 }
 
