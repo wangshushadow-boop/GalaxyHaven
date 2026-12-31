@@ -179,6 +179,15 @@ void SGHGalaxyMap::Tick(const FGeometry&, double, float)
     VisitHome(true);
 }
 
+void SGHGalaxyMap::SelectResidence()
+{
+    const auto* Homes = Player.IsValid() ? Player->FindComponentByClass<UGHHomeComponent>() : nullptr;
+    if (!Canvas || !Homes || Homes->Homes.IsEmpty()) return;
+    const auto* Site = Homes->Homes.FindByPredicate([](const auto& Row){ return Row.bOwner; });
+    if (!Site) Site = Homes->Homes.FindByPredicate([](const auto& Row){ return Row.bFree; });
+    Canvas->SelectPlanet(Site ? Site->Id : Homes->Homes[0].Id);
+}
+
 FReply SGHGalaxyMap::EnterSelected()
 {
     if (!Player.IsValid() || !Canvas->HasSelection()) return FReply::Handled();

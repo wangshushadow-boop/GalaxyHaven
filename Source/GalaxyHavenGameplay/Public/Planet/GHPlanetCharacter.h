@@ -62,6 +62,10 @@ public:
     EGHDefenseOutcome ReceiveCounterattack(const AActor& Attacker, const FGHCounterInput& Rules);
     int32 Stamina() const;
     bool RiposteReady() const;
+    // 仅专服 AI 控制器完成接管后可授权。授权不随角色复制或存档。
+    bool AuthorizeCombatAI(const AController& AI, int32 DashSkill);
+    bool IsCombatAI() const;
+    bool IsCombatant() const { return IsPlayerControlled() || IsCombatAI(); }
     bool GrantSkill(int32 SkillId);
     bool HasSkill(int32 SkillId) const;
     bool KnowsDash(int32 SkillId) const;
@@ -111,7 +115,10 @@ public:
     virtual void UnPossessed() override;
 
 private:
+    int32 AIDashSkill = 0;
+    bool CanUseSkill(int32 SkillId) const;
     bool RestoreSkills(TConstArrayView<int32> Learned);
+    bool SyncSkills(TConstArrayView<int32> Learned);
     TWeakObjectPtr<AController> SkillOwner;
     friend class UGHDashAbility;
     FGHDashCast* PendingDash = nullptr;

@@ -203,15 +203,22 @@ namespace GH::Melee
     }
 }
 
+// 只有玩家动作带按压编号，接触时仍须与出手来源一致。
+static bool ControlsStrike(const AGHPlanetCharacter& Pawn, int32 PressId)
+{
+    return PressId ? Pawn.IsPlayerControlled() : Pawn.IsCombatAI();
+}
+
 bool UGHActions::TryStartMelee(AActor* Target, const FMeleeRelease& Shot)
 {
     auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
-    // 松手和出队入口已在同一时刻核对生命、武器、目标、距离和动作资格。
-    if (!Pawn.HasAuthority() || !Pawn.IsPlayerControlled() || bCommittingMelee || Active.Instance) return false;
     const auto& Rules = Shot.Rules;
+    if (!Pawn.HasAuthority() || bCommittingMelee || Active.Instance || Rules.Life != LifeId ||
+        !Rules.Melee.Shape.Matches(Pawn) || !ControlsStrike(Pawn, Shot.Before.PressId))
+        return false;
     const bool bHeavy = Shot.Move == EGHMotion::Heavy;
     const auto Frame = NextMelee(Shot);
-    if (!Frame.OriginPress || Frame.BeginMs <= 0 || Frame.BeginMs >= Frame.EndMs || Frame.EndMs > Frame.DurationMs ||
+    if (Frame.BeginMs <= 0 || Frame.BeginMs >= Frame.EndMs || Frame.EndMs > Frame.DurationMs ||
         !Frame.StrikeDirection.IsNormalized() || !Frame.StrikeUp.IsNormalized()) return false;
 
     // 剑击即使起手时前方无人，也要给后续进入剑路的敌人保留整个接触窗。
@@ -281,7 +288,7 @@ void UGHActions::AdvanceMelee(int64 Time, bool bInterrupt)
         if (!IsValid(this) || !IsValid(&Pawn) || Active.Instance != Instance) return false;
         const bool bTargetValid = Active.Shape.bSword || (Receiver && Active.Target.Get() == Locked &&
             Receiver->Encounter() == Active.Encounter && GH::Combat::Eligible(Locked, Pawn));
-        if (bTargetValid && Frame.Instance == Instance && LifeId == Active.Life && Pawn.IsPlayerControlled() &&
+        if (bTargetValid && Frame.Instance == Instance && LifeId == Active.Life && ControlsStrike(Pawn, Frame.OriginPress) &&
             !GH::Planet::Protected(*GetWorld(), Pawn.GetActorLocation()) &&
             Pawn.Health() > 0 && !Pawn.Mount().IsMounted() && Pawn.GetTraversal() == EGHTraversal::None &&
             Active.Shape.Matches(Pawn)) return true;

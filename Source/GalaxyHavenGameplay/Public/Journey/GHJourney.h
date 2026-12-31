@@ -71,6 +71,7 @@ public:
     virtual void InitializeComponent() override;
     const FGHJournal& State() const { return Session->State(); }
     const FGHReceipt& Last() const { return Reply; }
+    bool AwaitingReceipt() const { return Sent.Id > Highest; }
     int32 Send(EGHAction Action, int32 PressId = 0, AActor* Target = nullptr);
     int32 SendDefinition(EGHAction Action, int32 DefinitionId);
     int32 SendWork(int32 PlaceId, int32 RecipeId);
@@ -79,16 +80,22 @@ public:
     const FGHJourneyRequest& LastRequest() const { return Sent; }
     UFUNCTION(Server, Reliable) void ServerAct(FGHJourneyRequest Request);
     static FGHJourneyAuthority Authority;
+    // 连接仅保留一笔等待工人到站的请求，最终结果仍走同一套持久化和回执。
+    bool HasPendingWork() const { return PendingWork.Id != 0; }
+    bool DeferWork(const FGHJourneyRequest& Request);
+    void FinishWork(int32 Id, EGHResult Result);
 
 private:
     int32 Submit(FGHJourneyRequest Request, int32 PressId = 0, AActor* Target = nullptr);
     UPROPERTY(Transient) TObjectPtr<UGHPlayerSession> Session;
     FGHReceipt Reply;
     FGHJourneyRequest Sent;
+    FGHJourneyRequest PendingWork;
+    void Respond(const FGHJourneyRequest& Request, TOptional<EGHResult> Result);
     FGHMotionInput Input;
     friend class FGHFieldHuntTest;
     struct FCached { FGHJourneyRequest Request; FGHReceipt Receipt; };
     TArray<FCached> Receipts;
-    int32 Highest = 0;
+    int32 Highest = 0; // 专服记录已接收的请求，客户端记录已确认的请求。
     UFUNCTION(Client, Reliable) void ClientReceipt(FGHReceipt Receipt);
 };

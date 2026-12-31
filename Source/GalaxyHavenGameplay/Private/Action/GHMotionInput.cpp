@@ -4,6 +4,11 @@
 #include "Planet/GHPlanetCharacter.h"
 #include "Combat/GHCombatTarget.h"
 
+bool FGHMotionIntent::Matches(const AGHPlanetCharacter& Actor) const
+{
+    return Fighter == &Actor && Life == Actor.Actions().Life();
+}
+
 void FGHMotionInput::Capture(FGHJourneyRequest& Request, AGHPlanetCharacter* Pawn,
     int32 PressId, AActor* Target)
 {
@@ -12,32 +17,32 @@ void FGHMotionInput::Capture(FGHJourneyRequest& Request, AGHPlanetCharacter* Paw
     if (!Pawn) return;
     const FGHTargetScope Scope(*Pawn);
     Motion.Encounter = Scope.Generation;
-    if (PredictingPawn.Get() != Pawn)
+    if (PredictingPawn.Get() != Pawn || PredictingLife != Pawn->Actions().Life())
     {
         *this = {};
         PredictingPawn = Pawn;
+        PredictingLife = Pawn->Actions().Life();
         FirstPawnRequest = Request.Id;
     }
-    if (Action == EGHAction::Dash || Action == EGHAction::Guard || Action == EGHAction::MultiHit)
+    const bool bTraining = Action == EGHAction::Guard || Action == EGHAction::MultiHit;
+    const bool bStrike = Action == EGHAction::Charge || Action == EGHAction::ReleaseCharge;
+    if (bTraining || bStrike || Action == EGHAction::Dash || Action == EGHAction::CancelCharge)
     {
         Motion.Fighter = Pawn;
-        if (Action != EGHAction::Dash && Motion.Encounter) Motion.Target = Scope.Personal.Get();
-        Motion.Life = Pawn->Actions().Life();
+        Motion.Life = PredictingLife;
     }
+    if (bTraining && Motion.Encounter) Motion.Target = Scope.Personal.Get();
     if (Action == EGHAction::Charge)
     {
         Motion.PressEntry = Pawn->Hands().HeldEntry();
         ChargeRequest = Request.Id;
         ChargeTarget = Target;
         ChargeEncounter = GH::Combat::Generation(Target);
-        ChargeLife = Pawn->Actions().Life();
     }
-    if (Action == EGHAction::Charge || Action == EGHAction::ReleaseCharge)
+    if (bStrike)
     {
-        Motion.Fighter = Pawn;
         Motion.Target = ChargeTarget.Get();
         Motion.Encounter = ChargeEncounter;
-        Motion.Life = ChargeLife;
     }
     if (Action == EGHAction::ReleaseCharge || Action == EGHAction::CancelCharge)
         Motion.ChargeId = PressId ? PressId : ChargeRequest;
@@ -46,6 +51,7 @@ void FGHMotionInput::Capture(FGHJourneyRequest& Request, AGHPlanetCharacter* Paw
 
 void FGHMotionInput::Resolve(const FGHReceipt& Receipt, AActor* Owner) const
 {
-    if (Receipt.Id >= FirstPawnRequest && PredictingPawn.IsValid() && PredictingPawn->GetController() == Owner)
+    if (Receipt.Id >= FirstPawnRequest && PredictingPawn.IsValid() &&
+        PredictingPawn->GetController() == Owner && PredictingPawn->Actions().Life() == PredictingLife)
         PredictingPawn->Actions().Resolve(Receipt.Id, Receipt.Motion);
 }

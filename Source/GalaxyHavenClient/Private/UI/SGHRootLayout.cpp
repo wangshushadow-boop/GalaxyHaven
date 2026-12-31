@@ -30,7 +30,7 @@ void SGHRootLayout::Construct(const FArguments&, APlayerController* Controller, 
     Pages = SNew(SWidgetSwitcher)
         + SWidgetSwitcher::Slot()
         [
-            SNew(SGHGalaxyMap, Controller).OnVisit(this, &SGHRootLayout::VisitPlanet)
+            SAssignNew(Chart, SGHGalaxyMap, Controller).OnVisit(this, &SGHRootLayout::VisitPlanet)
         ]
         + SWidgetSwitcher::Slot()
         [
@@ -156,11 +156,12 @@ FReply SGHRootLayout::ToggleChartBag()
     return GH::UI::FocusPanel(ChartPack.ToSharedRef());
 }
 
-FReply SGHRootLayout::ShowChart()
+FReply SGHRootLayout::ShowChart(bool bSelectHome)
 {
     const int32 Previous = Pages->GetActiveWidgetIndex();
     if (Previous == BagPage) ChartPack->ResetDrag();
     Pages->SetActiveWidgetIndex(ChartPage);
+    if (bSelectHome) Chart->SelectResidence();
     if (Previous == PlanetPage) PlanetSlot->SetContent(SNullWidget::NullWidget);
     // Slate 在处理本次回复时就要能找到焦点目标。
     Header->SetVisibility(EVisibility::Visible);

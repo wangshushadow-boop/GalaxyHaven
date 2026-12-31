@@ -20,6 +20,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHMotionIntent
     UPROPERTY() TObjectPtr<AGHPlanetCharacter> Fighter;
     UPROPERTY() TObjectPtr<AActor> Target;
     UPROPERTY() int32 Life = 0;
+    bool Matches(const AGHPlanetCharacter& Actor) const;
     bool operator==(const FGHMotionIntent&) const = default;
 };
 
@@ -36,5 +37,5 @@ private:
     int32 ChargeRequest = 0;
     TWeakObjectPtr<AActor> ChargeTarget;
     int32 ChargeEncounter = 0;
-    int32 ChargeLife = 0;
+    int32 PredictingLife = 0;
 };

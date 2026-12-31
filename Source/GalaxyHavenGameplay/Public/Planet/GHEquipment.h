@@ -69,6 +69,9 @@ public:
     EGHHeldItem HeldItem() const { return CachedHand; }
     uint8 HeldEntry() const { return State.Entry; }
     void EquipEntry(GH::Pack::EEntry Entry);
+    // 守卫的近战武器来自专服配置，不生成可转让物品。
+    bool EquipMelee(GH::Pack::EEntry Entry);
+    void ReleaseEquipment();
     bool CanEquip(EGHHeldItem Item) const;
     bool CanChangeWearables() const;
 
@@ -106,6 +109,7 @@ private:
     friend class FGHTrainingTest;
     friend class FGHArcheryTest;
     bool SetHeldEntry(GH::Pack::EEntry Entry);
+    bool ApplyHeldEntry(GH::Pack::EEntry Entry, const UGHInventoryComponent* Bag);
     uint16 EquipRequest = 0;
     UFUNCTION(Server, Reliable)
     void ServerEquip(uint8 Entry, int32 CatalogVersion, uint16 Request);

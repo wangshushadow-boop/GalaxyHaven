@@ -139,7 +139,15 @@ struct FGHDashCast
 {
     FGameplayAbilitySpecHandle Handle;
     FGHSkillDefinition Skill;
+    TWeakObjectPtr<AController> Owner;
+    int32 Life;
     bool bCommitted = false;
+
+    bool Current(const AGHPlanetCharacter& Pawn) const
+    {
+        return IsValid(&Pawn) && Pawn.IsCombatant() && Owner.Get() == Pawn.GetController() &&
+            Life == Pawn.Actions().Life() && Pawn.Health() > 0;
+    }
 };
 
 void UGHVitals::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -237,8 +245,9 @@ void UGHDashAbility::ActivateAbility(const FGameplayAbilitySpecHandle Handle, co
 {
     auto* Character = Cast<AGHPlanetCharacter>(Info->AvatarActor.Get());
     auto* Pending = Character ? Character->PendingDash : nullptr;
+    // GAS 的消耗与冷却回调可能同步换控，旧技能不能把新角色推走。
     const bool bCommitted = Pending && !Pending->bCommitted && Pending->Handle == Handle &&
-        CommitAbility(Handle, Info, Activation);
+        Pending->Current(*Character) && CommitAbility(Handle, Info, Activation) && Pending->Current(*Character);
     if (bCommitted)
     {
         Pending->bCommitted = true;
@@ -278,9 +287,35 @@ bool AGHPlanetCharacter::HasSkill(int32 SkillId) const
     return SkillId > 0 && FindSkill(*Abilities, SkillId).IsValid();
 }
 
+bool AGHPlanetCharacter::IsCombatAI() const
+{
+    if (!AIDashSkill) return false;
+    const auto* AI = SkillOwner.Get();
+    return AI && GetController() == AI && AI->GetPawn() == this;
+}
+
+bool AGHPlanetCharacter::AuthorizeCombatAI(const AController& AI, int32 DashSkill)
+{
+    if (!HasAuthority() || GetNetMode() != NM_DedicatedServer ||
+        !IsValid(&AI) || AI.IsPlayerController() || AI.GetPawn() != this || GetController() != &AI ||
+        SkillOwner.Get() != &AI || AI.FindComponentByClass<UGHPlayerSession>()) return false;
+    if (AIDashSkill) return AIDashSkill == DashSkill && KnowsDash(DashSkill);
+    const auto* Skill = GH::Skills::Resolve(GetWorld(), DashSkill);
+    if (!Skill || !Skill->Supports(EGHAction::Dash)) return false;
+    AIDashSkill = DashSkill;
+    if (SyncSkills(MakeArrayView(&DashSkill, 1))) return true;
+    AIDashSkill = 0;
+    return false;
+}
+
+bool AGHPlanetCharacter::CanUseSkill(int32 SkillId) const
+{
+    return HasAuthority() && (IsPlayerControlled() || (SkillId == AIDashSkill && IsCombatAI()));
+}
+
 bool AGHPlanetCharacter::GrantSkill(int32 SkillId)
 {
-    if (!HasAuthority() || !IsPlayerControlled() || Health() <= 0 || HasSkill(SkillId)) return false;
+    if (!CanUseSkill(SkillId) || Health() <= 0 || HasSkill(SkillId)) return false;
     const auto* Definition = GH::Skills::Resolve(GetWorld(), SkillId);
     if (!Definition) return false;
     const auto Ability = SkillClass(Definition->Behavior);
@@ -303,10 +338,17 @@ static void RevokeSkills(UAbilitySystemComponent& System, TFunctionRef<bool(int3
 
 bool AGHPlanetCharacter::RestoreSkills(TConstArrayView<int32> Learned)
 {
-    const auto All = [](int32) { return true; };
+    AIDashSkill = 0;
     // 换人时，即使两本技能簿有相同的编号，也不能继承上一个人的句柄或冷却。
-    if (SkillOwner.Get() != GetController()) RevokeSkills(*Abilities, All);
+    if (SkillOwner.Get() != GetController()) RevokeSkills(*Abilities, [](int32) { return true; });
     SkillOwner = GetController();
+    // AI 每次接管都要由专服重新授权。原控制器暂时离开时，保留原有 GAS 冷却至授权对账。
+    return !IsPlayerControlled() || SyncSkills(Learned);
+}
+
+bool AGHPlanetCharacter::SyncSkills(TConstArrayView<int32> Learned)
+{
+    const auto All = [](int32) { return true; };
     TArray<int32> Held;
     for (const auto& Spec : Abilities->GetActivatableAbilities())
         if (IsLearnedSkill(Spec)) Held.Add(Spec.InputID);
@@ -362,11 +404,12 @@ int64 AGHPlanetCharacter::DashCooldownMs(int32 SkillId) const
 bool AGHPlanetCharacter::TryDash(int32 SkillId, bool* bInsufficientStamina)
 {
     if (bInsufficientStamina) *bInsufficientStamina = false;
-    if (!HasAuthority() || !IsPlayerControlled() || PendingDash) return false;
+    if (!CanUseSkill(SkillId) || PendingDash) return false;
     const auto* Definition = GH::Skills::Resolve(GetWorld(),SkillId);
     if (!Definition || !Definition->Supports(EGHAction::Dash)) return false;
-    FGHDashCast Attempt{FindSkill(*Abilities, SkillId, GetDefault<UGHDashAbility>()), *Definition};
-    if (const auto* Session = GetController()->FindComponentByClass<UGHPlayerSession>())
+    FGHDashCast Attempt{FindSkill(*Abilities, SkillId, GetDefault<UGHDashAbility>()), *Definition,
+        GetController(), Actions().Life()};
+    if (const auto* Session = IsPlayerControlled() ? GetController()->FindComponentByClass<UGHPlayerSession>() : nullptr)
     {
         const auto& Log = Session->State().Quest;
         Attempt.Skill.Cost = Definition->StaminaCost(Log);
@@ -382,7 +425,7 @@ bool AGHPlanetCharacter::TryDash(int32 SkillId, bool* bInsufficientStamina)
     if (Eligibility.status != CastStatus::Success) return false;
 
     TGuardValue<FGHDashCast*> Guard(PendingDash,&Attempt);
-    if (!Abilities->TryActivateAbility(Attempt.Handle, false) || !Attempt.bCommitted) return false;
+    if (!Abilities->TryActivateAbility(Attempt.Handle, false) || !Attempt.bCommitted || !Attempt.Current(*this)) return false;
 
     // 成本和冷却已由 GAS 在 CommitAbility 中一起提交，恢复从最后一次疾步开始计时。
     Actions().Commit(EGHMotion::Dash,&Attempt.Skill);

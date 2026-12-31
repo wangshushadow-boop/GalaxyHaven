@@ -5,6 +5,7 @@
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "GameFramework/GameStateBase.h"
+#include "GameFramework/Pawn.h"
 #include "GameFramework/RotatingMovementComponent.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
@@ -29,7 +30,7 @@ namespace
         FVector WheelMount() const { return bMill ? FVector(15,-11,90) : FVector(0,22,135); }
     };
 
-    UE::Geometry::FDynamicMesh3 BuildStationPart(FStationModel Station, bool bWheel)
+    UE::Geometry::FDynamicMesh3 BuildStationPart(FStationModel Station, bool bWheel, TConstArrayView<FGHAttendant> Staff = {})
     {
         using namespace UE::Geometry;
         FDynamicMesh3 Mesh;
@@ -52,6 +53,27 @@ namespace
         };
 
         const FColor Steel(48,65,74), Wood(196,126,68), Edge(247,181,74), Jade(35,134,123), Ice(162,235,237);
+        // 静态接待员与站点合批，制服、头盔和胸牌共用站点顶点色，无额外 Actor、碰撞或 Tick。
+        for (const auto& Person : Staff)
+        {
+            const auto Suit = Person.Uniform;
+            const auto At = [&](double X, double Y, double Z){ return Person.At(Z) + FVector(X,Y,0); };
+            for (double Side : {-1.,1.})
+            {
+                Beam(At(13*Side,0,38),{10,10,36},Steel);
+                Beam(At(13*Side,-5,4),{12,16,9},Suit);
+                Beam(At(30*Side,0,108),{8,10,17},Suit);
+                Beam(At(30*Side,-3,82),{7,8,15},Steel);
+                Beam(At(21*Side,0,144),{4,7,8},Suit);
+            }
+            Beam(At(0,0,97),{21,13,30},Suit);
+            Beam(At(0,0,76),{22,14,5},Steel);
+            Beam(At(-11,-14,112),{5,2,4},Ice);
+            Beam(At(0,0,144),{19,17,17},Steel);
+            Beam(At(0,-16,144),{16,3,7},Ice);
+            Beam(At(0,0,161),{22,19,5},Suit);
+            Beam(At(0,-20,157),{22,6,2},Suit);
+        }
         if (Station.Site == EGHStationSite::Port)
         {
             for (double X : {-65.,65.})
@@ -113,6 +135,38 @@ namespace
     }
 }
 
+FText GH::Camp::Title(EGHHubService Service)
+{
+    switch (Service)
+    {
+    case EGHHubService::Guide: return INVTEXT("接引官");
+    case EGHHubService::Quests: return INVTEXT("委托官");
+    case EGHHubService::Skills: return INVTEXT("技能导师");
+    case EGHHubService::Shop: return INVTEXT("商人");
+    case EGHHubService::Flights: return INVTEXT("星港管理员");
+    case EGHHubService::Homes: return INVTEXT("星球管理员");
+    default: return FText::GetEmpty();
+    }
+}
+
+const FGHAttendant* GH::Camp::Nearest(const APawn& Player, const AGHFieldStation& Station)
+{
+    if (!Station.InRange(Player)) return nullptr;
+    const auto Local = Station.GetActorTransform().InverseTransformPosition(Player.GetActorLocation());
+    const FGHAttendant* Selected = nullptr;
+    double Best = FMath::Square(145.);
+    for (const auto& Person : UGHHubStaff::At(Station))
+    {
+        const double D = FVector::DistSquared(Local, Person.At(95.));
+        if (D < Best || (D == Best && (!Selected || Person.Id < Selected->Id)))
+        {
+            Best = D;
+            Selected = &Person;
+        }
+    }
+    return Selected;
+}
+
 void GH::Camp::DrawStation(AGHFieldStation& Station, bool bOperationOnly)
 {
     if (!Station.IsAreaActive())
@@ -129,7 +183,7 @@ void GH::Camp::DrawStation(AGHFieldStation& Station, bool bOperationOnly)
     if (!Model || !bOperationOnly)
     {
         if (!Model) Model = AddStationPart(Station, TEXT("StationBase"));
-        Model->SetMesh(BuildStationPart(Parts, false));
+        Model->SetMesh(BuildStationPart(Parts, false, UGHHubStaff::At(Station)));
     }
     if (!Parts.HasWheel()) return;
     auto* Wheel = Station.FindComponentByTag<UDynamicMeshComponent>(TEXT("StationWheel"));
@@ -166,11 +220,22 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHStationBoundsTest, "GalaxyHaven.Planet.Stati
 
 bool FGHStationBoundsTest::RunTest(const FString&)
 {
-    const FBox Region = AGHFieldStation::LocalRegionBounds();
+    const auto* Staff = GetDefault<UGHHubStaff>();
+    TSet<EGHHubService> Services;
     for (auto Site : {EGHStationSite::Service, EGHStationSite::Port, EGHStationSite::Training, EGHStationSite::Private})
     {
         const FStationModel Parts{Site == EGHStationSite::Private, true, true, Site};
-        const auto Base = BuildStationPart(Parts, false);
+        TConstArrayView<FGHAttendant> Rows;
+        if (Site == EGHStationSite::Service) Rows = Staff->Plaza;
+        if (Site == EGHStationSite::Port) Rows = Staff->Port;
+        auto Region = AGHFieldStation::LocalRegionBounds();
+        for (const auto& Person : Rows)
+        {
+            Services.Add(Person.Service);
+            TestFalse(TEXT("每个服务角色都有可见名称"), GH::Camp::Title(Person.Service).IsEmpty());
+            Region += Person.Bounds();
+        }
+        const auto Base = BuildStationPart(Parts, false, Rows);
         FBox Bounds(ForceInit);
         for (int32 Id : Base.VertexIndicesItr()) Bounds += Base.GetVertex(Id);
         if (Parts.HasWheel())
@@ -183,6 +248,7 @@ bool FGHStationBoundsTest::RunTest(const FString&)
         TestTrue(TEXT("公共站点及私人设施均在区块订阅范围内"),
             Region.IsInsideOrOn(Bounds.Min) && Region.IsInsideOrOn(Bounds.Max));
     }
+    TestEqual(TEXT("主星开放六类服务"), Services.Num(), 6);
     return !HasAnyErrors();
 }
 #endif

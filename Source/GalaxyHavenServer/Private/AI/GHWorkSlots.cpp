@@ -1,28 +1,66 @@
 #include "AI/GHWorkSlots.h"
 #include "Engine/World.h"
+#include "Components/CapsuleComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Facility/GHFieldStation.h"
 #include "Planet/GHPlanetCharacter.h"
+#include "Planet/GHHomeScene.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "SmartObjectComponent.h"
 #include "SmartObjectRequestTypes.h"
 #include "SmartObjectSubsystem.h"
 
 static const FVector3f WorkOffset(0, -150, 0);
 
-AGHPlanetCharacter* FGHWorkSlots::SpawnWorker(AGHFieldStation& Station, double Side)
+FVector FGHWorkSlots::WorkPoint(const AGHFieldStation& Station)
 {
-    const auto& Pose = Station.GetActorTransform();
-    const FVector Start = Pose.TransformPosition(FVector(WorkOffset) + FVector(Side, 0., 90.));
-    const FRotator Facing = (Pose.GetRotation() * FRotator(0., 90., 0.).Quaternion()).Rotator();
-    FActorSpawnParameters Params;
-    Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-    auto* Worker = Station.GetWorld()->SpawnActor<AGHPlanetCharacter>(Start, Facing, Params);
-    if (Worker)
+    return Station.GetActorTransform().TransformPosition(FVector(WorkOffset));
+}
+
+FVector FGHWorkSlots::ApproachDelta(const AGHPlanetCharacter& Worker, FVector Goal)
+{
+    const auto Delta = FVector::VectorPlaneProject(Goal - Worker.GetActorLocation(),
+        Worker.GetCharacterMovement()->GetGravityDirection());
+    return Delta.SizeSquared() <= FMath::Square(Worker.GetCapsuleComponent()->GetScaledCapsuleRadius())
+        ? FVector::ZeroVector : Delta;
+}
+
+bool FGHWorkSlots::Arrived(const AGHFieldStation& Station, const AGHPlanetCharacter& Worker)
+{
+    const auto* Move = Worker.GetCharacterMovement();
+    const auto Goal = WorkPoint(Station);
+    // 上下层的切向距离也可能为零，提交时复核脚底高度。
+    const auto Height = (Goal - Worker.GetActorLocation()).Dot(Move->GetGravityDirection());
+    return Move->IsMovingOnGround() && ApproachDelta(Worker, Goal).IsZero() &&
+        FMath::Abs(Height - Worker.GetCapsuleComponent()->GetScaledCapsuleHalfHeight()) <= Move->MaxStepHeight;
+}
+
+AGHPlanetCharacter* FGHWorkSlots::SpawnWorker(AGHFieldStation& Station)
+{
+    auto* World = Station.GetWorld();
+    if (!World || World->GetNetMode() != NM_DedicatedServer || !Station.IsAreaActive()) return nullptr;
+    const auto Frame = GH::Planet::FrameFor(World);
+    const auto Goal = WorkPoint(Station);
+    // 公共工位只有最后几米的短途。复用地表逐米探地和角色胶囊扫掠，不占用工位等路。
+    for (const FVector Side : {-Station.GetActorRightVector(), Station.GetActorForwardVector(), -Station.GetActorForwardVector()})
     {
-        Worker->SetActorEnableCollision(false);
-        Worker->GetCharacterMovement()->DisableMovement();
+        TRACE_CPUPROFILER_EVENT_SCOPE(GHWorkerPathProbe);
+        const FVector Route[] = {Frame.ToLocal(Goal + Side * 280.), Frame.ToLocal(Goal)};
+        const auto Path = GH::Planet::SampleWalkablePath(*World, Route);
+        if (Path.IsEmpty()) continue;
+        const FVector Up = Frame.UpAt(Path[0]);
+        const FVector Start = Path[0] + Up * GH::Planet::GroundClearanceCm;
+        FActorSpawnParameters Params;
+        Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::DontSpawnIfColliding;
+        const auto Facing = FRotationMatrix::MakeFromZX(Up, -Side).Rotator();
+        auto* Worker = World->SpawnActor<AGHPlanetCharacter>(Start, Facing, Params);
+        if (!IsValid(Worker)) continue;
+        auto* Move = Worker->GetCharacterMovement();
+        Move->bRunPhysicsWithNoController = true;
+        Move->SetMovementMode(MOVE_Falling);
+        return Worker;
     }
-    return Worker;
+    return nullptr;
 }
 
 // UE 的事件委托位于运行时工位表中。广播期间允许撤销、归还，禁止注册新组件，

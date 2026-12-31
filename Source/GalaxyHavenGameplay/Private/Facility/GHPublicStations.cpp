@@ -59,9 +59,9 @@ bool AGHFieldStation::Ready(UWorld& World)
 double AGHFieldStation::ReachCm() const
 {
     const double Limit = GH::Debug::Read(GetWorld(), EGHParam::CampReach);
-    if (SiteId == EGHStationSite::Port) return FMath::Min(250., Limit);
-    if (SiteId == EGHStationSite::Private || GH::Planet::Role(*GetWorld()) == EGHPlanetRole::TestHome) return Limit;
-    return FMath::Min(500., Limit);
+    if (SiteId == EGHStationSite::Private ||
+        (SiteId != EGHStationSite::Port && GH::Planet::Role(*GetWorld()) == EGHPlanetRole::TestHome)) return Limit;
+    return FMath::Min(PublicReachCm(SiteId), Limit);
 }
 
 bool AGHFieldStation::InRange(const APawn& Player) const

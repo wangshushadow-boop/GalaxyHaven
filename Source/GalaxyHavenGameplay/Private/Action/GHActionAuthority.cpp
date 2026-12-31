@@ -32,7 +32,7 @@ void UGHActions::SetSwordGuard(bool bRaised, int32 ExpectedLife)
         return;
     }
     const auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
-    if (Authoritative.bGuardQueued || !Pawn.IsPlayerControlled() || Pawn.Health() <= 0 ||
+    if (Authoritative.bGuardQueued || !Pawn.IsCombatant() || Pawn.Health() <= 0 ||
         Pawn.HeldItem() != EGHHeldItem::Sword || Pawn.Mount().IsMounted() ||
         Pawn.GetTraversal() != EGHTraversal::None) return;
 
@@ -62,7 +62,7 @@ void UGHActions::CancelQueuedGuard()
 void UGHActions::RaiseSwordGuard()
 {
     auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
-    if (!Pawn.IsPlayerControlled() || Pawn.HeldItem() != EGHHeldItem::Sword || Active.Instance ||
+    if (!Pawn.IsCombatant() || Pawn.HeldItem() != EGHHeldItem::Sword || Active.Instance ||
         GH::Actions::PendingPress(Authoritative) || !Allows(EGHMotion::Guard)) return;
 
     const auto Rules = FGHGuardRules::Read(GetWorld());
@@ -83,7 +83,7 @@ void UGHActions::Commit(EGHMotion Move, const FGHSkillDefinition* Skill)
 {
     auto* Pawn = CastChecked<AGHPlanetCharacter>(GetOwner());
     if (!Pawn->HasAuthority() || (Move == EGHMotion::Dash && !Skill)) return;
-    // 普通出手只经 TryStartMelee，其他动作不能绕过按压编号和目标授权。
+    // 普通出手统一经 TryStartMelee，玩家按压和 AI 决策分别校验来源与目标。
     if (Move == EGHMotion::Strike || Move == EGHMotion::Heavy) return;
     if (Move == EGHMotion::Dash && Swing.Serial) AdvanceSwing();
     if (Move == EGHMotion::Idle) CancelMelee(EGHMissReason::Interrupted);
@@ -93,13 +93,27 @@ void UGHActions::Commit(EGHMotion Move, const FGHSkillDefinition* Skill)
     Pawn->Hands().StopUse();
 }
 
+bool UGHActions::TryAIStrike(AActor& Target)
+{
+    auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
+    if (!Pawn.IsCombatAI() || Pawn.Ranged().DrawingBow() || Authoritative.bGuardQueued ||
+        GH::Planet::Protected(*GetWorld(), Pawn.GetActorLocation())) return false;
+    const auto* Receiver = GH::Combat::Eligible(&Target, Pawn);
+    if (!Receiver || !Receiver->CanReach(Pawn)) return false;
+
+    // AI 直接决定轻击，不创建玩家按压、输入缓存或预测回执。
+    const auto Rules = GH::Actions::ReadPress(Pawn);
+    const FMeleeRelease Shot{Authoritative, Rules, Now(), 0};
+    return PlanMelee(Shot) == EMeleePlan::Start && TryStartMelee(&Target, Shot);
+}
+
 bool UGHActions::Press(int32 Id, AActor* Target)
 {
     using namespace GH::Actions;
     using M = EGHMotion;
     const auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
     const auto* Receiver = GH::Combat::Eligible(Target, Pawn);
-    if (!Pawn.HasAuthority() || Id <= 0 || (Target && !Receiver) || HeldMs() >= 0 ||
+    if (!Pawn.HasAuthority() || !Pawn.IsPlayerControlled() || Id <= 0 || (Target && !Receiver) || HeldMs() >= 0 ||
         !GH::Planet::CanMelee(Pawn.HeldItem()) || Authoritative.Serial == MAX_int32) return false;
     const int64 Time = Now();
     // 练习动作结算和持剑等待格挡期间都不接受下一次攻击按压。
@@ -183,17 +197,18 @@ void UGHActions::AdvanceMeleeInputs(int64 Time)
 {
     using namespace GH::Actions;
     auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
-    const auto HasSession = [&Pawn]
+    const auto HasPlayer = [&Pawn]
     {
         const auto* Controller = Pawn.GetController();
-        const auto* Session = Controller ? Controller->FindComponentByClass<UGHPlayerSession>() : nullptr;
+        if (!IsValid(Controller) || !Pawn.IsPlayerControlled() || Controller->GetPawn() != &Pawn) return false;
+        const auto* Session = Controller->FindComponentByClass<UGHPlayerSession>();
         return IsValid(Session) && Session->IsBound();
     };
     if (Authoritative.bGuardQueued)
     {
         // 先结算跨帧的最后一次接触，再在收招当帧按当前角色状态复核格挡。
         if (Time - Authoritative.StartedMs < Authoritative.DurationMs) return;
-        if (HasSession() && Authoritative.WeaponEntry == Pawn.Hands().HeldEntry()) RaiseSwordGuard();
+        if ((Pawn.IsCombatAI() || HasPlayer()) && Authoritative.WeaponEntry == Pawn.Hands().HeldEntry()) RaiseSwordGuard();
         CancelQueuedGuard();
         return;
     }
@@ -202,7 +217,7 @@ void UGHActions::AdvanceMeleeInputs(int64 Time)
     if (Authoritative.QueuedId && Time >= Queued.ReadyMs && Queued.Target.IsValid() &&
         GH::Combat::PrepareSight(*GetWorld()) && (!IsValid(this) || !IsValid(&Pawn))) return;
     auto Frame = Authoritative;
-    const bool Valid = HasSession() && Pawn.Health() > 0 && GH::Planet::CanMelee(Pawn.HeldItem()) &&
+    const bool Valid = HasPlayer() && Pawn.Health() > 0 && GH::Planet::CanMelee(Pawn.HeldItem()) &&
         !GH::Planet::Protected(*GetWorld(), Pawn.GetActorLocation()) && !Pawn.Mount().IsMounted() && Pawn.GetTraversal() == EGHTraversal::None;
     // 预输入与下一次按压可以指向不同目标，分别核对实体与代次。
     const auto Live = [&](AActor* Target, const FGHPressRules& Rules) -> int32

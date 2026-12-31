@@ -77,6 +77,13 @@ void UGHActions::Predict(EGHAction Command, int32 Request, int32 PressId, int32 
     PredictionId = Request;
 }
 
+void UGHActions::OnRep_Life()
+{
+    // 旧生命的回执会被输入端丢弃，不能继续等待它清除本地预测。
+    Clear();
+    Confirmed = {};
+}
+
 void UGHActions::Resolve(int32 Request, const FGHActionFrame& Frame)
 {
     // 回执和角色属性分属不同通道。旧回执不能覆盖更晚的预测或服务器帧。

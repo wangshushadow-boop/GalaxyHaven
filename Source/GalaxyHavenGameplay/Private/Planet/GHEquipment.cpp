@@ -3,7 +3,6 @@
 #include "Debug/GHDebug.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Inventory/GHItemCatalog.h"
-#include "GameFramework/Controller.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Misc/CommandLine.h"
 #include "Net/UnrealNetwork.h"
@@ -109,17 +108,33 @@ void UGHEquipmentComponent::ClientRestoreHands_Implementation(uint8 Entry, uint1
 bool UGHEquipmentComponent::SetHeldEntry(GH::Pack::EEntry Entry)
 {
     using namespace GH::Pack;
+    if (Entry == EEntry::Empty) return ApplyHeldEntry(Entry, nullptr);
+    const auto* Bag = UGHInventoryComponent::ForPlayer(*CastChecked<AGHPlanetCharacter>(GetOwner()));
+    return Bag && Bag->GetSnapshot().Layout.Has(Entry) && ApplyHeldEntry(Entry, Bag);
+}
+
+bool UGHEquipmentComponent::EquipMelee(GH::Pack::EEntry Entry)
+{
+    const auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
+    const auto Item = GH::Pack::HandItem(Entry);
+    return Pawn.IsCombatAI() && GH::Planet::CanMelee(Item) && CanEquip(Item) &&
+        (uint8(Entry) == State.Entry || ApplyHeldEntry(Entry, nullptr));
+}
+
+void UGHEquipmentComponent::ReleaseEquipment()
+{
+    bCarrying = false;
+    ApplyHeldEntry(GH::Pack::EEntry::Empty, nullptr);
+    // 清除原背包提供的穿戴与扩容外观，恢复角色初生时的基础装束。
+    SetWorn(GetDefault<UGHEquipmentComponent>()->Worn(), false);
+}
+
+bool UGHEquipmentComponent::ApplyHeldEntry(GH::Pack::EEntry Entry, const UGHInventoryComponent* Bag)
+{
     if (uint8(Entry) == State.Entry) return false;
-    const auto Item = HandItem(Entry);
+    const auto Item = GH::Pack::HandItem(Entry);
+    if (Entry != GH::Pack::EEntry::Empty && Item == EGHHeldItem::Empty) return false;
     auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
-    const UGHInventoryComponent* Bag = nullptr;
-    if (Entry != EEntry::Empty)
-    {
-        if (Item == EGHHeldItem::Empty) return false;
-        auto* Controller = Pawn.GetController();
-        Bag = Controller ? Controller->FindComponentByClass<UGHInventoryComponent>() : nullptr;
-        if (!Bag || !Bag->GetSnapshot().Layout.Has(Entry)) return false;
-    }
     // 角色换装和控制器的按压分属两个通道，不能依赖取消请求先到。
     Pawn.Actions().OnHeldChange();
     StopUse();

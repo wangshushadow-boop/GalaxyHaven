@@ -46,15 +46,15 @@ EGHResult FGHProductionService::CommitOrder(UGHPlayerSession& Session, UGHInvent
 EGHResult FGHProductionService::Execute(UGHPlayerSession& Session, const GH::Journey::Server::FContext& C)
 {
     using R = EGHResult;
-    auto* Inventory = Session.GetOwner()->FindComponentByClass<UGHInventoryComponent>();
-    if (!Inventory) return R::Invalid;
+    auto* Inventory = UGHInventoryComponent::ForPlayer(C.Player);
+    if (!Inventory || Inventory->GetOwner() != Session.GetOwner()) return R::Invalid;
     const auto Checked = GH::Players::CheckTransaction(C, &Inventory->GetSnapshot(), false);
     if (Checked != R::Success) return Checked;
 
     const auto& Intent = C.Intent;
     const auto& J = Session.State();
     if (J.Production.Farm.bHired && !Intent.PlaceId && Intent.Action == EGHAction::StartRecipe &&
-        C.State.Planet().Role() == EGHPlanetRole::Home)
+        GH::Planet::IsHome(C.State.Planet().Role()))
         return StartWithWorker(Session, C);
     if (Intent.Action != EGHAction::BuildMill)
         return CommitOrder(Session, *Inventory, C.Player, Intent.PlaceId, Intent.Action, C.Selection.Line,

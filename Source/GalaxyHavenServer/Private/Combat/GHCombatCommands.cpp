@@ -42,22 +42,24 @@ namespace GH::Combat
         // 松手即消费本次按压。即使目标已失效，旧编号也不能取消后续按压。
         const auto Reject = [&](R Reason)
         {
-            if (Request.Action == A::ReleaseCharge && Moves.AuthorityFrame().PressId == Intent.ChargeId)
+            if (Request.Action == A::ReleaseCharge && Intent.Matches(Player) && Moves.AuthorityFrame().PressId == Intent.ChargeId)
                 Moves.CancelPress(Intent.ChargeId);
             return Reason;
         };
         if (Request.DefinitionId || Request.CatalogVersion || Request.EquipmentSlot != INDEX_NONE ||
             Request.Stock != FGHStockCraftIntent{}) return Reject(R::Invalid);
         if (Request.Action == A::CancelCharge)
+        {
+            if (!Intent.Matches(Player)) return R::Stale;
             return Moves.CancelPress(Intent.ChargeId) ? R::Success : R::NotReady;
+        }
         if (Player.Ranged().DrawingBow() || GH::Planet::Protected(*Player.GetWorld(), Player.GetActorLocation()))
             return Reject(R::Blocked);
 
         auto* Target = Intent.Target.Get();
         const auto* Receiver = Eligible(Target, Player);
         if (Target && !Receiver) return Reject(R::NoTarget);
-        if (Intent.Encounter != (Receiver ? Receiver->Encounter() : 0) || Intent.Fighter != &Player ||
-            Intent.Life != Moves.Life()) return Reject(R::Stale);
+        if (Intent.Encounter != (Receiver ? Receiver->Encounter() : 0) || !Intent.Matches(Player)) return Reject(R::Stale);
         if (Request.Action == A::Charge)
         {
             if (Intent.PressEntry != Player.Hands().HeldEntry()) return R::Stale;
@@ -76,7 +78,7 @@ namespace GH::Combat
         if (!UGHTrainingRules::PracticeEnabled()) return R::Invalid;
         if (!IsValid(Camp->Beast) || !Camp->Beast->Health()) return R::NoTarget;
         auto& Moves = Player.Actions();
-        if (Intent.Fighter != &Player || Intent.Life != Moves.Life() || Intent.Target.Get() != Camp->Beast.Get() ||
+        if (!Intent.Matches(Player) || Intent.Target.Get() != Camp->Beast.Get() ||
             Intent.Encounter != Camp->Beast->Encounter()) return R::Stale;
         const auto Motion = Action == A::Guard ? EGHMotion::Guard : EGHMotion::MultiHit;
         return Moves.StartTraining(Motion, *Camp->Beast) ? R::Success : R::Blocked;

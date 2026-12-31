@@ -6,6 +6,7 @@
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
+#include "Planet/GHWildBeast.h"
 
 void UGHCombatTargets::Initialize(FSubsystemCollectionBase& Collection)
 {
@@ -57,6 +58,7 @@ static bool Accepts(const AActor& Actor, const IGHCombatTarget& Target, const AG
     const FGHTargetScope* Scope)
 {
     return IsValid(&Pawn) && &Actor != &Pawn && Actor.GetWorld() == Pawn.GetWorld() &&
+        (!Pawn.IsCombatAI() || Actor.IsA<AGHWildBeast>()) &&
         Target.Health() > 0 && Target.Encounter() > 0 && Target.AllowsTarget(Pawn, Scope) &&
         !GH::Planet::Protected(*Actor.GetWorld(), Actor.GetActorLocation());
 }

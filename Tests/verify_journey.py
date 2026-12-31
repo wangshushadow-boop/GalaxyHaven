@@ -50,7 +50,7 @@ SERVER_CASES = {
     "TrainingServer": ("Server.TrainingFight",),
     "ContactServer": ("Server.MeleeContact",),
     "ItemServer": (*ITEM_RULES, "Server.MeleeContact"),
-    "SkillServer": ("Skills.Catalog", "Server.SkillGrant", "Server.JourneyRoutes", "Server.TrainingFight"),
+    "SkillServer": ("Skills.Catalog", "Server.SkillGrant", "Server.CombatGuard", "Server.JourneyRoutes", "Server.TrainingFight"),
     "FacilityServer": ("Data.Tables",
                        "GameTools.Blast", "GameTools.BlockMaterial", "GameTools.BlueprintRules", "Journey.CatalogRules",
                        "Server.OrderLoss", "Server.JourneyRoutes", "Debug.JourneyRules", "Server.ProductionPose"),

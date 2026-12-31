@@ -31,7 +31,7 @@ bool AGHBeast::HasSightFrom(const FVector& Position, const AGHPlanetCharacter& C
     GH::Combat::FSightStats* Stats) const
 {
     if (Stats) ++Stats->Candidates;
-    if (!Character.IsPlayerControlled() || Character.Health() <= 0 || Character.GetWorld() != GetWorld() ||
+    if (!Character.IsCombatant() || Character.Health() <= 0 || Character.GetWorld() != GetWorld() ||
         FVector::DistSquared(Character.GetActorLocation(), Position) > FMath::Square(Range) ||
         GH::Planet::CrossesProtected(*GetWorld(), Position, Character.GetActorLocation())) return false;
     FCollisionQueryParams Query(SCENE_QUERY_STAT(BeastSight), true, &Character);

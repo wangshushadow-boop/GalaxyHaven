@@ -31,6 +31,7 @@ public:
     static bool AtTraining(const APawn& Player);
     static AGHFieldStation* Nearby(const APawn& Player);
     EGHStationSite Site() const { return SiteId; }
+    static double PublicReachCm(EGHStationSite Site) { return Site == EGHStationSite::Port ? 250. : 500.; }
     double ReachCm() const;
     bool InRange(const APawn& Player) const;
     DECLARE_DELEGATE_TwoParams(FOnDisplay, AGHFieldStation&, bool /*只更新运转*/);

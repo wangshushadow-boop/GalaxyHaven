@@ -7,6 +7,7 @@
 #include "Facility/GHFieldStation.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "GHJourneyTest.h"
+#include "Journey/GHCampView.h"
 #include "Quest/GHQuestCatalog.h"
 #include "Tests/GHCampTest.h"
 #include "Tests/GHMeleeApproach.h"
@@ -26,6 +27,7 @@ namespace GH::JourneyTests
 
         TWeakObjectPtr<AGHPlanetCharacter> Resident;
         MeleeTests::FApproach Melee;
+        bool bAtGuide = false;
         double ReturnAt = 0.;
         TArray<FGHBagSlot> Slots;
         int32 Copper = 0;
@@ -59,8 +61,12 @@ namespace GH::JourneyTests
                 return false;
             };
             const auto& Sites = Game->Planet().Terrain()->Landmarks();
+            const auto* Plaza = AGHFieldStation::StationAt(*World, EGHStationSite::Service);
+            const auto* Port = AGHFieldStation::StationAt(*World, EGHStationSite::Port);
             if (Id != TEXT("C"))
             {
+                if (!UGHHubStaff::At(*Plaza).IsEmpty() || !UGHHubStaff::At(*Port).IsEmpty())
+                    return Fail(TEXT("主星服务角色跨星泄漏"));
                 const auto* Node = Chart.Planets.FindByPredicate([&](const auto& P){ return P.Id == Id; });
                 const int32 Yield = Game->Planet().Terrain()->TreeWood();
                 if (!Node || Yield != (Id == TEXT("B1") ? 3 : 5) || Node->DiameterM != Chart.Generation.DiameterM ||
@@ -82,12 +88,51 @@ namespace GH::JourneyTests
             };
             const auto Open = [&]
             {
+                // 两人分别通过同一个主星接引官进入任务面板，返航后沿用原请求路径。
+                if (Id == TEXT("C") && Step == (bFirst ? 0 : 1))
+                {
+                    const auto* Guide = UGHHubStaff::At(*Plaza).FindByPredicate(
+                        [](const auto& Person){ return Person.Service == EGHHubService::Guide; });
+                    if (!Guide || UGHHubStaff::At(*Port).IsEmpty()) return Fail(TEXT("主星缺少接引官或星港管理员"));
+                    // 分站两侧，两个胶囊都能停在接引官的选择范围内。
+                    const auto Goal = Plaza->GetActorTransform().TransformPosition(Guide->At(95.) + FVector(bFirst ? -42. : 42.,-65,0));
+                    if (!ApproachMarker(*Pawn, Game->Planet().Frame().ToLocal(Goal), 28.) || !Plaza->InReach(*Pawn))
+                        return false;
+                    if (Camp::Nearest(*Pawn, *Plaza) != Guide) return Fail(TEXT("未选中最近的接引官"));
+                    if (!SlateTests::PlanetView()) return false;
+                    const int32 Before = Journey->LastRequest().Id;
+                    SlateTests::SendWalkKey(EKeys::E, true);
+                    SlateTests::SendWalkKey(EKeys::E, false);
+                    bAtGuide = true;
+                    if (Journey->LastRequest().Id > Before)
+                        return Wait(*Journey, Journey->LastRequest().Id, Step + 1);
+                    if (!IsValid(Log.Camp)) return Fail(TEXT("交谈未连接主星服务站"));
+                    ++Step;
+                    return false;
+                }
                 if (!ApproachMarker(*Pawn, Sites.Service, 310.) || !AGHFieldStation::Nearby(*Pawn)) return false;
                 return Send(*Journey, Action::Open, Step + 1);
             };
             const auto Order = [&](Action Command, int32 Definition, EExpect Expect = EExpect::Success)
             {
-                return Wait(*Journey, Journey->SendDefinition(Command, Definition), Step + 1, Expect);
+                if (!bAtGuide) return Wait(*Journey, Journey->SendDefinition(Command, Definition), Step + 1, Expect);
+                const auto View = SlateTests::PlanetView();
+                if (!View) return false;
+                const auto Root = View.ToSharedRef();
+                const auto Heading = StaticCastSharedPtr<STextBlock>(SlateTests::FindWidget(Root, "CampTitle"));
+                if (!Heading) return Fail(TEXT("缺少主星交谈面板"));
+                Heading->UpdateAllAttributes();
+                if (Heading->GetText().ToString() != Camp::Title(EGHHubService::Guide).ToString())
+                    return Fail(TEXT("交谈未打开接引官面板"));
+                const int32 Before = Journey->LastRequest().Id;
+                if (!(bFirst ? Camp::ClickQuest(Root, Definition) : Camp::ClickDefinition(Root, Command, Definition)))
+                    return false;
+                if (Journey->LastRequest().Id <= Before || Journey->LastRequest().Action != Command)
+                    return Fail(TEXT("接引官没有走原服务站操作"));
+                SlateTests::SendWalkKey(EKeys::J, true);
+                SlateTests::SendWalkKey(EKeys::J, false);
+                bAtGuide = false;
+                return Wait(*Journey, Journey->LastRequest().Id, Step + 1, Expect);
             };
             // 星港两侧分别集合，双方均看到对方在登船范围后再发出返航请求。
             if (Id == TEXT("B1") && ((bFirst && Step == 14) || (!bFirst && Step == 20)))

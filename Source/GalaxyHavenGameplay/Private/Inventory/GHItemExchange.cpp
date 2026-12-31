@@ -26,7 +26,6 @@ namespace
         {
             using namespace GH::Pack;
             using namespace GH::Inventory;
-            using namespace gametools::inventory;
             const auto& Stack = Item.Contents;
             if (Stack.Count <= 0) return EGHResult::Stale;
             if (Stack.Item() == EEntry::Stock)
@@ -44,8 +43,7 @@ namespace
                 {
                     if (Bag.Revision >= LastRegularVersion) return EGHResult::InventoryLimit;
                     if (!Bag.CanReceiveMaterial(Material)) return EGHResult::NoRoom;
-                    Count = plan_transfer(Stack.Count, Bag.Quantity(Material), Bag.Limit(Material),
-                        Stack.Count, TransferPolicy::AllowPartial).quantity;
+                    Count = Bag.ReceiveAmount(Material, Stack.Count);
                 }
                 else
                 {
@@ -78,6 +76,21 @@ namespace
             }
             return EChange::Success;
         }
+
+        // 可达性取决于实际角色，容量和预留取决于获准使用的资产。
+        void Consider(GH::Interaction::FOption& Option, const AGHPlanetCharacter& Actor, AGHGroundItem& Item,
+            const FGHInventorySnapshot& Bag, const FGHInventoryReservation* Preview = nullptr)
+        {
+            Option.Consider(Actor, &Item, {EGHParam::PickupReach}, [&]
+            {
+                using namespace GH::Inventory;
+                const auto Status = Prepare(Item, Bag);
+                if (Status != EGHResult::Success || !Preview || !Preview->NeedsCheckAfterWrite(Bag)) return Status;
+                auto Next = Bag;
+                const auto Result = Apply(Next, Item.Contents);
+                return InventoryResult(Result == EChange::Success ? Preview->Check(Next) : Result);
+            });
+        }
     };
 }
 
@@ -88,19 +101,7 @@ GH::Interaction::FOption UGHInventoryComponent::PickupOption() const
     if (!Pawn) return Option;
     const auto Pending = PendingGrants();
     for (auto* Item : TActorRange<AGHGroundItem>(GetWorld()))
-    {
-        if (Item->Contents.Count <= 0) continue;
-        Option.Consider(*Pawn, Item, {EGHParam::PickupReach}, [&]
-        {
-            using namespace GH::Inventory;
-            FPickupPlan Plan;
-            const auto Status = Plan.Prepare(*Item, Snapshot);
-            if (Status != EGHResult::Success || !Pending.NeedsCheckAfterWrite(Snapshot)) return Status;
-            auto Next = Snapshot;
-            const auto Result = Plan.Apply(Next, Item->Contents);
-            return InventoryResult(Result == EChange::Success ? Pending.Check(Next) : Result);
-        });
-    }
+        if (Item->Contents.Count > 0) FPickupPlan{}.Consider(Option, *Pawn, *Item, Snapshot, &Pending);
     return Option;
 }
 
@@ -189,8 +190,10 @@ EGHResult UGHInventoryComponent::PickUp(AGHGroundItem* Item)
     // 只复核请求指定的包裹。若它已被拿走，不能改捡附近的另一个包裹。
     FPickupPlan Plan;
     GH::Interaction::FOption Option(GH::Interaction::EVerb::PickUp);
-    Option.Consider(*Pawn, Item, {EGHParam::PickupReach}, [&]{ return Plan.Prepare(*Item, Snapshot); });
+    const int32 Life = Pawn->Actions().Life();
+    Plan.Consider(Option, *Pawn, *Item, Snapshot);
     if (!Option.Available()) return Option.Status();
+    if (InteractionPawn(EGHHomeRight::Visit) != Pawn || Pawn->Actions().Life() != Life) return EGHResult::Stale;
     auto& Stack = Item->Contents;
     const auto Changed = ChangeInventory([&]{ return Plan.Apply(Snapshot, Stack); });
     if (Changed != GH::Inventory::EChange::Success) return GH::Inventory::InventoryResult(Changed);

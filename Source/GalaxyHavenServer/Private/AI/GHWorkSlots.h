@@ -21,7 +21,10 @@ class UGHWorkSlotBehavior final : public USmartObjectBehaviorDefinition
 class FGHWorkSlots
 {
 public:
-    static AGHPlanetCharacter* SpawnWorker(AGHFieldStation& Station, double Side = 0.);
+    static AGHPlanetCharacter* SpawnWorker(AGHFieldStation& Station);
+    static FVector WorkPoint(const AGHFieldStation& Station);
+    static FVector ApproachDelta(const AGHPlanetCharacter& Worker, FVector Goal);
+    static bool Arrived(const AGHFieldStation& Station, const AGHPlanetCharacter& Worker);
     void Unregister(AGHFieldStation& Station);
     void Reset();
 

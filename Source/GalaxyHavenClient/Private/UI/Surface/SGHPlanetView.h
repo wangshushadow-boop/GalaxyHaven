@@ -9,6 +9,7 @@
 #include "Building/GHPlacementSequence.h"
 #include "Building/GHConstructionTool.h"
 #include "Planet/GHExplorerSuit.h"
+#include "Facility/GHHubStaff.h"
 #include "Interaction/GHInteraction.h"
 #include "Planet/GHSurfaceInteraction.h"
 #include "Camera/GHCamera.h"
@@ -33,9 +34,10 @@ struct FGHChartPlanet;
 class SGHPlanetView : public GH::Building::SBuildSurface
 {
 public:
+    DECLARE_DELEGATE_RetVal_OneParam(FReply, FOnReturn, bool /*选择家园*/);
     SLATE_BEGIN_ARGS(SGHPlanetView) : _AutoLand(false) {}
         SLATE_ARGUMENT(bool, AutoLand)
-        SLATE_EVENT(FOnClicked, OnReturn)
+        SLATE_EVENT(FOnReturn, OnReturn)
     SLATE_END_ARGS()
 
     void Construct(const FArguments& Args, APlayerController* Controller, const FGHChartPlanet& Home,
@@ -165,16 +167,18 @@ private:
     ECampPage CampPage = ECampPage::Services;
     TSharedRef<SWidget> BuildCampPanel();
     TSharedRef<SWidget> BuildCampShortcut();
+    EGHHubService CampService = EGHHubService::None;
     FReply ToggleCamp();
+    FReply OpenCamp(EGHHubService Service);
     void DrawInstruments(const FGeometry& Geo, FSlateWindowElementList& Out, int32 Layer) const;
     bool bNetworkPlayer = false;
     FDelegateHandle SpawnHandle;
     void DecorateActor(AActor* Actor);
-    FOnClicked ReturnToChart;
+    FOnReturn ReturnToChart;
     TWeakPtr<SWidget> NavigationBar, ConstructionBar, EditingBar;
     TSharedPtr<SWidget> CampButton;
     TSharedPtr<SWidget> PointerIcon, LinkIcon;
-    FReply LeaveHome();
+    FReply LeaveHome(bool bSelectHome = false);
     FReply UseHotbar(int32 Slot);
 
     FReply CancelEntry();

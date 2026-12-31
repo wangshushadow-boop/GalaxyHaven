@@ -165,11 +165,38 @@ void UGHInventoryComponent::PublishSavedLayout(FGHInventorySnapshot&& Saved)
     GetOwner()->ForceNetUpdate();
 }
 
+UGHInventoryComponent* UGHInventoryComponent::ForPlayer(const AGHPlanetCharacter& Pawn)
+{
+    if (!IsValid(&Pawn) || Pawn.IsActorBeingDestroyed()) return nullptr;
+    auto* PC = Cast<APlayerController>(Pawn.GetController());
+    if (!IsValid(PC) || PC->IsActorBeingDestroyed() || PC->GetPawn() != &Pawn) return nullptr;
+    auto* Bag = PC->FindComponentByClass<UGHInventoryComponent>();
+    return IsValid(Bag) && Bag->Snapshot.Revision ? Bag : nullptr;
+}
+
+void UGHInventoryComponent::BindEquipment(AGHPlanetCharacter& Pawn)
+{
+    if (!Pawn.HasAuthority() || Pawn.GetController() != GetOwner() || !Pawn.IsPlayerControlled()) return;
+    WearChanged.BindUObject(&Pawn.Hands(), &UGHEquipmentComponent::SetWorn);
+    ArrowAvailabilityChanged.BindUObject(&Pawn.Ranged(), &UGHRangedComponent::SetArrowAvailability);
+    PublishLayout();
+    ArrowAvailabilityChanged.ExecuteIfBound(Ammo.Arrows > 0);
+}
+
+void UGHInventoryComponent::UnbindEquipment(AGHPlanetCharacter& Pawn)
+{
+    // 换角时新角色可能已经接管同一个背包。
+    if (WearChanged.IsBoundToObject(&Pawn.Hands())) WearChanged.Unbind();
+    if (ArrowAvailabilityChanged.IsBoundToObject(&Pawn.Ranged())) ArrowAvailabilityChanged.Unbind();
+}
+
 AGHPlanetCharacter* UGHInventoryComponent::InteractionPawn(EGHHomeRight Right) const
 {
-    auto* Pawn = Snapshot.Revision ? CastChecked<APlayerController>(GetOwner())->GetPawn<AGHPlanetCharacter>() : nullptr;
+    auto* PC = Cast<APlayerController>(GetOwner());
+    auto* Pawn = Snapshot.Revision && IsValid(PC) ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
     // 失权后立即停止拾取、投放和箱子交互，不能依赖稍后才执行的返航。延迟放置提交前也经过这里。
-    return IsValid(Pawn) && Pawn->GetController() == GetOwner() && GH::Home::Allowed(*Pawn, Right) ? Pawn : nullptr;
+    return IsValid(Pawn) && !Pawn->IsActorBeingDestroyed() && Pawn->GetController() == PC &&
+        GH::Home::Allowed(*Pawn, Right) ? Pawn : nullptr;
 }
 
 void UGHInventoryComponent::PublishLayout()

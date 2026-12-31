@@ -17,6 +17,7 @@ public:
     SLATE_END_ARGS()
 
     void Construct(const FArguments& Args, APlayerController* Controller);
+    void SelectResidence();
     virtual void Tick(const FGeometry& Geometry, double CurrentTime, float DeltaTime) override;
 
 private:

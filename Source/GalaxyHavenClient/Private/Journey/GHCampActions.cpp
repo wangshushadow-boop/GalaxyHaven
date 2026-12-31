@@ -78,7 +78,7 @@ namespace GH::Camp
 
     bool CanCommand(TWeakObjectPtr<UGHJourney> Journal, A Command, FWorkPreview* Preview, int32 Id)
     {
-        if (!Journal.IsValid() || Journal->LastRequest().Id > Journal->Last().Id) return false;
+        if (!Journal.IsValid() || Journal->AwaitingReceipt()) return false;
         const auto* World = Journal->GetWorld();
         if (!World) return false;
         const auto Role = Planet::Role(*World);

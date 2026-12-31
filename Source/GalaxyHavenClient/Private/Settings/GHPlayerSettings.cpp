@@ -66,7 +66,7 @@ namespace GH::Options
                 {EKeys::M,TEXT("星图"),TEXT("Star chart")},
                 {EKeys::J,TEXT("营地"),TEXT("Camp")},
                 {EKeys::F,TEXT("拾取"),TEXT("Pick up")},
-                {EKeys::E,TEXT("私人箱子"),TEXT("Chest")},
+                {EKeys::E,TEXT("交谈 / 私人箱子"),TEXT("Talk / chest")},
                 {EKeys::K,TEXT("长剑"),TEXT("Sword")},
                 {EKeys::U,TEXT("弓箭"),TEXT("Bow")},
                 {EKeys::Q,TEXT("选择目标"),TEXT("Select target")},

@@ -1,7 +1,11 @@
 #include "AI/GHWorkBoard.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "AI/GHWorkApproach.h"
+#include "Data/GHOfferCatalog.h"
 #include "Engine/Engine.h"
+#include "EngineUtils.h"
+#include "Production/GHProductionPlans.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
@@ -30,6 +34,22 @@ namespace GH::WorkTests
         UGHInventoryComponent* Bag;
     };
 
+    // 静态夹具只验证同帧占位竞争。后半段从真实玩家请求驱动行走、撤销和重试。
+    static AGHPlanetCharacter* AtSlot(AGHFieldStation& Station, double Side)
+    {
+        const auto Start = FGHWorkSlots::WorkPoint(Station) + Station.GetActorForwardVector() * Side +
+            Station.GetActorUpVector() * 90.;
+        FActorSpawnParameters Params;
+        Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+        auto* Pawn = Station.GetWorld()->SpawnActor<AGHPlanetCharacter>(Start, Station.GetActorRotation(), Params);
+        if (Pawn)
+        {
+            Pawn->SetActorEnableCollision(false);
+            Pawn->SetReplicates(false);
+        }
+        return Pawn;
+    }
+
     static R Execute(const FWorkAssignment& Job)
     {
         return FGHProductionService::ExecuteWork(Job.Ticket, Job.Snapshot, Job.Claim);
@@ -53,6 +73,8 @@ namespace GH::WorkTests
         int32 Journal = 0, Inventory = 0, Layout = 0, InitialWood = 0;
         TOptional<FWorkAssignment> Abandoned;
         TOptional<FWorkAssignment> Expiring;
+        FGHProductionOrder Planned;
+        bool bCancelled = false, bWalking = false, bArrived = false;
 
         ~FRun()
         {
@@ -106,6 +128,42 @@ bool FGHWorkBoardTest::RunTest(const FString&)
         if (!TestTrue(TEXT("玩家共享营地，工单各自独立"), Subsystem && !Workplace.Station &&
             Observer.Session->State().Camp == &Camp && !Observer.Session->State().Production.Places[0].Order.Id)) return true;
         auto& Board = Subsystem->Board();
+        if (Run->Planned.Id)
+        {
+            const auto& Order = Workplace.Order;
+            for (auto* Worker : TActorRange<AGHPlanetCharacter>(World))
+            {
+                if (!Worker->FindComponentByClass<UGHWorkApproach>()) continue;
+                if (!TestTrue(TEXT("临时农工无控制器和玩家资产"), !Worker->GetController() &&
+                    !UGHInventoryComponent::ForPlayer(*Worker) && !Worker->HasSkill(3001))) return true;
+                if (Order.Id == 1)
+                {
+                    if (!TestTrue(TEXT("移动中未提前扣料或开工"), !Camp.IsOperating() &&
+                        Bag.Revision == Run->Inventory + 4 && Bag.Quantity(Wood) == Run->InitialWood - 2)) return true;
+                    if (!Run->bCancelled)
+                    {
+                        Run->bCancelled = true;
+                        Worker->Destroy();
+                        return false;
+                    }
+                    Run->bWalking |= Worker->GetVelocity().SizeSquared() > 100. && !FGHWorkSlots::Arrived(Camp, *Worker);
+                }
+                else if (!Run->bArrived)
+                {
+                    Run->bArrived = FGHWorkSlots::Arrived(Camp, *Worker);
+                    Worker->Destroy(); // 已提交后工人消失，完工仍归原计时器。
+                }
+            }
+            if (Order.Stage != EGHOrder::Ready) return false;
+            TestTrue(TEXT("代工重试仅提交一次，工时、材料及产出与手动试算一致"),
+                Run->bCancelled && Run->bWalking && Run->bArrived && Order.Id == Run->Planned.Id &&
+                Order.DurationMs == Run->Planned.DurationMs && Order.Inputs == Run->Planned.Inputs &&
+                Order.Outputs == Run->Planned.Outputs && J.Revision == Run->Journal + 5 &&
+                Bag.Revision == Run->Inventory + 5 && Bag.Layout.Version == Run->Layout + 5 &&
+                Bag.Quantity(Wood) == Run->InitialWood - 4 && Bag.Quantity(Plank) == 1 &&
+                !Observer.Session->State().Production.Places[0].Order.Id);
+            return true;
+        }
         if (!Run->Abandoned)
         {
             Run->Owner = &Session;
@@ -113,14 +171,12 @@ bool FGHWorkBoardTest::RunTest(const FString&)
             Run->Inventory = Bag.Revision;
             Run->Layout = Bag.Layout.Version;
             Run->InitialWood = Bag.Quantity(Wood);
-            Run->First = FGHWorkSlots::SpawnWorker(Camp, 60.);
-            Run->Second = FGHWorkSlots::SpawnWorker(Camp, -60.);
+            Run->First = AtSlot(Camp, 60.);
+            Run->Second = AtSlot(Camp, -60.);
             if (!TestTrue(TEXT("两个工人均可接近工位"), Run->First.IsValid() && Run->Second.IsValid() &&
                 Camp.InReach(*Run->First.Get()) && Camp.InReach(*Run->Second.Get()))) return true;
             auto& First = *Run->First.Get();
             auto& Second = *Run->Second.Get();
-            First.SetReplicates(false);
-            Second.SetReplicates(false);
             if (!TestTrue(TEXT("玩家与工人共用开工查询，营地不能代替指定工坊或领取空单"),
                 GH::Production::WorkOption(Owner.Pawn, J, A::StartRecipe).Selected<AGHFieldStation>() == &Camp &&
                 GH::Production::WorkOption(&First, J, A::StartRecipe).Selected<AGHFieldStation>() == &Camp &&
@@ -292,7 +348,20 @@ bool FGHWorkBoardTest::RunTest(const FString&)
             Execute(*Full) == R::NoRoom && Execute(EmptyWorker) == R::Stale &&
             J.Revision == Run->Journal + 3 && Bag.Quantity(Plank) == 1)) return true;
         UE_LOG(LogTemp, Display, TEXT("ServerWorkBoard OK owner=%d order=1 wood=2 plank=1 retry=1 replay=1 race=1"), Owner.Id);
-        return true;
+        // H1 仅在开发测试可用。通过会话快照注入已雇农工，不改变正式租约或支付规则。
+        auto Next = Bag;
+        Run->Planned = Workplace.Order;
+        const auto* Line = GH::Offers::ResolveDefinition(A::StartRecipe, SawPlank, World);
+        if (!TestTrue(TEXT("同初始账本手动开工试算"), GH::Production::PlanOrder(
+            A::StartRecipe, Line, 0, Next, Run->Planned, World) == R::Success)) return true;
+        FGHSessionSnapshot Saved;
+        Session.ReleasePlayer(Saved);
+        auto& Farm = Saved.Journal.Production.Farm;
+        Farm.Field.bBuilt = Farm.bHired = true;
+        Farm.ChangedAt = 1;
+        Farm.MaterialLimit = Bag.MaterialLimit;
+        Session.RestorePlayer(MoveTemp(Saved));
+        return false;
     }));
     return true;
 }

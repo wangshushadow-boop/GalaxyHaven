@@ -61,7 +61,7 @@ bool UGHWildlife::PrepareStep(const FWalker& Walker, TConstArrayView<AGHPlanetCh
 AGHPlanetCharacter* GH::AI::FPlayerRef::Resolve(const UWorld* World) const
 {
     auto* Player = Pawn.Get();
-    return Player && Player->GetWorld() == World && Player->IsPlayerControlled() &&
+    return Player && Player->GetWorld() == World && Player->IsCombatant() &&
         Player->Health() > 0 && Player->Actions().Life() == Life &&
         !GH::Planet::Protected(*World, Player->GetActorLocation()) ? Player : nullptr;
 }

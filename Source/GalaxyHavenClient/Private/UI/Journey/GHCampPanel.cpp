@@ -1,5 +1,6 @@
 #include "UI/Surface/SGHPlanetView.h"
 #include "UI/Journey/GHCampWidgets.h"
+#include "Journey/GHCampView.h"
 #include "Debug/GHDebug.h"
 #include "Economy/GHCommerce.h"
 #include "UI/Coop/GHCoopPanel.h"
@@ -12,6 +13,7 @@
 #include "Inventory/GHItemCatalog.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHPlanetCatalog.h"
+#include "Quest/GHQuestCatalog.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
@@ -28,16 +30,6 @@ namespace GH::Camp
     FString Distance(const AGHPlanetCharacter& Character, const AGHFieldStation& Station)
     {
         return FString::Printf(TEXT("%.1f m"),FVector::Dist(Character.GetActorLocation(),Station.GetActorLocation()) / 100.);
-    }
-
-    static TSharedRef<SWidget> Section(FText Title, TSharedRef<SVerticalBox> Content)
-    {
-        return SNew(SBorder).BorderImage(Frame()).Padding(14,10)
-        [
-            SNew(SVerticalBox)
-            + SVerticalBox::Slot().AutoHeight().Padding(0,0,0,4)[MakeCaption(Title, 15, Cyan)]
-            + SVerticalBox::Slot()[Content]
-        ];
     }
 
     using FCampCommands = TArray<A, TInlineAllocator<3>>;
@@ -107,8 +99,15 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
     {
         Resources->AddSlot().AutoHeight().Padding(0,2,0,6)
         [
-            Line([this,bHub,bHome]{
+            Line([this,bHub,bHome,Journal]{
                 if (bHome) return INVTEXT("仅家园主人能放置箱子、建厂与操作工单。\n在星港按 M 选择中央主星 C 免费返程。");
+                if (CampService == EGHHubService::Guide && Journal.IsValid())
+                {
+                    const auto& Task = Journal->State().Quest.Get(GH::Quests::FirstVoyage);
+                    if (Task.Settled()) return Preferences->Hint(INVTEXT("旅程顺利！前往技能区学习疾步，按 L 施放。"),true);
+                    if (Task.Stage == EGHQuest::Ready) return INVTEXT("在任务中心交单领取奖励，木材可以保留。");
+                    if (Task.Stage == EGHQuest::Active) return Preferences->Hint(INVTEXT("星港按 M 乘免费航班去资源星。\n在野外使用钻机伐木，再返回这里交单。"),true);
+                }
                 return Preferences->Hint(bHub ? INVTEXT("星港按 M 选星，免费乘航班前往资源星。\n建议先接取「第一次远行」，也可直接出发。") :
                     INVTEXT("野外用钻机伐木，前往训练场召唤讨伐目标。\n在星港按 M 选择中央主星 C 免费返程。"),true);
             },Gold)
@@ -177,20 +176,36 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
     Shop->AddSlot().AutoHeight()[Entries(Journal, A::Trade)];
     if (Role == EGHPlanetRole::TestHome) Shop->AddSlot()[Entries(Journal, A::Learn)];
 
+    const auto Section = [this](EGHHubService Service, FText Title, TSharedRef<SVerticalBox> Content)
+    {
+        return SNew(SBorder).BorderImage(Frame()).Padding(14,10)
+        [
+            SNew(SVerticalBox)
+            + SVerticalBox::Slot().AutoHeight().Padding(0,0,0,4)
+            [
+                SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",15)).Text(Title)
+                .ColorAndOpacity_Lambda([this,Service]() -> FSlateColor {
+                    const auto Focus = CampService == EGHHubService::Guide ? EGHHubService::Quests : CampService;
+                    return Focus != EGHHubService::None && Focus == Service ? Gold : Cyan;
+                })
+            ]
+            + SVerticalBox::Slot()[Content]
+        ];
+    };
     const auto Services = SNew(SVerticalBox)
         + SVerticalBox::Slot().AutoHeight().Padding(6,0,6,5)
         [SNew(SBox).Visibility(bHome ? EVisibility::Visible : EVisibility::Collapsed)[StockBench(Journal,Bag)]]
         + SVerticalBox::Slot().FillHeight(1.18f)
         [
             SNew(SHorizontalBox)
-            + SHorizontalBox::Slot().Padding(4)[Section(Role == EGHPlanetRole::TestHome ? INVTEXT("采集与加工") : INVTEXT("出行与加工"),Resources)]
-            + SHorizontalBox::Slot().Padding(4)[Section(INVTEXT("任务中心"),Encounter)]
+            + SHorizontalBox::Slot().Padding(4)[Section(EGHHubService::None, Role == EGHPlanetRole::TestHome ? INVTEXT("采集与加工") : INVTEXT("出行与加工"),Resources)]
+            + SHorizontalBox::Slot().Padding(4)[Section(EGHHubService::Quests, INVTEXT("任务中心"),Encounter)]
         ]
         + SVerticalBox::Slot()
         [
             SNew(SHorizontalBox)
-            + SHorizontalBox::Slot().Padding(4)[Section(bHome ? INVTEXT("装备与建造") : INVTEXT("装备与技能"),Workshop)]
-            + SHorizontalBox::Slot().Padding(4)[Section(Role == EGHPlanetRole::TestHome ? INVTEXT("商店与技能") : INVTEXT("商店 · 每批收支"),Shop)]
+            + SHorizontalBox::Slot().Padding(4)[Section(EGHHubService::Skills, bHome ? INVTEXT("装备与建造") : INVTEXT("装备与技能"),Workshop)]
+            + SHorizontalBox::Slot().Padding(4)[Section(EGHHubService::Shop, Role == EGHPlanetRole::TestHome ? INVTEXT("商店与技能") : INVTEXT("商店 · 每批收支"),Shop)]
         ];
     const TWeakObjectPtr<UGHCommerceComponent> Trade = Role == EGHPlanetRole::TestHome ? nullptr :
         Player->FindComponentByClass<UGHCommerceComponent>();
@@ -228,7 +243,13 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
                         [
                             SNew(SHorizontalBox)
                             + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-                            [MakeCaption(bHub ? INVTEXT("中央主星 · 公共服务站") : INVTEXT("地表服务站"), 20)]
+                            [
+                                SNew(STextBlock).Tag("CampTitle").Font(FCoreStyle::GetDefaultFontStyle("Bold",20)).ColorAndOpacity(Light)
+                                .Text_Lambda([this,bHub] {
+                                    if (CampService != EGHHubService::None) return GH::Camp::Title(CampService);
+                                    return bHub ? INVTEXT("中央主星 · 公共服务站") : INVTEXT("地表服务站");
+                                })
+                            ]
                             + SHorizontalBox::Slot().VAlign(VAlign_Center).Padding(18,0)
                             [
                                 Line([this,Journal]{

@@ -1,4 +1,5 @@
 #include "Facility/GHFieldStation.h"
+#include "Facility/GHHubStaff.h"
 #include "Players/GHPlayerSession.h"
 #include "Building/GHHomeBuilding.h"
 #include "Combat/GHTrainingBeast.h"
@@ -53,7 +54,9 @@ void AGHFieldStation::BeginPlay()
         Supply.Reset(UE_ARRAY_COUNT(GH::Resource::CampSources));
         for (const auto& Source : GH::Resource::CampSources) Supply.Add(Source.Quantity(GetWorld()));
     }
-    Presence->Watch(LocalRegionBounds().TransformBy(GetActorTransform()),
+    auto Bounds = LocalRegionBounds();
+    for (const auto& Person : UGHHubStaff::At(*this)) Bounds += Person.Bounds();
+    Presence->Watch(Bounds.TransformBy(GetActorTransform()),
         UGHRegionPresence::FChanged::CreateUObject(this, &ThisClass::OnRegionChanged));
     RefreshWorkArea();
     SetActorTickEnabled(HasAuthority() && (FloorId || bSupply));

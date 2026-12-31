@@ -6,6 +6,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Data/GHOfferCatalog.h"
+#include "Inventory/GHInventoryComponent.h"
 #include "Journey/GHJourneyService.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
@@ -43,6 +44,16 @@ bool FGHSkillGrantTest::RunTest(const FString&)
                 if (IsValid(Actor)) Actor->Destroy();
         };
         if (!TestTrue(TEXT("创建营地和玩家"), PC && Other && Pawn && Camp)) return false;
+        auto* Bag = NewObject<UGHInventoryComponent>(PC);
+        Bag->RegisterComponent();
+        Bag->RestorePlayer({});
+        const auto BoundTo = [Bag](AGHPlanetCharacter& Actor)
+        {
+            return UGHInventoryComponent::ForPlayer(Actor) == Bag &&
+                Bag->WearChanged.IsBoundToObject(&Actor.Hands()) &&
+                Bag->ArrowAvailabilityChanged.IsBoundToObject(&Actor.Ranged()) &&
+                Actor.Hands().Worn() == Bag->GetSnapshot().Layout.Worn();
+        };
         auto* Session = NewObject<UGHPlayerSession>(PC);
         Session->RegisterComponent();
         FGHSessionSnapshot Saved;
@@ -52,6 +63,8 @@ bool FGHSkillGrantTest::RunTest(const FString&)
         PC->Possess(Pawn);
         if (!TestTrue(TEXT("测试角色可访问营地"), Session->IsBound() && Camp->InReach(*Pawn))) return false;
 
+        if (!TestTrue(TEXT("玩家接管只绑定本人装备，不接受 AI 配装"),
+            BoundTo(*Pawn) && !Pawn->Hands().EquipMelee(GH::Pack::EEntry::Sword))) return false;
         const auto& Journal = Session->State();
         int32 Sequence = 0;
         const auto Request = [&](A Action, int32 Id)
@@ -97,10 +110,15 @@ bool FGHSkillGrantTest::RunTest(const FString&)
         if (!TestTrue(TEXT("购买后按真实请求施放疾步"), Request(A::Dash, Dash) == R::Success &&
             Pawn->DashCooldownMs(Dash) > 0)) return false;
         const int64 Cooldown = Pawn->DashCooldownMs(Dash);
+        const int32 Stamina = Pawn->Stamina();
         PC->UnPossess();
+        if (!TestTrue(TEXT("释放控制时解除两个订阅，保留背包"),
+            !Bag->WearChanged.IsBound() && !Bag->ArrowAvailabilityChanged.IsBound() &&
+            !UGHInventoryComponent::ForPlayer(*Pawn) && Bag->GetSnapshot().Revision > 0)) return false;
         PC->Possess(Pawn);
         Pawn->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
-        if (!TestTrue(TEXT("同一玩家重绑保留共有技能和冷却"), Pawn->HasSkill(Prospecting) &&
+        if (!TestTrue(TEXT("同一玩家重绑保留共有技能、体力和冷却"), BoundTo(*Pawn) &&
+            Pawn->Stamina() == Stamina && Pawn->HasSkill(Prospecting) &&
             Pawn->KnowsDash(Dash) && !Pawn->HasSkill(LightStep) && Pawn->DashCooldownMs(Dash) == Cooldown &&
             Request(A::Dash, Dash) == R::Cooldown && Journal.Wallet.Balance == Balance &&
             Journal.Revision == Before + 4)) return false;
@@ -115,6 +133,24 @@ bool FGHSkillGrantTest::RunTest(const FString&)
             Replacement->KnowsDash(3003) && Journal.Skills.Learned.Num() == 4 &&
             Journal.Wallet.Balance == Balance && Journal.Revision == Before + 4)) return false;
 
+        Bag->UnbindEquipment(*Pawn);
+        if (!TestTrue(TEXT("旧角色迟到解绑不影响新角色"), BoundTo(*Replacement))) return false;
+        FGHJourneyRequest Old;
+        Old.Action = A::Dash;
+        Old.DefinitionId = Dash;
+        Old.CatalogVersion = Catalog.Version;
+        Old.Journal = Journal.Revision;
+        Old.Motion.Fighter = Pawn;
+        Old.Motion.Life = Pawn->Actions().Life();
+        Old.Id = ++Sequence;
+        if (!TestTrue(TEXT("相同生命代次的旧角色不能施放"),
+            FGHJourneyService::Decide(*Session, Old) == R::Stale)) return false;
+        Old.Motion.Fighter = Replacement;
+        Old.Motion.Life = Replacement->Actions().Life() - 1;
+        Old.Id = ++Sequence;
+        if (!TestTrue(TEXT("上一条生命的施放不消耗当前技能"),
+            FGHJourneyService::Decide(*Session, Old) == R::Stale && !Replacement->DashCooldownMs(Dash))) return false;
+
         auto* OtherSession = NewObject<UGHPlayerSession>(Other);
         OtherSession->RegisterComponent();
         FGHSessionSnapshot Second;
@@ -125,7 +161,8 @@ bool FGHSkillGrantTest::RunTest(const FString&)
         if (!TestTrue(TEXT("换人后只授予新技能簿，共有技能不继承旧冷却"), Other->GetPawn() == Pawn &&
             Pawn->KnowsDash(Dash) && !Pawn->DashCooldownMs(Dash) && Pawn->KnowsDash(LightStep) &&
             !Pawn->HasSkill(Prospecting) && !Pawn->HasSkill(3002) && !Pawn->HasSkill(3003) &&
-            Replacement->HasSkill(Prospecting) && Journal.Wallet.Balance == Balance)) return false;
+            Replacement->HasSkill(Prospecting) && BoundTo(*Replacement) &&
+            !UGHInventoryComponent::ForPlayer(*Pawn) && Journal.Wallet.Balance == Balance)) return false;
 
         Other->UnPossess();
         OtherSession->ReleasePlayer(Second);

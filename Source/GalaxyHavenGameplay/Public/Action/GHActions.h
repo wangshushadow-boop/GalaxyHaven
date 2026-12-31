@@ -159,6 +159,7 @@ public:
     int32 Life() const { return LifeId; }
     const FGHCounterReport& LastCounter() const { return Counter; }
     bool StartTraining(EGHMotion Move, AActor& Actor);
+    bool TryAIStrike(AActor& Target);
     void SetSwordGuard(bool bRaised, int32 ExpectedLife);
     void InterruptForEvade();
     int64 HeldMs() const;
@@ -184,11 +185,13 @@ public:
 private:
     friend class FGHTrainingTest;
     friend class FGHMeleeContactTest;
+    friend class FGHCombatGuardTest;
     friend class AGHPlanetCharacter;
     int64 ImpactSequence = 0;
     UFUNCTION(Client, Reliable) void ClientImpact(const FGHImpactEvent& Event);
     UFUNCTION(NetMulticast, Unreliable) void MulticastImpact(const FGHImpactEvent& Event);
-    UPROPERTY(Replicated) int32 LifeId = 1;
+    UPROPERTY(ReplicatedUsing=OnRep_Life) int32 LifeId = 1;
+    UFUNCTION() void OnRep_Life();
     UPROPERTY(Replicated) FGHCounterReport Counter;
     int32 Poise = INDEX_NONE;
     FGHGuardRules Guard;

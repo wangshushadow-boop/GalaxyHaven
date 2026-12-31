@@ -22,6 +22,7 @@ bool FGHWorkOrderNetworkTest::RunTest(const FString&)
     {
         double Start = FPlatformTime::Seconds();
         int32 Request = 0;
+        int32 Dispatch = 0;
         int32 Owner = INDEX_NONE;
         int32 Wood = 0;
         int32 Inventory = 0;
@@ -72,6 +73,29 @@ bool FGHWorkOrderNetworkTest::RunTest(const FString&)
         }
         const auto& Reply = Session->Last();
         if (Reply.Id != Run->Request || J.Revision < Reply.Revision) return false;
+        if (Run->Dispatch)
+        {
+            if (Reply.Inventory > Bag.Revision || Reply.Layout > Bag.Layout.Version) return false;
+            if (Run->Dispatch == 1)
+            {
+                if (!TestTrue(TEXT("途中销毁拒绝旧请求，取消不扣款"), Reply.Result == EGHResult::Stale &&
+                    Workplace.Order.Id == 1 && Bag.Revision == Run->Inventory + 4)) return true;
+                Run->Request = Session->SendWork(0, 2001);
+                ++Run->Dispatch;
+                if (!Run->Request) AddError(TEXT("不能重新派工"));
+                return !Run->Request;
+            }
+            if (!TestTrue(TEXT("成功回执抵达时已扣料一次，成品仍等待领取"), Reply.Result == EGHResult::Success &&
+                Workplace.Order.Id == 2 && Bag.Revision == Run->Inventory + 5 &&
+                Bag.Quantity(Wood) == Run->Wood - 4 && Bag.Quantity(Plank) == 1)) return true;
+            if (Run->Dispatch == 2)
+            {
+                ++Run->Dispatch;
+                Session->ServerAct(Session->LastRequest());
+                return false;
+            }
+            return Reply.bReplay;
+        }
         if (!TestTrue(TEXT("玩家只连接营地，不替工人发出生产请求"),
             Reply.Action == EGHAction::Open && Reply.Result == EGHResult::Success &&
             Session->LastRequest().Id == Run->Request)) return true;
@@ -100,9 +124,15 @@ bool FGHWorkOrderNetworkTest::RunTest(const FString&)
             Bag.Layout.Version == Run->Layout && Bag.Quantity(Wood) == Run->Wood && !Bag.Quantity(Plank))) return true;
         // 营地与个人日志走各自的复制通道，等两者都到达。
         if (!Run->bOperating || bOperating) return false;
+        if (Run->bFirst && !J.Production.Farm.bHired) return false;
         UE_LOG(LogTemp, Display, TEXT("NetworkWorkOrder OK first=%d owner=%d order=%d wood=%d plank=%d cycle=1"),
             Run->bFirst, Run->Owner, Order.Id, Run->Wood - Bag.Quantity(Wood), Bag.Quantity(Plank));
-        return true;
+        if (!Run->bFirst) return true;
+        Run->Dispatch = 1;
+        Run->Request = Session->SendWork(0, 2001);
+        if (!TestTrue(TEXT("从家园公共工位派工"), Run->Request > 0)) return true;
+        Session->ServerAct(Session->LastRequest()); // 到站前重发同一请求不能再创建一名工人。
+        return false;
     }));
     return true;
 }

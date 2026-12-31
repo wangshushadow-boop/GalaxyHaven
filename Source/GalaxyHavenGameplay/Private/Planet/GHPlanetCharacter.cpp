@@ -298,17 +298,13 @@ void AGHPlanetCharacter::PossessedBy(AController* NewController)
 {
     Super::PossessedBy(NewController);
     Abilities->InitAbilityActorInfo(this, this);
-    if (auto* Bag = NewController->FindComponentByClass<UGHInventoryComponent>())
-    {
-        const auto& Layout = Bag->GetSnapshot().Layout;
-        Hands().SetWorn(Layout.Worn(), Layout.BonusSlots() > 0);
-        Bag->WearChanged.BindUObject(&Hands(), &UGHEquipmentComponent::SetWorn);
-        Ranged().SetArrowAvailability(Bag->ArrowCount() > 0);
-        Bag->ArrowAvailabilityChanged.BindUObject(&Ranged(), &UGHRangedComponent::SetArrowAvailability);
-    }
-    const auto* Session = NewController->FindComponentByClass<UGHPlayerSession>();
     TConstArrayView<int32> Learned;
-    if (Session && Session->IsBound()) Learned = Session->State().Skills.Learned;
+    if (auto* PC = Cast<APlayerController>(NewController))
+    {
+        if (auto* Bag = PC->FindComponentByClass<UGHInventoryComponent>()) Bag->BindEquipment(*this);
+        const auto* Session = PC->FindComponentByClass<UGHPlayerSession>();
+        if (Session && Session->IsBound()) Learned = Session->State().Skills.Learned;
+    }
     if (!RestoreSkills(Learned))
         UE_LOG(LogTemp, Error, TEXT("技能簿恢复失败，已撤销本角色的学习能力 owner=%s pawn=%s"),
             *NewController->GetName(), *GetName());
@@ -317,7 +313,11 @@ void AGHPlanetCharacter::PossessedBy(AController* NewController)
 void AGHPlanetCharacter::OnRep_Controller()
 {
     Super::OnRep_Controller();
-    if (!IsLocallyControlled()) Construction().ResetSession();
+    if (!IsLocallyControlled())
+    {
+        Construction().ResetSession();
+        Actions().Clear();
+    }
     Abilities->InitAbilityActorInfo(this, this);
 }
 
@@ -325,8 +325,8 @@ void AGHPlanetCharacter::ServerPickUp_Implementation(AGHGroundItem* Item, int32 
 {
     // 旧拾取请求不能取消之后才开始的拉弓。
     if (Ranged().DrawingBow() && Ranged().BowRequest() != DrawRequest) return ClientPickupFailed(EGHResult::Stale);
-    auto* Bag = GetController() ? GetController()->FindComponentByClass<UGHInventoryComponent>() : nullptr;
-    if (!Bag || GetController()->GetPawn() != this) return ClientPickupFailed(EGHResult::Stale);
+    auto* Bag = UGHInventoryComponent::ForPlayer(*this);
+    if (!Bag) return ClientPickupFailed(EGHResult::Stale);
     const auto Result = Bag->PickUp(Item);
     if (Result != EGHResult::Success) return ClientPickupFailed(Result);
     Ranged().CancelBow();
@@ -341,14 +341,16 @@ void AGHPlanetCharacter::ClientPickupFailed_Implementation(EGHResult Result)
 void AGHPlanetCharacter::UnPossessed()
 {
     TransferUntil = 0.;
-    if (auto* Bag = GetController() ? GetController()->FindComponentByClass<UGHInventoryComponent>() : nullptr)
+    AIDashSkill = 0;
+    if (auto* PC = Cast<APlayerController>(GetController()))
     {
-        if (Bag->WearChanged.IsBoundToObject(&Hands())) Bag->WearChanged.Unbind();
-        if (Bag->ArrowAvailabilityChanged.IsBoundToObject(&Ranged())) Bag->ArrowAvailabilityChanged.Unbind();
+        if (auto* Bag = PC->FindComponentByClass<UGHInventoryComponent>()) Bag->UnbindEquipment(*this);
     }
     Construction().ResetSession();
     SetDebugSprint(0.f);
     CancelActions();
+    Hands().ReleaseEquipment();
+    Ranged().SetArrowAvailability(false);
     WinchTool().Release(TEXT("unpossessed"));
     Super::UnPossessed();
 }

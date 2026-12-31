@@ -99,7 +99,7 @@ GH::Building::EPlacement UGHConstructionComponent::CommitPlacement(const FGHBuil
     }
     if (Area.IsValid) Area = Area.ExpandBy(2.);
     if (!State->Planet().IsCurrentSite(Request.TerrainRevision, Request.Revision, Area)) return EPlacement::Stale;
-    auto* Bag = Controller->FindComponentByClass<UGHInventoryComponent>();
+    auto* Bag = UGHInventoryComponent::ForPlayer(Character());
     if (!Bag || Bag->GetSnapshot().Revision != Request.InventoryRevision) return EPlacement::Stale;
     const auto Pay = [&]()
     {
@@ -214,8 +214,7 @@ void UGHConstructionComponent::ServerBuild_Implementation(const FGHBuildRequest&
         auto& Pawn = Character();
         const auto* Controller = Pawn.GetController();
 #if WITH_DEV_AUTOMATION_TESTS
-        const auto* Inventory = GH::Building::Baseline::Enabled() && Controller ?
-            Controller->FindComponentByClass<UGHInventoryComponent>() : nullptr;
+        const auto* Inventory = GH::Building::Baseline::Enabled() ? UGHInventoryComponent::ForPlayer(Pawn) : nullptr;
         GH::Building::Baseline::FSample Sample;
         if (Inventory) Sample.BeforeStock = GH::Building::Baseline::InventoryDigest(Inventory->GetSnapshot());
         const int32 SceneCount = State ? State->Planet().Structures().Pieces().Num() : 0;
@@ -242,10 +241,10 @@ void UGHConstructionComponent::ServerBuild_Implementation(const FGHBuildRequest&
         if (Reply.Result == GH::Building::EPlacement::Ready && Reply.Action == EGHBuildAction::Block &&
             GH::Building::Block::IsShot(GH::Building::Block::ETool(Request.BlockTool))) Pawn.Hands().StartUse(Request.Hit);
         const bool bBatch = Request.IsBlueprintAction();
-        if ((bBatch || Request.IsRemoval() || Request.Action == EGHBuildAction::Shorten || Request.Spec.Shape != EGHShape::None ||
-            Request.Action == EGHBuildAction::Block) && Controller)
+        if (bBatch || Request.IsRemoval() || Request.Action == EGHBuildAction::Shorten || Request.Spec.Shape != EGHShape::None ||
+            Request.Action == EGHBuildAction::Block)
         {
-            if (const auto* Bag = Controller->FindComponentByClass<UGHInventoryComponent>())
+            if (const auto* Bag = UGHInventoryComponent::ForPlayer(Pawn))
                 Reply.InventoryRevision = Bag->GetSnapshot().Revision;
         }
         // 只有首次成功投放实体后播放。编辑、拒绝和重放都不产生放置动作。

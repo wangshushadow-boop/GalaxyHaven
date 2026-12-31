@@ -97,7 +97,7 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
     R = {};
     const auto* PC = Cast<APlayerController>(GetOwner());
     const auto* Pawn = PC ? Cast<AGHPlanetCharacter>(PC->GetPawn()) : nullptr;
-    const auto* Bag = PC ? PC->FindComponentByClass<UGHInventoryComponent>() : nullptr;
+    const auto* Bag = Pawn ? UGHInventoryComponent::ForPlayer(*Pawn) : nullptr;
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     if (!Pawn || !Bag || !State || !State->Planet().Structures().IsReady() || !Key.IsValid() || Designs.IsEmpty())
         return EPlacement::Stale;

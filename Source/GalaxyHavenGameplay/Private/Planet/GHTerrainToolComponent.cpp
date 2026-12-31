@@ -18,15 +18,6 @@
 
 using GH::Interaction::ESiteResult;
 
-namespace
-{
-    UGHInventoryComponent* InventoryOf(const AGHPlanetCharacter& Walker)
-    {
-        const auto* Controller = Walker.GetController();
-        return Controller ? Controller->FindComponentByClass<UGHInventoryComponent>() : nullptr;
-    }
-}
-
 static ESiteResult TraceTerrain(const AGHPlanetCharacter& Pawn, FVector Eye, FVector Aim,
     FHitResult& Hit, const GH::Planet::FDrillStroke* Stroke)
 {
@@ -300,7 +291,7 @@ void UGHTerrainToolComponent::ServerEditTerrain_Implementation(const FGHTerrainR
         ClientBrushResult(bApplied,Feedback);
         return;
     }
-    const auto* Inventory = InventoryOf(Walker);
+    const auto* Inventory = UGHInventoryComponent::ForPlayer(Walker);
     if (!Inventory || ((Brush.bPaidFill || Brush.Tool != GH::Planet::ETool::Fill) && !Inventory->GetSnapshot().bFreeTerrain &&
         (Request.InventoryRevision <= 0 || Inventory->GetSnapshot().Revision != Request.InventoryRevision)))
     {
@@ -347,7 +338,7 @@ TArray<FIntVector> UGHTerrainToolComponent::EditTerrain(GH::Planet::FTerrainBrus
     }
     auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     if (!State || !State->Planet().Terrain()) return {};
-    auto* Bag = InventoryOf(Walker);
+    auto* Bag = UGHInventoryComponent::ForPlayer(Walker);
     if (!Bag) return {};
     using namespace GH::Inventory;
     const int32 InventoryRevision = Bag->GetSnapshot().Revision;
@@ -394,7 +385,7 @@ bool UGHTerrainToolComponent::DrillObject(const FHitResult& Hit, const FGHTerrai
     {
         // 一次只能伐掉射线实际命中的那棵树。木材入包失败时保留树木与地形修订。
         if (TargetPiece || MovingTarget || Scene->TreeId(Hit.GetComponent()) != Request.TreeId) return false;
-        auto* Bag = InventoryOf(Character());
+        auto* Bag = UGHInventoryComponent::ForPlayer(Character());
         if (!Bag) return false;
         GH::Inventory::FAmounts Reward{};
         Reward[GH::Inventory::Wood] = State->Planet().Terrain()->TreeWood();

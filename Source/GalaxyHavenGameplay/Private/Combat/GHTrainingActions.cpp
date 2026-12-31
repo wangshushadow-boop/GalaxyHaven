@@ -8,7 +8,7 @@
 bool UGHActions::StartTraining(EGHMotion Move, AActor& Actor)
 {
     auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
-    if (!Pawn.HasAuthority() || bCommittingMelee || !UGHTrainingRules::PracticeEnabled() ||
+    if (!Pawn.HasAuthority() || !Pawn.IsPlayerControlled() || bCommittingMelee || !UGHTrainingRules::PracticeEnabled() ||
         (Move != EGHMotion::Guard && Move != EGHMotion::MultiHit)) return false;
     const auto* Target = GH::Combat::Eligible(&Actor, Pawn);
     if (Authoritative.PressId || Authoritative.QueuedId || !Allows(Move) ||

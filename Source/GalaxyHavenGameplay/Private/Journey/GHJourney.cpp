@@ -118,13 +118,42 @@ int32 UGHJourney::Submit(FGHJourneyRequest Request, int32 PressId, AActor* Targe
 void UGHJourney::ServerAct_Implementation(FGHJourneyRequest Request)
 {
     if (!Session || !Session->IsBound() || GetNetMode() != NM_DedicatedServer || !Authority.IsBound()) return;
+    if (Request.Id <= Highest)
+    {
+        // 等待中的同一请求沿用原回执。不同内容仍交给去重逻辑拒绝。
+        if (PendingWork.Id && PendingWork == Request) return;
+        return Respond(Request, {});
+    }
+    Highest = Request.Id;
+    const auto Result = Authority.Execute(*Session, Request);
+    if (PendingWork.Id != Request.Id) Respond(Request, Result);
+}
+
+bool UGHJourney::DeferWork(const FGHJourneyRequest& Request)
+{
+    if (HasPendingWork() || Request.Id <= 0 || Request.Id != Highest || Request.Action != EGHAction::StartRecipe ||
+        GetNetMode() != NM_DedicatedServer || !IsValid(Session) || !Session->IsBound()) return false;
+    PendingWork = Request;
+    return true;
+}
+
+void UGHJourney::FinishWork(int32 Id, EGHResult Result)
+{
+    if (!Id || PendingWork.Id != Id) return;
+    const auto Request = PendingWork;
+    PendingWork = {};
+    if (IsRegistered() && IsValid(Session) && Session->IsBound()) Respond(Request, Result);
+}
+
+void UGHJourney::Respond(const FGHJourneyRequest& Request, TOptional<EGHResult> Result)
+{
     const auto& Journal = Session->State();
     FGHReceipt Response;
     Response.Id = Request.Id;
     Response.Action = Request.Action;
     Response.DefinitionId = Request.DefinitionId;
     Response.CatalogVersion = Request.CatalogVersion;
-    if (Request.Id <= Highest)
+    if (!Result)
     {
         const auto* Cached = Receipts.FindByPredicate([&](const FCached& Entry){ return Entry.Request.Id == Request.Id; });
         if (Cached && Cached->Request == Request)
@@ -132,12 +161,11 @@ void UGHJourney::ServerAct_Implementation(FGHJourneyRequest Request)
             Response = Cached->Receipt;
             Response.bReplay = true;
         }
-        else Response.Result = Cached ? EGHResult::Invalid : EGHResult::Stale;
+        else Response.Result = Cached || (PendingWork.Id && PendingWork.Id == Request.Id) ? EGHResult::Invalid : EGHResult::Stale;
     }
     else
     {
-        Highest = Request.Id;
-        Response.Result = Authority.Execute(*Session, Request);
+        Response.Result = *Result;
         // 同一调用中的扣料、进度和付款全部完成后再落盘，成功回执必须在事务之后。
         if (!GH::Players::CommitCharacter(GetOwner())) return;
         Response.Revision = Journal.Revision;
@@ -168,5 +196,7 @@ void UGHJourney::ServerAct_Implementation(FGHJourneyRequest Request)
 void UGHJourney::ClientReceipt_Implementation(FGHReceipt Receipt)
 {
     Input.Resolve(Receipt, GetOwner());
+    // 较早的代工结果可以晚于其他回执抵达，不能把最新按钮重新锁成等待状态。
+    Highest = FMath::Max(Highest, Receipt.Id);
     Reply = Receipt;
 }

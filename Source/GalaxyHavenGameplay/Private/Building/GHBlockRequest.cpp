@@ -8,7 +8,6 @@
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
-#include "GameFramework/Controller.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Planet/GHHomeScene.h"
 
@@ -80,7 +79,7 @@ GH::Building::EPlacement UGHConstructionComponent::PlanBlocks(FVector Eye, FVect
     FConstructionCost Cost;
     const auto Status = PlanModuleRepair(P,Out ? &Out->Repaired : nullptr,Cost,GetWorld());
     if (Status != EPlacement::Ready) return Status;
-    const auto* Bag = Pawn.GetController()->FindComponentByClass<UGHInventoryComponent>();
+    const auto* Bag = UGHInventoryComponent::ForPlayer(Pawn);
     if (!Bag) return EPlacement::Stale;
     Request.InventoryRevision = Bag->GetSnapshot().Revision;
     return Construction::PaymentStatus(Bag->PrepareConstruction(Cost,Out ? &Out->Payment : nullptr));
@@ -110,7 +109,7 @@ GH::Building::EPlacement UGHConstructionComponent::DecideBlock(const FGHBuildReq
     if (Intent != EPlacement::Ready) return Intent;
     if (Tool == ETool::Repair)
     {
-        auto* Bag = Pawn.GetController()->FindComponentByClass<UGHInventoryComponent>();
+        auto* Bag = UGHInventoryComponent::ForPlayer(Pawn);
         const auto Pay = [&]()
         {
             return Bag && Bag->CommitConstruction(MoveTemp(Plan.Payment),Request.InventoryRevision);

@@ -244,8 +244,7 @@ EPlacement UGHConstructionComponent::PreviewStock(const FGHBuildRequest& Intent,
     R = {};
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     const auto& Pawn = Character();
-    const auto* Controller = Pawn.GetController();
-    const auto* Inventory = Controller ? Controller->FindComponentByClass<UGHInventoryComponent>() : nullptr;
+    const auto* Inventory = UGHInventoryComponent::ForPlayer(Pawn);
     if (!Inventory || !State || !State->Planet().Structures().IsReady() || State->Planet().Revision()<0)
         return EPlacement::Stale;
     const auto& Bag = Inventory->GetSnapshot();

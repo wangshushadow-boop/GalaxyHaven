@@ -4,7 +4,6 @@
 #include "Combat/GHRangedWeapons.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
-#include "GameFramework/Controller.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Net/UnrealNetwork.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -40,11 +39,7 @@ AGHPlanetCharacter& UGHRangedComponent::Character() const
 
 UGHInventoryComponent* UGHRangedComponent::Inventory() const
 {
-    const auto& Pawn = Character();
-    auto* Controller = Pawn.GetController();
-    if (!Controller || Controller->GetPawn() != &Pawn) return nullptr;
-    auto* Bag = Controller->FindComponentByClass<UGHInventoryComponent>();
-    return Bag && Bag->GetSnapshot().Revision ? Bag : nullptr;
+    return UGHInventoryComponent::ForPlayer(Character());
 }
 
 const GH::Pack::FRangedProfile* UGHRangedComponent::RangedProfile() const

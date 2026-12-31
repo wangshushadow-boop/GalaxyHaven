@@ -7,6 +7,7 @@ class APlayerController;
 class SBorder;
 class SBox;
 class SButton;
+class SGHGalaxyMap;
 class SWidgetSwitcher;
 class UGHInventoryComponent;
 class UGHPlayerSettings;
@@ -31,7 +32,7 @@ private:
     enum EPage { ChartPage, BagPage, PlanetPage };
     FReply RouteChartKey(FKey Physical, const FInputEvent& Event);
     FReply ToggleChartBag();
-    FReply ShowChart();
+    FReply ShowChart(bool bSelectHome = false);
     void VisitPlanet(const FGHChartPlanet& Home, bool bLand);
 
     TWeakObjectPtr<APlayerController> Player;
@@ -39,6 +40,7 @@ private:
     TWeakObjectPtr<UGHPlayerSettings> Settings;
     TSharedPtr<SBorder> Header;
     TSharedPtr<SButton> BagButton;
+    TSharedPtr<SGHGalaxyMap> Chart;
     TSharedPtr<SBox> PlanetSlot;
     TSharedPtr<GH::Pack::SFieldPack> ChartPack;
     TSharedRef<GH::Pack::FPackMemory> Memory = MakeShared<GH::Pack::FPackMemory>();

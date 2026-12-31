@@ -2,6 +2,7 @@
 #include "Combat/GHMeleeContact.h"
 #include "Combat/GHCombatTarget.h"
 #include "Facility/GHFieldStation.h"
+#include "Journey/GHCampView.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "UI/Building/GHBuildText.h"
 #include "UI/GHUIStyle.h"
@@ -20,21 +21,39 @@ static void DrawStationLabels(const APawn& Player, const UGHPlayerSettings& Sett
     using namespace GH::UIStyle;
     const auto Font = FCoreStyle::GetDefaultFontStyle("Bold", 11);
     const auto Measure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
-    const auto Label = [&](EGHStationSite Site, const FText& Title, FLinearColor Tint)
+    const auto Draw = [&](FVector Position, const FString& Text, FLinearColor Tint)
     {
-        const auto* Station = AGHFieldStation::StationAt(*Player.GetWorld(), Site);
-        if (!Station || !Station->IsAreaActive()) return;
-        const FVector P = Station->GetActorLocation();
-        const double Meters = FVector::Distance(P, Player.GetActorLocation()) * .01;
         FVector2f Point;
-        if (Meters > 48. || !Projection.Project(P + Station->GetActorUpVector() * 205., Point)) return;
-        const auto Text = FString::Printf(TEXT("%s   %.1f m"), *Settings.Hint(Title, true).ToString(), Meters);
+        if (!Projection.Project(Position, Point)) return;
         const FVector2f Size(Measure->Measure(Text, Font));
         const FVector2f Corner = Point - FVector2f(Size.X * .5f, Size.Y);
         FSlateDrawElement::MakeBox(Out, Layer, Geo.ToPaintGeometry(Size + FVector2f(16,8),
             FSlateLayoutTransform(Corner - FVector2f(8,4))), Frame());
         FSlateDrawElement::MakeText(Out, Layer + 1, Geo.ToPaintGeometry(Size, FSlateLayoutTransform(Corner)),
             Text, Font, ESlateDrawEffect::None, Tint);
+    };
+    const auto Label = [&](EGHStationSite Site, const FText& Title, FLinearColor Tint)
+    {
+        const auto* Station = AGHFieldStation::StationAt(*Player.GetWorld(), Site);
+        if (!Station || !Station->IsAreaActive()) return;
+        const FVector P = Station->GetActorLocation();
+        const double Meters = FVector::Distance(P, Player.GetActorLocation()) * .01;
+        if (Meters > 48.) return;
+        const auto Staff = UGHHubStaff::At(*Station);
+        if (!Staff.IsEmpty() && Meters <= 10.)
+        {
+            const auto* Nearest = GH::Camp::Nearest(Player, *Station);
+            for (const auto& Person : Staff)
+            {
+                const bool bActive = Nearest == &Person;
+                FString Name = GH::Camp::Title(Person.Service).ToString();
+                if (bActive) Name = Settings.Label(EKeys::E).ToString() + TEXT("  ") + Name;
+                Draw(Station->GetActorTransform().TransformPosition(Person.At(190.)), Name, bActive ? Gold : Light);
+            }
+            return;
+        }
+        Draw(P + Station->GetActorUpVector() * 205., FString::Printf(TEXT("%s   %.1f m"),
+            *Settings.Hint(Title, true).ToString(), Meters), Tint);
     };
     Label(EGHStationSite::Service, INVTEXT("J   任务 · 商店 · 技能"), Gold);
     Label(EGHStationSite::Port, INVTEXT("M   星港 · 免费航班"), Cyan);

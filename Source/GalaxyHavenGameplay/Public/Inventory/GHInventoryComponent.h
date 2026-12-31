@@ -189,6 +189,10 @@ public:
     UGHInventoryComponent();
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
+    // 交易时双向核对控制关系。接管和释放时 UE 还可能没有设置控制器的 Pawn。
+    static UGHInventoryComponent* ForPlayer(const AGHPlanetCharacter& Pawn);
+    void BindEquipment(AGHPlanetCharacter& Pawn);
+    void UnbindEquipment(AGHPlanetCharacter& Pawn);
     void RestorePlayer(FGHPlayerInventory&& Saved);
     void ReleasePlayer(FGHPlayerInventory& Out);
     const FGHInventorySnapshot& GetSnapshot() const { return Snapshot; }

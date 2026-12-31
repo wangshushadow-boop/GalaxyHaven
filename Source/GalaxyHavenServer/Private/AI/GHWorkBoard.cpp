@@ -2,6 +2,7 @@
 #include "Data/GHOfferCatalog.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
+#include "Home/GHHome.h"
 #include "GameFramework/PlayerController.h"
 #include "Players/GHPlayerSession.h"
 #include "Journey/GHJourneyPlans.h"
@@ -19,7 +20,7 @@ namespace
     bool IsLiveWorker(const AGHPlanetCharacter* Worker, const UWorld* World, int32 Life)
     {
         return IsValid(Worker) && Worker->GetWorld() == World && Worker->HasAuthority() &&
-            !Worker->IsActorBeingDestroyed() && !Worker->IsPlayerControlled() &&
+            !Worker->IsActorBeingDestroyed() && !Worker->GetController() &&
             Worker->Health() > 0 && Worker->Actions().Life() == Life;
     }
 }
@@ -31,7 +32,8 @@ bool FWorkTicket::operator==(const FWorkTicket& Other) const
         Worker.HasSameIndexAndSerialNumber(Other.Worker) && WorkerLife == Other.WorkerLife &&
         Station.HasSameIndexAndSerialNumber(Other.Station) && Scene.HasSameIndexAndSerialNumber(Other.Scene) &&
         Action == Other.Action && DefinitionId == Other.DefinitionId && PlaceId == Other.PlaceId && OrderId == Other.OrderId &&
-        ExpiresAt == Other.ExpiresAt;
+        ExpiresAt == Other.ExpiresAt && Employer.HasSameIndexAndSerialNumber(Other.Employer) &&
+        EmployerLife == Other.EmployerLife && bDispatched == Other.bDispatched;
 }
 
 bool FWorkClaim::operator==(const FWorkClaim& Other) const
@@ -46,14 +48,18 @@ bool FGHWorkBoard::IsAuthorized(const FWorkTicket& Ticket) const
     const auto* State = Current ? Current->GetGameState<AGHGalaxyGameState>() : nullptr;
     auto* Station = Ticket.Station.Get();
     const auto* Session = Ticket.Session.Get();
+    const auto* Employer = Ticket.Employer.Get();
     if (!State || Current->GetTimeSeconds() >= Ticket.ExpiresAt ||
         !Ticket.Scene.IsValid() || State->Planet().Scene() != Ticket.Scene.Get() || !Ticket.Scene->IsReady() ||
-        Ticket.Scene->IsActorBeingDestroyed() || !GH::Players::IsOnlineSession(Session, Current) ||
+        Ticket.Scene->IsActorBeingDestroyed() || !Session || GH::Players::FindOnlineSession(Employer, Current) != Session ||
+        Employer->Health() <= 0 || Employer->Actions().Life() != Ticket.EmployerLife ||
         !IsLiveWorker(Ticket.Worker.Get(), Current, Ticket.WorkerLife) ||
         !Station || Station->IsActorBeingDestroyed() || Station->GetWorld() != Current || !Station->Serves(*Session))
         return false;
 
     const auto& J = Session->State();
+    if (Ticket.bDispatched && (!J.Production.Farm.bHired || !Station->InRange(*Employer) ||
+        !GH::Home::Allowed(*Employer, EGHHomeRight::Manage))) return false;
     const auto* Place = J.Production.Find(Ticket.PlaceId);
     if (!Place || !IsValid(J.Camp) || Place->Order.Id != Ticket.OrderId ||
         GH::Production::OrderStation(J, Ticket.PlaceId) != Station) return false;
@@ -63,7 +69,8 @@ bool FGHWorkBoard::IsAuthorized(const FWorkTicket& Ticket) const
 }
 
 TOptional<FWorkTicket> FGHWorkBoard::Authorize(UGHPlayerSession& Session, AGHPlanetCharacter& Worker,
-    AGHFieldStation& Station, EGHAction Action, int32 DefinitionId, double LifetimeSeconds, int32 PlaceId)
+    AGHFieldStation& Station, EGHAction Action, int32 DefinitionId, double LifetimeSeconds, int32 PlaceId,
+    const FWorkSnapshot* Dispatch)
 {
     auto* Current = World.Get();
     auto* State = Current ? Current->GetGameState<AGHGalaxyGameState>() : nullptr;
@@ -75,9 +82,13 @@ TOptional<FWorkTicket> FGHWorkBoard::Authorize(UGHPlayerSession& Session, AGHPla
     // 营地可同时办理本地工单和多台已损毁设施的退料，后者必须明确原工位。
     const auto* Place = PlaceId != INDEX_NONE ? Production.Find(PlaceId) :
         Station.FloorId ? Production.Owned(Station) : Production.Find(0);
-    if (!Place) return {};
+    const auto* PC = Cast<APlayerController>(Session.GetOwner());
+    auto* Employer = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
+    if (!Place || !IsValid(Employer) || (Dispatch && (Place->Id || Action != EGHAction::StartRecipe ||
+        Dispatch->OrderId != Place->Order.Id || Dispatch->OrderStage != Place->Order.Stage))) return {};
     FWorkTicket Ticket{LastJob + 1, &Session, &Worker, Worker.Actions().Life(), &Station,
-        State->Planet().Scene(), Action, DefinitionId, Place->Order.Id, Until, Place->Id};
+        State->Planet().Scene(), Action, DefinitionId, Place->Order.Id, Until, Place->Id,
+        Employer, Employer->Actions().Life(), Dispatch != nullptr};
     if (!FMath::IsFinite(Until) || !IsAuthorized(Ticket)) return {};
     if (Action == EGHAction::StartRecipe)
     {
@@ -86,9 +97,17 @@ TOptional<FWorkTicket> FGHWorkBoard::Authorize(UGHPlayerSession& Session, AGHPla
             !Station.SupportsRecipe(Selection.Line->FacilityId)) return {};
     }
     if (Station.FloorId && !Station.HasSupport()) return {};
-    Jobs.Add(++LastJob).Work.Ticket = Ticket;
+    auto& Work = Jobs.Add(++LastJob).Work;
+    Work.Ticket = Ticket;
+    if (Dispatch) Work.Snapshot = *Dispatch;
     if (Jobs.Num() == 1) ActivityChanged.ExecuteIfBound();
     return Ticket;
+}
+
+bool FGHWorkBoard::IsApproaching(const FWorkTicket& Ticket) const
+{
+    const auto* Job = Jobs.Find(Ticket.JobId);
+    return Job && Job->Work.Ticket == Ticket && !Job->Work.Claim.Serial && !Job->Receipt;
 }
 
 bool FGHWorkBoard::Revoke(UGHPlayerSession& Session, uint64 JobId)
@@ -108,7 +127,7 @@ TOptional<FWorkTicket> FGHWorkBoard::Reassign(UGHPlayerSession& Session, uint64 
     Sweep();
     auto* Job = Jobs.Find(JobId);
     if (!Job || Job->Receipt || Job->bExecuting || Job->Work.Claim.Serial ||
-        Job->Work.Ticket.Session.Get() != &Session || !IsValid(&Worker)) return {};
+        Job->Work.Ticket.Session.Get() != &Session || Job->Work.Ticket.bDispatched || !IsValid(&Worker)) return {};
     auto Ticket = Job->Work.Ticket;
     Ticket.Worker = &Worker;
     Ticket.WorkerLife = Worker.Actions().Life();
@@ -127,25 +146,33 @@ TOptional<FWorkAssignment> FGHWorkBoard::TryClaim(uint64 JobId, AGHPlanetCharact
     for (const auto& Pair : Jobs)
         if (!Pair.Value.Receipt && Pair.Value.Work.Claim.Worker.Get() == &Worker) return {};
 
-    const auto& Session = *Ticket.Session.Get();
-    const auto* Inventory = Session.GetOwner()->FindComponentByClass<UGHInventoryComponent>();
-    if (!Inventory) return {};
-    const auto& Bag = Inventory->GetSnapshot();
-    const auto& J = Session.State();
-    const auto* Place = J.Production.Find(Ticket.PlaceId);
-    if (!Place) return {};
-    FWorkSnapshot Snapshot{J.Revision, Bag.Revision, Bag.Layout.Version, Place->Order.Id, Place->Order.Stage};
-    if (Ticket.Action == EGHAction::StartRecipe)
+    // 代工沿用雇主点击开工时的版本，不能在路上改用新背包或新报价。
+    if (Ticket.bDispatched)
     {
-        const auto& Game = *World->GetGameState<AGHGalaxyGameState>();
-        const auto Selection = GH::Journey::SelectDefinition(Game, Ticket.Action, Ticket.DefinitionId);
-        if (Selection.Result != EGHResult::Success) return {};
-        Snapshot.CatalogVersion = Selection.Version;
-        Snapshot.PriceVersion = GH::Offers::QuoteVersion(Ticket.Action, World.Get(), Selection.Version);
+        if (!FGHWorkSlots::Arrived(*Ticket.Station.Get(), Worker)) return {};
     }
-    // 等工位的短期认领不得跨过授权截止时刻。重新认领时重新读取业务快照。
+    else
+    {
+        const auto& Session = *Ticket.Session.Get();
+        const auto* Inventory = UGHInventoryComponent::ForPlayer(*Ticket.Employer.Get());
+        if (!Inventory) return {};
+        const auto& Bag = Inventory->GetSnapshot();
+        const auto& J = Session.State();
+        const auto* Place = J.Production.Find(Ticket.PlaceId);
+        if (!Place) return {};
+        FWorkSnapshot Snapshot{J.Revision, Bag.Revision, Bag.Layout.Version, Place->Order.Id, Place->Order.Stage};
+        if (Ticket.Action == EGHAction::StartRecipe)
+        {
+            const auto& Game = *World->GetGameState<AGHGalaxyGameState>();
+            const auto Selection = GH::Journey::SelectDefinition(Game, Ticket.Action, Ticket.DefinitionId);
+            if (Selection.Result != EGHResult::Success) return {};
+            Snapshot.CatalogVersion = Selection.Version;
+            Snapshot.PriceVersion = GH::Offers::QuoteVersion(Ticket.Action, World.Get(), Selection.Version);
+        }
+        Job->Work.Snapshot = Snapshot;
+    }
+    // 等工位的短期认领不得跨过授权截止时刻。
     const double Until = FMath::Min(Ticket.ExpiresAt, World->GetTimeSeconds() + 5.);
-    Job->Work.Snapshot = Snapshot;
     Job->Work.Claim = {JobId, ++LastClaim, &Worker, Ticket.WorkerLife, Until};
     return Job->Work;
 }
@@ -207,8 +234,14 @@ TOptional<EGHResult> FGHWorkBoard::BeginSubmission(const FWorkTicket& Ticket, co
         Release(Claim);
         return EGHResult::Stale;
     }
-    // 库存提交会同步通知装备组件。执行中禁止再次提交、撤销或转交此票。
+    // 视线复核和库存提交都可能触发同步回调。先占有执行权，阻止重复提交或转交此票。
     Job->bExecuting = true;
+    if (Ticket.bDispatched && (!Ticket.Station->InReach(*Ticket.Employer.Get()) || !IsAuthorized(Ticket) ||
+        !FGHWorkSlots::Arrived(*Ticket.Station.Get(), *Claim.Worker.Get())))
+    {
+        FinishSubmission(Ticket.JobId, EGHResult::Stale);
+        return EGHResult::Stale;
+    }
     return {};
 }
 

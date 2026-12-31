@@ -34,8 +34,7 @@ double UGHAntiGravity::SecondsLeft() const
 
 uint64 UGHAntiGravity::EquippedPack() const
 {
-    const auto* PC = CastChecked<AGHPlanetCharacter>(GetOwner())->GetController();
-    const auto* Bag = PC ? PC->FindComponentByClass<UGHInventoryComponent>() : nullptr;
+    const auto* Bag = UGHInventoryComponent::ForPlayer(*CastChecked<AGHPlanetCharacter>(GetOwner()));
     if (!Bag) return 0;
     const auto& Layout = Bag->GetSnapshot().Layout;
     if (!Layout.Slots.IsValidIndex(GH::Pack::BackSlot)) return 0;

@@ -62,7 +62,7 @@ namespace GH::Players
         auto* Owner = Session.GetOwner();
         if (!Owner || !Session.IsBound() || Owner != C.Player.GetController() || &Session.State() != &C.Journal)
             return R::Invalid;
-        auto* Inventory = Owner->FindComponentByClass<UGHInventoryComponent>();
+        auto* Inventory = UGHInventoryComponent::ForPlayer(C.Player);
         if (!Inventory) return R::Invalid;
         const auto Status = CheckTransaction(C, &Inventory->GetSnapshot(), bRequireReach);
         if (Status != R::Success) return Status;
@@ -71,7 +71,8 @@ namespace GH::Players
         const auto Result = Plan(Bag);
         if (Result != R::Success) return Result;
         // 库存提交会核对物品和格位版本，关联权益也必须仍是试算时的那份。
-        if (!Session.IsBound() || C.Journal.Revision != Revision || C.Player.GetController() != Owner) return R::Stale;
+        if (!Session.IsBound() || C.Journal.Revision != Revision ||
+            UGHInventoryComponent::ForPlayer(C.Player) != Inventory) return R::Stale;
         using GH::Inventory::EGrant;
         return Inventory->CommitSnapshot(MoveTemp(Bag), C.Intent.Inventory, C.Intent.Layout, Commit,
             Resource::CampSlot(C.Intent.Action) != INDEX_NONE ? EGrant::Gather : EGrant::Materials);

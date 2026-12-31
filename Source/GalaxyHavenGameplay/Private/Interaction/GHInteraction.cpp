@@ -21,6 +21,9 @@ namespace GH::Interaction
         const auto* State = World->GetGameState<AGHGalaxyGameState>();
         auto* Scene = State ? State->Planet().Scene() : nullptr;
         if (!Scene || !Scene->EnsureArea(FBox(ForceInit) + From + To + Target.GetActorLocation(), 1.)) return R::NotReady;
+        // 准备碰撞区会同步装载场景，原目标或执行者可能已退出。
+        if (!IsValid(&Actor) || !IsValid(&Target) || Actor.IsActorBeingDestroyed() || Target.IsActorBeingDestroyed())
+            return R::Stale;
         FCollisionQueryParams Query(SCENE_QUERY_STAT(Interaction), Reach.bComplex, &Actor);
         Query.AddIgnoredActor(&Target);
         return World->LineTraceTestByChannel(From, To, ECC_Visibility, Query) ? R::TooFar : R::Success;

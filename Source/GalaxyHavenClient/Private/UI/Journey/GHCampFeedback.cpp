@@ -120,7 +120,7 @@ namespace GH::Camp
     {
         const auto& Reply = Journal.Last();
         const auto& Request = Journal.LastRequest();
-        if (Request.Id > Reply.Id) return FText::Format(INVTEXT("{0}    ·    等待确认"),Label(Request.Action,Journal,Request.DefinitionId));
+        if (Journal.AwaitingReceipt()) return FText::Format(INVTEXT("{0}    ·    等待确认"),Label(Request.Action,Journal,Request.DefinitionId));
         if (!Reply.Id) return INVTEXT("请靠近公共服务站进行交易和交单");
         const bool bWork = Reply.Action == A::StartRecipe || Reply.Action == A::Collect;
         const auto Message = bWork && Reply.Result != EGHResult::Success ?

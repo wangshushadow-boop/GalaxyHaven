@@ -306,7 +306,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home,
             SNew(SButton).Tag(TEXT("LeaveHome")).IsFocusable(false).ButtonStyle(Button()).ContentPadding(FMargin(14,10))
             .ButtonColorAndOpacity(Panel).ForegroundColor(Cyan)
             .IsEnabled_Lambda([this] { return !Modes.PanelOpen() && !BlueprintControlsInput() && !EntryDrag().Pressed(); })
-            .OnClicked(this,&SGHPlanetView::LeaveHome)[IconLabel(ESymbol::Chart, GH::Building::BuildText::Label(TEXT("星图"),TEXT("Map")))]
+            .OnClicked(this,&SGHPlanetView::LeaveHome,false)[IconLabel(ESymbol::Chart, GH::Building::BuildText::Label(TEXT("星图"),TEXT("Map")))]
         ];
 
     Navigation->SetVisibility(TAttribute<EVisibility>::CreateLambda([this] { return BlueprintControlsInput() ? EVisibility::Collapsed : EVisibility::SelfHitTestInvisible; }));

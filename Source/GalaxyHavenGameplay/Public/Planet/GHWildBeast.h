@@ -41,6 +41,7 @@ public:
 private:
     friend class UGHWildlife;
     friend class FGHWildFightTest;
+    friend class FGHCombatGuardTest;
     friend class FGHWildPopulationTest;
     friend class FGHWildTacticTest;
     friend class FGHSurfacePathTest;
