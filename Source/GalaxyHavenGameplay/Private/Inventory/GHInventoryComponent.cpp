@@ -40,6 +40,13 @@ namespace GH::Inventory
     }
 }
 
+int32 FGHInventorySnapshot::ReceiveAmount(int32 Item, int32 Count) const
+{
+    using namespace gametools::inventory;
+    if (Item < 0 || Item >= GH::Inventory::MaterialCount()) return 0;
+    return plan_transfer(Count, Quantity(Item), Limit(Item), Count, TransferPolicy::AllowPartial).quantity;
+}
+
 GH::Inventory::EChange FGHInventorySnapshot::PrepareMaterials(TOptional<GH::Inventory::FAmounts> Totals,
     const GH::Inventory::FAmounts& Deltas, GH::Inventory::EGrant Grant, FGHBagLayout& Candidate,
     GH::Pack::EEntry Product) const

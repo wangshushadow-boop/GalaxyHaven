@@ -146,20 +146,24 @@ bool FGHRewardDeliveryTest::RunTest(const FString&)
         Rewards::PlanLoot(Summary, Bag, Taken) == R::NotReady && !Taken && Bag.Revision == 3);
 
     Bag.MaterialLimit = 64;
-    Queue.Grant(Site::Camp, 2, FGHRewardDrop{0, 0, 0, Inventory::Stone, 99, {}, 42}, Summary);
+    FGHRewardDrop Recovery{0, 0, 0, Inventory::Stone, 99};
+    TestFalse(TEXT("无来源货物不可随角色保存"), Recovery.ValidSource());
+    Recovery.HomeId = TEXT("Home1");
+    TestTrue(TEXT("家园回收可随角色保存"), Recovery.ValidSource());
+    Queue.Grant(Site::Camp, 2, Recovery, Summary);
     auto Wrong = Summary;
-    ++Wrong.MarketId;
-    if (!TestTrue(TEXT("缩容后按订单号分批领取"), !Queue.CanCollect(Wrong) &&
+    Wrong.HomeId = TEXT("Home2");
+    if (!TestTrue(TEXT("缩容后按家园分批领取"), !Queue.CanCollect(Wrong) &&
         Rewards::PlanLoot(Summary, Bag, Taken) == R::Success && Taken == 64)) return false;
     Queue.Collect(Summary, Taken);
     Inventory::FAmounts Spent{};
     Spent[Inventory::Stone] = -35;
-    if (!TestTrue(TEXT("满包保留同一订单余量"), Summary.MarketId == 42 && Summary.Amount == 35 &&
+    if (!TestTrue(TEXT("满包保留同一家园余量"), Summary.HomeId == TEXT("Home1") && Summary.Amount == 35 &&
         Rewards::PlanLoot(Summary, Bag, Taken) == R::NoRoom && !Taken &&
         Bag.PlanMaterials(Spent) == Inventory::EChange::Success &&
         Rewards::PlanLoot(Summary, Bag, Taken) == R::Success && Taken == 35)) return false;
     Queue.Collect(Summary, Taken);
-    TestTrue(TEXT("整单退完后移除待领记录"), !Summary.Pending && !Summary.MarketId &&
+    TestTrue(TEXT("家园物资领完后移除待领记录"), !Summary.Pending && Summary.HomeId.IsEmpty() &&
         Bag.Quantity(Inventory::Stone) == 64 && !Queue.CanCollect(Summary));
     return true;
 }

@@ -86,7 +86,7 @@ void AGHPlanetCharacter::CancelActions()
     Actions().Clear();
     Mount().ForceDismount();
     AntiGravity().Stop();
-    if (IsPiloting()) SetShipFlight(false);
+    SetShipPhase(EGHShipPhase::Grounded);
     Hands().StopUse();
     auto* Movement = CastChecked<UGHPlanetMovement>(GetCharacterMovement());
     Movement->Step = {};

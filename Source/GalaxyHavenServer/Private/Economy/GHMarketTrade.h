@@ -10,5 +10,5 @@ namespace GH::Market
     void QuoteRegion(FGHMarketEntry& Row, int32 Index, int32 Material, int32 Price, int32 Sold, int64 End);
     void QuoteDelivery(FGHMarketEntry& Row, const FString& Planet);
     FString PlanTrade(const FGHCommerceRequest& Request, const FGHMarketEntry& Offer, int64 Now,
-        FGHCharacterRecord& Record, const FGHJournal& Live);
+        FGHCharacterRecord& Record, const FGHJournal& Live, int32& Pending);
 }

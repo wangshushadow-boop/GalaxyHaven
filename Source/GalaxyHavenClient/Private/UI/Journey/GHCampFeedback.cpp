@@ -106,7 +106,6 @@ namespace GH::Camp
         case A::Guard: return INVTEXT("举盾");
         case A::MultiHit: return INVTEXT("双段攻击");
         case A::Loot:
-            if (Journal.State().Loot.MarketId) return INVTEXT("领取市场货物");
             return Journal.State().Loot.HomeId.IsEmpty() ? INVTEXT("领取战利品") : INVTEXT("取回家园物资");
         case A::Charge: return INVTEXT("蓄力");
         case A::ReleaseCharge: return INVTEXT("近战出手");

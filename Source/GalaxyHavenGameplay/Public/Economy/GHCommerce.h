@@ -8,7 +8,7 @@ struct FGHCharacterRecord;
 struct FGHJournal;
 
 UENUM()
-enum class EGHCommerceAction : uint8 { Refresh, Farm, SellRegional, List, Buy, Ship, Receive, Cancel, Claim };
+enum class EGHCommerceAction : uint8 { Refresh, Farm, SellRegional, List, Buy, Ship, Receive, Cancel, Claim, Pickup };
 
 USTRUCT()
 struct GALAXYHAVENGAMEPLAY_API FGHDeliveryTerms
@@ -18,6 +18,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHDeliveryTerms
     UPROPERTY() FString Destination;
     UPROPERTY() int32 Fee = 0;
     UPROPERTY() int32 Seconds = 0;
+    UPROPERTY() int32 Pending = 0;
 
     bool operator==(const FGHDeliveryTerms&) const = default;
 };
@@ -40,7 +41,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHMarketEntry
     UPROPERTY() bool bArrived = false;
     UPROPERTY() bool bAvailable = false;
 
-    // 已售单只对待收款的卖家和待签收的买家可见。
+    // 已售单只对待收款的卖家和待签收或取货的买家可见。
     bool Incoming() const { return bSold && !bMine; }
 
     // 两端用同一份规则解释报价。提交时专服重新读单、报价并校验意图。
@@ -48,8 +49,9 @@ struct GALAXYHAVENGAMEPLAY_API FGHMarketEntry
     {
         using A = EGHCommerceAction;
         if (!bAvailable) return A::Refresh;
+        if (Delivery.Pending) return A::Pickup;
         if (bMine) return bSold || Now >= ExpiresAt ? A::Claim : A::Cancel;
-        if (Incoming()) return bArrived || Now >= ArrivesAt ? A::Receive : A::Refresh;
+        if (Incoming()) return bArrived ? A::Receive : A::Refresh;
         if (Now >= ExpiresAt) return A::Refresh;
         if (bRegional) return A::SellRegional;
         return Delivery.Origin == Delivery.Destination ? A::Buy : A::Ship;

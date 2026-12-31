@@ -5,6 +5,8 @@ namespace GH::Transit
     inline constexpr int Hold = 64;
     inline constexpr int GateCapacity = 16;
     inline constexpr int Batch = 8;
+    inline constexpr int ShuttleBatchSeconds = 6;
+    inline constexpr int MaxShuttleBatches = 10;
     inline constexpr int Tank = 100;
     inline constexpr int ShipPrice = 120;
     inline constexpr int InitialFuel = 20;
@@ -18,15 +20,19 @@ namespace GH::Transit
         int Coins = 0;
         int Seconds = 0;
         int Fuel = 0;
+        bool bViaHub = false;
 
         constexpr bool Valid() const { return Capacity > 0; }
     };
 
-    // 同一货舱按八件一批。班船可分批托运，最后一批抵达才交接整票。
-    constexpr int Batches(int Quantity) { return (Quantity + Batch - 1) / Batch; }
-    constexpr FQuote ShuttleQuote(int Quantity)
+    // 全部随身货物合并分批。公共航班不设总量门槛，每段等待封顶，避免重载玩家滞留。
+    constexpr int Batches(int Quantity) { return Quantity / Batch + (Quantity % Batch != 0); }
+    constexpr FQuote ShuttleQuote(int Quantity, int Legs = 1)
     {
-        return Quantity >= 0 && Quantity <= Hold ? FQuote{Batch, 0, 6 * Batches(Quantity)} : FQuote{};
+        if (Quantity < 0 || (Legs != 1 && Legs != 2)) return {};
+        const int Count = Batches(Quantity);
+        const int PerLeg = ShuttleBatchSeconds * (Count < MaxShuttleBatches ? Count : MaxShuttleBatches);
+        return {Batch, 0, PerLeg * Legs, 0, Legs == 2};
     }
     constexpr FQuote ShipQuote(int Quantity, int Legs)
     {

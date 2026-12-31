@@ -17,6 +17,9 @@
 UENUM()
 enum class EGHTraversal : uint8 { None, Roll, Slide, Climb };
 
+UENUM()
+enum class EGHShipPhase : uint8 { Grounded, Flying, Landing };
+
 // 开始时间供旁观者定位相位，移动时间戳供操作者匹配预测步。仅在动作切换时复制。
 USTRUCT()
 struct FGHTraversalState
@@ -68,9 +71,11 @@ public:
     bool HasGroundSupport(float Clearance) const;
     bool CanTakeOff() const;
     bool CanFlyHere() const;
+    bool CrossesFlightExclusion(FVector From, FVector To) const;
     UGHActions& Actions() const { return *ActionState; }
     UGHAntiGravity& AntiGravity() const { return *FlightPack; }
-    bool IsPiloting() const { return bPiloting; }
+    bool IsPiloting() const { return ShipPhase != EGHShipPhase::Grounded; }
+    bool IsShipLanding() const { return ShipPhase == EGHShipPhase::Landing; }
     UGHMountComponent& Mount() const { return *Vehicle; }
     UGHConstructionComponent& Construction() const { return *ConstructionState; }
     UGHWinchComponent& WinchTool() const { return *Winch; }
@@ -142,10 +147,14 @@ private:
     UPROPERTY() TObjectPtr<UGHMountComponent> Vehicle;
     UPROPERTY() TObjectPtr<UGHAntiGravity> FlightPack;
     friend class UGHShipComponent;
-    void SetShipFlight(bool bActive);
-    FTimerHandle FuelTimer;
-    UPROPERTY(ReplicatedUsing=OnRep_Piloting) bool bPiloting = false;
-    UFUNCTION() void OnRep_Piloting();
+    void SetShipPhase(EGHShipPhase Next);
+    void CheckShipLanding();
+    FTimerHandle ShipTimer;
+    FVector LandingCheckpoint = FVector::ZeroVector;
+    double LandingProgressTime = 0.;
+    bool bLandingAtSpawn = false;
+    UPROPERTY(ReplicatedUsing=OnRep_ShipPhase) EGHShipPhase ShipPhase = EGHShipPhase::Grounded;
+    UFUNCTION() void OnRep_ShipPhase(EGHShipPhase Previous);
     UPROPERTY() TObjectPtr<UGHConstructionComponent> ConstructionState;
     UPROPERTY() TObjectPtr<UGHWinchComponent> Winch;
     UPROPERTY() TObjectPtr<UGHTerrainToolComponent> Terrain;

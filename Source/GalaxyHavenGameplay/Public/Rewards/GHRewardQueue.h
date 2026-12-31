@@ -10,7 +10,7 @@ class UGHPlayerSession;
 
 namespace GH::Rewards
 {
-    // 家园物资和市场退货按背包余量领取，战利品整笔领取。库存提交成功后只扣除实领数量。
+    // 家园回收物资按背包余量领取，战利品整笔领取。库存提交成功后只扣除实领数量。
     GALAXYHAVENGAMEPLAY_API EGHResult PlanLoot(const FGHLootSummary& Summary, FGHInventorySnapshot& Bag, int32& Taken);
 }
 

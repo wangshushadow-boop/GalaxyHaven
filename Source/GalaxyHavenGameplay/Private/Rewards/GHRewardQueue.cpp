@@ -5,21 +5,16 @@
 #include "Players/GHPlayerSession.h"
 #include "Quest/GHQuestPlans.h"
 #include "TimerManager.h"
-#include <gametools/inventory/transfer.hpp>
 
 FGHRewardQueue::FResume FGHRewardQueue::Resume;
 
 EGHResult GH::Rewards::PlanLoot(const FGHLootSummary& Summary, FGHInventorySnapshot& Bag, int32& Taken)
 {
     using namespace GH::Inventory;
-    using namespace gametools::inventory;
     Taken = 0;
     if (Summary.Pending <= 0 || Summary.Amount <= 0 || Summary.Material < 0 ||
         Summary.Material >= MaterialCount()) return EGHResult::NotReady;
-    // 家园回收和托管退货均可能超过当前背包容量，按实际余量交付。
-    const int32 Count = !Summary.CanSplit() ? Summary.Amount :
-        plan_transfer(Summary.Amount, Bag.Quantity(Summary.Material), Bag.Limit(Summary.Material),
-            Summary.Amount, TransferPolicy::AllowPartial).quantity;
+    const int32 Count = Summary.CanSplit() ? Bag.ReceiveAmount(Summary.Material, Summary.Amount) : Summary.Amount;
     if (!Count) return EGHResult::NoRoom;
     FAmounts Delta{};
     Delta[Summary.Material] = Count;
@@ -126,7 +121,7 @@ bool FGHRewardQueue::CanCollect(const FGHLootSummary& Summary) const
     const auto& Head = Drops[HeadIndex];
     return Head.TableId == Summary.TableId && Head.TableVersion == Summary.Version &&
         Head.Material == Summary.Material && Head.Amount == Summary.Amount &&
-        Head.HomeId == Summary.HomeId && Head.MarketId == Summary.MarketId;
+        Head.HomeId == Summary.HomeId;
 }
 
 void FGHRewardQueue::Collect(FGHLootSummary& Summary, int32 Taken)
@@ -158,7 +153,6 @@ void FGHRewardQueue::Refresh(FGHLootSummary& Summary) const
     Summary.Material = Head.Material;
     Summary.Amount = Head.Amount;
     Summary.HomeId = Head.HomeId;
-    Summary.MarketId = Head.MarketId;
     Summary.TableId = Head.TableId;
     Summary.Version = Head.TableVersion;
 }

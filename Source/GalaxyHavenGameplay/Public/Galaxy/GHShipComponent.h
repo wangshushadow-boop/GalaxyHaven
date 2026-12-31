@@ -24,4 +24,5 @@ private:
     UFUNCTION(Client, Reliable)
     void ClientNotice(const FText& Reason);
     void ContinueFlight();
+    int32 LaunchRevision = 0;
 };

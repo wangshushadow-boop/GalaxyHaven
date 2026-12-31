@@ -5,6 +5,7 @@
 #include "Galaxy/GHGalaxyGameState.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerState.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "Tests/AutomationCommon.h"
 #include "Tests/GHJourneyTest.h"
 #include "Tests/GHSlateTest.h"
@@ -68,7 +69,21 @@ bool FGHAntiGravityTest::RunTest(const FString&)
         {
         case 0:
             if (const auto View = PlanetView(); View && View->HasKeyboardFocus() && Move.IsMovingOnGround())
+            {
+                const auto& Planet = Game->Planet();
+                const FVector Center = Planet.Frame().ToWorld(Planet.Terrain()->Landmarks().Plateau);
+                const FVector Up = Planet.Frame().UpAt(Center);
+                const FVector Rim = Center + Up * (GH::Planet::SafeRadiusCm + 60.);
+                const FVector Outside = Rim + Up * 40.;
+                const FVector Side = FRotationMatrix::MakeFromZ(Up).GetUnitAxis(EAxis::X) * 400.;
+                if (!TestTrue(TEXT("胶囊端部侵入以及两端在外但中段擦过均被拒绝"),
+                    Pilot.CrossesFlightExclusion(Rim, Rim) &&
+                    !Pilot.CrossesFlightExclusion(Rim - Side, Rim - Side) &&
+                    !Pilot.CrossesFlightExclusion(Rim + Side, Rim + Side) &&
+                    Pilot.CrossesFlightExclusion(Rim - Side, Rim + Side) &&
+                    !Pilot.CrossesFlightExclusion(Outside - Side, Outside + Side))) return true;
                 Switch();
+            }
             break;
         case 1:
         {

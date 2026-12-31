@@ -13,7 +13,7 @@ class MarketStoreTest(SQLiteStoreCase):
     def setUp(self):
         super().setUp()
         self.db.execute(sql("CREATE TABLE IF NOT EXISTS Market"))
-        for index in ("OpenLots", "VisibleLots", "RegionSales", "Shipments"):
+        for index in ("SellerOrders", "VisibleLots", "RegionSales", "BuyerOrders"):
             self.db.execute(sql("CREATE INDEX IF NOT EXISTS " + index))
         insert = "INSERT INTO Market(seller,revision,product,quantity,price,created,expires"
         self.listing = sql(insert + ",origin")
@@ -23,11 +23,20 @@ class MarketStoreTest(SQLiteStoreCase):
         self.arrivals = sql("UPDATE Market SET arrived")
         self.receive = sql("UPDATE Market SET received")
         self.claim = sql("UPDATE Market SET settled")
+        self.pickup = sql("UPDATE Market SET pending")
         select = ("SELECT id,product,quantity,price,expires,seller=?1,buyer IS NOT NULL,"
-                  "origin,destination,fee,due,arrived FROM Market WHERE id")
+                  "origin,destination,fee,due,arrived,pending FROM Market WHERE id")
         self.read = sql(select + " IN")
         self.lot = sql(select + "=")
         self.sold = sql("SELECT COALESCE(SUM(quantity)")
+
+    def test_incompatible_market_refuses_station_orders(self):
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.execute("CREATE TABLE Market(id INTEGER PRIMARY KEY,seller TEXT,buyer TEXT,settled INTEGER,due INTEGER,received INTEGER)")
+            db.execute(sql("CREATE TABLE IF NOT EXISTS Market"))
+            for index in ("SellerOrders", "BuyerOrders"):
+                with self.assertRaisesRegex(sqlite3.OperationalError, "pending"):
+                    db.execute(sql("CREATE INDEX IF NOT EXISTS " + index))
 
     def test_production_and_market_catalogs(self):
         root = Path(__file__).resolve().parents[1]
@@ -68,11 +77,11 @@ class MarketStoreTest(SQLiteStoreCase):
             return details
 
         view = plan(self.read, ("a", 2))
-        self.assertIn("OpenLots", view)
+        self.assertIn("SellerOrders", view)
         self.assertIn("VisibleLots", view)
-        self.assertIn("Shipments", view)
-        self.assertIn("Shipments", plan(self.arrivals, ("b", 32)))
-        self.assertIn("Shipments", plan(self.ship, (1, "b", 2, "C", 3, 30, 8)))
+        self.assertIn("BuyerOrders", view)
+        self.assertIn("BuyerOrders", plan(self.arrivals, ("b", 32)))
+        self.assertIn("BuyerOrders", plan(self.ship, (1, "b", 2, "C", 3, 30, 8)))
         self.assertIn("PRIMARY KEY", plan(self.lot, ("a", 1)))
         self.assertIn("RegionSales", plan(self.sold, ("C", 3600, 148)))
         plan(self.listing, ("a", 1, 148, 4, 3, 1, 86401, 8, 64, "A1"))
@@ -82,7 +91,7 @@ class MarketStoreTest(SQLiteStoreCase):
         own, other = self.db.execute(self.read, ("a", 2)).fetchall()
         self.assertEqual(self.db.execute(self.lot, ("a", 1)).fetchone(), own)
         self.assertEqual(self.db.execute(self.lot, ("a", 2)).fetchone(), other)
-        self.assertTrue(self.apply(self.db, self.claim, (1, "a", 2, 0, 0), "a", b"queued"))
+        self.assertTrue(self.apply(self.db, self.claim, (1, "a", 2, 0, 0, 0), "a", b"returned"))
         self.assertIsNone(self.db.execute(self.lot, ("a", 1)).fetchone())
         self.assertEqual(self.db.execute(self.read, ("a", 2)).fetchall(), [other])
 
@@ -100,11 +109,11 @@ class MarketStoreTest(SQLiteStoreCase):
         with closing(sqlite3.connect(self.path)) as db:
             self.assertEqual(db.execute(self.read, ("b", 3)).fetchall(), [])
             self.assertEqual(db.execute(self.read, ("a", 3)).fetchall(),
-                             [(1, 148, 4, 3, 86401, 1, 1, "A1", "", 0, 0, 0)])
-            self.assertFalse(self.apply(db, self.claim, (1, "a", 4, 0, 0), "a", b"stale cancel"))
-            self.assertFalse(self.apply(db, self.claim, (1, "b", 4, 1, 1), "b", b"steal"))
-            self.assertTrue(self.apply(db, self.claim, (1, "a", 86402, 1, 1), "a", b"balance+12"))
-            self.assertFalse(self.apply(db, self.claim, (1, "a", 86403, 1, 1), "a", b"duplicate"))
+                             [(1, 148, 4, 3, 86401, 1, 1, "A1", "", 0, 0, 0, 0)])
+            self.assertFalse(self.apply(db, self.claim, (1, "a", 4, 0, 0, 0), "a", b"stale cancel"))
+            self.assertFalse(self.apply(db, self.claim, (1, "b", 4, 1, 1, 0), "b", b"steal"))
+            self.assertTrue(self.apply(db, self.claim, (1, "a", 86402, 1, 1, 0), "a", b"balance+12"))
+            self.assertFalse(self.apply(db, self.claim, (1, "a", 86403, 1, 1, 0), "a", b"duplicate"))
             self.assertEqual(db.execute(self.read, ("a", 86404)).fetchall(), [])
             self.assertCountEqual([p for p, in db.execute("SELECT data FROM Characters")],
                                   [b"balance+12", b"grain+4 balance-12"])
@@ -119,26 +128,32 @@ class MarketStoreTest(SQLiteStoreCase):
         self.assertTrue(self.apply(self.db, self.ship, ship, "b", b"balance-17"))
         self.assertFalse(self.apply(self.db, self.ship, ship, "b", b"charged twice"))
         self.assertFalse(self.apply(self.db, self.buy, (1, "c", 3, "A1"), "c", b"double sale"))
-        self.assertTrue(self.apply(self.db, self.claim, (1, "a", 3, 1, 1), "a", b"balance+12"))
+        self.assertTrue(self.apply(self.db, self.claim, (1, "a", 3, 1, 1, 0), "a", b"balance+12"))
         self.db.close()
         with closing(sqlite3.connect(self.path, isolation_level=None)) as db:
             for actor in ("a", "c"):
                 self.assertIsNone(db.execute(self.lot, (actor, 1)).fetchone())
-                self.assertFalse(self.apply(db, self.receive, (1, actor, 62), actor, b"stolen"))
+                self.assertFalse(self.apply(db, self.receive, (1, actor, 62, 0), actor, b"stolen"))
             db.execute(self.arrivals, ("b", 61))
             row = db.execute(self.lot, ("b", 1)).fetchone()
-            self.assertEqual(row, (1, 148, 4, 3, 86401, 0, 1, "A1", "B1", 5, 62, 0))
+            self.assertEqual(row, (1, 148, 4, 3, 86401, 0, 1, "A1", "B1", 5, 62, 0, 0))
             self.assertEqual(db.execute(self.read, ("b", 61)).fetchall(), [row])
-            self.assertFalse(self.apply(db, self.receive, (1, "b", 61), "b", b"early"))
+            self.assertFalse(self.apply(db, self.receive, (1, "b", 61, 0), "b", b"early"))
+            # 已过预计到站时间仍须先落库确认，失败时不得开放签收。
+            self.assertFalse(self.apply(db, self.receive, (1, "b", 63, 0), "b", b"unconfirmed"))
+            db.execute("BEGIN")
             db.execute(self.arrivals, ("b", 62))
-            self.assertEqual(db.execute(self.lot, ("b", 1)).fetchone()[-1], 1)
+            db.rollback()
+            self.assertFalse(self.apply(db, self.receive, (1, "b", 62, 0), "b", b"rollback"))
+            db.execute(self.arrivals, ("b", 62))
+            self.assertEqual(db.execute(self.lot, ("b", 1)).fetchone()[-2], 1)
             with self.assertRaises(sqlite3.IntegrityError):
-                self.apply(db, self.receive, (1, "b", 62), "b", None)
+                self.apply(db, self.receive, (1, "b", 62, 0), "b", None)
             self.assertEqual(db.execute("SELECT data FROM Characters WHERE name='b'").fetchone(), (b"balance-17",))
 
         def receive(_):
             with closing(sqlite3.connect(self.path, isolation_level=None)) as db:
-                return self.apply(db, self.receive, (1, "b", 55), "b", b"queued+4")
+                return self.apply(db, self.receive, (1, "b", 55, 0), "b", b"bag+4")
 
         with ThreadPoolExecutor(2) as pool:
             self.assertEqual(sum(pool.map(receive, range(2))), 1)
@@ -152,10 +167,41 @@ class MarketStoreTest(SQLiteStoreCase):
             self.assertTrue(self.apply(self.db, self.ship, (rev, "b", 2, "C", 3, 30, 8), "b", b"paid"))
         self.assertTrue(self.post(owner="c"))
         self.assertFalse(self.apply(self.db, self.ship, (9, "b", 33, "C", 3, 30, 8), "b", b"over limit"))
-        self.assertTrue(self.apply(self.db, self.receive, (1, "b", 32), "b", b"collected"))
-        self.assertTrue(self.apply(self.db, self.claim, (1, "a", 33, 1, 1), "a", b"balance+12"))
+        self.db.execute(self.arrivals, ("b", 32))
+        self.assertTrue(self.apply(self.db, self.receive, (1, "b", 32, 4), "b", b"full bag"))
+        self.assertFalse(self.apply(self.db, self.pickup, (1, "a", 0, 4), "a", b"steal"))
+        self.assertTrue(self.apply(self.db, self.claim, (1, "a", 33, 1, 1, 0), "a", b"balance+12"))
+        self.assertIsNone(self.db.execute(self.lot, ("a", 1)).fetchone())
+        self.assertFalse(self.apply(self.db, self.ship, (9, "b", 33, "C", 3, 30, 8), "b", b"over limit"))
+        with closing(sqlite3.connect(self.path, isolation_level=None)) as db:
+            self.assertEqual(db.execute(self.read, ("b", 22)).fetchall()[0][-2:], (1, 4))
+            self.assertFalse(self.apply(db, self.receive, (1, "b", 22, 0), "b", b"double receipt"))
+            with self.assertRaises(sqlite3.IntegrityError):
+                self.apply(db, self.pickup, (1, "b", 1, 4), "b", None)
+            self.assertTrue(self.apply(db, self.pickup, (1, "b", 1, 4), "b", b"bag+3"))
+            self.assertFalse(self.apply(db, self.pickup, (1, "b", 0, 4), "b", b"stale"))
+            self.assertTrue(self.apply(db, self.pickup, (1, "b", 0, 1), "b", b"bag+4"))
+            self.assertIsNone(db.execute(self.lot, ("b", 1)).fetchone())
         self.assertFalse(self.apply(self.db, self.ship, (9, "b", 33, "A1", 3, 30, 8), "b", b"local"))
         self.assertTrue(self.apply(self.db, self.ship, (9, "b", 33, "C", 3, 30, 8), "b", b"paid"))
+
+    def test_returns_remain_at_origin_until_collected(self):
+        for rev in range(1, 9):
+            self.assertTrue(self.post(rev))
+        for lot, now, expired in [(1, 2, 0), (2, 86401, 1)]:
+            self.assertTrue(self.apply(self.db, self.claim, (lot, "a", now, 0, expired, 3), "a", b"bag+1"))
+            self.assertFalse(self.apply(self.db, self.buy, (lot, "b", 3, "A1"), "b", b"resale"))
+            self.assertIsNone(self.db.execute(self.lot, ("b", lot)).fetchone())
+            self.assertFalse(self.apply(self.db, self.pickup, (lot, "b", 0, 3), "b", b"steal"))
+        self.assertFalse(self.post(9))
+        for lot in (1, 2):
+            self.assertTrue(self.apply(self.db, self.pickup, (lot, "a", 1, 3), "a", b"bag+3"))
+            self.assertFalse(self.apply(self.db, self.pickup, (lot, "a", 1, 1), "a", b"no change"))
+            self.assertFalse(self.apply(self.db, self.pickup, (lot, "a", 2, 1), "a", b"increase"))
+            self.assertTrue(self.apply(self.db, self.pickup, (lot, "a", 0, 1), "a", b"bag+4"))
+            self.assertFalse(self.apply(self.db, self.pickup, (lot, "a", 0, 1), "a", b"twice"))
+            self.assertIsNone(self.db.execute(self.lot, ("a", lot)).fetchone())
+        self.assertTrue(self.post(9))
 
     def test_rollback_and_expiry(self):
         with self.assertRaises(sqlite3.IntegrityError):
@@ -166,14 +212,14 @@ class MarketStoreTest(SQLiteStoreCase):
         with self.assertRaises(sqlite3.IntegrityError):
             self.apply(self.db, self.buy, (1, "b", 2, "A1"), "b", None)
         with self.assertRaises(sqlite3.IntegrityError):
-            self.apply(self.db, self.claim, (1, "a", 2, 0, 0), "a", None)
-        self.assertFalse(self.apply(self.db, self.claim, (1, "a", 86400, 0, 1), "a", b"early"))
+            self.apply(self.db, self.claim, (1, "a", 2, 0, 0, 0), "a", None)
+        self.assertFalse(self.apply(self.db, self.claim, (1, "a", 86400, 0, 1, 0), "a", b"early"))
         self.assertEqual(len(self.db.execute(self.read, ("b", 86400)).fetchall()), 1)
         self.assertEqual(self.db.execute(self.read, ("b", 86401)).fetchall(), [])
         self.assertFalse(self.apply(self.db, self.buy, (1, "b", 86401, "A1"), "b", b"expired"))
         self.assertEqual(self.db.execute("SELECT data FROM Characters").fetchall(), [(b"escrow",)])
-        self.assertTrue(self.apply(self.db, self.claim, (1, "a", 86401, 0, 1), "a", b"returned"))
-        self.assertFalse(self.apply(self.db, self.claim, (1, "a", 86402, 0, 1), "a", b"duplicate"))
+        self.assertTrue(self.apply(self.db, self.claim, (1, "a", 86401, 0, 1, 0), "a", b"returned"))
+        self.assertFalse(self.apply(self.db, self.claim, (1, "a", 86402, 0, 1, 0), "a", b"duplicate"))
 
     def test_limits_and_cancel(self):
         for rev in range(1, 9):
@@ -181,8 +227,8 @@ class MarketStoreTest(SQLiteStoreCase):
                 self.assertTrue(self.post(rev, owner=owner))
         self.assertFalse(self.post(9))
         self.assertFalse(self.post(owner="i"))
-        self.assertTrue(self.apply(self.db, self.claim, (1, "a", 2, 0, 0), "a", b"cancelled"))
-        self.assertFalse(self.apply(self.db, self.claim, (1, "a", 3, 0, 0), "a", b"refund twice"))
+        self.assertTrue(self.apply(self.db, self.claim, (1, "a", 2, 0, 0, 0), "a", b"cancelled"))
+        self.assertFalse(self.apply(self.db, self.claim, (1, "a", 3, 0, 0, 0), "a", b"refund twice"))
         self.assertFalse(self.apply(self.db, self.buy, (1, "b", 3, "A1"), "b", b"late"))
         self.assertTrue(self.post(9, now=3))
         self.assertTrue(self.post(owner="i", now=86401))

@@ -37,6 +37,7 @@ FText SGHPlanetView::HeldItemHint() const
     using GH::Pack::EEntry;
     const auto* Character = Walker.Get();
     const auto Held = Character ? Character->HeldItem() : EGHHeldItem::Empty;
+    if (Character && Character->IsShipLanding()) return INVTEXT("飞船正在自动降落，着地后恢复操作");
     if (Character && (Character->IsPiloting() || Character->AntiGravity().Active()))
         return FText::Format(LOCTEXT("FlightControl", "W A S D 移动    {0} 上升    C 下降    {1}"),
             Preferences->Label(EKeys::SpaceBar), Character->IsPiloting() ?

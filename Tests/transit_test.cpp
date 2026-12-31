@@ -7,6 +7,9 @@ using namespace GH::Transit;
 using namespace gametools::economy;
 
 static_assert(ShuttleQuote(0).Valid() && !ShuttleQuote(0).Coins && !ShuttleQuote(0).Seconds);
+static_assert(!ShuttleQuote(0, 0).Valid() && !ShuttleQuote(1, 3).Valid());
+static_assert(ShuttleQuote(INT_MAX).Seconds == 60 && ShuttleQuote(INT_MAX, 2).Seconds == 120);
+static_assert(ShuttleQuote(Hold + 1).Seconds == 54 && !ShuttleQuote(Hold + 1).Coins);
 static_assert(!FreightQuote(0, 1).Valid() && !FreightQuote(1, 3).Valid() && !ShipQuote(1, 0).Valid());
 static_assert(GateQuote(16).Valid() && !GateQuote(17).Valid());
 static_assert(ShipQuote(8, 1).Fuel < ShipQuote(9, 1).Fuel && ShipQuote(Hold, 2).Fuel <= Tank);
@@ -14,12 +17,15 @@ static_assert(ShipQuote(8, 1).Fuel < ShipQuote(9, 1).Fuel && ShipQuote(Hold, 2).
 int main()
 {
     for (const int count : {INT_MIN, -1, Hold + 1, INT_MAX})
-        if (ShuttleQuote(count).Valid() || ShipQuote(count, 1).Valid() ||
+        if (ShuttleQuote(count).Valid() != (count >= 0) || ShipQuote(count, 1).Valid() ||
             GateQuote(count).Valid() || FreightQuote(count, 1).Valid()) return 1;
 
     for (int count = 1; count <= Hold; ++count)
     {
         const auto shuttle = ShuttleQuote(count);
+        const auto transfer = ShuttleQuote(count, 2);
+        if (shuttle.bViaHub || !transfer.bViaHub || transfer.Seconds != 2 * shuttle.Seconds ||
+            transfer.Capacity != shuttle.Capacity || transfer.Coins || transfer.Fuel) return 7;
         const auto ship = ShipQuote(count, 1);
         const auto gate = GateQuote(count);
         const auto delivery = FreightQuote(count, 1);

@@ -56,8 +56,7 @@ bool FGHCharacterRecord::Valid() const
         }
     }
     for (const auto& Drop : Drops)
-        if (Drop.Material < 0 || Drop.Material >= MaterialCount() || Drop.Amount <= 0 || Drop.MarketId < 0 ||
-            (Drop.MarketId && (!Drop.HomeId.IsEmpty() || Drop.DrawId || Drop.TableId || Drop.TableVersion))) return false;
+        if (Drop.Material < 0 || Drop.Material >= MaterialCount() || Drop.Amount <= 0 || !Drop.ValidSource()) return false;
     return true;
 }
 

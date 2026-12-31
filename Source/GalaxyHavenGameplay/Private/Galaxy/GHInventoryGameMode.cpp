@@ -106,7 +106,7 @@ FText AGHInventoryGameMode::Join(AGHInventoryPlayerController& Player, const FSt
     {
         // 强制撤离没有付费航单，只能返回公开入口。
         if (Player.FlightPlan ? !Host->CheckFlight(Id, Slot.Current, Planet, *Player.FlightPlan,
-            Slot.Offline->Session.Journal).Valid() : Planet != Host->Entry)
+            Slot.Offline->Inventory.Snapshot, Slot.Offline->Session.Journal).Valid() : Planet != Host->Entry)
             return INVTEXT("航线已关闭，请重新登录。");
     }
     // 先独占连接，原星快照保留到双方校验地形版本和站点成功。
@@ -157,7 +157,8 @@ FText AGHInventoryGameMode::FinishJoin(AGHInventoryPlayerController& Player)
     {
         if (!Slot->Offline || FPlatformTime::Seconds() >= Player.FlightDeadline ||
             Host->Worlds.FindRef(Planet).Get() != GetWorld()) return INVTEXT("航班已失效，请重新登录。");
-        Fare = Host->CheckFlight(Player.PlayerSlot, Slot->Current, Planet, *Player.FlightPlan, Slot->Offline->Session.Journal);
+        Fare = Host->CheckFlight(Player.PlayerSlot, Slot->Current, Planet, *Player.FlightPlan,
+            Slot->Offline->Inventory.Snapshot, Slot->Offline->Session.Journal);
         if (!Fare.Valid()) return INVTEXT("航线或访问权已变更，未扣费。");
     }
     if (!Slot->RestoreHome(*GetWorld(), Planet))

@@ -27,7 +27,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHShipState
     }
 };
 
-// 客户端只确认航线、货单和看到的两端产权版本。费用和准入由专服独立计算。
+// Quantity 为整票随身载荷，Material 为单品货舱的材料。费用和准入由专服独立计算。
 USTRUCT()
 struct GALAXYHAVENGAMEPLAY_API FGHFlightPlan
 {
@@ -39,7 +39,11 @@ struct GALAXYHAVENGAMEPLAY_API FGHFlightPlan
     UPROPERTY() int64 ToRevision = 0;
 };
 
+struct FGHInventorySnapshot;
+struct FGHJournal;
+
 namespace GH::Transit
 {
+    GALAXYHAVENGAMEPLAY_API int32 Payload(const FGHInventorySnapshot& Bag, const FGHJournal& Journal);
     GALAXYHAVENGAMEPLAY_API FQuote Quote(EGHRoute Route, const FString& Origin, const FString& Destination, int32 Quantity);
 }

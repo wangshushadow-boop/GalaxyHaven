@@ -25,8 +25,8 @@ namespace
         const FVector Target = Frame.ToLocal(From + Delta);
         if (Target.SizeSquared() > Limit * Limit)
             Delta = Frame.ToWorld(Target.GetClampedToMaxSize(Limit)) - From;
-        if (Pawn.AntiGravity().Active() && GH::Planet::CrossesProtected(World, From, From + Delta,
-            Pawn.GetCapsuleComponent()->GetScaledCapsuleRadius())) return FVector::ZeroVector;
+        if (Pawn.AntiGravity().Active() && Pawn.CrossesFlightExclusion(From, From + Delta))
+            return FVector::ZeroVector;
         return Delta;
     }
 
@@ -371,7 +371,7 @@ float UGHPlanetMovement::GetMaxSpeed() const
 bool UGHPlanetMovement::CanCrouchInCurrentState() const
 {
     const auto* Pawn = Cast<AGHPlanetCharacter>(CharacterOwner);
-    return Pawn && !Pawn->Mount().IsMounted() && Super::CanCrouchInCurrentState();
+    return Pawn && !Pawn->IsPiloting() && !Pawn->Mount().IsMounted() && Super::CanCrouchInCurrentState();
 }
 
 bool UGHPlanetMovement::CanAttemptJump() const
@@ -485,8 +485,11 @@ void UGHPlanetMovement::UpdateClimb(AGHPlanetCharacter& Pawn, bool bWasClimbing)
 
 FVector UGHPlanetMovement::NewFallVelocity(const FVector& InitialVelocity, const FVector& Gravity, float DeltaTime) const
 {
-    // 攀爬沿用 UE 的空中碰撞，悬停时旁观端也不能自行积累下落速度。
     const auto* Pawn = Cast<AGHPlanetCharacter>(CharacterOwner);
+    // 保留 UE 沿重力探地、斜面滑动与落地处理，飞船制动限制下降速度。
+    if (Pawn && Pawn->IsShipLanding())
+        return Super::NewFallVelocity(InitialVelocity, Gravity, DeltaTime).GetClampedToMaxSize(400.);
+    // 攀爬沿用 UE 的空中碰撞，悬停时旁观端也不能自行积累下落速度。
     if (Pawn && Pawn->GetTraversal() == EGHTraversal::Climb) return InitialVelocity;
     return Super::NewFallVelocity(InitialVelocity, Gravity, DeltaTime);
 }
@@ -522,6 +525,18 @@ void UGHPlanetMovement::PerformMovement(float DeltaSeconds)
     if (Rider && Rider->bClientUpdating) Step.Confirm(Rider->Traversal);
     // 只从移动意图、地面状态和当前速度派生动作，客户端不能指定时长或位移。
     Step.Cooldown = FMath::Max(0.f,Step.Cooldown - DeltaSeconds);
+    // 客户端预测、旧输入重放和服务端移动共用此处。着陆期间不接受驾驶或攀附输入。
+    if (Rider && Rider->IsShipLanding())
+    {
+        Acceleration = FVector::ZeroVector;
+        bWantsToCrouch = bRoll = bClimbJump = false;
+        Step.Action = EGHTraversal::None;
+        if (IsFlying())
+        {
+            StopMovementImmediately();
+            SetMovementMode(MOVE_Falling);
+        }
+    }
     const bool bWasClimbing = Step.Action == EGHTraversal::Climb;
     const bool bMounted = Rider && Rider->Mount().IsMounted();
     if (bMounted) bWantsToCrouch = false;
@@ -574,7 +589,7 @@ void UGHPlanetMovement::PerformMovement(float DeltaSeconds)
             if (!CharacterOwner->bClientUpdating) Rider->Hands().StopUse();
         }
     }
-    if (Rider && Step.Action == EGHTraversal::None && (IsMovingOnGround() || IsFalling()))
+    if (Rider && !Rider->IsPiloting() && Step.Action == EGHTraversal::None && (IsMovingOnGround() || IsFalling()))
         UpdateClimb(*Rider, bWasClimbing && IsFalling());
     bRoll = bClimbJump = false;
     Super::PerformMovement(DeltaSeconds);

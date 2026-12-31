@@ -24,7 +24,7 @@ private:
     TSharedRef<SWidget> HomeOptions(const FString& Id);
     TSharedRef<SWidget> PortOptions(const FString& Target);
     int32 JournalRevision = -1;
-    int32 LayoutVersion = -1;
+    int32 InventoryRevision = -1;
     int64 OriginRevision = -1;
     int64 HomeRevision = -1;
     bool bHomeExpired = false;

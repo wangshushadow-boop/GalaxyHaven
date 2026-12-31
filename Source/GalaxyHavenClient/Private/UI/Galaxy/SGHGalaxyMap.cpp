@@ -49,7 +49,7 @@ void SGHGalaxyMap::Tick(const FGeometry&, double, float)
         const auto* Inventory = Player->FindComponentByClass<UGHInventoryComponent>();
         if ((View && (HomeRevision != View->Revision || bHomeExpired != View->bExpired)) ||
             (Origin && OriginRevision != Origin->Revision) || (Session && JournalRevision != Session->State().Revision) ||
-            (Inventory && LayoutVersion != Inventory->GetSnapshot().Layout.Version)) UpdateDetails();
+            (Inventory && InventoryRevision != Inventory->GetSnapshot().Revision)) UpdateDetails();
         return;
     }
     auto* State = Player->GetWorld()->GetGameState<AGHGalaxyGameState>();

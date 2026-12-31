@@ -28,6 +28,8 @@ private:
     void ClientBoarding(int32 Seconds);
     bool AtPort(bool bRequireGround) const;
     void Depart(const FString& Planet, const FGHFlightPlan& Plan, bool bReady);
+    void ResolvePort(EGHPortAction Action, const FString& Target, int32 Material, int32 Quantity,
+        int32 Journal, int32 Bag, int32 Layout, int64 Deed);
     FText Feedback;
     double ReadyAt = 0.;
     bool bWaiting = false;

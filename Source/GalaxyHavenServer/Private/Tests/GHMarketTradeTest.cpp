@@ -32,9 +32,10 @@ bool FGHMarketTradeTest::RunTest(const FString&)
         Order.Delivery = Lot.Delivery;
     };
     Quote();
+    int32 Pending = 0;
     const auto Plan = [&](FGHCharacterRecord& Next, int64 Now)
     {
-        return GH::Market::PlanTrade(Order, Lot, Now, Next, Base.Journal).IsEmpty();
+        return GH::Market::PlanTrade(Order, Lot, Now, Next, Base.Journal, Pending).IsEmpty();
     };
     Order.Action = A::Cancel;
     auto Returned = Base;
@@ -46,11 +47,26 @@ bool FGHMarketTradeTest::RunTest(const FString&)
     {
         Order.Action = Action;
         auto Next = Base;
-        TestTrue(TEXT("缩容后撤单及到期取回均整单转入待领，不改背包"),
-            Plan(Next, Action == A::Cancel ? 99 : 100) && Next.Drops.Num() == 1 &&
-            Next.Drops[0].MarketId == Lot.Id && Next.Drops[0].Material == Grain && Next.Drops[0].Amount == 99 &&
-            Next.Journal.LootChanged == Next.Journal.Revision && Next.Bag.Revision == Base.Bag.Revision &&
-            !Next.Bag.Quantity(Grain) && Next.Journal.Wallet.Balance == 500);
+        TestTrue(TEXT("撤单及过期退回仅领取可容纳部分，余货不进入全局待领"),
+            Plan(Next, Action == A::Cancel ? 99 : 100) && Pending == 35 && Next.Drops.IsEmpty() &&
+            Next.Bag.Quantity(Grain) == 64 && Next.Journal.Wallet.Balance == 500);
+        Lot.Delivery.Pending = Pending;
+        Order.Action = A::Pickup;
+        Quote();
+        Next = Base;
+        Next.Planet = TEXT("B1");
+        TestTrue(TEXT("换站后不可领取原站退货"), !Plan(Next, 123));
+        Next.Planet = Base.Planet;
+        Next.Bag.MaterialLimit = 20;
+        TestTrue(TEXT("退货余量可在原站继续分次领取"), Plan(Next, 123) && Pending == 15 &&
+            Next.Bag.Quantity(Grain) == 20 && Next.Drops.IsEmpty());
+        Lot.Delivery.Pending = Pending;
+        Next = Base;
+        TestTrue(TEXT("旧余量不可重放"), !Plan(Next, 124));
+        Quote();
+        TestTrue(TEXT("原站领完余货"), Plan(Next, 124) && !Pending && Next.Bag.Quantity(Grain) == 15);
+        Lot.Delivery.Pending = 0;
+        Quote();
     }
     Lot.bMine = false;
     Order.Action = A::Buy;
@@ -85,9 +101,10 @@ bool FGHMarketTradeTest::RunTest(const FString&)
     Order.Action = A::Receive;
     Quote();
     TestTrue(TEXT("挂单过期不影响在途货物，拒绝提前签收"), !Plan(Buyer, 128) && !Buyer.Bag.Quantity(Grain));
+    TestTrue(TEXT("本地倒计时结束不代表已到站"), Lot.ActionAt(129) == A::Refresh && !Plan(Buyer, 130));
+    Lot.bArrived = true;
     TestTrue(TEXT("到站签收不重复扣费"), Plan(Buyer, 129) && Buyer.Bag.Quantity(Grain) == 4 &&
         Buyer.Journal.Wallet.Balance == 485 && Buyer.Drops.IsEmpty());
-    Lot.bArrived = true;
     Lot.Delivery.Destination = TEXT("B1");
     Quote();
     Buyer = Base;
@@ -95,14 +112,26 @@ bool FGHMarketTradeTest::RunTest(const FString&)
     Lot.Delivery.Destination = TEXT("Closed");
     Quote();
     Buyer.Bag.MaterialLimit = 2;
-    TestTrue(TEXT("目的站关闭，已到站货物回拨后可在主星签收转待领"), Lot.Delivery.Destination == Base.Planet &&
-        Plan(Buyer, 122) && !Buyer.Bag.Quantity(Grain) && Buyer.Drops.Num() == 1 &&
-        Buyer.Drops[0].MarketId == Lot.Id && Buyer.Drops[0].Amount == 4 && Buyer.Journal.Wallet.Balance == 485);
+    TestTrue(TEXT("目的站关闭，已确认到站的货物回拨后仍可在主星签收"),
+        Lot.Delivery.Destination == Base.Planet && Plan(Buyer, 122) && Buyer.Bag.Quantity(Grain) == 2 &&
+        Pending == 2 && Buyer.Drops.IsEmpty() && Buyer.Journal.Wallet.Balance == 485);
+    Lot.Delivery.Pending = Pending;
+    Quote();
+    Order.Action = A::Pickup;
+    Base = Buyer;
+    TestTrue(TEXT("满包时保留余量"), !Plan(Buyer, 123) && Pending == 2 && Buyer.Drops.IsEmpty());
+    Buyer.Bag.MaterialLimit = 4;
+    Buyer.Planet = TEXT("A1");
+    TestTrue(TEXT("已签收余货不可跨站领取"), !Plan(Buyer, 123));
+    Buyer.Planet = Base.Planet;
+    TestTrue(TEXT("主星代领后货款和运费均不重扣"), Plan(Buyer, 123) && !Pending &&
+        Buyer.Bag.Quantity(Grain) == 4 && Buyer.Journal.Wallet.Balance == 485 && Buyer.Drops.IsEmpty());
 
     Lot.bMine = true;
     Quote();
     Order.Action = A::Claim;
     auto Seller = Base;
-    return TestTrue(TEXT("卖家仅领取货款，不得领取运费"), Plan(Seller, 132) && Seller.Journal.Wallet.Balance == 497);
+    return TestTrue(TEXT("卖家仅领取货款，不得领取运费"), !Lot.Delivery.Pending && Plan(Seller, 132) &&
+        Seller.Journal.Wallet.Balance == 497);
 }
 #endif

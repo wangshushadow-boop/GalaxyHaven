@@ -25,7 +25,7 @@ TSharedRef<SWidget> SGHGalaxyMap::PortOptions(const FString& Target)
     const auto* Homes = Player->FindComponentByClass<UGHHomeComponent>();
     const TWeakObjectPtr<UGHPlanetTravel> Travel = Player->FindComponentByClass<UGHPlanetTravel>();
     if (Session) JournalRevision = Session->State().Revision;
-    if (Bag) LayoutVersion = Bag->GetSnapshot().Layout.Version;
+    if (Bag) InventoryRevision = Bag->GetSnapshot().Revision;
     if (!Game || !Session || !Bag || !Homes || !Travel.IsValid()) return Stack;
     const auto& From = Game->GetChart().Generation.PlanetId;
     const auto* Source = Homes->Find(From);
@@ -51,8 +51,15 @@ TSharedRef<SWidget> SGHGalaxyMap::PortOptions(const FString& Target)
             })];
     };
     const auto& Ship = Session->State().Ship;
+    const int32 Load = Payload(Bag->GetSnapshot(), Session->State());
     Stack->AddSlot().AutoHeight().Padding(0, 12, 0, 4)[Divider()];
     Note(FString::Printf(TEXT("星港   %s    ·    %lld 星币"), *From, Session->State().Wallet.Balance), Cyan);
+    if (Load < 0)
+    {
+        Note(TEXT("正在同步随身物资…"));
+        return Stack;
+    }
+    Note(FString::Printf(TEXT("随行总载荷 %d 件 · 含背包、随身仓、委托货物和货舱"), Load));
     if (Ship.bOwned)
     {
         Note(FString::Printf(TEXT("燃油 %d / %d    货舱 %d / %d  %s"), Ship.Fuel, Tank, Ship.Quantity, Hold,
@@ -60,9 +67,15 @@ TSharedRef<SWidget> SGHGalaxyMap::PortOptions(const FString& Target)
     }
     if (Target != From)
     {
-        const auto Shuttle = Quote(EGHRoute::Shuttle, From, Target, Ship.Quantity);
-        if (Shuttle.Valid()) Note(FString::Printf(TEXT("免费航班  %d 秒 · 每批 %d 件"), Shuttle.Seconds, Shuttle.Capacity));
-        const auto Cargo = Quote(EGHRoute::Ship, From, Target, Ship.Quantity);
+        const auto Shuttle = Quote(EGHRoute::Shuttle, From, Target, Load);
+        if (Shuttle.Valid())
+        {
+            Note(FString::Printf(TEXT("免费航班%s  %d 秒 · 每批 %d 件"),
+                Shuttle.bViaHub ? TEXT("经主星中转 · 两段共") : TEXT("直达"), Shuttle.Seconds, Shuttle.Capacity));
+            if (Batches(Load) > MaxShuttleBatches)
+                Note(FString::Printf(TEXT("已达每段等待上限 %d 秒"), MaxShuttleBatches * ShuttleBatchSeconds));
+        }
+        const auto Cargo = Quote(EGHRoute::Ship, From, Target, Load);
         if (Cargo.Valid())
         {
             Note(FString::Printf(TEXT("货船  %d 秒 · %d 油 · 限 %d 件"), Cargo.Seconds, Cargo.Fuel, Cargo.Capacity));
@@ -73,7 +86,8 @@ TSharedRef<SWidget> SGHGalaxyMap::PortOptions(const FString& Target)
                     return FReply::Handled();
                 })];
         }
-        const auto Gate = Quote(EGHRoute::Gate, From, Target, Ship.Quantity);
+        else if (Load > Hold) Note(FString::Printf(TEXT("货船超载 · 随行总量上限 %d 件"), Hold), Gold);
+        const auto Gate = Quote(EGHRoute::Gate, From, Target, Load);
         const bool bLinked = (Source && Source->Gate == Target) || (Destination && Destination->Gate == From);
         if (bLinked && Gate.Valid())
         {
@@ -84,7 +98,7 @@ TSharedRef<SWidget> SGHGalaxyMap::PortOptions(const FString& Target)
                 return FReply::Handled();
             })];
         }
-        else if (bLinked) Note(FString::Printf(TEXT("虫洞超载，请先卸货至 %d 件以内。"), GateCapacity), Gold);
+        else if (bLinked) Note(FString::Printf(TEXT("虫洞超载 · 随行总量上限 %d 件"), GateCapacity), Gold);
         else if (Source && Source->bOwner && Source->bCanVisit && Source->Gate.IsEmpty() &&
             Site->Role != EGHPlanetRole::Home)
         {

@@ -60,12 +60,18 @@ bool AGHPlanetCharacter::HasGroundSupport(float Clearance) const
         FCollisionQueryParams(SCENE_QUERY_STAT(GroundClearance), false, this));
 }
 
+bool AGHPlanetCharacter::CrossesFlightExclusion(FVector From, FVector To) const
+{
+    // 半高覆盖胶囊两端及沿球面转向时的全部姿态，静止和连续位移使用同一边界。
+    return GH::Planet::CrossesProtected(*GetWorld(), From, To, GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+}
+
 bool AGHPlanetCharacter::CanFlyHere() const
 {
     const auto& World = *GetWorld();
     const auto Site = GH::Planet::Role(World);
     return (Site == EGHPlanetRole::Resource || Site == EGHPlanetRole::Home) &&
-        !GH::Planet::Protected(World, GetActorLocation(), GetCapsuleComponent()->GetScaledCapsuleRadius()) &&
+        !CrossesFlightExclusion(GetActorLocation(), GetActorLocation()) &&
         GH::Home::Allowed(*this, EGHHomeRight::Visit);
 }
 
@@ -283,7 +289,7 @@ void AGHPlanetCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME(AGHPlanetCharacter, Traversal);
-    DOREPLIFETIME(AGHPlanetCharacter, bPiloting);
+    DOREPLIFETIME(AGHPlanetCharacter, ShipPhase);
     DOREPLIFETIME_CONDITION(AGHPlanetCharacter, AirJumpStarted, COND_SimulatedOnly);
     DOREPLIFETIME(AGHPlanetCharacter, SprintOverride);
 }

@@ -132,8 +132,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
             Line([Journal]{
                 if (!Journal.IsValid()) return FText::GetEmpty();
                 const auto& Loot = Journal->State().Loot;
-                const FText Source = Loot.MarketId ? FText::Format(INVTEXT("市场货物 #{0}"), FText::FromString(LexToString(Loot.MarketId))) :
-                    Loot.HomeId.IsEmpty() ? INVTEXT("战利品") : FText::FromString(Loot.HomeId);
+                const FText Source = Loot.HomeId.IsEmpty() ? INVTEXT("战利品") : FText::FromString(Loot.HomeId);
                 return Loot.Pending ? FText::Format(INVTEXT("待领 {0} 份    ·    {1}    {2} ×{3}"),
                     FText::AsNumber(Loot.Pending), Source,
                     FText::FromString(GH::Inventory::MaterialName(Loot.Material)), FText::AsNumber(Loot.Amount)) :

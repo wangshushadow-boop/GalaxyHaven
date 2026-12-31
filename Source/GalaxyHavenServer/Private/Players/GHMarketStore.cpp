@@ -11,6 +11,7 @@ namespace GH::Market
     using Step = ESQLitePreparedStatementStepResult;
 
     // 每单只有一份货。卖家收款 settled 与买家托运签收 received 独立，任一方均可先领取。
+    // pending 只记退货或签收后尚未入包的余量，仍占原挂单或托运额度。
     // 地区收购使用同一流水，成交即结清。按星球、小时和商品汇总，不需另存扣减计数。
     static bool CreateMarket(FSQLiteDatabase& DB)
     {
@@ -19,14 +20,18 @@ namespace GH::Market
             TEXT("price INTEGER NOT NULL CHECK(price>0),created INTEGER NOT NULL,expires INTEGER NOT NULL,")
             TEXT("region TEXT,buyer TEXT,sold INTEGER,settled INTEGER,origin TEXT NOT NULL DEFAULT '',")
             TEXT("destination TEXT NOT NULL DEFAULT '',fee INTEGER NOT NULL DEFAULT 0,due INTEGER NOT NULL DEFAULT 0,")
-            TEXT("arrived INTEGER NOT NULL DEFAULT 0,received INTEGER,UNIQUE(seller,revision),")
+            TEXT("arrived INTEGER NOT NULL DEFAULT 0,received INTEGER,pending INTEGER NOT NULL DEFAULT 0,")
+            TEXT("UNIQUE(seller,revision),CHECK(pending BETWEEN 0 AND quantity),")
+            TEXT("CHECK(pending=0 OR (buyer IS NULL AND region IS NULL AND settled IS NOT NULL) OR received IS NOT NULL),")
             TEXT("CHECK((origin='')=(region IS NOT NULL)),")
             TEXT("CHECK((due=0 AND destination='' AND fee=0 AND arrived=0 AND received IS NULL) OR ")
             TEXT("(buyer IS NOT NULL AND sold IS NOT NULL AND due>sold AND fee>0 AND destination<>'' AND destination<>origin ")
             TEXT("AND arrived IN (0,1) AND (received IS NULL OR arrived=1))))")) &&
-            DB.Execute(TEXT("CREATE INDEX IF NOT EXISTS OpenLots ON Market(seller,expires) WHERE settled IS NULL")) &&
+            DB.Execute(TEXT("CREATE INDEX IF NOT EXISTS SellerOrders ON Market(seller) ")
+                TEXT("WHERE settled IS NULL OR (buyer IS NULL AND pending>0)")) &&
             DB.Execute(TEXT("CREATE INDEX IF NOT EXISTS VisibleLots ON Market(expires) WHERE settled IS NULL AND buyer IS NULL")) &&
-            DB.Execute(TEXT("CREATE INDEX IF NOT EXISTS Shipments ON Market(buyer,due) WHERE due>0 AND received IS NULL")) &&
+            DB.Execute(TEXT("CREATE INDEX IF NOT EXISTS BuyerOrders ON Market(buyer,due) ")
+                TEXT("WHERE due>0 AND (received IS NULL OR pending>0)")) &&
             DB.Execute(TEXT("CREATE INDEX IF NOT EXISTS RegionSales ON Market(region,expires,product) WHERE region IS NOT NULL"));
     }
 
@@ -61,7 +66,7 @@ namespace GH::Market
             !Query.GetColumnValueByIndex(6, Sold) || !Query.GetColumnValueByIndex(7, Row.Delivery.Origin) ||
             !Query.GetColumnValueByIndex(8, Row.Delivery.Destination) || !Query.GetColumnValueByIndex(9, Row.Delivery.Fee) ||
             !Query.GetColumnValueByIndex(10, Row.ArrivesAt) || !Query.GetColumnValueByIndex(11, Arrived) ||
-            Product < 0 || Product > Pack::LastVariantId) return false;
+            !Query.GetColumnValueByIndex(12, Row.Delivery.Pending) || Product < 0 || Product > Pack::LastVariantId) return false;
         Row.Material = Pack::MaterialIndex(Pack::EEntry(Product));
         Row.bMine = Mine != 0;
         Row.bSold = Sold != 0;
@@ -71,7 +76,7 @@ namespace GH::Market
     }
 
     static bool WriteTrade(FSQLiteDatabase& DB, const FString& Actor, const FString& Planet,
-        const FGHCommerceRequest& R, const FGHMarketEntry& Offer, int32 Revision)
+        const FGHCommerceRequest& R, const FGHMarketEntry& Offer, int32 Revision, int32 Pending)
     {
         const int64 Now = FDateTime::UtcNow().ToUnixTimestamp();
         FSQLitePreparedStatement Query;
@@ -82,7 +87,7 @@ namespace GH::Market
             return BindSql(Query, DB,
                 TEXT("INSERT INTO Market(seller,revision,product,quantity,price,created,expires,origin) ")
                 TEXT("SELECT ?1,?2,?3,?4,?5,?6,?7,?10 WHERE ")
-                TEXT("(SELECT COUNT(*) FROM Market WHERE seller=?1 AND settled IS NULL)<?8 AND ")
+                TEXT("(SELECT COUNT(*) FROM Market WHERE seller=?1 AND (settled IS NULL OR (buyer IS NULL AND pending>0)))<?8 AND ")
                 TEXT("(SELECT COUNT(*) FROM Market WHERE settled IS NULL AND buyer IS NULL AND expires>?6)<?9"),
                 Actor, Revision, Product, R.Quantity, R.UnitPrice, Now, Now + Commerce::ListingHours * Hour,
                 Commerce::SellerLimit, MaxOpenLots, Planet) && Query.Execute();
@@ -101,18 +106,23 @@ namespace GH::Market
             return BindSql(Query, DB,
                 TEXT("UPDATE Market SET buyer=?2,sold=?3,destination=?4,fee=?5,due=?3+?6 ")
                 TEXT("WHERE id=?1 AND seller<>?2 AND expires>?3 AND buyer IS NULL AND settled IS NULL AND origin<>?4 ")
-                TEXT("AND (SELECT COUNT(*) FROM Market WHERE buyer=?2 AND due>0 AND received IS NULL)<?7"),
+                TEXT("AND (SELECT COUNT(*) FROM Market WHERE buyer=?2 AND due>0 AND (received IS NULL OR pending>0))<?7"),
                 R.Id, Actor, Now, Planet, Offer.Delivery.Fee, Offer.Delivery.Seconds, Commerce::ShipmentLimit) && Query.Execute();
         case A::Receive:
             return BindSql(Query, DB,
-                TEXT("UPDATE Market SET received=?3,arrived=1 WHERE id=?1 AND buyer=?2 AND due>0 ")
-                TEXT("AND received IS NULL AND (arrived=1 OR due<=?3)"), R.Id, Actor, Now) && Query.Execute();
+                TEXT("UPDATE Market SET received=?3,pending=?4 WHERE id=?1 AND buyer=?2 AND due>0 ")
+                TEXT("AND received IS NULL AND arrived=1"), R.Id, Actor, Now, Pending) && Query.Execute();
         case A::Cancel:
         case A::Claim:
             return BindSql(Query, DB,
-                TEXT("UPDATE Market SET settled=?3 WHERE id=?1 AND seller=?2 AND settled IS NULL ")
-                TEXT("AND (buyer IS NOT NULL)=?4 AND (buyer IS NOT NULL OR expires<=?3)=?5"),
-                R.Id, Actor, Now, int32(Offer.bSold), int32(R.Action == A::Claim)) && Query.Execute();
+                TEXT("UPDATE Market SET settled=?3,pending=CASE WHEN buyer IS NULL THEN ?6 ELSE pending END ")
+                TEXT("WHERE id=?1 AND seller=?2 AND settled IS NULL AND (buyer IS NOT NULL)=?4 ")
+                TEXT("AND (buyer IS NOT NULL OR expires<=?3)=?5"),
+                R.Id, Actor, Now, int32(Offer.bSold), int32(R.Action == A::Claim), Pending) && Query.Execute();
+        case A::Pickup:
+            return BindSql(Query, DB,
+                TEXT("UPDATE Market SET pending=?3 WHERE id=?1 AND COALESCE(buyer,seller)=?2 AND pending=?4 AND pending>?3"),
+                R.Id, Actor, Pending, Offer.Delivery.Pending) && Query.Execute();
         default: return false;
         }
     }
@@ -146,15 +156,15 @@ bool FGHCharacterStore::ReadMarket(uint32 Seed, int32 Slot, const FString& Plane
     // 按服务器时钟惰性补算。已经确认到站的货物在回拨后也可签收。
     FSQLitePreparedStatement Arrivals;
     if (!BindSql(Arrivals, Database,
-        TEXT("UPDATE Market SET arrived=1 WHERE buyer=?1 AND due>0 AND received IS NULL AND arrived=0 AND due<=?2"),
+        TEXT("UPDATE Market SET arrived=1 WHERE buyer=?1 AND due>0 AND (received IS NULL OR pending>0) AND arrived=0 AND due<=?2"),
         Players[Slot], Now) || !Arrivals.Execute()) return false;
     // 分别索引本人的待结单、待签收和全服在售单。IN 按主键去重，不扫描已结历史。
     FSQLitePreparedStatement Query;
     if (!BindSql(Query, Database,
-        TEXT("SELECT id,product,quantity,price,expires,seller=?1,buyer IS NOT NULL,origin,destination,fee,due,arrived ")
+        TEXT("SELECT id,product,quantity,price,expires,seller=?1,buyer IS NOT NULL,origin,destination,fee,due,arrived,pending ")
         TEXT("FROM Market WHERE id IN (")
-        TEXT("SELECT id FROM Market WHERE seller=?1 AND settled IS NULL UNION ALL ")
-        TEXT("SELECT id FROM Market WHERE buyer=?1 AND due>0 AND received IS NULL UNION ALL ")
+        TEXT("SELECT id FROM Market WHERE seller=?1 AND (settled IS NULL OR (buyer IS NULL AND pending>0)) UNION ALL ")
+        TEXT("SELECT id FROM Market WHERE buyer=?1 AND due>0 AND (received IS NULL OR pending>0) UNION ALL ")
         TEXT("SELECT id FROM Market WHERE buyer IS NULL AND expires>?2 AND settled IS NULL) ORDER BY id"),
         Players[Slot], Now)) return false;
     for (;;)
@@ -189,16 +199,17 @@ FString FGHCharacterStore::TradeMarket(uint32 Seed, int32 Slot, const FString& P
     {
         FSQLitePreparedStatement Query;
         if (!BindSql(Query, Database,
-            TEXT("SELECT id,product,quantity,price,expires,seller=?1,buyer IS NOT NULL,origin,destination,fee,due,arrived ")
+            TEXT("SELECT id,product,quantity,price,expires,seller=?1,buyer IS NOT NULL,origin,destination,fee,due,arrived,pending ")
             TEXT("FROM Market WHERE id=?2 AND ((settled IS NULL AND (buyer IS NULL OR seller=?1)) OR ")
-            TEXT("(buyer=?1 AND due>0 AND received IS NULL))"),
+            TEXT("(buyer=?1 AND due>0 AND received IS NULL) OR (pending>0 AND COALESCE(buyer,seller)=?1))"),
             Players[Slot], Request.Id) || Query.Step(nullptr) != Step::Row || !ReadLot(Query, Planet, Offer))
             return TEXT("订单不可用，请刷新。");
     }
-    if (auto Error = PlanTrade(Request, Offer, Now, Record, Live); !Error.IsEmpty()) return Error;
+    int32 Pending = 0;
+    if (auto Error = PlanTrade(Request, Offer, Now, Record, Live, Pending); !Error.IsEmpty()) return Error;
     if (!CommitChange(Seed, Slot, Record, [&]
     {
-        return WriteTrade(Database, Players[Slot], Planet, Request, Offer, Record.Journal.Revision);
+        return WriteTrade(Database, Players[Slot], Planet, Request, Offer, Record.Journal.Revision, Pending);
     })) return TEXT("订单已变化、挂单或托运已满，或保存失败，未结算。");
     return {};
 }

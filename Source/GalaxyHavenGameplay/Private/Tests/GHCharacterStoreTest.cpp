@@ -7,6 +7,7 @@
 #include "Economy/GHCommerce.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
+#include "Facility/GHFieldStation.h"
 #include "GameFramework/PlayerController.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Galaxy/GHGalaxyHost.h"
@@ -399,6 +400,24 @@ bool FGHCharacterStoreTest::RunTest(const FString&)
             [this, Host, Done, Deed, Record = MoveTemp(Record)](float) mutable
         {
             *Done = true;
+            const FString Target = TEXT("A1");
+            {
+                TGuardValue<int32> NoPort(Host->BasePort, 0);
+                TestFalse(TEXT("公共目录中的星球无法开服时禁止建门"), Host->PrepareGateTarget(1, Target));
+            }
+            TestFalse(TEXT("家园不能作为公共虫洞目的地"), Host->PrepareGateTarget(1, Deed.Id));
+            if (!TestTrue(TEXT("首次建门可启动公共星球"), Host->PrepareGateTarget(1, Target))) return false;
+            auto& PublicWorld = *Host->Worlds.FindChecked(Target).Get();
+            auto& PublicPlanet = PublicWorld.GetGameState<AGHGalaxyGameState>()->Planet();
+            TestTrue(TEXT("空服准备真实站点且不驻留地表"), !PublicPlanet.Scene() &&
+                AGHFieldStation::StationAt(PublicWorld, EGHStationSite::Port) &&
+                AGHFieldStation::StationAt(PublicWorld, EGHStationSite::Service));
+            if (!TestTrue(TEXT("星港区域尚未安装时禁止建门"),
+                PublicPlanet.Open() && !Host->PrepareGateTarget(1, Target))) return false;
+            PublicPlanet.Fail(INVTEXT("模拟公共站点故障"));
+            TestFalse(TEXT("故障星球禁止建门"), Host->PrepareGateTarget(1, Target));
+            PublicPlanet.Close();
+
             auto* World = Host->Open(Deed.Id, Deed.TemplateId);
             TArray<uint8> Initial;
             if (!TestTrue(TEXT("产权、初始世界、运单和异星计时共同入库"),

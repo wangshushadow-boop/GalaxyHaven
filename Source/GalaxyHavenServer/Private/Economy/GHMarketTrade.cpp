@@ -24,6 +24,7 @@ namespace GH::Market
         auto& Terms = Row.Delivery;
         if (Row.bMine && Row.bSold)
         {
+            Terms.Pending = 0;
             Row.bAvailable = true; // 卖家在任意公共站收款。
             return;
         }
@@ -47,7 +48,7 @@ namespace GH::Market
     }
 
     FString PlanTrade(const FGHCommerceRequest& Request, const FGHMarketEntry& Offer, int64 Now,
-        FGHCharacterRecord& Record, const FGHJournal& Live)
+        FGHCharacterRecord& Record, const FGHJournal& Live, int32& Pending)
     {
         using A = EGHCommerceAction;
         using E = Inventory::EChange;
@@ -59,7 +60,7 @@ namespace GH::Market
 
         int32 Goods = -Request.Quantity;
         int64 Coins = 0;
-        bool bCanQueue = false;
+        Pending = 0;
         if (Action != A::List)
         {
             if (!Offer.Id || Offer.Id != Request.Id || Offer.Material != Request.Material ||
@@ -85,8 +86,9 @@ namespace GH::Market
             }
             else
             {
-                Goods = Request.Quantity;
-                bCanQueue = true;
+                // 已托管的货物允许分次入包。余货仍在该订单的指定站点，绝不进入跨星共享的奖励队列。
+                Pending = Action == A::Pickup ? Offer.Delivery.Pending : Request.Quantity;
+                Goods = Record.Bag.ReceiveAmount(Request.Material, Pending);
             }
         }
 
@@ -94,24 +96,23 @@ namespace GH::Market
         if (Economy::ApplyBalance(Balance, Coins) != EGHResult::Success) return TEXT("余额不足或超过上限。");
         if (Goods)
         {
-            // 签收与退货共用交付路径。入包失败时丢弃试算，整单转入角色待领。
-            TOptional<FGHInventorySnapshot> Candidate;
-            auto& Bag = bCanQueue ? Candidate.Emplace(Record.Bag) : Record.Bag;
             Inventory::FAmounts Change{};
             Change[Request.Material] = Goods;
+            TOptional<FGHInventorySnapshot> Candidate;
+            auto& Bag = Pending ? Candidate.Emplace(Record.Bag) : Record.Bag;
             auto Result = Bag.PlanMaterials(Change);
             if (Result == E::Success) Result = Live.PendingGrants().Check(Bag);
-            if (Result == E::Success)
+            if (Result == E::Success && Pending)
             {
-                if (bCanQueue) Record.Bag = MoveTemp(Bag);
+                Record.Bag = MoveTemp(Bag);
+                Pending -= Goods;
             }
-            else if (bCanQueue && (Result == E::NoCapacity || Result == E::NoSlot || Result == E::DeliveryBlocked))
-            {
-                Record.Drops.Add(FGHRewardDrop{0, 0, 0, Request.Material, Request.Quantity, {}, Request.Id});
-                Record.Journal.LootChanged = Record.Journal.Revision + 1;
-            }
-            else return TEXT("请检查物资数量、背包空间及待交付预留。");
+            else if (Result != E::Success && (!Pending ||
+                (Result != E::NoCapacity && Result != E::NoSlot && Result != E::DeliveryBlocked)))
+                return TEXT("请检查物资数量、背包空间及待交付预留。");
         }
+        if (Action == A::Pickup && Pending == Offer.Delivery.Pending)
+            return TEXT("请先腾出背包空间，余货仍保存在本站。");
         Record.Journal.SettleBalance(Balance, Record.Journal.Wallet.PlayedMs);
         return {};
     }

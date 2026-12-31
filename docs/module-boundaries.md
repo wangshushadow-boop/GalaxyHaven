@@ -299,16 +299,16 @@ python3 Tests/verify_planets.py home 500 a2 --restore
 
 ### 飞行与星际交通
 
-- [反重力](../Source/GalaxyHavenGameplay/Private/Planet/GHAntiGravity.cpp)核对穿戴实例和续航，[飞船](../Source/GalaxyHavenGameplay/Private/Galaxy/GHShipComponent.cpp)管理驾驶和定时扣油。两者共用角色胶囊、球面重力、UE 飞行模式和行为限制，外翼仅用于显示。
-- [星港](../Source/GalaxyHavenGameplay/Private/Galaxy/GHPort.cpp)复用库存试算、交付预留和余额规则。船、燃料和单品货舱归角色，固定虫洞归家园产权。建造与扣料共同提交，产权变动使旧票失效。
-- [航线](../Source/GalaxyHavenGameplay/Private/Galaxy/GHTransit.cpp)共用 [报价规则](../Source/GalaxyHavenGameplay/Public/Galaxy/GHTransitRules.h)。倒计时结束后复核登船区与货舱。一次性票据只在专服传递，交接提交前复查两端权限和费用，最终按原换星流程将目的地与费用一起保存。
-- [市场](../Source/GalaxyHavenServer/Private/Players/GHMarketStore.cpp)按专服时间认定到站。下单后货物从托管转为在途，买家签收后只归背包或待领队列。卖家收款独立结算。签收、退货及收款均使用订单条件更新和角色事务。
+- [反重力](../Source/GalaxyHavenGameplay/Private/Planet/GHAntiGravity.cpp)核对穿戴实例、续航和胶囊经过的保护区边界，[飞船](../Source/GalaxyHavenGameplay/Private/Galaxy/GHShipComponent.cpp)管理驾驶和定时扣油，手动降落与续航失败共用限速下降和地面支撑复核。两者共用角色胶囊、球面重力、UE 飞行模式和行为限制，外翼仅用于显示。
+- [星港](../Source/GalaxyHavenGameplay/Private/Galaxy/GHPort.cpp)复用库存试算、交付预留和余额规则。船、燃料和单品货舱归角色，固定虫洞归家园产权。开星后检查目标站点，再将建造与扣料共同提交，产权变动使旧票失效。
+- [航线](../Source/GalaxyHavenGameplay/Private/Galaxy/GHTransit.cpp)共用 [报价规则](../Source/GalaxyHavenGameplay/Public/Galaxy/GHTransitRules.h)。星图和专服合计背包材料、随身仓、委托货物与货舱。中转报价覆盖两段，公共航班逐段校验。倒计时结束后复核登船区与总载荷。一次性票据只在专服传递，交接提交前复查两端权限和费用，最终按原换星流程将目的地与费用一起保存。
+- [市场](../Source/GalaxyHavenServer/Private/Players/GHMarketStore.cpp)按专服时间写入到站标记，客户端倒计时只触发刷新。下单后货物从托管转为在途，签收或退货未入包的余量保留在原订单，只能由本人在指定站点领取。卖家收款独立结算。签收、退货及收款均使用订单条件更新和角色事务。
 
 ### 家园经营与市场
 
 - [农场](../Source/GalaxyHavenGameplay/Private/Production/GHFarm.cpp)按星位保存批次。私人物资只存一份，农场从箱子扣料，成品入箱后才记为已结算。普通工单继续使用原工位、工人授权和交付预留。
 - [玩家会话](../Source/GalaxyHavenGameplay/Private/Players/GHSessionEconomy.cpp)在登录、批次到期、存取物资和容量变化时调度生产。专服复核预览数量和库存版本，按原库存结清到期批次，按确认数量存取，再尝试复工。三步共用同一服务端时间，库存组件校验交付预留后一次提交。满仓或缺料时也记录存取时间。时钟回拨期间的变更合并为星位上的一次待复工事件，在线、离线及租期截止结算都从追平时刻处理。[生产流水](../Source/GalaxyHavenServer/Private/Players/GHFarmStore.cpp)与角色、家园变更一起提交或回滚。
-- [经营入口](../Source/GalaxyHavenGameplay/Private/Economy/GHCommerce.cpp)下发工时和雇工费，复核服务站、权限与版本。[交易规则](../Source/GalaxyHavenServer/Private/Economy/GHMarketTrade.cpp)校验报价并试算钱货。[市场存储](../Source/GalaxyHavenServer/Private/Players/GHMarketStore.cpp)按订单或区域查询，条件更新和角色写入共用事务。成功后才发布余额与背包，放不下的退货按订单进入个人待领队列。
+- [经营入口](../Source/GalaxyHavenGameplay/Private/Economy/GHCommerce.cpp)下发工时和雇工费，复核服务站、权限与版本。[交易规则](../Source/GalaxyHavenServer/Private/Economy/GHMarketTrade.cpp)校验报价并试算钱货。[市场存储](../Source/GalaxyHavenServer/Private/Players/GHMarketStore.cpp)按订单或区域查询，条件更新和角色写入共用事务。成功后才发布余额与背包。
 
 ### P4 交互与可选采集委托
 

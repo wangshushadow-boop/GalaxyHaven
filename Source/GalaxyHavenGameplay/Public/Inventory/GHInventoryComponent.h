@@ -72,6 +72,9 @@ struct GALAXYHAVENGAMEPLAY_API FGHInventorySnapshot
         return Totals && Item >= 0 && Item < GH::Inventory::MaterialCount() ? (*Totals)[Item] : 0;
     }
 
+    // 按材料上限估算可收数量，格位和交付预留仍由库存计划校验。
+    int32 ReceiveAmount(int32 Item, int32 Count) const;
+
     bool CanReceiveMaterial(uint8 Item, int32 Count = 1) const
     {
         using namespace GH::Inventory;

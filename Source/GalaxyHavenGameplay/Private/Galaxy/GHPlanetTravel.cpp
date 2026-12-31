@@ -38,10 +38,11 @@ void UGHPlanetTravel::Visit(const FString& Planet, EGHRoute Route)
     }
     const auto* Session = PC->FindComponentByClass<UGHPlayerSession>();
     const auto* Homes = PC->FindComponentByClass<UGHHomeComponent>();
-    if (!Session || !Homes) return;
+    const auto* Inventory = PC->FindComponentByClass<UGHInventoryComponent>();
+    if (!Session || !Homes || !Inventory) return;
     FGHFlightPlan Plan;
     Plan.Route = Route;
-    Plan.Quantity = Session->State().Ship.Quantity;
+    Plan.Quantity = GH::Transit::Payload(Inventory->GetSnapshot(), Session->State());
     Plan.Material = Session->State().Ship.Material;
     if (const auto* Site = Homes->Find(Chart.Generation.PlanetId)) Plan.FromRevision = Site->Revision;
     if (const auto* Site = Homes->Find(Planet)) Plan.ToRevision = Site->Revision;
@@ -102,7 +103,8 @@ void UGHPlanetTravel::Depart(const FString& Planet, const FGHFlightPlan& Plan, b
     if (!Slot || Slot->Online.Get() != PC || Slot->Flight.Id.IsValid() || !GH::Players::IsLoopback(PC->GetNetConnection()) ||
         Host->Worlds.FindRef(Slot->Current).Get() != GetWorld() || !AtPort(Plan.Route != EGHRoute::Shuttle))
         return ClientResult(INVTEXT("请先降落并在星港登船区出发。"));
-    const auto Fare = Host->CheckFlight(PC->PlayerSlot, Slot->Current, Planet, Plan, PC->Session->State());
+    const auto Fare = Host->CheckFlight(PC->PlayerSlot, Slot->Current, Planet, Plan,
+        PC->Inventory->GetSnapshot(), PC->Session->State());
     if (!Fare.Valid()) return ClientResult(INVTEXT("航线不可用，请检查通行权、货量、燃料和余额。"));
     if (!bReady && Fare.Seconds > 0)
     {

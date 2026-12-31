@@ -55,7 +55,7 @@ bool FGHFlightRecoveryTest::RunTest(const FString&)
                 Slot->Offline->Inventory.Snapshot.Quantity(GH::Inventory::Wood) == 6)) return true;
             const auto& Cargo = Slot->Offline->Session.Journal.Ship;
             if (!bHome && !TestTrue(TEXT("目标故障不扣燃料、不改变货舱"),
-                Cargo.Fuel == 3 && Cargo.Quantity == 8 && Cargo.Material == GH::Inventory::Plank)) return true;
+                Cargo.Fuel == 4 && Cargo.Quantity == 8 && Cargo.Material == GH::Inventory::Plank)) return true;
             Step = EStep::Retry;
             UE_LOG(LogTemp, Display, TEXT("FlightRecovery offline=3"));
             return false;
@@ -84,7 +84,7 @@ bool FGHFlightRecoveryTest::RunTest(const FString&)
         {
             if (!TestNull(TEXT("归属提交后尚未分配角色"), Pawn)) return true;
             const auto& Cargo = Session->State().Ship;
-            if (!bHome && !TestTrue(TEXT("提交时只扣一程燃料"), Cargo.Fuel == 3 && Cargo.Quantity == 8)) return true;
+            if (!bHome && !TestTrue(TEXT("提交时只扣一程燃料"), Cargo.Fuel == 4 && Cargo.Quantity == 8)) return true;
             Step = EStep::Respawn;
             PC->RejectLanding(INVTEXT("测试提交后落地前断线"));
             UE_LOG(LogTemp, Display, TEXT("FlightRecovery offline=2"));
@@ -98,7 +98,9 @@ bool FGHFlightRecoveryTest::RunTest(const FString&)
             Delta[GH::Inventory::Wood] = 1;
             FText Error;
             if (!TestTrue(TEXT("入场写入可辨认的库存"), Bag->ApplyMaterials(Delta, Stock.Revision, Error))) return true;
-            Travel->Depart(TEXT("A1"), {}, false);
+            FGHFlightPlan Remote;
+            Remote.Quantity = GH::Transit::Payload(Stock, Session->State());
+            Travel->Depart(TEXT("A1"), Remote, false);
             if (!TestTrue(TEXT("远程登船不创建目标世界"), !Host->Worlds.Contains(TEXT("A1")) &&
                 !Slot->Flight.Id.IsValid() && PC->GetPawn() == Pawn)) return true;
             Step = EStep::Depart;
@@ -203,7 +205,9 @@ bool FGHFlightRecoveryTest::RunTest(const FString&)
         if (bOutbound)
         {
             TGuardValue<int32> NoPort(Host->BasePort, 0);
-            Travel->Depart(TEXT("A2"), {}, false);
+            FGHFlightPlan Unavailable;
+            Unavailable.Quantity = GH::Transit::Payload(Stock, Session->State());
+            Travel->Depart(TEXT("A2"), Unavailable, true);
             if (!TestTrue(TEXT("开星失败不会释放角色或遗留许可"), PC->GetPawn() == Pawn &&
                 Session->IsBound() && !Slot->Flight.Id.IsValid() && !Host->Worlds.Contains(TEXT("A2")))) return true;
         }
@@ -213,18 +217,18 @@ bool FGHFlightRecoveryTest::RunTest(const FString&)
         {
             Plan.Route = EGHRoute::Ship;
             Plan.Material = GH::Inventory::Plank;
-            Plan.Quantity = 8;
             if (bOutbound)
             {
                 auto Equipped = Session->State();
                 Equipped.Ship.bOwned = true;
-                Equipped.Ship.Fuel = 6;
+                Equipped.Ship.Fuel = 8;
                 Equipped.Ship.Material = Plan.Material;
-                Equipped.Ship.Quantity = Plan.Quantity;
+                Equipped.Ship.Quantity = 8;
                 ++Equipped.Revision;
                 Session->PublishSettlement(Equipped);
             }
         }
+        Plan.Quantity = GH::Transit::Payload(Stock, Session->State());
         Travel->ServerVisit(Target, Plan);
         Travel->ServerVisit(Target, Plan);
         Step = bOutbound ? EStep::AfterCommit : Step == EStep::Reboard ? EStep::BeforeCommit : EStep::Done;

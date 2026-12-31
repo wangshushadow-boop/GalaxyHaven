@@ -6,6 +6,7 @@ using Setting = GH::Options::EId;
 
 void SGHPlanetView::ApplyWalkInput()
 {
+    if (Walker->IsShipLanding()) return StopWalkInput();
     const auto* Movement = Walker->GetCharacterMovement();
     const FVector Up = -Movement->GetGravityDirection();
     const FVector Input = Walk.Axes(Movement->IsFlying());
@@ -21,6 +22,7 @@ void SGHPlanetView::ApplyWalkInput()
 
 bool SGHPlanetView::HandleMovementKey(const FKeyEvent& Event)
 {
+    if (Walker->IsShipLanding()) return false;
     const auto Key = Event.GetKey();
     if (Key == EKeys::P && bNetworkPlayer)
     {

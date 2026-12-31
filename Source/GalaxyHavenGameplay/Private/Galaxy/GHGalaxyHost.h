@@ -54,7 +54,7 @@ struct FGHGalaxyHost
     GH::Home::FRegistry Homes;
     TSet<FString> FailedHomes; // 隔离或正在卸载的家园，在旧世界销毁前禁止复开。
     GH::Transit::FQuote CheckFlight(int32 Id, const FString& From, const FString& To,
-        const FGHFlightPlan& Plan, const FGHJournal& Journal);
+        const FGHFlightPlan& Plan, const FGHInventorySnapshot& Bag, const FGHJournal& Journal);
     void RefreshHomes();
     bool Vacant(const FString& Planet) const;
     void Retire(const FString& Planet);
@@ -66,6 +66,7 @@ struct FGHGalaxyHost
 
     static int32 ListeningPort(const UWorld& World);
     UWorld* Open(const FString& Planet, const FString& NewTemplate = {});
+    bool PrepareGateTarget(int32 Id, const FString& Planet);
     static FGHGalaxyHost* For(const UWorld& World);
 };
 
