@@ -168,6 +168,17 @@ struct FGHPlayerInventory
     TWeakObjectPtr<AGHStorageChest> Storage;
 };
 
+struct FGHLocalInventory
+{
+    TWeakObjectPtr<AGHStorageChest> Storage;
+    TArray<int32> Chest;
+    void Exchange(FGHPlayerInventory& Data)
+    {
+        Swap(Storage, Data.Storage);
+        Swap(Chest, Data.Snapshot.Chest);
+    }
+};
+
 // 在线时由当前控制器持有，离线时交还专服。箱体留在世界里。
 UCLASS()
 class GALAXYHAVENGAMEPLAY_API UGHInventoryComponent : public UActorComponent
@@ -191,7 +202,9 @@ public:
     DECLARE_DELEGATE_RetVal_TwoParams(EGHResult, FCommitTransfer, UGHInventoryComponent&,
         TFunctionRef<EGHResult(FGHInventorySnapshot&)>);
     FCommitTransfer CommitTransfer;
-    FSimpleDelegate LimitsChanged;
+    // 恢复或容量变动时允许复工，日常检查和离线保存只结清到期批次。
+    DECLARE_DELEGATE_OneParam(FSyncStock, bool);
+    FSyncStock SyncStock;
     // 两端读取同一份会话权益。预览只读，提交时重新取得当前预留。
     DECLARE_DELEGATE_RetVal(FGHInventoryReservation, FReservations);
     FReservations Reservations;

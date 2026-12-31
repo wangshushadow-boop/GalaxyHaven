@@ -155,7 +155,7 @@ namespace GH::Debug
                 const auto* Bag = Owner ? Owner->FindComponentByClass<UGHInventoryComponent>() : nullptr;
                 Chest.bFreeTerrain = Slot.Offline ? Slot.Offline->Inventory.Snapshot.bFreeTerrain :
                     Bag && Bag->GetSnapshot().bFreeTerrain;
-                Chest.Chest = Local->Chest;
+                Chest.Chest = Local->Inventory.Chest;
                 if (auto Error = CheckPlayer(Chest, {}); !Error.IsEmpty()) return Error;
             }
         }

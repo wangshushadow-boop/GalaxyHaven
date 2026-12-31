@@ -2,7 +2,7 @@
 
 #include "Components/ActorComponent.h"
 #include "Engine/TimerHandle.h"
-#include "Galaxy/GHLandingDeadline.h"
+#include "Galaxy/GHHandoffRules.h"
 #include "Planet/GHPlanetGeneration.h"
 #include "GHPlanetLanding.generated.h"
 

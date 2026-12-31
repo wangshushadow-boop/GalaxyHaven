@@ -90,7 +90,7 @@ bool FGHFlightRecoveryTest::RunTest(const FString&)
             Step = EStep::Respawn;
             auto* Landing = PC->FindComponentByClass<UGHPlanetLanding>();
             if (!TestTrue(TEXT("归属提交后独立等待场景确认"), Landing && Landing->Deadline.bCommitted)) return true;
-            Landing->Deadline.Until = FPlatformTime::Seconds();
+            Landing->Deadline.Timer.until = FPlatformTime::Seconds();
             Landing->PollLanding();
             if (!TestTrue(TEXT("落地超时释放连接并保留目的地"), !Landing->Region() &&
                 Slot->Online.IsExplicitlyNull() && Slot->Current == Id && Slot->Offline.IsSet())) return true;

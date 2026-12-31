@@ -5,6 +5,19 @@
 
 class UGHPlayerSession;
 
+struct FGHLocalProduction
+{
+    TWeakObjectPtr<AGHFieldStation> Camp;
+    TMap<int32, FGHPausedWork> Work;
+    FGHProductionState Production;
+    void Exchange(TWeakObjectPtr<AGHFieldStation>& Site, TMap<int32, FGHPausedWork>& Paused, FGHProductionState& State)
+    {
+        Swap(Camp, Site);
+        Swap(Work, Paused);
+        Swap(Production, State);
+    }
+};
+
 // 仅专服持有。计时器只捕获工位及工单编号，不引用可变数组中的地址。
 struct FGHProductionRuntime
 {

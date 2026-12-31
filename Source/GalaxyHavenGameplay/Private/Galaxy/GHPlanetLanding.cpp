@@ -36,12 +36,12 @@ void UGHPlanetLanding::Start(double FlightDeadline)
 {
     auto& Player = *CastChecked<AGHInventoryPlayerController>(GetOwner());
     if (!Player.HasAuthority() || LandingRegion || Deadline.bCommitted) return;
-    Deadline.Until = FlightDeadline > 0. ? FlightDeadline : FPlatformTime::Seconds() + GH::Transit::TransferSeconds;
+    Deadline.Timer.until = FlightDeadline > 0. ? FlightDeadline : FPlatformTime::Seconds() + GH::Transit::TransferSeconds;
     auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     const auto Terrain = State ? State->Planet().Terrain() : nullptr;
     if (!Terrain || !State->Planet().Open() || !State->Planet().Error().IsEmpty())
     {
-        if (GH::Planet::Role(*GetWorld()) == EGHPlanetRole::Home) return Player.ReturnToHub();
+        if (GH::Planet::Role(*GetWorld()) == EGHPlanetRole::Home) return Player.Handoff.ReturnToHub();
         return Player.RejectLanding(INVTEXT("服务端无法准备降落区域，请重新连接。"));
     }
 
@@ -88,7 +88,7 @@ void UGHPlanetLanding::PollLanding()
     if (!LandingRegion) return;
     auto& Player = *CastChecked<AGHInventoryPlayerController>(GetOwner());
     auto* BuildingSync = Player.FindComponentByClass<UGHBuildingSync>();
-    if (Player.HasAuthority() && !GH::Home::Allowed(Player, EGHHomeRight::Visit)) return Player.ReturnToHub();
+    if (Player.HasAuthority() && !GH::Home::Allowed(Player, EGHHomeRight::Visit)) return Player.Handoff.ReturnToHub();
     if (const auto* Walker = Player.GetPawn<AGHPlanetCharacter>(); Walker && Walker->GetController() == &Player)
     {
         ReleaseRegion();
@@ -102,7 +102,7 @@ void UGHPlanetLanding::PollLanding()
     if (!State) return;
     if (!State->Planet().Error().IsEmpty())
     {
-        if (Player.HasAuthority() && State->Planet().Role() == EGHPlanetRole::Home) return Player.ReturnToHub();
+        if (Player.HasAuthority() && State->Planet().Role() == EGHPlanetRole::Home) return Player.Handoff.ReturnToHub();
         return Player.RejectLanding(State->Planet().Error());
     }
     auto* Scene = State->Planet().Scene();
@@ -148,7 +148,7 @@ void UGHPlanetLanding::PollLanding()
             !Scene->LandingDigest(Player, LandingRegion, true, CRC)) return;
         if (*NaturalCRC != CRC)
             return Player.RejectLanding(INVTEXT("降落区域的天然地形不一致，请检查游戏版本。"));
-        if (!Player.CommitLanding()) return;
+        if (!Player.Handoff.CommitLanding()) return;
         Deadline.Commit(FPlatformTime::Seconds());
         UE_LOG(LogTemp, Display, TEXT("GalaxyHaven landing region player=%s region=%d natural=%08x"),
             *Player.GetName(), LandingRegion, CRC);
@@ -203,7 +203,7 @@ void UGHPlanetLanding::ServerSceneReady_Implementation(int32 InRegion, uint32 Ba
 void UGHPlanetLanding::LandOnSurface()
 {
     auto& Player = *CastChecked<AGHInventoryPlayerController>(GetOwner());
-    if (!GH::Home::Allowed(Player, EGHHomeRight::Visit)) return Player.ReturnToHub();
+    if (!GH::Home::Allowed(Player, EGHHomeRight::Visit)) return Player.Handoff.ReturnToHub();
     auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     auto* Scene = LandingScene.Get();
     if (!Scene->Land(Player))

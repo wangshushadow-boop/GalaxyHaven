@@ -186,7 +186,7 @@ bool FGHPlanetTravelTest::RunTest(const FString&)
     Guest.Arrive(Hub, Pending);
     TestTrue(TEXT("家园故障回主星保留随身资产，箱子留在原星"),
         Pending.Session.Journal.Wallet.Balance == 9 && !Pending.Inventory.Snapshot.Chest[0] &&
-        Guest.Holds.FindChecked(Home).Chest[0] == 7);
+        Guest.Holds.FindChecked(Home).Inventory.Chest[0] == 7);
 
     const FString Entry = TEXT("H1"), Forest = TEXT("A1"), Valley = TEXT("A2");
     FGHPlayerSlot Slot;

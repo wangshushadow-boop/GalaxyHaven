@@ -2358,8 +2358,8 @@
         "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp",
         "GalaxyHavenGameplay/Private/Data/GHOfferRules.cpp",
         "GalaxyHavenGameplay/Private/Debug/GHBusinessValidation.cpp",
-        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyHost.cpp",
         "GalaxyHavenGameplay/Private/Inventory/GHInventoryComponent.cpp",
+        "GalaxyHavenGameplay/Private/Players/GHPlayerSlot.cpp",
         "GalaxyHavenGameplay/Private/Rewards/GHLootTable.cpp"
       ]
     },
@@ -2375,8 +2375,8 @@
       "consumers": [
         "GalaxyHavenGameplay/Private/Data/GHOfferRules.cpp",
         "GalaxyHavenGameplay/Private/Debug/GHBusinessValidation.cpp",
-        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyHost.cpp",
         "GalaxyHavenGameplay/Private/Inventory/GHInventoryComponent.cpp",
+        "GalaxyHavenGameplay/Private/Players/GHPlayerSlot.cpp",
         "GalaxyHavenGameplay/Private/Rewards/GHLootTable.cpp"
       ]
     },

@@ -103,11 +103,11 @@ void UGHPlanetTravel::Depart(const FString& Planet, const FGHFlightPlan& Plan, b
     bLaunching = false;
     auto* PC = Cast<AGHInventoryPlayerController>(GetOwner());
     auto* Host = PC ? FGHGalaxyHost::For(*PC->GetWorld()) : nullptr;
-    auto* Slot = Host ? Host->Players.Find(PC->PlayerSlot) : nullptr;
+    auto* Slot = Host ? Host->Players.Find(PC->AuthenticatedSlot()) : nullptr;
     if (!Slot || Slot->Online.Get() != PC || Slot->Flight.Id.IsValid() || !GH::Players::IsLoopback(PC->GetNetConnection()) ||
         Host->Worlds.FindRef(Slot->Current).Get() != GetWorld() || !AtPort(Plan.Route != EGHRoute::Shuttle))
         return ClientResult(INVTEXT("请先降落并在星港登船区出发。"));
-    const auto Fare = Host->CheckFlight(PC->PlayerSlot, Slot->Current, Planet, Plan,
+    const auto Fare = Host->CheckFlight(PC->AuthenticatedSlot(), Slot->Current, Planet, Plan,
         PC->Inventory->GetSnapshot(), PC->Session->State());
     if (!Fare.Valid()) return ClientResult(INVTEXT("航线不可用，请检查通行权、货量、燃料和余额。"));
     if (!bReady && Fare.Seconds > 0) return ScheduleDeparture(Planet, Plan, Fare.Seconds);
@@ -115,5 +115,5 @@ void UGHPlanetTravel::Depart(const FString& Planet, const FGHFlightPlan& Plan, b
     if (!Target) return ClientResult(INVTEXT("目标星球未就绪，请稍后重试。"));
     if (const auto Error = Slot->CheckArrival(*Target, Planet, PC->Inventory->GetSnapshot(), PC->Session->State());
         !Error.IsEmpty()) return ClientResult(FText::FromString(Error));
-    PC->Transfer(Planet, FGHGalaxyHost::ListeningPort(*Target), Plan);
+    PC->Handoff.Transfer(Planet, FGHGalaxyHost::ListeningPort(*Target), Plan);
 }

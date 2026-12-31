@@ -1,77 +1,14 @@
 #include "Galaxy/GHGalaxyHost.h"
-#include "Debug/GHDebug.h"
 #include "Planet/GHPlanetCatalog.h"
 #include "Planet/GHHomeScene.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Galaxy/GHGalaxySubsystem.h"
-#include "Debug/GHBusinessValidation.h"
 #include "Engine/Engine.h"
 #include "Containers/Ticker.h"
 #include "Engine/NetDriver.h"
 #include "Engine/World.h"
 #include "Misc/PackageName.h"
 #include "Misc/ScopeExit.h"
-
-void FGHPlanetHold::Exchange(FGHOfflinePlayer& Data)
-{
-    Swap(Storage, Data.Inventory.Storage);
-    Swap(Chest, Data.Inventory.Snapshot.Chest);
-    Swap(Camp, Data.Session.Camp);
-    Swap(Work, Data.Session.Production);
-    Swap(Production, Data.Session.Journal.Production);
-    Receipts.SwapReceipts(Data.Session.Rewards);
-}
-
-FGHPlayerSlot::FAdmission FGHPlayerSlot::Admit(const FString& Planet, const FString& Entry, FGuid FlightId, double Now)
-{
-    if (Planet.IsEmpty() || !Online.IsExplicitlyNull() || (!Current.IsEmpty() && !Offline)) return {ELogin::Refused};
-    FAdmission Admission{ELogin::Prepare};
-    if (FlightId.IsValid())
-    {
-        if (!Offline || Flight.Id != FlightId || Flight.Destination != Planet || Now >= Flight.Deadline)
-            return {ELogin::Refused};
-        Admission = {ELogin::Prepare, Flight.Deadline, MoveTemp(Flight.Plan)};
-    }
-    else if (Planet != Entry && Planet != Current) return {ELogin::Refused};
-    else if (!Current.IsEmpty() && Planet != Current) Admission.Result = ELogin::Redirect;
-
-    // 只在验票成功后交出航单和原期限。普通重登撤销旧票。
-    Flight = {};
-    return Admission;
-}
-
-FString FGHPlayerSlot::CheckArrival(const UWorld& World, const FString& Planet, const FGHInventorySnapshot& Bag,
-    const FGHJournal& Journal) const
-{
-    if (!Bag.Revision) return TEXT("背包尚未就绪");
-    auto Next = Bag;
-    if (Current != Planet)
-    {
-        if (const auto* Local = Holds.Find(Planet)) Next.Chest = Local->Chest;
-        else Next.Chest.Init(0, GH::Inventory::MaterialCount());
-    }
-    return GH::Debug::ValidateLimits(Next, Journal, int32(GH::Debug::Read(&World, EGHParam::WoodLimit)),
-        int32(GH::Debug::Read(&World, EGHParam::MaterialLimit)));
-}
-
-void FGHPlayerSlot::Arrive(const FString& Planet, FGHOfflinePlayer& Data)
-{
-    if (Current == Planet) return;
-    auto& Journal = Data.Session.Journal;
-    if (!Current.IsEmpty())
-    {
-        Journal.Production.ClearAway();
-        Holds.Add(Current).Exchange(Data);
-        FGHPlanetHold Local;
-        if (Holds.RemoveAndCopyValue(Planet, Local)) Local.Exchange(Data);
-        else Data.Inventory.Snapshot.Chest.Init(0, GH::Inventory::MaterialCount());
-        // 异地设备与时钟不复制过来，保留其未来交付和失厂所需的版本及格位。
-        for (const auto& Pair : Holds)
-            for (const auto& Place : Pair.Value.Production.Places) Journal.Production.AddAway(Place);
-        Journal.FacilityChanged = Journal.Revision;
-    }
-    Current = Planet;
-}
 
 FGHGalaxyHost* FGHGalaxyHost::For(const UWorld& World)
 {

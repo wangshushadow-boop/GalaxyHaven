@@ -1,5 +1,5 @@
 #include "Galaxy/GHTransitRules.h"
-#include "Galaxy/GHLandingDeadline.h"
+#include "Galaxy/GHHandoffRules.h"
 #include <climits>
 #include <initializer_list>
 #include <gametools/economy/trade.hpp>
@@ -16,11 +16,11 @@ static_assert(GateQuote(16).Valid() && !GateQuote(17).Valid());
 static_assert(ShipQuote(8, 1).Fuel < ShipQuote(9, 1).Fuel && ShipQuote(Hold, 2).Fuel <= Tank);
 
 static_assert([] {
-    FLandingDeadline landing{100.};
+    FLandingDeadline landing{{100.}};
     // 航票到期前的客户端上报不能延长交接。交接后另起计时，过期回执不能复活连接。
     landing.Progress(99., 1, true);
     if (landing.TimedOut(99.) || !landing.TimedOut(100.)) return false;
-    FLandingDeadline paid{100.};
+    FLandingDeadline paid{{100.}};
     paid.Commit(99.);
     if (paid.TimedOut(100.)) return false;
     paid.Progress(159., 1, false);
@@ -42,8 +42,48 @@ static_assert([] {
     return slow.TimedOut(237.);
 }());
 
+// 直接执行专服使用的提交顺序。模拟写库失败、原星重试与成功发布。
+static bool CheckArrival()
+{
+    struct Component
+    {
+        int value = 0;
+        bool IsBound() const { return value != 0; }
+        void RestorePlayer(int&& data) { value = std::exchange(data, 0); }
+        void ReleasePlayer(int& data) { data = std::exchange(value, 0); }
+    } bag, role;
+    struct Snapshot
+    {
+        int Inventory = 4, Session = 10;
+        bool active = true;
+        explicit operator bool() const { return active; }
+        Snapshot& operator*() { return *this; }
+        void Reset() { active = false; }
+    };
+    struct Slot { int planet = 1; Snapshot Offline; } live;
+    for (bool success : {false, false, true})
+    {
+        auto next = live;
+        next.planet = 2;
+        next.Offline.Session -= 2;
+        int writes = 0;
+        const bool result = CommitArrival(live, next, bag, role, [&](const Slot& candidate)
+        {
+            ++writes;
+            return success && live.planet == 1 && candidate.planet == 2 && bag.value == 4 && role.value == 8;
+        });
+        if (writes != 1 || result != success) return false;
+        if (!success && (live.planet != 1 || !live.Offline.active || live.Offline.Session != 10 ||
+            live.Offline.Inventory != 4 || bag.value || role.value)) return false;
+    }
+    auto replay = live;
+    if (CommitArrival(live, replay, bag, role, [](const Slot&){ return true; })) return false;
+    return live.planet == 2 && !live.Offline.active && role.value == 8 && bag.value == 4;
+}
+
 int main()
 {
+    if (!CheckArrival()) return 8;
     for (const int count : {INT_MIN, -1, Hold + 1, INT_MAX})
         if (ShuttleQuote(count).Valid() != (count >= 0) || ShipQuote(count, 1).Valid() ||
             GateQuote(count).Valid() || FreightQuote(count, 1).Valid()) return 1;

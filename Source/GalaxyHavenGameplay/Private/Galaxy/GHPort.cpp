@@ -117,7 +117,7 @@ void UGHPlanetTravel::ResolvePort(EGHPortAction Action, const FString& Target, i
     const auto Result = Live.PlanSettlement(Candidate, -Price, Delta, Balance);
     if (Result == EGHResult::Funds) return ClientResult(INVTEXT("余额不足。"));
     if (Result != EGHResult::Success) return ClientResult(INVTEXT("请检查材料、背包容量和工单预留。"));
-    if (Action == A::BuildGate && !Host->PrepareGateTarget(PC->PlayerSlot, Target))
+    if (Action == A::BuildGate && !Host->PrepareGateTarget(PC->AuthenticatedSlot(), Target))
         return ClientResult(INVTEXT("目标公共星港未就绪，未扣费。"));
     Next.SettleBalance(Balance, PC->Session->PlayedMs());
     if (Site)
@@ -128,7 +128,7 @@ void UGHPlanetTravel::ResolvePort(EGHPortAction Action, const FString& Target, i
         if (!GH::Home::Allowed(*PC, EGHHomeRight::Manage) || Site->Revision != Deed)
             return ClientResult(INVTEXT("家园产权已变化，未扣费。"));
         auto Record = Slot->Capture(*PC->Session, Candidate, PC->Inventory->Ammunition(), Next);
-        if (!GH::Home::Save.Execute(Host->Seed, PC->PlayerSlot, Record, GH::Home::FCommit{Changed}))
+        if (!GH::Home::Save.Execute(Host->Seed, PC->AuthenticatedSlot(), Record, GH::Home::FCommit{Changed}))
             return ClientResult(INVTEXT("虫洞保存失败，未扣费。"));
         *Site = MoveTemp(Changed);
         PC->PublishSettlement(MoveTemp(Record));

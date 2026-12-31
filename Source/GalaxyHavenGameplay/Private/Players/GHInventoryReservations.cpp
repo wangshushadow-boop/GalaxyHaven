@@ -31,7 +31,7 @@ UGHInventoryComponent* UGHPlayerSession::BindInventory()
     {
         Bag->CommitHarvest.BindUObject(this, &UGHPlayerSession::CommitHarvest);
         Bag->CommitTransfer.BindUObject(this, &UGHPlayerSession::CommitTransfer);
-        Bag->LimitsChanged.BindWeakLambda(this, [this, Bag]{ AdvanceFarm(*Bag, true); });
+        Bag->SyncStock.BindWeakLambda(this, [this, Bag](bool bChanged){ AdvanceFarm(*Bag, bChanged); });
     }
     return Bag;
 }

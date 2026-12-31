@@ -105,7 +105,7 @@ FGHCharacterRecord FGHPlayerSlot::Capture(const UGHPlayerSession& Session, const
     };
     SaveSite(Current, Bag.Chest, Journal.Production, nullptr);
     for (const auto& Pair : Holds)
-        SaveSite(Pair.Key, Pair.Value.Chest, Pair.Value.Production, &Pair.Value.Work);
+        SaveSite(Pair.Key, Pair.Value.Inventory.Chest, Pair.Value.Jobs.Production, &Pair.Value.Jobs.Work);
     return Out;
 }
 
@@ -183,9 +183,7 @@ void FGHPlayerSlot::FinishRecovery(const FString& Id, UGHPlayerSession& Session,
     if (auto* Hub = Saved.Assets.Find(Current))
         for (auto& Site : Hub->Places)
             if (Site.bLost) Local.Places.Add(MoveTemp(Site));
-    Local.ClearAway();
-    for (const auto& Pair : Holds)
-        for (const auto& Place : Pair.Value.Production.Places) Local.AddAway(Place);
+    RebuildAway(Local);
     Session.PublishRewards(Saved);
     J.Revision = Saved.Journal.Revision;
     J.FacilityChanged = Saved.Journal.FacilityChanged;
@@ -237,11 +235,11 @@ void FGHPlayerSlot::Restore(FGHCharacterRecord&& Record)
     for (auto& [Id, Local] : Record.Assets)
     {
         auto* Hold = Id == Current ? nullptr : &Holds.Add(Id);
-        auto& Jobs = Hold ? Hold->Work : Data.Session.Production;
-        auto& Production = Hold ? Hold->Production : Work;
+        auto& Jobs = Hold ? Hold->Jobs.Work : Data.Session.Production;
+        auto& Production = Hold ? Hold->Jobs.Production : Work;
         Production.Farm = Local.Farm;
         auto& Places = Production.Places;
-        (Hold ? Hold->Chest : Data.Inventory.Snapshot.Chest) = MoveTemp(Local.Chest);
+        (Hold ? Hold->Inventory.Chest : Data.Inventory.Snapshot.Chest) = MoveTemp(Local.Chest);
         Places = MoveTemp(Local.Places);
         for (auto& Place : Places)
         {
@@ -275,19 +273,19 @@ void AGHInventoryPlayerController::AfterSimulation(UWorld* World, ELevelTick, fl
 {
     if (World != GetWorld() || !Session->IsBound()) return;
     const double Now = FPlatformTime::Seconds();
-    if (!bWriteFailed && Now >= NextHomeCheck) Session->AdvanceFarm(*Inventory);
+    if (!bWriteFailed && Now >= NextHomeCheck) Inventory->SyncStock.ExecuteIfBound(false);
     if (!SaveCharacter()) return RejectLanding(INVTEXT("角色保存失败，已断开连接。请检查存档空间后重试。"));
     if (NextHomeCheck > Now) return;
     NextHomeCheck = Now + 1.;
     FindComponentByClass<UGHHomeComponent>()->Refresh();
     if (GH::Home::Allowed(*this, EGHHomeRight::Visit)) return;
-    ReturnToHub();
+    Handoff.ReturnToHub();
 }
 
 bool AGHInventoryPlayerController::SaveCharacter(bool bLeaving)
 {
     if (bWriteFailed) return false;
-    if (bLeaving) Session->AdvanceFarm(*Inventory);
+    if (bLeaving) Inventory->SyncStock.ExecuteIfBound(false);
     if (!FGHCharacterRecord::Write.IsBound() || !Session->IsBound()) return true;
     bWriteFailed = !WriteCharacter(Inventory->GetSnapshot(), Session->State(), bLeaving);
     return !bWriteFailed;
@@ -297,8 +295,15 @@ bool AGHInventoryPlayerController::WriteCharacter(const FGHInventorySnapshot& Ba
 {
     if (bWriteFailed || !Session->IsBound()) return false;
     auto* Host = FGHGalaxyHost::For(*GetWorld());
-    const auto* Slot = Host ? Host->Players.Find(PlayerSlot) : nullptr;
-    if (!Slot || Slot->Online.Get(true) != this || Host->FailedHomes.Contains(Slot->Current)) return false;
+    const auto* Slot = Host ? Host->Players.Find(AuthenticatedSlot()) : nullptr;
+    return Slot && Persist(*Slot, Bag, Journal, bForce);
+}
+
+bool AGHInventoryPlayerController::Persist(const FGHPlayerSlot& Slot, const FGHInventorySnapshot& Bag,
+    const FGHJournal& Journal, bool bForce)
+{
+    auto* Host = FGHGalaxyHost::For(*GetWorld());
+    if (!Host || Slot.Online.Get(true) != this || Host->FailedHomes.Contains(Slot.Current)) return false;
     const auto* Game = GetWorld()->GetGameState<AGHGalaxyGameState>();
     if (!Game) return false;
     auto& Planet = Game->Planet();
@@ -307,22 +312,22 @@ bool AGHInventoryPlayerController::WriteCharacter(const FGHInventorySnapshot& Ba
     if (!bForce && !bSaveWorld && NextClockSave > FPlatformTime::Seconds() &&
         SavedAssets == FGHAssetVersion(Journal, Bag) && SavedAmmo == Ammo) return true;
 
-    auto Record = Slot->Capture(*Session, Bag, Ammo, Journal);
+    auto Record = Slot.Capture(*Session, Bag, Ammo, Journal);
     if (bSaveWorld)
     {
-        const auto* Site = Host->Homes.Find(Slot->Current);
+        const auto* Site = Host->Homes.Find(Slot.Current);
         TArray<uint8> Bytes;
         if (!Site || !GH::Home::Save.IsBound() ||
             !GH::Home::CaptureWorld(*GetWorld(), Bytes) ||
-            !GH::Home::Save.Execute(Host->Seed, PlayerSlot, Record, GH::Home::FCommit{*Site, &Bytes}))
+            !GH::Home::Save.Execute(Host->Seed, AuthenticatedSlot(), Record, GH::Home::FCommit{*Site, &Bytes}))
         {
             // 现场已变更但事务失败。隔离整颗星，不能由另一个玩家把未扣料的世界写回。
-            Host->SetHomeIsolation(Slot->Current, true);
+            Host->SetHomeIsolation(Slot.Current, true);
             return false;
         }
         Planet.MarkSaved();
     }
-    else if (!FGHCharacterRecord::Write.Execute(Host->Seed, PlayerSlot, MoveTemp(Record))) return false;
+    else if (!FGHCharacterRecord::Write.Execute(Host->Seed, AuthenticatedSlot(), MoveTemp(Record))) return false;
 
     MarkCharacterSaved(Bag, Journal);
     return true;

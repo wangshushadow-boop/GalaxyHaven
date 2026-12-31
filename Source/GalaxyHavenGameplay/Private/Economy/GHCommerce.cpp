@@ -87,7 +87,7 @@ void UGHCommerceComponent::ServerRequest_Implementation(const FGHCommerceRequest
     {
         const auto& Live = Session.State();
         auto Record = Slot->Capture(Session, Inventory.GetSnapshot(), Inventory.Ammunition(), Live);
-        const auto Error = GH::Commerce::Trade.Execute(Host->Seed, PC->PlayerSlot, Slot->Current, Intent, Record, Live);
+        const auto Error = GH::Commerce::Trade.Execute(Host->Seed, PC->AuthenticatedSlot(), Slot->Current, Intent, Record, Live);
         if (Error.IsEmpty())
         {
             bSettled = true;
@@ -98,7 +98,7 @@ void UGHCommerceComponent::ServerRequest_Implementation(const FGHCommerceRequest
         }
         else Message = FText::FromString(Error);
     }
-    if (!GH::Commerce::Read.Execute(Host->Seed, PC->PlayerSlot, Slot->Current, Rows))
+    if (!GH::Commerce::Read.Execute(Host->Seed, PC->AuthenticatedSlot(), Slot->Current, Rows))
         Message = FText::Format(INVTEXT("{0} 市场列表读取失败，请刷新。"), Message);
     else if (bSettled)
     {

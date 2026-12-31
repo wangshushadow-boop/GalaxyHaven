@@ -66,10 +66,10 @@ bool FGHPlayerSlot::RestoreHome(UWorld& World, const FString& Planet)
 
     // 进星时才解析实体，便于先从主星登录或由访客先开星。工单与运营计时由 Work.Restore 接手。
     auto* Hold = Current == Planet ? nullptr : &Holds.FindOrAdd(Planet);
-    auto& Storage = Hold ? Hold->Storage : Offline->Inventory.Storage;
-    auto& Chest = Hold ? Hold->Chest : Offline->Inventory.Snapshot.Chest;
-    auto& Paused = Hold ? Hold->Work : Offline->Session.Production;
-    const auto& Production = Hold ? Hold->Production : Offline->Session.Journal.Production;
+    auto& Storage = Hold ? Hold->Inventory.Storage : Offline->Inventory.Storage;
+    auto& Chest = Hold ? Hold->Inventory.Chest : Offline->Inventory.Snapshot.Chest;
+    auto& Paused = Hold ? Hold->Jobs.Work : Offline->Session.Production;
+    const auto& Production = Hold ? Hold->Jobs.Production : Offline->Session.Journal.Production;
     if (Chest.IsEmpty()) Chest.Init(0, GH::Inventory::MaterialCount());
     Storage.Reset();
     for (auto* Box : TActorRange<AGHStorageChest>(&World))

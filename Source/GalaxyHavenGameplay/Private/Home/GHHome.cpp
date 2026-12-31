@@ -103,9 +103,9 @@ void UGHHomeComponent::Refresh()
 {
     const auto* PC = Cast<AGHInventoryPlayerController>(GetOwner());
     const auto* Host = FGHGalaxyHost::For(*GetWorld());
-    if (!PC || !PC->Session->IsBound() || !Host || !Host->Homes.Names.IsValidIndex(PC->PlayerSlot)) return;
-    const auto& Me = Host->Homes.Names[PC->PlayerSlot];
-    const auto* Slot = Host->Players.Find(PC->PlayerSlot);
+    if (!PC || !PC->Session->IsBound() || !Host || !Host->Homes.Names.IsValidIndex(PC->AuthenticatedSlot())) return;
+    const auto& Me = Host->Homes.Names[PC->AuthenticatedSlot()];
+    const auto* Slot = Host->Players.Find(PC->AuthenticatedSlot());
     if (!Slot || Slot->Online.Get() != PC) return;
     const int64 Now = GH::Time::Now();
     const auto Terms = GH::Home::Offer();
@@ -133,12 +133,12 @@ void UGHHomeComponent::Refresh()
         View.bCanVisit = bCanVisit;
         View.Gate = View.bCanVisit ? Site.Gate : FString();
         View.Access = View.bOwner || Site.Guest == Me ? Site.Access : EGHHomeAccess::None;
-        View.Peer = View.bOwner ? GH::Home::PeerFor(Host->Homes, Site, PC->PlayerSlot) : FString();
+        View.Peer = View.bOwner ? GH::Home::PeerFor(Host->Homes, Site, PC->AuthenticatedSlot()) : FString();
         View.Manifest.Reset();
         if (Site.bSealed && View.bOwner && Slot->Current == Host->Entry)
             if (const auto* Hold = Slot->Holds.Find(Site.Id))
-                View.Manifest = FGHPlanetAssets::Manifest(Hold->Chest, Hold->Production.Places,
-                    Hold->Production.Farm, Site.Until);
+                View.Manifest = FGHPlanetAssets::Manifest(Hold->Inventory.Chest, Hold->Jobs.Production.Places,
+                    Hold->Jobs.Production.Farm, Site.Until);
     }
 }
 
@@ -175,8 +175,8 @@ void UGHHomeComponent::Resolve(const FString& Id, EGHHomeAction Action, const FS
     auto* PC = Cast<AGHInventoryPlayerController>(GetOwner());
     auto* Host = FGHGalaxyHost::For(*GetWorld());
     if (!Host || !PC || !PC->Session->IsBound() || !PC->GetPawn() || GetNetMode() != NM_DedicatedServer ||
-        !Host->Homes.Names.IsValidIndex(PC->PlayerSlot) || !Save.IsBound()) return;
-    auto* Slot = Host->Players.Find(PC->PlayerSlot);
+        !Host->Homes.Names.IsValidIndex(PC->AuthenticatedSlot()) || !Save.IsBound()) return;
+    auto* Slot = Host->Players.Find(PC->AuthenticatedSlot());
     const auto* Definition = GetDefault<UGHPlanetCatalog>()->Find(Id);
     const int64 Now = GH::Time::Now();
     Host->Homes.Advance(Now);
@@ -191,8 +191,8 @@ void UGHHomeComponent::Resolve(const FString& Id, EGHHomeAction Action, const FS
     }
 
     const auto& Names = Host->Homes.Names;
-    const auto& Name = Names[PC->PlayerSlot];
-    const FString Peer = PeerFor(Host->Homes, *Site, PC->PlayerSlot);
+    const auto& Name = Names[PC->AuthenticatedSlot()];
+    const FString Peer = PeerFor(Host->Homes, *Site, PC->AuthenticatedSlot());
     auto Next = *Site;
     auto Wallet = State.Wallet;
     if (!Plan(Next, Wallet.Balance, Offer(), Name, Peer, Action, TemplateId, *Definition, Now))
@@ -235,7 +235,7 @@ void UGHHomeComponent::Resolve(const FString& Id, EGHHomeAction Action, const FS
         }
     }
     if ((bNew && !CaptureWorld(*World, Initial)) ||
-        !Save.Execute(Host->Seed, PC->PlayerSlot, Record, FCommit{Next, bNew ? &Initial : nullptr, bNew}))
+        !Save.Execute(Host->Seed, PC->AuthenticatedSlot(), Record, FCommit{Next, bNew ? &Initial : nullptr, bNew}))
     {
         if (bNew) Host->Retire(Id);
         return ClientResult(INVTEXT("产权与角色保存失败，未扣费。"));

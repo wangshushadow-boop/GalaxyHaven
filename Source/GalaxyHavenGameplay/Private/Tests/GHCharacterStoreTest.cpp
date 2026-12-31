@@ -360,9 +360,9 @@ bool FGHCharacterStoreTest::RunTest(const FString&)
         Rejoined.Restore(MoveTemp(Restored));
         const auto* Base = Rejoined.Holds.Find(TEXT("H2"));
         if (!TestTrue(TEXT("主星与异星物资隔离，工单按原工位和剩余时间重建"), Base &&
-            Base->Chest[Inventory::Wood] == 7 && !Rejoined.Offline->Inventory.Snapshot.Chest[Inventory::Wood] &&
-            Base->Work.FindRef(12).Remaining == 1.25f && Base->Production.Places.Num() == 4 &&
-            List == FGHPlanetAssets::Manifest(Base->Chest, Base->Production.Places))) return false;
+            Base->Inventory.Chest[Inventory::Wood] == 7 && !Rejoined.Offline->Inventory.Snapshot.Chest[Inventory::Wood] &&
+            Base->Jobs.Work.FindRef(12).Remaining == 1.25f && Base->Jobs.Production.Places.Num() == 4 &&
+            List == FGHPlanetAssets::Manifest(Base->Inventory.Chest, Base->Jobs.Production.Places))) return false;
         const auto Grants = Rejoined.Offline->Session.Journal.PendingGrants();
         int32 Refunds = 0;
         for (const auto& Batch : Grants.Orders)
@@ -540,7 +540,7 @@ bool FGHCharacterStoreTest::RunTest(const FString&)
             Order.Reward == 24 && Bag->GetSnapshot().Quantity(Inventory::Plank) == 1 &&
             !Bag->GetSnapshot().Quantity(Inventory::Wood) && Bag->ArrowCount() == 7 && J.Loot.Pending == 1 &&
             J.Skills.Knows(Skills::DefaultDash) && J.Wallet.FirstSkillMs == 1000 && J.Wallet.PlayedMs >= 1234 &&
-            Forest && Forest->Work.FindRef(0).Remaining == 1.25f && J.Production.Away.Num() == 1 &&
+            Forest && Forest->Jobs.Work.FindRef(0).Remaining == 1.25f && J.Production.Away.Num() == 1 &&
             J.PendingGrants().Orders.Num() == 1)) return true;
         auto Quest = J.Quest;
         auto Wallet = J.Wallet;

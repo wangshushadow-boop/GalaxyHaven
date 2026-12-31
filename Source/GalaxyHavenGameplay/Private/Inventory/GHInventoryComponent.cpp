@@ -199,7 +199,7 @@ void UGHInventoryComponent::RefreshLimits(EGHParam Id)
     });
     if (Snapshot.Revision && Result == GH::Inventory::EChange::Success)
     {
-        LimitsChanged.ExecuteIfBound();
+        SyncStock.ExecuteIfBound(true);
         GetOwner()->ForceNetUpdate();
     }
 }
@@ -294,7 +294,7 @@ void UGHInventoryComponent::ReleasePlayer(FGHPlayerInventory& Out)
     Reservations.Unbind();
     CommitHarvest.Unbind();
     CommitTransfer.Unbind();
-    LimitsChanged.Unbind();
+    SyncStock.Unbind();
     WearChanged.Unbind();
     ArrowAvailabilityChanged.Unbind();
     if (HasChest() && Storage->GetOwner() == GetOwner()) Storage->SetOwner(nullptr);

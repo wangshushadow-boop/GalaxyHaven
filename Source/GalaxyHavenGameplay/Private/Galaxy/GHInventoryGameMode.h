@@ -4,7 +4,7 @@
 #include "GameFramework/GameModeBase.h"
 #include "GameFramework/PlayerController.h"
 #include "Galaxy/GHPlayerIdentity.h"
-#include "Galaxy/GHTransit.h"
+#include "Galaxy/GHPlayerHandoff.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Players/GHPlayerSession.h"
 #include "GHInventoryGameMode.generated.h"
@@ -20,23 +20,23 @@ public:
     virtual void ReceivedPlayer() override;
     virtual void Destroyed() override;
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
-    int32 AuthenticatedSlot() const { return PlayerSlot; }
+    int32 AuthenticatedSlot() const { return Handoff.SlotId; }
     bool WriteCharacter(const FGHInventorySnapshot& Bag, const FGHJournal& Journal, bool bForce);
     bool SaveCharacter(bool bLeaving = false);
-    bool CommitLanding();
-    void ReturnToHub();
     void RejectLanding(const FText& Reason);
 
 private:
     friend class AGHInventoryGameMode;
+    friend class UGHPlanetLanding;
+    friend struct FGHPlayerHandoff;
+    FGHPlayerHandoff Handoff{*this};
+    bool Persist(const FGHPlayerSlot& Slot, const FGHInventorySnapshot& Bag, const FGHJournal& Journal, bool bForce);
     friend class UGHPlanetTravel;
     friend class UGHHomeComponent;
     friend class UGHCommerceComponent;
     friend class UGHCoopComponent;
     UFUNCTION(Server, Reliable)
     void ServerIdentify(const FString& Ticket, int32 ItemsVersion);
-    FText Join(const FString& Ticket);
-    bool Leave();
     void Disconnect();
     void AfterSimulation(UWorld* World, ELevelTick TickType, float Delta);
     void MarkCharacterSaved(const FGHInventorySnapshot& Bag, const FGHJournal& Journal);
@@ -49,16 +49,12 @@ private:
     FGHAmmunition SavedAmmo;
     double NextClockSave = 0., NextHomeCheck = 0.;
     bool bWriteFailed = false;
-    int32 PlayerSlot = INDEX_NONE;
-    FGuid FlightId;
-    TOptional<FGHFlightPlan> FlightPlan;
     FTimerHandle LoginTimer;
 
     UPROPERTY() TObjectPtr<UGHInventoryComponent> Inventory;
     UPROPERTY() TObjectPtr<UGHPlayerSession> Session;
     UPROPERTY() TObjectPtr<class UGHPlanetLanding> Landing;
 
-    void Transfer(const FString& Planet, int32 Port, TOptional<FGHFlightPlan> Plan = {});
     UFUNCTION(Server, Reliable)
     void ServerCancelLanding(int32 InRegion);
     UFUNCTION(Client, Reliable)

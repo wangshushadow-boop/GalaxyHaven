@@ -28,7 +28,7 @@ FString AGHInventoryGameMode::InitNewPlayer(APlayerController* NewPlayerControll
     auto Error = Super::InitNewPlayer(NewPlayerController, UniqueId, Options, Portal);
     if (Error.IsEmpty() && UGameplayStatics::HasOption(Options, TEXT("GHFlight")))
     {
-        auto& Id = CastChecked<AGHInventoryPlayerController>(NewPlayerController)->FlightId;
+        auto& Id = CastChecked<AGHInventoryPlayerController>(NewPlayerController)->Handoff.FlightId;
         if (!FGuid::ParseExact(UGameplayStatics::ParseOption(Options, TEXT("GHFlight")), EGuidFormats::Digits, Id) ||
             !Id.IsValid()) return TEXT("航班编号无效，请重新登录。");
     }
@@ -40,7 +40,7 @@ void AGHInventoryGameMode::HandleStartingNewPlayer_Implementation(APlayerControl
     if (GetNetMode() != NM_DedicatedServer) return Super::HandleStartingNewPlayer_Implementation(NewPlayer);
     // 登录完成前不发物资、不打开场景。登录超时也走同一个断开入口。
     auto* Player = CastChecked<AGHInventoryPlayerController>(NewPlayer);
-    if (Player->PlayerSlot == INDEX_NONE && !Player->Session->IsBound())
+    if (Player->AuthenticatedSlot() == INDEX_NONE && !Player->Session->IsBound())
         GetWorldTimerManager().SetTimer(Player->LoginTimer, Player, &AGHInventoryPlayerController::Disconnect, 30.f, false);
 }
 
@@ -52,7 +52,7 @@ bool AGHInventoryGameMode::PlayerCanRestart_Implementation(APlayerController* Pl
 
 void AGHInventoryGameMode::Logout(AController* Exiting)
 {
-    if (auto* Player = Cast<AGHInventoryPlayerController>(Exiting)) Player->Leave();
+    if (auto* Player = Cast<AGHInventoryPlayerController>(Exiting)) Player->Handoff.Leave();
     Super::Logout(Exiting);
     if (GetNetMode() != NM_DedicatedServer) return;
     // Logout 内离开的控制器可能仍在世界列表里。下一帧再看现场，期间新连接也会阻止卸载。

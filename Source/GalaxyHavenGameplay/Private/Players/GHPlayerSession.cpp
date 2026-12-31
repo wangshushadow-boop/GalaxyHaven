@@ -1,4 +1,5 @@
 #include "Players/GHPlayerSession.h"
+#include "Inventory/GHInventoryComponent.h"
 #include "Data/GHBusinessDefaults.h"
 #include "Engine/World.h"
 #include "Net/UnrealNetwork.h"
@@ -29,7 +30,7 @@ void UGHPlayerSession::RestorePlayer(FGHSessionSnapshot&& Saved)
     Work.Restore(*this, Saved.Production);
     bBound = true;
     if (Rewards.HasDeferred()) FGHRewardQueue::Resume.ExecuteIfBound(*this);
-    if (Bag) AdvanceFarm(*Bag, true);
+    if (Bag) Bag->SyncStock.ExecuteIfBound(true);
 }
 
 int64 UGHPlayerSession::PlayedMs() const
