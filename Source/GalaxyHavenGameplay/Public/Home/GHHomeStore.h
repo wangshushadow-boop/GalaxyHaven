@@ -14,6 +14,7 @@ namespace GH::Home
         int64 Until = 0;
         int64 Revision = 0;
 
+        bool bFrozen = false; // 整机中断后无法确认租期，只能等到期或主动退租。
         bool bSealed = false;
         bool bSealPending = false; // 到期写入失败时继续拒绝访问，等待重试。
 

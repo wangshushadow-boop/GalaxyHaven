@@ -12,6 +12,7 @@
 #include "GameFramework/PlayerController.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Galaxy/GHGalaxyHost.h"
+#include "Galaxy/GHServerTime.h"
 #include "EngineUtils.h"
 #include "Home/GHHomeFixtures.h"
 #include "Home/GHHomeWorld.h"
@@ -76,7 +77,7 @@ static bool DelayedFarmDeposit(FGHGalaxyHost& Host)
     Inventory->RestorePlayer(MoveTemp(Start));
     const auto& Bag = Inventory->GetSnapshot();
     const int32 Revision = Bag.Revision;
-    const int64 Now = FDateTime::UtcNow().ToUnixTimestamp();
+    const int64 Now = GH::Time::Now();
     FGHSessionSnapshot Saved;
     auto& Farm = Saved.Journal.Production.Farm;
     Farm.MaterialLimit = Bag.MaterialLimit;
@@ -176,7 +177,7 @@ bool FGHCharacterStoreTest::RunTest(const FString&)
         !GH::Home::LoadRegistry.Execute(Host->Seed, Registry) || Registry.Names.Num() != 2) return false;
 
     if (!Coop::Read.IsBound() || !Coop::Write.IsBound()) return false;
-    const Coop::FBootClock Tick{FGuid(1, 2, 3, 4), 1537};
+    const GH::Time::FBootClock Tick{FGuid(1, 2, 3, 4), 1537};
     constexpr auto Guild = EGHCoopTopic::Guild;
     FGHCoopState Group;
     if (!Coop::Read.Execute(Host->Seed, Guild, Group)) return false;
@@ -410,7 +411,7 @@ bool FGHCharacterStoreTest::RunTest(const FString&)
         Deed.Access = EGHHomeAccess::Visitor;
         Deed.TemplateId = TEXT("Arid");
         Deed.Revision = 1;
-        Deed.Until = FDateTime::UtcNow().ToUnixTimestamp() + 86400;
+        Deed.Until = GH::Time::Now() + 86400;
         // 使用正式开星流程，避免把伪造的空世界当成有效存档。
         if (!TestFalse(TEXT("空星位缺少初始世界时拒绝扣款"),
             GH::Home::Save.Execute(Host->Seed, 1, Record, GH::Home::FCommit{Deed}))) return false;
@@ -515,7 +516,7 @@ bool FGHCharacterStoreTest::RunTest(const FString&)
     }
     else if (!TestTrue(TEXT("重启后按到期记录补封，主人和访客均不能重入"),
         Deed && Deed->bSealed && Deed->Revision == 2 && Deed->Owner == Registry.Names[0] &&
-        Deed->Guest.IsEmpty() && Deed->Until > FDateTime::UtcNow().ToUnixTimestamp() &&
+        Deed->Guest.IsEmpty() && Deed->Until > GH::Time::Now() &&
         !Registry.CanEnter(0, Deed->Id) && !Registry.CanEnter(1, Deed->Id))) return false;
 
     const double Start = FPlatformTime::Seconds();

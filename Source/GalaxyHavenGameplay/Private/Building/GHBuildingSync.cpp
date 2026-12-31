@@ -247,6 +247,7 @@ void UGHBuildingSync::ServerAck_Implementation(uint32 InSequence, int32 AppliedR
     using namespace GH::Building;
     if (bStopped || !Outgoing || InSequence != Sequence) return;
     const auto Result = Delivery.Confirm(AppliedRevision, PacketIndex < Outgoing->Packets.Num(), bRejected);
+    if (!Installed && (Result == EAck::More || Result == EAck::Complete)) InitialAck = InSequence;
     if (Result == EAck::More) return SendPage();
     if (Result == EAck::Complete)
     {

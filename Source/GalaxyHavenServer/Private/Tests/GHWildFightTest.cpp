@@ -49,8 +49,9 @@ bool FGHWildFightTest::RunTest(const FString&)
         Other->FinishSpawning(OtherPose);
         Controller->Possess(Player);
         Other->SetPhase(P::Windup, Player);
+        const auto Counter = Other->CounterInput();
         TestTrue(TEXT("两种野兽分别锁定生命与伤害"), Beast->MonsterId() == 6101 && Beast->HealthLimit() == 80 &&
-            Other->HealthLimit() == 120 && Other->CounterInput().Power == 16 && !Other->CounterInput().PracticeArmor);
+            Other->HealthLimit() == 120 && Counter.Power == 16 && !Counter.Practice);
         Other->SetPhase(P::Roam);
         const auto Box = [Stage](FVector Point, FVector Extent)
         {

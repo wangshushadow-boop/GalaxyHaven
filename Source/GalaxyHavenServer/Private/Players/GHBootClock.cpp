@@ -8,7 +8,7 @@
 #include "Windows/WindowsHWrapper.h"
 #endif
 
-namespace GH::Coop
+namespace GH::Time
 {
     static FGuid ReadBootId()
     {

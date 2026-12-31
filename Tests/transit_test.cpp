@@ -1,4 +1,5 @@
 #include "Galaxy/GHTransitRules.h"
+#include "Galaxy/GHLandingDeadline.h"
 #include <climits>
 #include <initializer_list>
 #include <gametools/economy/trade.hpp>
@@ -13,6 +14,22 @@ static_assert(ShuttleQuote(Hold + 1).Seconds == 54 && !ShuttleQuote(Hold + 1).Co
 static_assert(!FreightQuote(0, 1).Valid() && !FreightQuote(1, 3).Valid() && !ShipQuote(1, 0).Valid());
 static_assert(GateQuote(16).Valid() && !GateQuote(17).Valid());
 static_assert(ShipQuote(8, 1).Fuel < ShipQuote(9, 1).Fuel && ShipQuote(Hold, 2).Fuel <= Tank);
+
+static_assert([] {
+    FLandingDeadline landing{100.};
+    // 航票到期前的客户端上报不能延长交接。交接后另起计时，过期回执不能复活连接。
+    if (landing.TimedOut(99., 1, true) || !landing.TimedOut(100., 1, true)) return false;
+    FLandingDeadline paid{100.};
+    paid.Commit(99.);
+    if (paid.TimedOut(100., 0, false) || !paid.TimedOut(159., 1, true)) return false;
+    // 大快照只按首批新页续时。重复回执和落点占用不能无限占用玩家槽。
+    FLandingDeadline slow{};
+    slow.Commit(0.);
+    if (slow.TimedOut(59., 1, false) || slow.TimedOut(118., 2, false)) return false;
+    auto stalled = slow;
+    return !stalled.TimedOut(177., 2, false) && stalled.TimedOut(178., 2, false) &&
+        !slow.TimedOut(177., 2, true) && !slow.TimedOut(236., 3, true) && slow.TimedOut(237., 4, true);
+}());
 
 int main()
 {

@@ -13,14 +13,6 @@ const FGHQuestDefinition* FGHQuestCatalog::Find(int32 Id) const
     return Entries.FindByPredicate([Id](const auto& Quest){ return Quest.Id == Id; });
 }
 
-bool GH::Quests::FreightStop(const FString& PlanetId)
-{
-    const auto* Sites = GetDefault<UGHPlanetCatalog>();
-    const auto* Site = Sites->Find(PlanetId);
-    return Site && (Site->Role == EGHPlanetRole::Hub ||
-        (Site->Role == EGHPlanetRole::Resource && Sites->CanFly(Sites->DefaultId, PlanetId)));
-}
-
 namespace GH::Quests::Catalog
 {
     using P = EGHParam;
@@ -42,9 +34,10 @@ namespace GH::Quests::Catalog
         Quest.Prerequisite = Row.Prerequisite;
         if (Quest.Kind == EGHQuestKind::Freight)
         {
+            const auto* Sites = GetDefault<UGHPlanetCatalog>();
             if (Row.Origin.IsEmpty() || Row.Destination.IsEmpty() || Row.Origin == TEXT("-") ||
                 Row.Destination == TEXT("-") || Row.Origin == Row.Destination ||
-                (Row.Enabled == TEXT("On") && (!FreightStop(Row.Origin) || !FreightStop(Row.Destination))))
+                (Row.Enabled == TEXT("On") && (!Sites->IsFreightStop(Row.Origin) || !Sites->IsFreightStop(Row.Destination))))
                 return TEXT("Origin/Destination 需要不同且可达的公共站点");
             Quest.Origin = Row.Origin;
             Quest.Destination = Row.Destination;

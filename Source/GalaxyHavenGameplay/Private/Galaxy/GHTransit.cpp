@@ -1,6 +1,5 @@
 #include "Galaxy/GHTransit.h"
 #include "Planet/GHPlanetCatalog.h"
-#include "Quest/GHQuestCatalog.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Galaxy/GHGalaxyHost.h"
 
@@ -15,8 +14,7 @@ int32 GH::Transit::Payload(const FGHInventorySnapshot& Bag, const FGHJournal& Jo
     int64 Remainder = 0;
     for (const int32 Units : Bag.Fractions) Remainder += Units;
     Count += FMath::DivideAndRoundUp<int64>(Remainder, GH::Stock::UnitsPerItem);
-    for (const auto& Entry : Journal.Quest.Entries)
-        if (Entry.Kind == EGHQuestKind::Freight && Entry.Stage == EGHQuest::Ready) Count += Entry.Target;
+    for (const auto& Entry : Journal.Quest.Entries) Count += Entry.FreightQuantity();
     return int32(FMath::Min<int64>(Count, MAX_int32));
 }
 
@@ -37,7 +35,7 @@ GH::Transit::FQuote GH::Transit::Quote(EGHRoute Route, const FString& Origin, co
     case EGHRoute::Ship: return ShipQuote(Quantity, Legs);
     case EGHRoute::Gate: return (From->Role == EGHPlanetRole::Home) != (To->Role == EGHPlanetRole::Home) ?
         GateQuote(Quantity) : FQuote{};
-    case EGHRoute::Freight: return Quests::FreightStop(Origin) && Quests::FreightStop(Destination) ?
+    case EGHRoute::Freight: return Catalog->IsFreightStop(Origin) && Catalog->IsFreightStop(Destination) ?
         FreightQuote(Quantity, Legs) : FQuote{};
     default: return {};
     }

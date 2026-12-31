@@ -1,6 +1,7 @@
 #include "Quest/GHQuestPlans.h"
 #include "Resource/GHHarvest.h"
 #include "Inventory/GHInventoryComponent.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "Players/GHPlayerSession.h"
 #include <gametools/combat/contribution.hpp>
 #include <gametools/quest/progress.hpp>
@@ -14,7 +15,7 @@ bool FGHFieldHuntRules::HasCredit(int32 HitLife, int32 CurrentLife, double LastH
 
 bool FGHQuestProgress::ReturnDue() const
 {
-    return Kind == EGHQuestKind::Freight && Stage == EGHQuest::Ready && !GH::Quests::FreightStop(Destination);
+    return FreightQuantity() && !GetDefault<UGHPlanetCatalog>()->IsFreightStop(Destination);
 }
 
 bool FGHQuestProgress::CanDeliverAt(const FString& PlanetId) const
@@ -188,8 +189,10 @@ namespace GH::Quests
     {
         using namespace quest;
         using R = EGHResult;
+        const auto* Sites = GetDefault<UGHPlanetCatalog>();
         if (Offer.Kind != EGHQuestKind::Freight || Offer.MonsterId || Offer.Material >= Inventory::MaterialCount() ||
-            !Offer.Reward || Offer.Origin == Offer.Destination || !FreightStop(Offer.Origin) || !FreightStop(Offer.Destination))
+            !Offer.Reward || Offer.Origin == Offer.Destination ||
+            !Sites->IsFreightStop(Offer.Origin) || !Sites->IsFreightStop(Offer.Destination))
             return R::Invalid;
         if (!PlanetId.Equals(Offer.Origin, ESearchCase::CaseSensitive)) return R::Blocked;
         FGHQuestProgress Cargo;

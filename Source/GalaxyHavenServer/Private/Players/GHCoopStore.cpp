@@ -173,7 +173,7 @@ bool FGHCoopRecoveryTest::RunTest(const FString&)
     if (!Db.Open(TEXT(":memory:"), ESQLiteDatabaseOpenMode::ReadWriteCreate) || !OpenRecovery(Db)) return false;
 
     const FGuid Boot(1, 2, 3, 4);
-    const FBootClock Reboot{FGuid(1, 2, 3, 5), 800};
+    const GH::Time::FBootClock Reboot{FGuid(1, 2, 3, 5), 800};
     FGHCoopState Battle, Guild;
     Battle.StartClock({Boot, 250}, 1000);
     Guild.Updated = 1060;

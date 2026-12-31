@@ -38,6 +38,7 @@ public:
 
 private:
     friend class UGHRangedComponent;
+    friend class FGHMeleeContactTest;
     UPROPERTY(Replicated) FVector_NetQuantize10 Origin = FVector::ZeroVector;
     UPROPERTY(Replicated) FVector_NetQuantizeNormal Direction = FVector::ForwardVector;
     UPROPERTY(Replicated) float Speed = 0;

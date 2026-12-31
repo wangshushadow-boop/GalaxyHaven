@@ -8,6 +8,7 @@
 #include "Facility/GHFieldStation.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Galaxy/GHGalaxyHost.h"
+#include "Galaxy/GHPlanetLanding.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Misc/AutomationTest.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -86,7 +87,12 @@ bool FGHFlightRecoveryTest::RunTest(const FString&)
             const auto& Cargo = Session->State().Ship;
             if (!bHome && !TestTrue(TEXT("提交时只扣一程燃料"), Cargo.Fuel == 4 && Cargo.Quantity == 8)) return true;
             Step = EStep::Respawn;
-            PC->RejectLanding(INVTEXT("测试提交后落地前断线"));
+            auto* Landing = PC->FindComponentByClass<UGHPlanetLanding>();
+            if (!TestTrue(TEXT("归属提交后独立等待场景确认"), Landing && Landing->Deadline.bCommitted)) return true;
+            Landing->Deadline.Until = FPlatformTime::Seconds();
+            Landing->PollLanding();
+            if (!TestTrue(TEXT("落地超时释放连接并保留目的地"), !Landing->Region() &&
+                Slot->Online.IsExplicitlyNull() && Slot->Current == Id && Slot->Offline.IsSet())) return true;
             UE_LOG(LogTemp, Display, TEXT("FlightRecovery offline=2"));
             return false;
         }
@@ -121,6 +127,7 @@ bool FGHFlightRecoveryTest::RunTest(const FString&)
         if (Step == EStep::Respawn)
         {
             if (!TestTrue(TEXT("重登最后已提交星"), Id == TEXT("A1"))) return true;
+            if (!bHome && !TestTrue(TEXT("重登不重复收取航费"), Session->State().Ship.Fuel == 4)) return true;
             const auto& Center = Pawn->LandingPose;
             auto* Other = World->SpawnActor<AGHPlanetCharacter>(Center.GetLocation(), Center.Rotator());
             if (!TestNotNull(TEXT("占用首选复活点"), Other)) return true;

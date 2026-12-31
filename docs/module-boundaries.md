@@ -78,7 +78,7 @@ flowchart TD
 
 | 数据 | 持有者与写入入口 | 其他模块可用什么 |
 |---|---|---|
-| 世界与落地 | [GameState](../Source/GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp) 发布星图、种子、生成器版本、目录和公共参数。[玩家控制器](../Source/GalaxyHavenGameplay/Private/Galaxy/GHInventoryGameMode.cpp) 持有自己的地形和建筑同步进度。 | 双端依参数生成初始地表。专服核对版本、种子、碰撞就绪和 CRC，先同步地形，再同步建筑，确认后落地。 |
+| 世界与落地 | [GameState](../Source/GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp) 发布星图、种子、生成器版本、目录和公共参数。[落地组件](../Source/GalaxyHavenGameplay/Private/Galaxy/GHPlanetLanding.cpp) 按连接管理区域核验和超时。[GameMode](../Source/GalaxyHavenGameplay/Private/Galaxy/GHInventoryGameMode.cpp) 提交归属与航费。 | 双端生成初始地表，专服校验后提交，待地形和建筑追平再落地。超时重登恢复最后一次提交的星球和资产。 |
 | 地形与场景 | [FHomeTerrain](../Source/GalaxyHavenGameplay/Public/Planet/GHHomeTerrain.h) 保存地表和稀疏编辑。[地形工具](../Source/GalaxyHavenGameplay/Private/Planet/GHTerrainToolComponent.cpp) 提交变更，[HomeScene](../Source/GalaxyHavenGameplay/Private/Planet/GHHomeScene.cpp) 更新碰撞。 | [地形同步](../Source/GalaxyHavenGameplay/Private/Planet/GHTerrainSync.cpp) 补齐编辑。[建筑网格](../Source/GalaxyHavenGameplay/Private/Building/GHBuildingGrid.cpp) 和接头缓存可以重建，候选仍需精确几何判定。 |
 | 构件事实 | [FPieceState](../Source/GalaxyHavenGameplay/Public/Building/GHHomeBuilding.h) 共用身份、几何、姿态、接点、钻孔、损伤与编组等字段。`HomePieces` 中的 `FPiece` 另有辅助轴、运动和碰撞体引用。 | [FGHPlacedPart](../Source/GalaxyHavenGameplay/Public/Building/GHBuildingState.h) 独立持有发布时的状态和修订号。`Buildings` 是网络基线，不能用它再次结算。 |
 | 施工与组合 | [FConstructionPlan](../Source/GalaxyHavenGameplay/Public/Building/GHConstruction.h) 只对本次计算有效，记录新增、更新、保留、退役、跳过、费用与失败原因。 | [本地设计](../Source/GalaxyHavenClient/Private/Building/GHBlueprintLibrary.cpp) 与[会话登记](../Source/GalaxyHavenGameplay/Private/Building/GHBlueprintComponent.cpp) 分开。登记 ID 只证明设计可引用，施工还要复核来源、现场与材料。 |
@@ -105,7 +105,7 @@ flowchart TD
 - **返回星图**　释放地表相机、输入和临时表现。联机角色与碰撞继续存在。[根布局](../Source/GalaxyHavenClient/Private/UI/SGHRootLayout.cpp)保留快捷栏和背包界面状态，重进时[重新装配外观](../Source/GalaxyHavenClient/Private/Planet/GHPlanetActors.cpp)。
 - **断线与空服**　同一专服进程内，每个玩家槽只有一个在线所有者。按凭据恢复库存、日志和待领队列。离线暂停工单，重连复核设施后续计时或按原阶段结算。游标、动作输入和回执随旧连接释放。仍有连接在分页时不能关闭场景。空服关闭前把活动残件的位姿、速度、角速度和休眠状态保存到组首件，同进程重开时恢复。
 - **正式家园**　[产权规则](../Source/GalaxyHavenGameplay/Private/Home/GHHomeRules.cpp)按稳定角色名判定访问、建拆和管理权限。星位按银河种子与编号隔离。签约使用航班的开星入口，先验证地形，后扣款。重启直接按存档重建获选候选，加载范围单独同步。[专服事务](../Source/GalaxyHavenServer/Private/Players/GHHomeStore.cpp)校验产权版本，将角色与产权变更或世界快照一起写入。星球实例统一跟踪地形、建筑和设施变更，纯角色操作不重复写世界。主星在启动、定时检查和权限判定时推进租约。自然到期先用独立 SQLite 连接将原产权版本和截止时间写入同一银河的到期记录库，再封存主库。每个星位只保留最近一次到期记录。重启时先匹配版本和截止时间，再开放访问。待封存租约继续冻结并重试，旧记录不影响重租。退租随角色事务封存。封存后只允许主人回收，原截止时间保留用于生产结算。回收等待双向航班与连接退出，保留递增版本，旧请求不能改变新租户的权益。
-- **专服进程退出**　正式家园保留地表种子和版本、地形编辑、建筑与设施。箱内物资和工单按角色和星位恢复。租约按 UTC 继续计时，普通加工暂停，农工离线最多补算 5 分钟。H1 开发场景不保存世界。
+- **专服进程退出**　正式家园保留地表种子和版本、地形编辑、建筑与设施。箱内物资和工单按角色和星位恢复。租约、农场与市场使用[专服日历](../Source/GalaxyHavenServer/Private/Players/GHServerCalendar.cpp)保存的开机计时原点，和启动时的 UTC 对齐。异常退出又丢失开机时间依据时，旧租约冻结，未售挂单下架。普通加工暂停，农工离线最多补算 5 分钟。H1 开发场景不保存世界。
 
 <a id="flows"></a>
 
@@ -308,7 +308,7 @@ python3 Tests/verify_planets.py home 500 a2 --restore
 
 - [农场](../Source/GalaxyHavenGameplay/Private/Production/GHFarm.cpp)按星位保存批次。私人物资只存一份，农场从箱子扣料，成品入箱后才记为已结算。普通工单继续使用原工位、工人授权和交付预留。
 - [玩家会话](../Source/GalaxyHavenGameplay/Private/Players/GHSessionEconomy.cpp)在登录、批次到期、存取物资和容量变化时调度生产。专服复核预览数量和库存版本，按原库存结清到期批次，按确认数量存取，再尝试复工。三步共用同一服务端时间，库存组件校验交付预留后一次提交。满仓或缺料时也记录存取时间。时钟回拨期间的变更合并为星位上的一次待复工事件，在线、离线及租期截止结算都从追平时刻处理。[生产流水](../Source/GalaxyHavenServer/Private/Players/GHFarmStore.cpp)与角色、家园变更一起提交或回滚。
-- [经营入口](../Source/GalaxyHavenGameplay/Private/Economy/GHCommerce.cpp)下发工时和雇工费，复核服务站、权限与版本。[交易规则](../Source/GalaxyHavenServer/Private/Economy/GHMarketTrade.cpp)校验报价并试算钱货。[市场存储](../Source/GalaxyHavenServer/Private/Players/GHMarketStore.cpp)按订单或区域查询，条件更新和角色写入共用事务。成功后才发布余额与背包。
+- [经营入口](../Source/GalaxyHavenGameplay/Private/Economy/GHCommerce.cpp)下发工时和雇工费。市场与协作共用[服务站校验](../Source/GalaxyHavenGameplay/Private/Players/GHPlayerService.cpp)，统一检查登船状态、动作和资产版本。[交易规则](../Source/GalaxyHavenServer/Private/Economy/GHMarketTrade.cpp)校验报价并试算钱货。[市场存储](../Source/GalaxyHavenServer/Private/Players/GHMarketStore.cpp)先独立记录已到期挂单。交易与角色写入在同一事务中完成。市场、协作和星港共用[结算发布](../Source/GalaxyHavenGameplay/Private/Players/GHCharacterRecord.cpp)，只发布已提交的资产。
 
 ### 银河协作与边境争夺
 

@@ -1,8 +1,12 @@
 #include "Galaxy/GHGalaxySubsystem.h"
+#include "Galaxy/GHServerTime.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Galaxy/GHGalaxyHost.h"
 #include "Engine/World.h"
 #include "TimerManager.h"
+
+GH::Time::FClock GH::Time::Clock;
+GH::Time::FCalendar GH::Time::Calendar;
 
 void UGHGalaxySubsystem::OnWorldBeginPlay(UWorld& InWorld)
 {
@@ -65,6 +69,6 @@ void UGHGalaxySubsystem::AdvanceGalaxy()
 {
     auto& Homes = Host->Homes;
     if (!Homes.Names.IsEmpty() || (GH::Home::LoadRegistry.IsBound() && GH::Home::LoadRegistry.Execute(Host->Seed, Homes)))
-        Homes.Advance(FDateTime::UtcNow().ToUnixTimestamp());
+        Homes.Advance(GH::Time::Now());
     if (GH::Coop::Read.IsBound()) Host->AdvanceCoop();
 }

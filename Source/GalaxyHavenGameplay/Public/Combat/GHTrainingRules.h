@@ -4,7 +4,8 @@
 #include "Settings/GHRuleDefaults.h"
 #include "GHTrainingRules.generated.h"
 
-class AGHPlanetCharacter;
+struct FGHMonsterDefinition;
+
 USTRUCT()
 struct FGHGuardRules
 {
@@ -20,17 +21,25 @@ struct FGHGuardRules
     UPROPERTY() int32 InitialPoise = GH::Defaults::InitialPoise;
     UPROPERTY() int32 PoiseDamage = GH::Defaults::PoiseDamage;
 
+    static FGHGuardRules Read(const UWorld* World);
     bool Valid() const;
     bool Covers(FVector Up, FVector Forward, FVector Incoming) const;
 };
 
-// 反击只提供攻击方的规则。护甲是否穿戴、格挡和闪避仍由角色在接触时判断。
+struct FGHPracticeDefense
+{
+    FGHGuardRules Guard;
+    int32 ArmorDefense;
+};
+
+// 野怪只提供威力。训练兽仅在练习模式下锁定额外的防御参数。
 struct FGHCounterInput
 {
     int32 Power = 0;
-    FGHGuardRules Guard;
-    TOptional<int32> PracticeArmor; // 仅练习模式有值，零护甲也是有效配置。
+    TOptional<FGHPracticeDefense> Practice;
     int32 Volley = 0;
+
+    static FGHCounterInput Training(const UWorld* World, const FGHMonsterDefinition* Monster);
 };
 
 USTRUCT()
@@ -44,6 +53,7 @@ struct FGHMultiHitRules
     UPROPERTY() FIntPoint Second = FIntPoint(GH::Defaults::SecondStartMs, GH::Defaults::SecondEndMs);
     UPROPERTY() int32 Power = GH::Defaults::Power;
 
+    static FGHMultiHitRules Read(const UWorld* World);
     bool Valid() const;
 };
 
@@ -58,16 +68,6 @@ public:
     UPROPERTY(Config) FGHMultiHitRules MultiHit;
 
     static bool PracticeEnabled();
-};
-
-// 动作启动时复制当前世界生效值，反击力在预警时按怪物定义锁定。
-struct FGHTrainingSnapshot
-{
-    FGHGuardRules Guard;
-    FGHMultiHitRules MultiHit;
-    int32 CounterPower;
-    int32 ArmorDefense;
-    explicit FGHTrainingSnapshot(const UWorld* World);
 };
 
 UENUM()

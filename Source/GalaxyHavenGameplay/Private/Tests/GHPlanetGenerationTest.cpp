@@ -30,6 +30,9 @@ bool FGHPlanetCatalogTest::RunTest(const FString&)
         !Published->CanFly(Hub->Id, TEXT("C1")));
     TestTrue(TEXT("边境星争夺不开放普通降落和跨星航班"), !Published->Find(TEXT("F1")) &&
         !Published->StartSite(TEXT("F1"), false) && !Published->CanFly(TEXT("C"), TEXT("F1")));
+    TestTrue(TEXT("货运站仅限主星和可达资源星"), Published->IsFreightStop(Hub->Id) &&
+        Published->IsFreightStop(Site->Id) && !Published->IsFreightStop(TEXT("F1")) &&
+        !Published->IsFreightStop(TEXT("H1")) && !Published->IsFreightStop(TEXT("H2")));
     TestTrue(TEXT("测试家园仅在开发配置启用时可访问"), Home ?
         Home->Role == EGHPlanetRole::TestHome && Published->CanFly(Hub->Id, Home->Id, true) :
         !Published->StartSite(TEXT("H1"), false) && !Published->CanFly(Hub->Id, TEXT("H1"), true));
@@ -68,7 +71,8 @@ bool FGHPlanetCatalogTest::RunTest(const FString&)
     Extra.Id = TEXT("B2");
     TestTrue(TEXT("复制铜丘定义并改星位即可复用模板、策略和物种"), Draft->Validate(Names).IsEmpty() &&
         Draft->StartSite(Extra.Id, false) == &Extra && Extra.Streaming == TEXT("Wide") &&
-        Draft->CanFly(Hub->Id, Extra.Id) && Draft->CanFly(Extra.Id, Hub->Id) && !Draft->CanFly(Site->Id, Extra.Id) &&
+        Draft->IsFreightStop(Extra.Id) && Draft->CanFly(Hub->Id, Extra.Id) &&
+        Draft->CanFly(Extra.Id, Hub->Id) && !Draft->CanFly(Site->Id, Extra.Id) &&
         Extra.WildMonsterIds == TArray<int32>{6102} && Extra.Allows(TEXT("CopperHill"), Extra.DiameterFor(3141)) &&
         Extra.Allows(TEXT("CopperHill"), 400) && Extra.Allows(TEXT("CopperHill"), 600) &&
         !Extra.Allows(TEXT("CopperHill"), 399) && !Extra.Allows(TEXT("CopperHill"), 601));

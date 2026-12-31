@@ -1,11 +1,10 @@
 #include "Economy/GHCommerce.h"
+#include "Galaxy/GHServerTime.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Galaxy/GHGalaxyHost.h"
 #include "Galaxy/GHPlayerIdentity.h"
 #include "Home/GHHome.h"
-#include "Planet/GHHomeScene.h"
-#include "Planet/GHPlanetCharacter.h"
 #include "Players/GHCharacterRecord.h"
 
 GH::Commerce::FRead GH::Commerce::Read;
@@ -18,17 +17,14 @@ UGHCommerceComponent::UGHCommerceComponent()
 
 int64 UGHCommerceComponent::Now() const
 {
-    return ClockOffset ? int64(ClockOffset + FPlatformTime::Seconds()) : FDateTime::UtcNow().ToUnixTimestamp();
+    return ClockOffset ? int64(ClockOffset + FPlatformTime::Seconds()) : GH::Time::Now();
 }
 
 void UGHCommerceComponent::Request(FGHCommerceRequest Intent)
 {
     const auto* PC = Cast<AGHInventoryPlayerController>(GetOwner());
     if (!PC || GetNetMode() != NM_Client || bWaiting) return;
-    const auto& Bag = PC->Inventory->GetSnapshot();
-    Intent.Inventory = Bag.Revision;
-    Intent.Layout = Bag.Layout.Version;
-    Intent.Journal = PC->Session->State().Revision;
+    Intent.Assets = PC->AssetVersion();
     bWaiting = true;
     ServerRequest(Intent);
 }
@@ -54,27 +50,19 @@ void UGHCommerceComponent::ServerRequest_Implementation(const FGHCommerceRequest
     const auto Terms = State && State->Planet().Role() == EGHPlanetRole::Home ? FGHFarmTerms::Current() : FGHFarmTerms{};
     const auto Reply = [&](const FText& Message)
     {
-        ClientResult(Rows, Terms, Message, FDateTime::UtcNow().ToUnixTimestamp());
+        ClientResult(Rows, Terms, Message, GH::Time::Now());
     };
     auto* Host = FGHGalaxyHost::For(*GetWorld());
-    const auto* Slot = Host ? Host->Players.Find(PC->PlayerSlot) : nullptr;
-    auto* Pawn = PC->GetPawn<AGHPlanetCharacter>();
-    const auto* Station = AGHFieldStation::StationAt(*GetWorld(), EGHStationSite::Service);
-    auto& Session = *PC->Session;
-    const auto& Live = Session.State();
-    if (!Slot || Slot->Online.Get() != PC || Slot->Flight.Id.IsValid() || PC->bWriteFailed || !Session.IsBound() || !State ||
-        Slot->Current != State->GetChart().Generation.PlanetId || !State->Planet().Scene() ||
-        !State->Planet().Scene()->IsReady() || !IsValid(Pawn) || Pawn->GetController() != PC ||
-        Pawn->Health() <= 0 || !IsValid(Station) || Station != Live.Camp.Get() || !Station->InReach(*Pawn))
+    const auto* Slot = Host ? Host->ActiveSlot(*PC, State) : nullptr;
+    if (!Slot || !PC->AtService())
         return Reply(INVTEXT("请靠近公共服务站并重新打开面板。"));
 
-    auto& Inventory = *PC->Inventory;
-    const auto& Bag = Inventory.GetSnapshot();
     const bool bRefresh = Intent.Action == A::Refresh;
-    if (!bRefresh && (Pawn->Ranged().DrawingBow() || !Pawn->Actions().Allows(EGHMotion::Interact) ||
-        Intent.Journal != Live.Revision || Intent.Inventory != Bag.Revision || Intent.Layout != Bag.Layout.Version))
+    if (!bRefresh && !PC->CanCommitService(Intent.Assets))
         return Reply(INVTEXT("角色或库存状态已变化，请刷新后重试。"));
 
+    auto& Session = *PC->Session;
+    auto& Inventory = *PC->Inventory;
     const auto Role = State->Planet().Role();
     if (Role == EGHPlanetRole::Home)
     {
@@ -83,7 +71,7 @@ void UGHCommerceComponent::ServerRequest_Implementation(const FGHCommerceRequest
         if (Intent.Action != A::Farm || !FGHCharacterRecord::Write.IsBound())
             return Reply(INVTEXT("当前无法经营家园。"));
         if (Intent.FarmTerms != Terms) return Reply(INVTEXT("经营条件已更新，请核对后重试。"));
-        const FString Error = Session.TendFarm(Inventory, Intent.FarmAction, FDateTime::UtcNow().ToUnixTimestamp());
+        const FString Error = Session.TendFarm(Inventory, Intent.FarmAction, GH::Time::Now());
         if (!Error.IsEmpty()) return Reply(FText::FromString(Error));
         if (GH::Players::CommitCharacter(PC)) Reply(INVTEXT("家园经营已更新。"));
         return;
@@ -97,14 +85,13 @@ void UGHCommerceComponent::ServerRequest_Implementation(const FGHCommerceRequest
     bool bSettled = false;
     if (!bRefresh)
     {
-        auto Record = Slot->Capture(Session, Bag, Inventory.Ammunition(), Live);
+        const auto& Live = Session.State();
+        auto Record = Slot->Capture(Session, Inventory.GetSnapshot(), Inventory.Ammunition(), Live);
         const auto Error = GH::Commerce::Trade.Execute(Host->Seed, PC->PlayerSlot, Slot->Current, Intent, Record, Live);
         if (Error.IsEmpty())
         {
             bSettled = true;
-            PC->MarkCharacterSaved(Record.Bag, Record.Journal);
-            Session.PublishSettlement(Record.Journal);
-            Inventory.PublishSavedLayout(MoveTemp(Record.Bag));
+            PC->PublishSettlement(MoveTemp(Record));
             if (Intent.Action == A::Ship) Message = INVTEXT("已付货款及运费，到站后请在本站市场签收。");
             else if (Intent.Action == A::Receive) Message = INVTEXT("已签收。");
             else Message = INVTEXT("交易已结算。");

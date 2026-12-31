@@ -64,6 +64,13 @@ bool UGHPlanetCatalog::CanFly(const FString& From, const FString& To, bool bTest
     return A->Role == EGHPlanetRole::Hub || B->Role == EGHPlanetRole::Hub;
 }
 
+bool UGHPlanetCatalog::IsFreightStop(const FString& Id) const
+{
+    const auto* Site = Find(Id);
+    return Site && (Site->Role == EGHPlanetRole::Hub ||
+        (Site->Role == EGHPlanetRole::Resource && CanFly(DefaultId, Id)));
+}
+
 bool FGHStreamingRadii::Valid() const
 {
     return CoreM > 0 && CacheM <= MaxCacheM &&

@@ -27,6 +27,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHHomeView
     UPROPERTY() EGHHomeAccess Access = EGHHomeAccess::None;
     UPROPERTY() bool bOwner = false;
     UPROPERTY() bool bExpired = false;
+    UPROPERTY() bool bFrozen = false;
     UPROPERTY() bool bSealPending = false;
     UPROPERTY() bool bFree = true;
     UPROPERTY() bool bCanVisit = false;

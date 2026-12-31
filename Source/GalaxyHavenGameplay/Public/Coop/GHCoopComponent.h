@@ -2,8 +2,10 @@
 
 #include "Components/ActorComponent.h"
 #include "Coop/GHExpedition.h"
+#include "Galaxy/GHServerTime.h"
 #include "Coop/GHGuild.h"
 #include "Coop/GHFrontier.h"
+#include "Galaxy/GHPlayerIdentity.h"
 #include "GHCoopComponent.generated.h"
 
 struct FGHCharacterRecord;
@@ -20,9 +22,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHCoopIntent
     UPROPERTY() int32 Material = INDEX_NONE;
     UPROPERTY() int32 Quantity = 0;
     UPROPERTY() int64 Revision = 0;
-    UPROPERTY() int32 Journal = 0;
-    UPROPERTY() int32 Inventory = 0;
-    UPROPERTY() int32 Layout = 0;
+    UPROPERTY() FGHAssetVersion Assets;
 };
 
 // 每个主题各有一份权威状态和版本，发给本人前仅填充当前主题可见的字段。
@@ -36,7 +36,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHCoopState
     FGuid Boot;
     int64 OriginMs = 0;
     bool bInterrupted = false;
-    void StartClock(const GH::Coop::FBootClock& Clock, int64 Utc);
+    void StartClock(const GH::Time::FBootClock& Clock, int64 Utc);
     int64 TimeAt(int64 Millis) const { return (OriginMs + Millis) / 1000; }
     int64 ServerTime() const;
     bool Advance(EGHCoopTopic Topic, int64 Now);
@@ -53,8 +53,6 @@ struct GALAXYHAVENGAMEPLAY_API FGHCoopState
 
 namespace GH::Coop
 {
-    DECLARE_DELEGATE_RetVal(FBootClock, FClock);
-    extern GALAXYHAVENGAMEPLAY_API FClock Clock;
     DECLARE_DELEGATE_RetVal_ThreeParams(bool, FRead, uint32, EGHCoopTopic, FGHCoopState&);
     DECLARE_DELEGATE_RetVal_SevenParams(bool, FWrite, uint32, EGHCoopTopic, FGHCoopState&, int32,
         const FContext&, const FEffect&, FGHCharacterRecord*);

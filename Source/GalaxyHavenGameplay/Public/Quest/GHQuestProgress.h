@@ -17,6 +17,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHQuestProgress : public FGHQuestTerms
     UPROPERTY(NotReplicated) int32 LastGatherOperation = 0;
     UPROPERTY() int32 Progress = 0;
     bool Settled() const { return Stage == EGHQuest::Claimed || Stage == EGHQuest::Returned; }
+    int32 FreightQuantity() const { return Kind == EGHQuestKind::Freight && Stage == EGHQuest::Ready ? Target : 0; }
     bool ReturnDue() const;
     bool CanDeliverAt(const FString& PlanetId) const;
 

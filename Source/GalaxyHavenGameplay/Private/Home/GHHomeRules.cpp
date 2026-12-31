@@ -14,6 +14,7 @@ namespace GH::Home
 
     void FDeed::Seal()
     {
+        bFrozen = false;
         bSealed = true;
         bSealPending = false;
         Gate.Reset();
@@ -24,7 +25,7 @@ namespace GH::Home
 
     bool FDeed::Allows(const FString& Name, EGHHomeRight Right, int64 Now) const
     {
-        return !Name.IsEmpty() && !Owner.IsEmpty() && !Expired(Now) &&
+        return Now > 0 && !bFrozen && !Name.IsEmpty() && !Owner.IsEmpty() && !Expired(Now) &&
             Permits(Name == Owner, Name == Guest ? Access : EGHHomeAccess::None, Right);
     }
 
@@ -42,7 +43,8 @@ namespace GH::Home
                 !Definition.Templates.ContainsByPredicate([&](const FString& Key)
                 { return Key.Equals(TemplateId, ESearchCase::CaseSensitive); })) return false;
         }
-        else if (Name != Site.Owner || (Action == A::Recover ? !Site.bSealed : Site.Expired(Now))) return false;
+        else if (Name != Site.Owner || (Site.bFrozen && Action != A::Release) ||
+            (Action == A::Recover ? !Site.bSealed : Site.Expired(Now))) return false;
 
         switch (Action)
         {

@@ -338,13 +338,8 @@ void AGHTrainingBeast::SensePlayers()
 
 FGHCounterInput AGHTrainingBeast::CounterInput() const
 {
-    auto Rules = Warning ? *Warning : FGHTrainingSnapshot(GetWorld());
-    if (!Warning)
-    {
-        if (const auto* Monster = Definition()) Rules.CounterPower = Monster->Power;
-    }
-    FGHCounterInput Input{Rules.CounterPower, Rules.Guard, {}, VolleyCount};
-    if (UGHTrainingRules::PracticeEnabled()) Input.PracticeArmor = Rules.ArmorDefense;
+    auto Input = Warning ? *Warning : FGHCounterInput::Training(GetWorld(), Definition());
+    Input.Volley = VolleyCount;
     return Input;
 }
 
@@ -358,7 +353,7 @@ void AGHTrainingBeast::StartWarning()
         Warned.Reset();
         return;
     }
-    Warning.Emplace(GetWorld()).CounterPower = Monster->Power;
+    Warning = FGHCounterInput::Training(GetWorld(), Monster);
 }
 
 void AGHTrainingBeast::Retaliate()

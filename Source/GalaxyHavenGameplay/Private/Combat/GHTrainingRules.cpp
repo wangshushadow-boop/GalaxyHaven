@@ -1,5 +1,6 @@
 #include "Combat/GHTrainingRules.h"
 #include "Action/GHActions.h"
+#include "Combat/GHMonsterDefinition.h"
 #include "Combat/GHWeaponProfiles.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
@@ -8,13 +9,13 @@
 #include "Misc/CommandLine.h"
 #include <gametools/combat/damage.hpp>
 #include <gametools/combat/hit_window.hpp>
+#include <type_traits>
 
 namespace GH::Melee
 {
     using P = EGHParam;
 
-    template<class G, class S, class F>
-    static void VisitTraining(G& Guard, S& Swing, F&& Field)
+    static void VisitGuard(auto& Guard, auto Field)
     {
         Field(P::GuardDurationMs,Guard.DurationMs);
         Field(P::ParryMs,Guard.ParryMs);
@@ -25,6 +26,10 @@ namespace GH::Melee
         Field(P::GuardReductionBp,Guard.ReductionBp);
         Field(P::InitialPoise,Guard.InitialPoise);
         Field(P::PoiseDamage,Guard.PoiseDamage);
+    }
+
+    static void VisitMultiHit(auto& Swing, auto Field)
+    {
         Field(P::Power,Swing.Power);
         Field(P::MultiHitDurationMs,Swing.DurationMs);
         Field(P::MultiHitEvadeMs,Swing.EvadeFromMs);
@@ -34,12 +39,19 @@ namespace GH::Melee
         Field(P::SecondEndMs,Swing.Second.Y);
     }
 
+    static auto ReadFields(auto Value)
+    {
+        return [Value](P Id, auto& Field){ Field = std::remove_reference_t<decltype(Field)>(Value(Id)); };
+    }
+
     void SetBaselines(UGHDebugTuning& Store)
     {
         // 仅接入可由 UE 配置的练习规则。反击力属于怪物业务表，禁止用类默认值覆盖。
         const auto& Config = *GetDefault<UGHTrainingRules>();
         Store.SetBaseline(P::ArmorDefense, Config.ArmorDefense);
-        VisitTraining(Config.Guard, Config.MultiHit, [&](P Id, double Value){ Store.SetBaseline(Id,Value); });
+        const auto Set = [&](P Id, double Value){ Store.SetBaseline(Id,Value); };
+        VisitGuard(Config.Guard, Set);
+        VisitMultiHit(Config.MultiHit, Set);
     }
 
     FString ValidateTiming(TFunctionRef<double(P)> V)
@@ -63,7 +75,8 @@ namespace GH::Melee
     {
         FGHGuardRules Guard;
         FGHMultiHitRules Swing;
-        VisitTraining(Guard, Swing, [&](P Id, auto& Field){ Field = std::remove_reference_t<decltype(Field)>(V(Id)); });
+        VisitGuard(Guard, ReadFields(V));
+        VisitMultiHit(Swing, ReadFields(V));
         if (!Guard.Valid()) return TEXT("招架时间不得超过举盾时长");
         if (!Swing.Valid()) return TEXT("双段窗口须按序、非空、不重叠，闪避和攻击须在总时长内");
         return {};
@@ -98,22 +111,35 @@ namespace GH::Melee
     }
 }
 
-FGHTrainingSnapshot::FGHTrainingSnapshot(const UWorld* World)
+FGHGuardRules FGHGuardRules::Read(const UWorld* World)
 {
-    CounterPower = int32(GH::Debug::Read(World, EGHParam::CounterPower));
-    if (const auto* Store = World ? World->GetSubsystem<UGHDebugTuning>() : nullptr)
+    const auto* Store = World ? World->GetSubsystem<UGHDebugTuning>() : nullptr;
+    if (!Store) return GetDefault<UGHTrainingRules>()->Guard;
+    FGHGuardRules Rules;
+    GH::Melee::VisitGuard(Rules, GH::Melee::ReadFields([Store](EGHParam Id){ return Store->Get(Id); }));
+    return Rules;
+}
+
+FGHMultiHitRules FGHMultiHitRules::Read(const UWorld* World)
+{
+    const auto* Store = World ? World->GetSubsystem<UGHDebugTuning>() : nullptr;
+    if (!Store) return GetDefault<UGHTrainingRules>()->MultiHit;
+    FGHMultiHitRules Rules;
+    GH::Melee::VisitMultiHit(Rules, GH::Melee::ReadFields([Store](EGHParam Id){ return Store->Get(Id); }));
+    return Rules;
+}
+
+FGHCounterInput FGHCounterInput::Training(const UWorld* World, const FGHMonsterDefinition* Monster)
+{
+    FGHCounterInput Input;
+    Input.Power = Monster ? Monster->Power : int32(GH::Debug::Read(World, EGHParam::CounterPower));
+    if (UGHTrainingRules::PracticeEnabled())
     {
-        ArmorDefense = int32(Store->Get(EGHParam::ArmorDefense));
-        GH::Melee::VisitTraining(Guard, MultiHit, [&](EGHParam Id, auto& Field)
-        {
-            Field = std::remove_reference_t<decltype(Field)>(Store->Get(Id));
-        });
-        return;
+        const auto* Store = World ? World->GetSubsystem<UGHDebugTuning>() : nullptr;
+        const int32 Armor = Store ? int32(Store->Get(EGHParam::ArmorDefense)) : GetDefault<UGHTrainingRules>()->ArmorDefense;
+        Input.Practice = FGHPracticeDefense{FGHGuardRules::Read(World), Armor};
     }
-    const auto& Config = *GetDefault<UGHTrainingRules>();
-    Guard = Config.Guard;
-    MultiHit = Config.MultiHit;
-    ArmorDefense = Config.ArmorDefense;
+    return Input;
 }
 
 bool UGHTrainingRules::PracticeEnabled()

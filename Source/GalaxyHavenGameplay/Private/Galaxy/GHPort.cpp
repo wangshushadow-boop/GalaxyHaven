@@ -5,12 +5,12 @@
 #include "Facility/GHFieldStation.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Galaxy/GHGalaxyHost.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "Players/GHCharacterRecord.h"
-#include "Quest/GHQuestCatalog.h"
 
 bool FGHGalaxyHost::PrepareGateTarget(int32 Id, const FString& Planet)
 {
-    if (!GH::Quests::FreightStop(Planet) || !Homes.CanEnter(Id, Planet)) return false;
+    if (!GetDefault<UGHPlanetCatalog>()->IsFreightStop(Planet) || !Homes.CanEnter(Id, Planet)) return false;
     auto* World = Open(Planet);
     if (!World) return false;
     // 空服按需安装地表，只准备常驻站点。已有场景须通过与降落相同的站点检查。
@@ -23,51 +23,46 @@ void UGHPlanetTravel::Port(EGHPortAction Action, const FString& Target, int32 Ma
 {
     if (GetNetMode() != NM_Client || IsBoarding()) return;
     const auto* Game = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    const auto* Session = GetOwner()->FindComponentByClass<UGHPlayerSession>();
-    const auto* Inventory = GetOwner()->FindComponentByClass<UGHInventoryComponent>();
-    const auto* Homes = GetOwner()->FindComponentByClass<UGHHomeComponent>();
-    if (!Game || !Session || !Inventory || !Homes) return;
-    const auto& Bag = Inventory->GetSnapshot();
+    const auto* PC = Cast<AGHInventoryPlayerController>(GetOwner());
+    const auto* Homes = PC ? PC->FindComponentByClass<UGHHomeComponent>() : nullptr;
+    if (!Game || !Homes) return;
     const auto* Site = Homes->Find(Game->GetChart().Generation.PlanetId);
     bWaiting = true;
-    ServerPort(Action, Target, Material, Quantity, Session->State().Revision, Bag.Revision, Bag.Layout.Version,
-        Site ? Site->Revision : 0);
+    ServerPort(Action, Target, Material, Quantity, PC->AssetVersion(), Site ? Site->Revision : 0);
 }
 
 void UGHPlanetTravel::ServerPort_Implementation(EGHPortAction Action, const FString& Target, int32 Material,
-    int32 Quantity, int32 Journal, int32 Bag, int32 Layout, int64 Deed)
+    int32 Quantity, const FGHAssetVersion& Assets, int64 Deed)
 {
     if (bLaunching) return;
     if (Action != EGHPortAction::BuildGate)
-        return ResolvePort(Action, Target, Material, Quantity, Journal, Bag, Layout, Deed);
+        return ResolvePort(Action, Target, Material, Quantity, Assets, Deed);
 
     // 建门可能新开世界。离开网络分发后再校验连接、位置和各项版本，不跨帧持有候选数据。
     bLaunching = true;
     FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateWeakLambda(this,
-        [this, Target, Journal, Bag, Layout, Deed](float)
+        [this, Target, Assets, Deed](float)
         {
             bLaunching = false;
-            ResolvePort(EGHPortAction::BuildGate, Target, INDEX_NONE, 0, Journal, Bag, Layout, Deed);
+            ResolvePort(EGHPortAction::BuildGate, Target, INDEX_NONE, 0, Assets, Deed);
             return false;
         }));
 }
 
 void UGHPlanetTravel::ResolvePort(EGHPortAction Action, const FString& Target, int32 Material,
-    int32 Quantity, int32 Journal, int32 Bag, int32 Layout, int64 Deed)
+    int32 Quantity, FGHAssetVersion Assets, int64 Deed)
 {
     using namespace GH::Transit;
     using A = EGHPortAction;
     auto* PC = Cast<AGHInventoryPlayerController>(GetOwner());
     auto* Host = PC && GetWorld() ? FGHGalaxyHost::For(*GetWorld()) : nullptr;
-    auto* Slot = Host ? Host->Players.Find(PC->PlayerSlot) : nullptr;
-    if (!Slot || Slot->Online.Get() != PC || Host->Worlds.FindRef(Slot->Current).Get() != GetWorld() ||
-        GetNetMode() != NM_DedicatedServer || !AtPort(true) ||
+    const auto* Slot = Host ? Host->ActiveSlot(*PC, GetWorld()->GetGameState<AGHGalaxyGameState>()) : nullptr;
+    if (!Slot || GetNetMode() != NM_DedicatedServer || !AtPort(true) ||
         !GH::Home::Allowed(*PC, EGHHomeRight::Visit) || !FGHCharacterRecord::Write.IsBound())
         return ClientResult(INVTEXT("请在正式星港降落后办理。"));
 
     const auto& Live = PC->Session->State();
-    const auto& Current = PC->Inventory->GetSnapshot();
-    if (!Live.CanAdvance() || Journal != Live.Revision || Bag != Current.Revision || Layout != Current.Layout.Version)
+    if (!Live.CanAdvance() || Assets != PC->AssetVersion())
         return ClientResult(INVTEXT("背包或余额已变化，请重试。"));
 
     auto Next = Live;
@@ -120,7 +115,7 @@ void UGHPlanetTravel::ResolvePort(EGHPortAction Action, const FString& Target, i
 
     int64 Balance = Live.Wallet.Balance;
     if (GH::Economy::ApplyBalance(Balance, -Price) != EGHResult::Success) return ClientResult(INVTEXT("余额不足。"));
-    auto Candidate = Current;
+    auto Candidate = PC->Inventory->GetSnapshot();
     if (Action == A::Load || Action == A::Unload || Action == A::BuildGate)
     {
         using E = GH::Inventory::EChange;
@@ -140,12 +135,14 @@ void UGHPlanetTravel::ResolvePort(EGHPortAction Action, const FString& Target, i
         auto Record = Slot->Capture(*PC->Session, Candidate, PC->Inventory->Ammunition(), Next);
         if (!GH::Home::Save.Execute(Host->Seed, PC->PlayerSlot, Record, GH::Home::FCommit{Changed}))
             return ClientResult(INVTEXT("虫洞保存失败，未扣费。"));
-        PC->MarkCharacterSaved(Record.Bag, Record.Journal);
         *Site = MoveTemp(Changed);
+        PC->PublishSettlement(MoveTemp(Record));
         Host->RefreshHomes();
     }
-    else if (!PC->WriteCharacter(Candidate, Next, true)) return ClientResult(INVTEXT("星港保存失败，未扣费。"));
-    PC->Session->PublishSettlement(Next);
-    PC->Inventory->PublishSavedLayout(MoveTemp(Candidate));
+    else
+    {
+        if (!PC->WriteCharacter(Candidate, Next, true)) return ClientResult(INVTEXT("星港保存失败，未扣费。"));
+        PC->PublishSettlement(MoveTemp(Candidate), Next);
+    }
     ClientResult(INVTEXT("星港操作已完成。"));
 }

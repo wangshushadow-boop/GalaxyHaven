@@ -15,18 +15,19 @@ bool UGHActions::StartTraining(EGHMotion Move, AActor& Actor)
         Pawn.HeldItem() != EGHHeldItem::Empty || !Target || !Target->CanReach(Pawn))
         return false;
 
-    const FGHTrainingSnapshot Rules(GetWorld());
-    const auto& MultiHit = Rules.MultiHit;
+    FGHMultiHitRules MultiHit;
     auto Frame = Next(Move);
     if (Move == EGHMotion::Guard)
     {
-        if (!Rules.Guard.Valid()) return false;
-        Guard = Rules.Guard;
+        const auto Rules = FGHGuardRules::Read(GetWorld());
+        if (!Rules.Valid()) return false;
+        Guard = Rules;
         Frame.DurationMs = Guard.DurationMs;
         Frame.ParryMs = Guard.ParryMs;
     }
     else
     {
+        MultiHit = FGHMultiHitRules::Read(GetWorld());
         if (!MultiHit.Valid()) return false;
         Frame.DurationMs = MultiHit.DurationMs;
         Frame.EvadeFromMs = MultiHit.EvadeFromMs;

@@ -1,7 +1,7 @@
 #include "Coop/GHCoopRuntime.h"
 #include "Galaxy/GHGalaxyHost.h"
 
-void FGHCoopState::StartClock(const GH::Coop::FBootClock& Clock, int64 Utc)
+void FGHCoopState::StartClock(const GH::Time::FBootClock& Clock, int64 Utc)
 {
     if (Revision && Boot.IsValid() && Boot == Clock.Boot && TimeAt(Clock.Millis) >= Updated) return;
 
@@ -13,8 +13,8 @@ void FGHCoopState::StartClock(const GH::Coop::FBootClock& Clock, int64 Utc)
 
 int64 FGHCoopState::ServerTime() const
 {
-    if (!GH::Coop::Clock.IsBound()) return 0;
-    const auto Tick = GH::Coop::Clock.Execute();
+    if (!GH::Time::Clock.IsBound()) return 0;
+    const auto Tick = GH::Time::Clock.Execute();
     if (Tick.Millis < 0 || Tick.Boot != Boot) return 0;
     const int64 Now = TimeAt(Tick.Millis);
     return Now >= Updated ? Now : 0;
@@ -39,13 +39,12 @@ bool FGHCoopState::Advance(EGHCoopTopic Topic, int64 Now)
 
 namespace GH::Coop
 {
-    FClock Clock;
     FRead Read;
     FWrite Write;
 
     static FGHCoopState* Load(FGHGalaxyHost& Host, EGHCoopTopic Topic, FContext& C)
     {
-        if (!Read.IsBound() || !Write.IsBound() || !Clock.IsBound() || Topic > EGHCoopTopic::Frontier) return nullptr;
+        if (!Read.IsBound() || !Write.IsBound() || !GH::Time::Clock.IsBound() || Topic > EGHCoopTopic::Frontier) return nullptr;
         if (auto* State = Host.Coop.Find(Topic))
         {
             C.Now = State->ServerTime();
@@ -53,7 +52,7 @@ namespace GH::Coop
         }
         FGHCoopState Saved;
         if (!Read.Execute(Host.Seed, Topic, Saved)) return nullptr;
-        const auto Tick = Clock.Execute();
+        const auto Tick = GH::Time::Clock.Execute();
         if (Tick.Millis < 0) return nullptr;
         Saved.StartClock(Tick, FDateTime::UtcNow().ToUnixTimestamp());
         C.Now = Saved.TimeAt(Tick.Millis);

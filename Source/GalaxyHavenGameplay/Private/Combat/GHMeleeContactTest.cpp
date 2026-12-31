@@ -506,6 +506,26 @@ bool FGHMeleeContactTest::RunTest(const FString&)
             Moves.AdvanceMelee(Time+250);
             TestTrue(TEXT("非兽目标一刀仅受击一次"), Probe->Health()==100);
             Moves.Clear();
+            // 同一射线模拟区块恢复，箭未推进过。全程飞行需 1 秒，宽限内补查，超时直接回收。
+            for (double Age : {3.01, 2.99})
+            {
+                auto* Arrow = World->SpawnActor<AGHArrow>(Origin, FRotator::ZeroRotator);
+                if (!TestNotNull(TEXT("创建待补查箭矢"), Arrow)) return false;
+                Arrow->Source = FGHArrowSource(*Left);
+                Arrow->Scope = Scope;
+                Arrow->Origin = Origin;
+                Arrow->Range = Arrow->Speed = 1024.f;
+                Arrow->Radius = 20.f;
+                Arrow->StaySeconds = .35f;
+                Arrow->Power = 7;
+                Arrow->Fired = World->GetTimeSeconds() - Age;
+                Arrow->Tick(.01f);
+                if (Age > 3.)
+                    TestTrue(TEXT("超时恢复不能补发伤害"), !IsValid(Arrow) && Probe->Health() == 100);
+                else
+                    TestTrue(TEXT("短暂延迟仍补查全段"), IsValid(Arrow) && Arrow->Stopped() && Probe->Health() == 93);
+                if (IsValid(Arrow)) Arrow->Destroy();
+            }
             Probe->bResetOnSettle = true;
             TestTrue(TEXT("射线命中后目标换代不继承旧命中"), Ray()!=Probe && Probe->Encounter()==2);
             Probe->Hp = 0;

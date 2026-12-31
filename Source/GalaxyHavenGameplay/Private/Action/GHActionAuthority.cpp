@@ -65,7 +65,7 @@ void UGHActions::RaiseSwordGuard()
     if (!Pawn.IsPlayerControlled() || Pawn.HeldItem() != EGHHeldItem::Sword || Active.Instance ||
         GH::Actions::PendingPress(Authoritative) || !Allows(EGHMotion::Guard)) return;
 
-    const auto Rules = FGHTrainingSnapshot(GetWorld()).Guard;
+    const auto Rules = FGHGuardRules::Read(GetWorld());
     if (!Rules.Valid()) return;
     Guard = Rules;
     auto Frame = Next(EGHMotion::Guard);

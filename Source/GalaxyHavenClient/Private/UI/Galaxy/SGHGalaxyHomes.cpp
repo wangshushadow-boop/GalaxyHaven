@@ -52,6 +52,8 @@ TSharedRef<SWidget> SGHGalaxyMap::HomeOptions(const FString& Id)
             Note(TEXT("租约已结束，专服正在保存封存状态，暂不可进入或回收。"), Alert);
             return Stack;
         }
+        if (View->bFrozen)
+            Note(TEXT("专服重启后无法确认剩余租期，家园已冻结。主人可退租，或等到期后回收。"), Alert);
         if (!View->bOwner && !View->bCanVisit)
         {
             Note(View->bExpired ? TEXT("家园已封存，暂不可进入。") : TEXT("已签约，须获主人邀请才能前往。"));
@@ -62,7 +64,7 @@ TSharedRef<SWidget> SGHGalaxyMap::HomeOptions(const FString& Id)
         else if (!View->Until) Note(TEXT("永久产权"));
         else Note(TEXT("到期  ") + FDateTime::FromUnixTimestamp(View->Until).ToString(TEXT("%Y-%m-%d %H:%M UTC")));
     }
-    if (!View->bExpired)
+    if (!View->bExpired && !View->bFrozen)
         Note(TEXT("访客仅参观，协作者可建造与拆除。私人箱子、生产设施和授权由主人管理。"), Muted);
     if (!bHub || (!View->bFree && !View->bOwner)) return Stack;
 
@@ -130,6 +132,7 @@ TSharedRef<SWidget> SGHGalaxyMap::HomeOptions(const FString& Id)
         Note(TEXT("回收后将清空建筑和地形。主星服务站按 J 领取箱内物资，切换工位领取成品或退料。"), Gold);
         Offer(A::Recover, TEXT("回收家园并取回物资"), true);
     }
+    else if (View->bFrozen) Offer(A::Release, TEXT("退租 · 不退还租金"), true);
     else if (View->bFree || View->Until)
     {
         Offer(View->bFree ? A::Rent : A::Renew, FString::Printf(TEXT("%s %d 天 · %d 星币"),
@@ -137,7 +140,7 @@ TSharedRef<SWidget> SGHGalaxyMap::HomeOptions(const FString& Id)
         Offer(A::Buy, FString::Printf(TEXT("买断 · %d 星币"), View->Price), true);
         if (!View->bFree) Offer(A::Release, TEXT("退租 · 不退还租金"), true);
     }
-    if (View->bOwner && !View->bExpired && !View->Peer.IsEmpty())
+    if (View->bOwner && !View->bExpired && !View->bFrozen && !View->Peer.IsEmpty())
     {
         Note(View->Peer + TEXT("    ·    ") + Access, Cyan);
         if (View->Access != EGHHomeAccess::Visitor) Offer(A::Invite, TEXT("设为访客"));

@@ -113,23 +113,24 @@ bool FGHDebugCombatTest::RunTest(const FString&)
             Timing.Stage(1500) == EStage::Full && Timing.Stage(3500) == EStage::Full);
         TestFalse(TEXT("窗口交叠拒绝"),Apply({{P::Power,25},{P::FirstEndMs,241}}).Ok());
         TestFalse(TEXT("招架超出举盾时长"),Apply({{P::ParryMs,601}}).Ok());
-        const FGHTrainingSnapshot Swing(World);
+        const auto Guard = FGHGuardRules::Read(World);
+        const auto Swing = FGHMultiHitRules::Read(World);
         TestTrue(TEXT("反击倍率可关闭"),Apply({{P::RiposteBp,0}}).Ok() &&
-            Swing.Guard.RiposteBp == 5000 && FGHTrainingSnapshot(World).Guard.RiposteBp == 0);
+            Guard.RiposteBp == 5000 && FGHGuardRules::Read(World).RiposteBp == 0);
         TestTrue(TEXT("恢复反击倍率"),Apply({{P::RiposteBp,0,true}}).Ok());
         TestTrue(TEXT("下一招生效"),Apply({{P::Power,25}}).Ok());
-        TestEqual(TEXT("当前攻击仍按旧快照"),Swing.MultiHit.Power,20);
-        TestEqual(TEXT("新动作读取本局覆盖"),FGHTrainingSnapshot(World).MultiHit.Power,25);
+        TestEqual(TEXT("当前攻击仍按旧快照"),Swing.Power,20);
+        TestEqual(TEXT("新动作读取本局覆盖"),FGHMultiHitRules::Read(World).Power,25);
         TestEqual(TEXT("类默认值不变"),GetDefault<UGHTrainingRules>()->MultiHit.Power,20);
         TestTrue(TEXT("恢复配置"),Apply({{P::Power,0,true}}).Ok());
-        TestEqual(TEXT("恢复本局配置"),FGHTrainingSnapshot(World).MultiHit.Power,20);
+        TestEqual(TEXT("恢复本局配置"),FGHMultiHitRules::Read(World).Power,20);
         const double Power = GH::Debug::Read(nullptr, P::CounterPower);
         Store->SetBaseline(P::CounterPower, Power + 1.);
         TestEqual(TEXT("训练服不能反写怪物表的反击力"),Store->Baseline(P::CounterPower),Power);
         TestTrue(TEXT("本局覆盖生效"),Apply({{P::CounterPower,Power == 7. ? 8. : 7.}}).Ok());
-        TestEqual(TEXT("新预警按世界读取反击力"),FGHTrainingSnapshot(World).CounterPower,Power == 7. ? 8 : 7);
+        TestEqual(TEXT("新预警按世界读取反击力"),FGHCounterInput::Training(World, nullptr).Power,Power == 7. ? 8 : 7);
         TestTrue(TEXT("撤下反击力覆盖"),Apply({{P::CounterPower,0,true}}).Ok());
-        TestEqual(TEXT("恢复到业务表基线"),FGHTrainingSnapshot(World).CounterPower,int32(Power));
+        TestEqual(TEXT("恢复到业务表基线"),FGHCounterInput::Training(World, nullptr).Power,int32(Power));
     }
     World->DestroyWorld(false);
     return true;

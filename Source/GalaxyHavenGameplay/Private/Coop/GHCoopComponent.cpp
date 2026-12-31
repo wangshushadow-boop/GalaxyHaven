@@ -2,27 +2,20 @@
 #include "Coop/GHCoopRuntime.h"
 #include "Economy/GHTradePlans.h"
 #include "Engine/World.h"
-#include "Facility/GHFieldStation.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Galaxy/GHGalaxyHost.h"
-#include "Galaxy/GHPlanetTravel.h"
-#include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Players/GHCharacterRecord.h"
 
 namespace GH::Coop
 {
-    static FGHPlayerSlot* Identify(FGHGalaxyHost& Host, const AGHInventoryPlayerController& PC, FContext& C)
+    static const FGHPlayerSlot* Identify(const FGHGalaxyHost& Host, const AGHInventoryPlayerController& PC, FContext& C)
     {
-        const auto* World = PC.GetWorld();
-        const auto* Game = World->GetGameState<AGHGalaxyGameState>();
+        const auto* Game = PC.GetWorld()->GetGameState<AGHGalaxyGameState>();
+        const auto* Slot = Host.ActiveSlot(PC, Game);
+        if (!Slot) return nullptr;
         const int32 Id = PC.AuthenticatedSlot();
-        auto* Slot = Host.Players.Find(Id);
         const auto& Names = Host.Homes.Names;
-        if (!Game || !Game->Planet().Scene() || !Game->Planet().Scene()->IsReady() ||
-            !Slot || Slot->Online.Get() != &PC || Slot->Flight.Id.IsValid() ||
-            !Names.IsValidIndex(Id) || Slot->Current != Game->GetChart().Generation.PlanetId ||
-            Host.Worlds.FindRef(Slot->Current).Get() != World || Game->GetChart().HasTestHome()) return nullptr;
         C.Me = Names[Id];
         if (Names.Num() == 2) C.Peer = Names[1 - Id];
         C.Planet = Slot->Current;
@@ -105,9 +98,7 @@ void UGHCoopComponent::Request(EGHCoopTopic Topic, uint8 Action, int32 Material,
     Intent.Material = Material;
     Intent.Quantity = Quantity;
     Intent.Revision = View.Revision;
-    Intent.Journal = PC->Session->State().Revision;
-    Intent.Inventory = PC->Inventory->GetSnapshot().Revision;
-    Intent.Layout = PC->Inventory->GetSnapshot().Layout.Version;
+    Intent.Assets = PC->AssetVersion();
     bWaiting = true;
     ServerRequest(Intent);
 }
@@ -143,18 +134,11 @@ void UGHCoopComponent::ServerRequest_Implementation(const FGHCoopIntent& Intent)
     const auto Topic = Intent.Topic;
     FContext C;
     auto* Host = FGHGalaxyHost::For(*GetWorld());
-    auto* Slot = Host ? Identify(*Host, *PC, C) : nullptr;
-    auto* Pawn = PC->GetPawn<AGHPlanetCharacter>();
-    const auto* Travel = PC->FindComponentByClass<UGHPlanetTravel>();
-    const auto* Station = AGHFieldStation::StationAt(*GetWorld(), EGHStationSite::Service);
-    auto& Session = *PC->Session;
-    const auto& Log = Session.State();
-    const auto& Bag = PC->Inventory->GetSnapshot();
-    if (!Slot || !IsValid(Pawn) || Pawn->GetController() != PC || Pawn->Health() <= 0 ||
-        !Session.IsBound() || PC->bWriteFailed || !Travel || Travel->IsBoarding() ||
-        !IsValid(Station) || Station != Log.Camp.Get() || !Station->InReach(*Pawn))
+    const auto* Slot = Host ? Identify(*Host, *PC, C) : nullptr;
+    if (!Slot || !PC->AtService())
         return ClientResult(Topic, {}, {}, {}, 0, INVTEXT("请在主星或资源星服务站重新连接。"));
 
+    const auto& Log = PC->Session->State();
     C.bShip = Log.Ship.bOwned;
     auto* Live = Synchronize(*Host, Topic, C);
     const int32 Id = PC->AuthenticatedSlot();
@@ -176,8 +160,7 @@ void UGHCoopComponent::ServerRequest_Implementation(const FGHCoopIntent& Intent)
 
     if (!Intent.Action) return Reply(FText::GetEmpty());
     if (Intent.Action == uint8(EExpedition::Defeat) || Intent.Revision != Live->PublicRevision(Topic) ||
-        Intent.Journal != Log.Revision || Intent.Inventory != Bag.Revision || Intent.Layout != Bag.Layout.Version ||
-        Pawn->Ranged().DrawingBow() || !Pawn->Actions().Allows(EGHMotion::Interact))
+        !PC->CanCommitService(Intent.Assets))
         return Reply(INVTEXT("状态已变化或当前无法交互，请核对后重试。"));
 
     auto Next = *Live;
@@ -190,7 +173,8 @@ void UGHCoopComponent::ServerRequest_Implementation(const FGHCoopIntent& Intent)
     TOptional<FGHCharacterRecord> Assets;
     if (Effect.ChangesAssets())
     {
-        auto& Record = Assets.Emplace(Slot->Capture(Session, Bag, PC->Inventory->Ammunition(), Log));
+        const auto& Inventory = *PC->Inventory;
+        auto& Record = Assets.Emplace(Slot->Capture(*PC->Session, Inventory.GetSnapshot(), Inventory.Ammunition(), Log));
         int64 Balance = Log.Wallet.Balance;
         if (!Log.CanAdvance() || GH::Economy::ApplyBalance(Balance, Effect.Coins) != EGHResult::Success)
             return Reply(INVTEXT("余额不足或超过上限。"));
@@ -201,11 +185,6 @@ void UGHCoopComponent::ServerRequest_Implementation(const FGHCoopIntent& Intent)
     }
     if (!Commit(*Host, Topic, *Live, Next, Id, C, Effect, Assets ? &Assets.GetValue() : nullptr))
         return Reply(INVTEXT("保存失败，未结算，请重试。"));
-    if (Assets)
-    {
-        PC->MarkCharacterSaved(Assets->Bag, Assets->Journal);
-        Session.PublishSettlement(Assets->Journal);
-        PC->Inventory->PublishSavedLayout(MoveTemp(Assets->Bag));
-    }
+    if (Assets) PC->PublishSettlement(MoveTemp(*Assets));
     Reply(INVTEXT("操作已完成。"));
 }

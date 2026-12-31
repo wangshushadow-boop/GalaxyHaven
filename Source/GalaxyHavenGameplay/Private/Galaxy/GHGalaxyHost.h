@@ -20,6 +20,7 @@ struct FGHPlanetHold
 };
 
 struct FGHCharacterRecord;
+class AGHGalaxyGameState;
 
 struct FGHPlayerSlot
 {
@@ -69,6 +70,7 @@ struct FGHGalaxyHost
     TMap<int32, FGHPlayerSlot> Players;
 
     static int32 ListeningPort(const UWorld& World);
+    const FGHPlayerSlot* ActiveSlot(const AGHInventoryPlayerController& Player, const AGHGalaxyGameState* Game) const;
     UWorld* Open(const FString& Planet, const FString& NewTemplate = {});
     bool PrepareGateTarget(int32 Id, const FString& Planet);
     static FGHGalaxyHost* For(const UWorld& World);

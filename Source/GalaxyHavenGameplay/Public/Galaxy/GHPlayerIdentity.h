@@ -1,12 +1,26 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "GHPlayerIdentity.generated.h"
 
 class AActor;
 struct FGHInventorySnapshot;
 struct FGHJournal;
 class UNetConnection;
 class APlayerController;
+
+// 角色、物资与格位可独立变化。一次柜台操作必须基于同一份预览。
+USTRUCT()
+struct GALAXYHAVENGAMEPLAY_API FGHAssetVersion
+{
+    GENERATED_BODY()
+    FGHAssetVersion() = default;
+    FGHAssetVersion(const FGHJournal& Log, const FGHInventorySnapshot& Bag);
+    UPROPERTY() int32 Journal = 0;
+    UPROPERTY() int32 Inventory = 0;
+    UPROPERTY() int32 Layout = 0;
+    bool operator==(const FGHAssetVersion&) const = default;
+};
 
 namespace GH::Players
 {

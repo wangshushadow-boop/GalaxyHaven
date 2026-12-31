@@ -68,6 +68,10 @@ bool FGHHomeRightsTest::RunTest(const FString&)
             Act(A::Rent, Earlier) && Balance == 800 && Deed.Allows(Owner, R::Manage, Earlier) &&
             !Deed.Allows(Friend, R::Visit, Earlier));
     }
+    Deed.bFrozen = true;
+    TestTrue(TEXT("租期不可核实时拒绝进入、续租、买断和授权，允许主人主动退租"),
+        !Deed.Allows(Owner, R::Visit, 30) && !Act(A::Renew, 30) && !Act(A::Buy, 30) &&
+        !Act(A::Invite, 30) && Act(A::Release, 30) && !Deed.bFrozen && Deed.bSealed);
     return true;
 }
 #endif

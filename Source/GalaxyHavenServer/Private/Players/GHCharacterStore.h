@@ -2,6 +2,7 @@
 
 #include "SQLiteDatabase.h"
 #include "Home/GHHomeStore.h"
+#include "Players/GHBootClock.h"
 
 struct FGHCharacterRecord;
 struct FGHCommerceRequest;
@@ -20,9 +21,11 @@ public:
     ~FGHCharacterStore()
     {
         if (!Galaxy) return;
+        Calendar.Stop(Database);
         Expiries.Close();
         Database.Close();
     }
+    int64 ServerSeconds() const { return Calendar.Now(); }
     bool Read(uint32 Seed, int32 Slot, FGHCharacterRecord& Out);
     bool Write(uint32 Seed, int32 Slot, FGHCharacterRecord Record);
     bool SealHome(const GH::Home::FDeed& Site);
@@ -44,8 +47,10 @@ private:
     bool ChangedOne();
     bool CommitChange(uint32 Seed, int32 Slot, FGHCharacterRecord* Record, TFunction<bool()> Change = {});
     bool WriteFarmEvents(int32 Slot, const FGHCharacterRecord& Record);
-    bool OpenMarket(uint32 Seed, int32 Slot);
-    bool bMarketReady = false;
+    bool CreateMarket(bool bInterrupted);
+    bool CreateHomes(bool bInterrupted);
+    bool OpenMarket(uint32 Seed, int32 Slot, int64 Now);
+    GH::Time::FServerCalendar Calendar;
     bool WriteRow(int32 Slot, FGHCharacterRecord& Record);
     bool OpenHomeExpiry(const FString& File);
     FSQLiteDatabase Database;

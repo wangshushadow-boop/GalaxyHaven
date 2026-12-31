@@ -130,13 +130,16 @@ void AGHArrow::Tick(float DeltaSeconds)
         return;
     }
 
-    const float End = FMath::Min(Range,float((GetWorld()->GetTimeSeconds()-Fired)*Speed));
-    if (End <= Travel) return;
-    if (!Source.Get())
+    // 区块暂未就绪时允许补查。超过全程飞行时间加宽限后直接回收，不能在恢复帧补发伤害。
+    constexpr double GraceSeconds = 2.;
+    const double Age = GetWorld()->GetTimeSeconds() - Fired;
+    if (!Source.Get() || Speed <= 0.f || Age >= double(Range) / Speed + GraceSeconds)
     {
         Destroy();
         return;
     }
+    const float End = FMath::Min(Range, float(Age * Speed));
+    if (End <= Travel) return;
     // 暂停时不更新 Travel。恢复后从上个安全位置补查整段，不能跳过途中障碍。
     if (!GH::Archery::EnsureShot(*GetWorld(), GetActorLocation(), Direction, End - Travel, Radius)) return;
     TGuardValue<bool> Tracing(bTracing, true);

@@ -80,6 +80,7 @@ bool FGHCharacterStore::Open(uint32 Seed)
         !Database.Open(*File, ESQLiteDatabaseOpenMode::ReadWriteCreate)) return false;
     // 一个星系同时只允许一个写入进程，避免两服各自从旧余额开始结算。
     FSQLitePreparedStatement Lock;
+    bool bInterrupted = false;
     if (!Lock.Create(Database, TEXT("PRAGMA locking_mode=EXCLUSIVE"), ESQLitePreparedStatementFlags::None) ||
         Lock.Step(nullptr) != ESQLitePreparedStatementStepResult::Row || !Lock.Destroy() ||
         !Database.Execute(TEXT("PRAGMA synchronous=FULL")) ||
@@ -89,7 +90,8 @@ bool FGHCharacterStore::Open(uint32 Seed)
             TEXT("revision INTEGER NOT NULL,seq INTEGER NOT NULL,action TEXT NOT NULL,at_sec INTEGER NOT NULL,")
             TEXT("batch INTEGER NOT NULL,input INTEGER NOT NULL,output INTEGER NOT NULL,cost INTEGER NOT NULL,")
             TEXT("recovery INTEGER NOT NULL,PRIMARY KEY(player,planet,revision,seq)) WITHOUT ROWID")) ||
-        !OpenHomeExpiry(File) || !Database.Execute(TEXT("COMMIT")))
+        !OpenHomeExpiry(File) || !Calendar.Start(Database, bInterrupted) ||
+        !CreateHomes(bInterrupted) || !CreateMarket(bInterrupted) || !Database.Execute(TEXT("COMMIT")))
     {
         if (Lock.IsValid()) Lock.Destroy();
         if (Expiries.IsValid()) Expiries.Close();

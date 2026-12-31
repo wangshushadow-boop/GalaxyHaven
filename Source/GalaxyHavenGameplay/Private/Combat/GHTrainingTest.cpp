@@ -662,7 +662,7 @@ bool FGHTrainingTest::RunTest(const FString&)
             const double Armor = Tuning->Baseline(EGHParam::ArmorDefense);
             ON_SCOPE_EXIT { Tuning->SetBaseline(EGHParam::ArmorDefense, Armor); };
             Tuning->SetBaseline(EGHParam::ArmorDefense, 0);
-            TestFalse(TEXT("普通反击不提供练习护甲"), Beast->CounterInput().PracticeArmor.IsSet());
+            TestFalse(TEXT("普通反击不读取练习防御"), Beast->CounterInput().Practice.IsSet());
             Walker->Hands().SetWorn(1u << 1, false);
             const int32 Energy = Walker->Stamina();
             Walker->ReceiveCounterattack(*Beast, Beast->CounterInput());
@@ -677,7 +677,7 @@ bool FGHTrainingTest::RunTest(const FString&)
             ON_SCOPE_EXIT { Tuning->SetBaseline(EGHParam::ArmorDefense, Armor); };
             Tuning->SetBaseline(EGHParam::ArmorDefense, 0);
             const auto Input = Beast->CounterInput();
-            TestTrue(TEXT("练习护甲设为零仍属于练习反击"), Input.PracticeArmor && *Input.PracticeArmor == 0 &&
+            TestTrue(TEXT("练习护甲设为零仍属于练习反击"), Input.Practice && Input.Practice->ArmorDefense == 0 &&
                 Input.Volley == Beast->Counterattacks());
         }
         using Outcome = EGHDefenseOutcome;

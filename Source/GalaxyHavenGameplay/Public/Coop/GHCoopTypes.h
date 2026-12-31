@@ -4,12 +4,6 @@
 
 namespace GH::Coop
 {
-    struct FBootClock
-    {
-        FGuid Boot;
-        int64 Millis = -1;
-    };
-
     // 身份、地点、船权和时间由专服填充。客户端只能指定操作及材料数量。
     struct FContext
     {

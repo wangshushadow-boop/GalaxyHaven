@@ -1,4 +1,5 @@
 #include "Players/GHCharacterRecord.h"
+#include "Galaxy/GHServerTime.h"
 #include "Galaxy/GHPlayerIdentity.h"
 #include "Home/GHHome.h"
 #include "Planet/GHPlanetCatalog.h"
@@ -41,7 +42,7 @@ EGHResult UGHPlayerSession::CommitTransfer(UGHInventoryComponent& Inventory,
     TFunctionRef<EGHResult(FGHInventorySnapshot&)> Transfer)
 {
     if (!bBound || GetNetMode() != NM_DedicatedServer || Inventory.GetOwner() != GetOwner()) return EGHResult::NotReady;
-    const int64 Now = FDateTime::UtcNow().ToUnixTimestamp();
+    const int64 Now = GH::Time::Now();
     if (!GH::Home::Allowed(*GetOwner(), EGHHomeRight::Manage)) return EGHResult::Blocked;
     const auto& Current = Inventory.GetSnapshot();
     auto Bag = Current;
@@ -76,7 +77,7 @@ void UGHPlayerSession::AdvanceFarm(UGHInventoryComponent& Inventory, bool bStock
 {
     auto& Farm = Journal.Production.Farm;
     if (!bBound || Farm.Empty() || !GH::Home::Allowed(*GetOwner(), EGHHomeRight::Manage)) return;
-    const int64 Now = FDateTime::UtcNow().ToUnixTimestamp();
+    const int64 Now = GH::Time::Now();
     const bool bClockBehind = Now < Farm.ChangedAt;
     if (bClockBehind && !bStockChanged) return;
     if (bClockBehind || (!bStockChanged && !bFarmRetry && !Farm.NeedsAdvance(Now)))

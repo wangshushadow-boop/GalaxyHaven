@@ -280,7 +280,7 @@ namespace GH::Camp
                         const int64 Left = Trade.IsValid() ? End - Trade->Now() : 0;
                         if (Row.Incoming() && Row.bArrived) return INVTEXT("已到站");
                         if (Row.Incoming() && Left <= 0) return INVTEXT("确认到站中");
-                        if (Left <= 0) return INVTEXT("已到期");
+                        if (Row.bExpired || Left <= 0) return INVTEXT("已到期");
                         return FText::FromString(FString::Printf(TEXT("%02lld:%02lld:%02lld"),Left / 3600,Left / 60 % 60,Left % 60));
                     })
                 ]

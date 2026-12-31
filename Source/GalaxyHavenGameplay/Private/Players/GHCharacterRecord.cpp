@@ -1,4 +1,5 @@
 #include "Players/GHCharacterRecord.h"
+#include "Galaxy/GHServerTime.h"
 #include "Galaxy/GHGalaxyHost.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Home/GHHomeWorld.h"
@@ -198,7 +199,7 @@ bool FGHCharacterRecord::RecoverRetired(uint32 Seed, int32 Slot, const FString& 
         return Site && Site->Role != EGHPlanetRole::TestHome;
     };
     if (!Open(Planet)) Planet = Entry;
-    const int64 Now = FDateTime::UtcNow().ToUnixTimestamp();
+    const int64 Now = GH::Time::Now();
     TArray<FString> Planets;
     Assets.GetKeys(Planets);
     for (const auto& Id : Planets)
@@ -290,8 +291,7 @@ bool AGHInventoryPlayerController::WriteCharacter(const FGHInventorySnapshot& Ba
     const bool bSaveWorld = Planet.NeedsSave(bForce);
     const auto& Ammo = Inventory->Ammunition();
     if (!bForce && !bSaveWorld && NextClockSave > FPlatformTime::Seconds() &&
-        SavedJournal == Journal.Revision && SavedBag == Bag.Revision &&
-        SavedLayout == Bag.Layout.Version && SavedAmmo == Ammo) return true;
+        SavedAssets == FGHAssetVersion(Journal, Bag) && SavedAmmo == Ammo) return true;
 
     auto Record = Slot->Capture(*Session, Bag, Ammo, Journal);
     if (bSaveWorld)
@@ -317,9 +317,20 @@ bool AGHInventoryPlayerController::WriteCharacter(const FGHInventorySnapshot& Ba
 void AGHInventoryPlayerController::MarkCharacterSaved(const FGHInventorySnapshot& Bag, const FGHJournal& Journal)
 {
     Session->FarmSaved();
-    SavedJournal = Journal.Revision;
-    SavedBag = Bag.Revision;
-    SavedLayout = Bag.Layout.Version;
+    SavedAssets = FGHAssetVersion(Journal, Bag);
     SavedAmmo = Inventory->Ammunition();
     NextClockSave = FPlatformTime::Seconds() + 15.;
+}
+
+// 角色外的业务事务也会写入整份存档。只发布结算改变的字段，保留当前星球的箱子与工位。
+void AGHInventoryPlayerController::PublishSettlement(FGHCharacterRecord&& Saved)
+{
+    MarkCharacterSaved(Saved.Bag, Saved.Journal);
+    PublishSettlement(MoveTemp(Saved.Bag), Saved.Journal);
+}
+
+void AGHInventoryPlayerController::PublishSettlement(FGHInventorySnapshot&& Bag, const FGHJournal& Journal)
+{
+    Session->PublishSettlement(Journal);
+    Inventory->PublishSavedLayout(MoveTemp(Bag));
 }

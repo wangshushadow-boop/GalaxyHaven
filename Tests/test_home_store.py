@@ -89,7 +89,7 @@ class HomeStoreTest(SQLiteStoreCase):
     def test_race_and_replay(self):
         def rent(who):
             with closing(sqlite3.connect(self.path, isolation_level=None)) as db:
-                return self.apply(db, self.deed, ("H2", 1, who, "", 0, "Home", 99, b"initial", 41, 0, ""), who, b"paid")
+                return self.apply(db, self.deed, ("H2", 1, who, "", 0, "Home", 99, b"initial", 41, 0, "", 10), who, b"paid")
 
         with ThreadPoolExecutor(2) as pool:
             self.assertEqual(sum(pool.map(rent, ("pilot", "guest"))), 1)
@@ -97,21 +97,45 @@ class HomeStoreTest(SQLiteStoreCase):
         self.assertFalse(rent(winner))
         self.assertEqual(self.db.execute("SELECT name,data FROM Characters").fetchall(), [(winner, b"paid")])
 
+    def test_change_rechecks_old_deadline_before_charge(self):
+        lease = ("H2", 1, "pilot", "", 0, "Home", 99, b"initial", 41, 0, "", 10)
+        self.assertTrue(self.apply(self.db, self.deed, lease, "pilot", b"rent"))
+        for until, gate in [(199, ""), (0, ""), (99, "A1")]:
+            change = ("H2", 2, "pilot", "", 0, "Home", until, None, None, 0, gate)
+            for now in (99, 100):
+                self.assertFalse(self.apply(self.db, self.deed, (*change, now), "pilot", b"charged"))
+        self.assertEqual(self.db.execute("SELECT data FROM Characters").fetchone(), (b"rent",))
+        self.assertEqual(self.db.execute(self.read, ("H2",)).fetchone()[0], 1)
+        self.assertTrue(self.apply(self.db, self.deed, (*change, 98), "pilot", b"gate"))
+
+    def test_uncertain_clock_freezes_rent_only(self):
+        self.db.execute(self.deed, ("H2", 1, "pilot", "guest", 2, "Home", 99, b"world", 41, 0, "", 10))
+        self.db.execute(self.deed, ("H3", 1, "pilot", "", 0, "Home", 0, b"land", 42, 0, "", 10))
+        self.assertEqual(self.db.execute(sql("UPDATE Homes SET frozen=1")).rowcount, 1)
+        self.assertIsNone(self.db.execute(self.snapshot, ("H2", 1, "pilot")).fetchone())
+        self.assertEqual(self.db.execute(self.snapshot, ("H3", 1, "pilot")).fetchone(), (42, b"land"))
+        for until in (0, 199):
+            update = ("H2", 2, "pilot", "", 0, "Home", until, None, None, 0, "", 12)
+            self.assertFalse(self.apply(self.db, self.deed, update, "pilot", b"changed"))
+        self.db.execute(self.deed, ("H2", 2, "pilot", "", 0, "Home", 99, None, None, 1, "", 99))
+        self.assertEqual(self.db.execute("SELECT world,sealed,frozen FROM Homes WHERE id='H2'").fetchone(),
+                         (b"world", 1, 0))
+
     def test_expiry_survives_restart(self):
-        lease = ("H2", 1, "pilot", "guest", 2, "Home", 99, b"terrain", 41, 0, "")
+        lease = ("H2", 1, "pilot", "guest", 2, "Home", 99, b"terrain", 41, 0, "", 10)
         self.assertTrue(self.apply(self.db, self.deed, lease, "pilot", b"paid"))
         # 自然到期只更新产权，不依赖玩家在线或角色存档。
-        self.db.execute(self.deed, ("H2", 2, "pilot", "", 0, "Home", 99, None, None, 1, ""))
+        self.db.execute(self.deed, ("H2", 2, "pilot", "", 0, "Home", 99, None, None, 1, "", 10))
         self.assertEqual(self.db.execute(self.change).fetchone(), (1,))
         # 撤离时允许写回最后的世界快照，不能因此重新开放世界。
         self.db.execute(self.world, ("H2", 2, b"evacuated", 42))
         self.db.close()
         with closing(sqlite3.connect(self.path, isolation_level=None)) as db:
-            sealed = (2, "pilot", "", 0, "Home", 99, 1, "")
+            sealed = (2, "pilot", "", 0, "Home", 99, 1, "", 0)
             self.assertEqual(db.execute(self.read, ("H2",)).fetchone(), sealed)
             for guest, access, until in (("", 0, 99), ("", 0, 199), ("", 0, 0), ("guest", 2, 99)):
                 with self.subTest(guest=guest, until=until):
-                    change = ("H2", 3, "pilot", guest, access, "Home", until, None, None, 0, "")
+                    change = ("H2", 3, "pilot", guest, access, "Home", until, None, None, 0, "", 10)
                     self.assertFalse(self.apply(db, self.deed, change, "pilot", b"changed"))
             self.assertEqual(db.execute(self.read, ("H2",)).fetchone(), sealed)
             self.assertIsNone(db.execute(self.snapshot, ("H2", 2, "pilot")).fetchone())
@@ -119,7 +143,7 @@ class HomeStoreTest(SQLiteStoreCase):
             self.assertEqual(db.execute(sql("SELECT version,crc,data"), ("pilot",)).fetchone()[2], b"paid")
 
     def test_expiry_survives_failed_seal_and_crash(self):
-        self.db.execute(self.deed, ("H2", 1, "pilot", "guest", 2, "Home", 99, b"terrain", 41, 0, ""))
+        self.db.execute(self.deed, ("H2", 1, "pilot", "guest", 2, "Home", 99, b"terrain", 41, 0, "", 10))
         self.db.close()
         expiry = str(self.path) + ".expiry"
         write = sql("INSERT INTO HomeExpiry")
@@ -133,7 +157,7 @@ log = sqlite3.connect(expiry, isolation_level=None)
 log.execute(create)
 log.execute(write, ("H2", 1, 99))
 try:
-    db.execute(deed, ("H2", 2, "pilot", "", 0, "Home", 99, None, None, 1, ""))
+    db.execute(deed, ("H2", 2, "pilot", "", 0, "Home", 99, None, None, 1, "", 10))
 except sqlite3.OperationalError as error:
     if "readonly" in str(error):
         os._exit(73)
@@ -148,14 +172,14 @@ except sqlite3.OperationalError as error:
             self.assertIsNone(log.execute(read, ("H3",)).fetchone())
             revision, until = log.execute(read, ("H2",)).fetchone()
             self.assertEqual(db.execute(self.read, ("H2",)).fetchone(),
-                             (revision, "pilot", "guest", 2, "Home", until, 0, ""))
+                             (revision, "pilot", "guest", 2, "Home", until, 0, "", 0))
             # 回拨到截止时间之前，仍按已记录的产权版本封存。
             self.assertGreater(until, 98)
-            seal = ("H2", revision + 1, "pilot", "", 0, "Home", until, None, None, 1, "")
+            seal = ("H2", revision + 1, "pilot", "", 0, "Home", until, None, None, 1, "", 10)
             db.execute(self.deed, seal)
-            self.assertEqual(db.execute(self.read, ("H2",)).fetchone(), (2, "pilot", "", 0, "Home", 99, 1, ""))
-            db.execute(self.deed, ("H2", 3, "", "", 0, "", 0, None, None, 0, ""))
-            db.execute(self.deed, ("H2", 4, "guest", "", 0, "Arid", 99, b"new", 42, 0, ""))
+            self.assertEqual(db.execute(self.read, ("H2",)).fetchone(), (2, "pilot", "", 0, "Home", 99, 1, "", 0))
+            db.execute(self.deed, ("H2", 3, "", "", 0, "", 0, None, None, 0, "", 10))
+            db.execute(self.deed, ("H2", 4, "guest", "", 0, "Arid", 99, b"new", 42, 0, "", 10))
             # 即使新租约截止时间相同，重放旧记录也不能封存新租约。
             db.execute(self.deed, seal)
             self.assertEqual(db.execute(self.change).fetchone(), (0,))
@@ -165,23 +189,23 @@ except sqlite3.OperationalError as error:
             self.assertEqual(log.execute(read, ("H2",)).fetchone(), (4, 99))
 
     def test_gate_atomic_build_replay_and_expiry(self):
-        self.db.execute(self.deed, ("H2", 1, "pilot", "", 0, "Home", 99, b"terrain", 41, 0, ""))
-        gate = ("H2", 2, "pilot", "", 0, "Home", 99, None, None, 0, "A1")
+        self.db.execute(self.deed, ("H2", 1, "pilot", "", 0, "Home", 99, b"terrain", 41, 0, "", 10))
+        gate = ("H2", 2, "pilot", "", 0, "Home", 99, None, None, 0, "A1", 10)
         with self.assertRaises(sqlite3.IntegrityError):
             self.apply(self.db, self.deed, gate, "pilot", None)
-        self.assertEqual(self.db.execute(self.read, ("H2",)).fetchone()[-1], "")
+        self.assertEqual(self.db.execute(self.read, ("H2",)).fetchone()[-2], "")
         self.assertTrue(self.apply(self.db, self.deed, gate, "pilot", b"paid"))
         self.assertFalse(self.apply(self.db, self.deed, gate, "pilot", b"replayed"))
         with closing(sqlite3.connect(self.path)) as db:
-            self.assertEqual(db.execute(self.read, ("H2",)).fetchone()[-1], "A1")
+            self.assertEqual(db.execute(self.read, ("H2",)).fetchone()[-2], "A1")
             self.assertEqual(db.execute(self.snapshot, ("H2", 2, "pilot")).fetchone(), (41, b"terrain"))
         with self.assertRaises(sqlite3.IntegrityError):
             self.db.execute("UPDATE Homes SET sealed=1")
-        self.db.execute(self.deed, ("H2", 3, "pilot", "", 0, "Home", 99, None, None, 1, ""))
-        self.assertEqual(self.db.execute(self.read, ("H2",)).fetchone()[-1], "")
+        self.db.execute(self.deed, ("H2", 3, "pilot", "", 0, "Home", 99, None, None, 1, "", 10))
+        self.assertEqual(self.db.execute(self.read, ("H2",)).fetchone()[-2], "")
 
     def test_sealed_constraints(self):
-        self.db.execute(self.deed, ("H2", 1, "pilot", "", 0, "Home", 99, b"initial", 41, 0, ""))
+        self.db.execute(self.deed, ("H2", 1, "pilot", "", 0, "Home", 99, b"initial", 41, 0, "", 10))
         invalid = [("", "guest", 2, 99, 0), ("", "", 0, 99, 1), ("pilot", "", 0, 0, 1), ("pilot", "guest", 0, 99, 1),
                    ("pilot", "", 1, 99, 1), ("pilot", "", 0, 99, 2)]
         for fields in invalid:
@@ -189,7 +213,7 @@ except sqlite3.OperationalError as error:
                 self.db.execute("UPDATE Homes SET owner=?,guest=?,access=?,until=?,sealed=? WHERE id='H2'", fields)
 
     def test_rollback_and_recycle(self):
-        lease = ("H2", 1, "pilot", "", 0, "Home", 99, b"initial", 41, 0, "")
+        lease = ("H2", 1, "pilot", "", 0, "Home", 99, b"initial", 41, 0, "", 10)
 
         def commit(stmt, fields, payload=b"paid"):
             return self.apply(self.db, stmt, fields, "pilot", payload)
@@ -197,27 +221,27 @@ except sqlite3.OperationalError as error:
         with self.assertRaises(sqlite3.IntegrityError):
             commit(self.deed, lease, None)
         self.assertIsNone(self.db.execute(self.read, ("H2",)).fetchone())
-        self.assertFalse(commit(self.deed, (*lease[:7], None, None, 0, "")))
+        self.assertFalse(commit(self.deed, (*lease[:7], None, None, 0, "", 10)))
         self.assertTrue(commit(self.deed, lease))
         self.assertEqual(self.db.execute(self.snapshot, ("H2", 1, "pilot")).fetchone(), (41, b"initial"))
         self.assertTrue(commit(self.world, ("H2", 1, b"terrain", 42), b"built"))
         with self.assertRaises(sqlite3.IntegrityError):
             commit(self.world, ("H2", 1, b"unpaid", 43), None)
-        self.assertTrue(commit(self.deed, ("H2", 2, "pilot", "guest", 2, "Home", 100, None, None, 0, ""), b"renewed"))
+        self.assertTrue(commit(self.deed, ("H2", 2, "pilot", "guest", 2, "Home", 100, None, None, 0, "", 10), b"renewed"))
         self.assertFalse(commit(self.world, ("H2", 1, b"stale", 44)))
         with closing(sqlite3.connect(self.path)) as other:
             self.assertEqual(other.execute(self.snapshot, ("H2", 2, "pilot")).fetchone(), (42, b"terrain"))
             self.assertEqual(other.execute(sql("SELECT version,crc,data"), ("pilot",)).fetchone()[2], b"renewed")
-        self.assertFalse(commit(self.deed, ("H2", 3, "", "", 0, "", 0, None, None, 0, "")))
-        sealed = ("H2", 3, "pilot", "", 0, "Home", 73, None, None, 1, "")
+        self.assertFalse(commit(self.deed, ("H2", 3, "", "", 0, "", 0, None, None, 0, "", 10)))
+        sealed = ("H2", 3, "pilot", "", 0, "Home", 73, None, None, 1, "", 10)
         with self.assertRaises(sqlite3.IntegrityError):
             commit(self.deed, sealed, None)
-        self.assertEqual(self.db.execute(self.read, ("H2",)).fetchone(), (2, "pilot", "guest", 2, "Home", 100, 0, ""))
+        self.assertEqual(self.db.execute(self.read, ("H2",)).fetchone(), (2, "pilot", "guest", 2, "Home", 100, 0, "", 0))
         self.assertTrue(commit(self.deed, sealed, b"sealed"))
-        closed = ("H2", 4, "", "", 0, "", 0, None, None, 0, "")
+        closed = ("H2", 4, "", "", 0, "", 0, None, None, 0, "", 10)
         with self.assertRaises(sqlite3.IntegrityError):
             commit(self.deed, closed, None)
-        self.assertEqual(self.db.execute(self.read, ("H2",)).fetchone(), (3, "pilot", "", 0, "Home", 73, 1, ""))
+        self.assertEqual(self.db.execute(self.read, ("H2",)).fetchone(), (3, "pilot", "", 0, "Home", 73, 1, "", 0))
         self.assertIsNone(self.db.execute(self.snapshot, ("H2", 3, "pilot")).fetchone())
         self.assertTrue(commit(self.deed, closed, b"recovered"))
         self.assertFalse(commit(self.deed, closed, b"duplicate"))
@@ -225,9 +249,9 @@ except sqlite3.OperationalError as error:
         self.assertFalse(commit(self.world, ("H2", 3, b"stale", 42)))
         self.assertEqual(self.db.execute(self.snapshot, ("H2", 4, "")).fetchone(), (None, None))
         new = ("H2", 5, "guest", "", 0, "Arid", 200)
-        self.assertFalse(self.apply(self.db, self.deed, (*new, None, None, 0, ""), "guest", b"rented"))
-        self.assertTrue(self.apply(self.db, self.deed, (*new, b"new", 44, 0, ""), "guest", b"rented"))
-        self.assertEqual(self.db.execute(self.read, ("H2",)).fetchone(), (*new[1:], 0, ""))
+        self.assertFalse(self.apply(self.db, self.deed, (*new, None, None, 0, "", 10), "guest", b"rented"))
+        self.assertTrue(self.apply(self.db, self.deed, (*new, b"new", 44, 0, "", 10), "guest", b"rented"))
+        self.assertEqual(self.db.execute(self.read, ("H2",)).fetchone(), (*new[1:], 0, "", 0))
         self.assertEqual(self.db.execute(self.snapshot, ("H2", 5, "guest")).fetchone(), (44, b"new"))
         self.assertEqual(self.db.execute(sql("SELECT version,crc,data"), ("pilot",)).fetchone()[2], b"recovered")
-        self.assertFalse(commit(self.deed, ("H3", 4, "pilot", "", 0, "Home", 0, b"initial", 41, 0, "")))
+        self.assertFalse(commit(self.deed, ("H3", 4, "pilot", "", 0, "Home", 0, b"initial", 41, 0, "", 10)))

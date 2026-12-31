@@ -1,6 +1,7 @@
 #include "Galaxy/GHGalaxyHost.h"
 #include "Debug/GHDebug.h"
 #include "Planet/GHPlanetCatalog.h"
+#include "Planet/GHHomeScene.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Galaxy/GHGalaxySubsystem.h"
 #include "Debug/GHBusinessValidation.h"
@@ -73,6 +74,18 @@ FGHGalaxyHost* FGHGalaxyHost::For(const UWorld& World)
 {
     auto* Galaxy = World.GetSubsystem<UGHGalaxySubsystem>();
     return Galaxy ? Galaxy->Host.Get() : nullptr;
+}
+
+const FGHPlayerSlot* FGHGalaxyHost::ActiveSlot(const AGHInventoryPlayerController& Player,
+    const AGHGalaxyGameState* Game) const
+{
+    const int32 Id = Player.AuthenticatedSlot();
+    const auto* Slot = Players.Find(Id);
+    if (!Game || !Slot || Slot->Online.Get() != &Player || Slot->Flight.Id.IsValid() ||
+        !Homes.Names.IsValidIndex(Id) || Game->GetChart().HasTestHome() ||
+        Slot->Current != Game->GetChart().Generation.PlanetId || Worlds.FindRef(Slot->Current).Get() != Player.GetWorld() ||
+        FailedHomes.Contains(Slot->Current) || !Game->Planet().Scene() || !Game->Planet().Scene()->IsReady()) return nullptr;
+    return Slot;
 }
 
 int32 FGHGalaxyHost::ListeningPort(const UWorld& World)

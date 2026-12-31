@@ -59,7 +59,7 @@ private:
     void SensePlayers();
     const FGHMonsterDefinition* Definition() const;
     void StartWarning();
-    TOptional<FGHTrainingSnapshot> Warning;
+    TOptional<FGHCounterInput> Warning;
     bool bResolvingVolley = false;
     void Retaliate();
     void Respawn();

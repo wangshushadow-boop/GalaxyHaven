@@ -1,4 +1,5 @@
 #include "Home/GHHome.h"
+#include "Galaxy/GHServerTime.h"
 #include "Home/GHHomeRules.h"
 #include "Home/GHHomeWorld.h"
 #include "Containers/Ticker.h"
@@ -19,7 +20,7 @@ namespace GH::Home
 
     void FRegistry::Advance(int64 Now)
     {
-        if (LastCheck == Now) return;
+        if (Now <= 0 || LastCheck == Now) return;
         LastCheck = Now;
         for (auto& Site : Sites)
         {
@@ -37,7 +38,7 @@ namespace GH::Home
     {
         const auto* Definition = GetDefault<UGHPlanetCatalog>()->Find(Id);
         if (!Definition || Definition->Role != EGHPlanetRole::Home) return Definition != nullptr;
-        const int64 Now = FDateTime::UtcNow().ToUnixTimestamp();
+        const int64 Now = GH::Time::Now();
         Advance(Now);
         const auto* Site = Find(Id);
         return Names.IsValidIndex(Slot) && Site && Site->Allows(Names[Slot], EGHHomeRight::Visit, Now);
@@ -63,7 +64,7 @@ namespace GH::Home
         auto* Host = FGHGalaxyHost::For(*World);
         const int32 Slot = PC->AuthenticatedSlot();
         if (!Host || Host->FailedHomes.Contains(Id) || !Host->Homes.Names.IsValidIndex(Slot)) return false;
-        const int64 Now = FDateTime::UtcNow().ToUnixTimestamp();
+        const int64 Now = GH::Time::Now();
         Host->Homes.Advance(Now);
         const auto* Player = Host->Players.Find(Slot);
         const auto* Site = Host->Homes.Find(Id);
@@ -109,7 +110,7 @@ void UGHHomeComponent::Refresh()
     const auto& Me = Host->Homes.Names[PC->PlayerSlot];
     const auto* Slot = Host->Players.Find(PC->PlayerSlot);
     if (!Slot || Slot->Online.Get() != PC) return;
-    const int64 Now = FDateTime::UtcNow().ToUnixTimestamp();
+    const int64 Now = GH::Time::Now();
     Host->Homes.Advance(Now);
     const auto Terms = GH::Home::Offer();
     Homes.SetNum(Host->Homes.Sites.Num());
@@ -128,6 +129,7 @@ void UGHHomeComponent::Refresh()
         View.bOwner = Site.Owner == Me;
         View.bFree = Site.Owner.IsEmpty();
         View.bExpired = Site.Expired(Now);
+        View.bFrozen = Site.bFrozen;
         View.bSealPending = Site.bSealPending;
         View.bCanVisit = Site.Allows(Me, EGHHomeRight::Visit, Now);
         View.Gate = View.bCanVisit ? Site.Gate : FString();
@@ -177,7 +179,7 @@ void UGHHomeComponent::Resolve(const FString& Id, EGHHomeAction Action, const FS
         !Host->Homes.Names.IsValidIndex(PC->PlayerSlot) || !Save.IsBound()) return;
     auto* Slot = Host->Players.Find(PC->PlayerSlot);
     const auto* Definition = GetDefault<UGHPlanetCatalog>()->Find(Id);
-    const int64 Now = FDateTime::UtcNow().ToUnixTimestamp();
+    const int64 Now = GH::Time::Now();
     Host->Homes.Advance(Now);
     auto* Site = Host->Homes.Sites.FindByPredicate([&](const auto& Row){ return Row.Id == Id; });
     const auto& State = PC->Session->State();
@@ -220,6 +222,18 @@ void UGHHomeComponent::Resolve(const FString& Id, EGHHomeAction Action, const FS
             return ClientResult(INVTEXT("请重新核对家园清单后再回收。"));
         }
         if (!Record.RecoverHome(Id, Site->Until, Now)) return ClientResult(INVTEXT("物资未转回，家园仍封存。"));
+    }
+    // 开星可能跨过租期，不能拿开星前的报价覆盖已封存或等待封存的产权。
+    if (!bNew && bPaid)
+    {
+        const int64 At = GH::Time::Now();
+        Host->Homes.Advance(At);
+        if (Site->Revision != Revision || !Site->Allows(Name, EGHHomeRight::Manage, At) ||
+            Slot->Online.Get() != PC || Slot->Current != Host->Entry || State.Revision != Journal)
+        {
+            Refresh();
+            return ClientResult(INVTEXT("产权或角色状态已变化，未扣费。"));
+        }
     }
     if ((bNew && !CaptureWorld(*World, Initial)) ||
         !Save.Execute(Host->Seed, PC->PlayerSlot, Record, FCommit{Next, bNew ? &Initial : nullptr, bNew}))

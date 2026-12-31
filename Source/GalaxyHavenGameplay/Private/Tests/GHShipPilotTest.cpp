@@ -136,13 +136,22 @@ bool FGHShipPilotTest::RunTest(const FString&)
                 FText Error;
                 if (!TestTrue(TEXT("准备木材"), Bag->ApplyMaterials(Delta, Stock.Revision, Error))) return true;
                 const int32 Wood = Stock.Quantity(GH::Inventory::Wood);
+                const FGHAssetVersion Preview(Log, Stock);
+                for (auto Field : {&FGHAssetVersion::Journal, &FGHAssetVersion::Inventory, &FGHAssetVersion::Layout})
+                {
+                    auto Stale = Preview;
+                    --(Stale.*Field);
+                    PortControl->ServerPort(A::BuyShip, {}, INDEX_NONE, 0, Stale, 0);
+                    if (!TestTrue(TEXT("任一资产版本过期时都不能购船"),
+                        !Log.Ship.bOwned && Log.Revision == Preview.Journal && Log.Wallet.Balance == Wallet.Balance)) return true;
+                }
                 // 连续提交同一份预览，只有首个请求可改变船舱、背包和余额。
                 const auto SubmitTwice = [&](A Action, int32 Item, int32 Count)
                 {
-                    const int32 Before = Log.Revision, BagVersion = Stock.Revision, Layout = Stock.Layout.Version;
+                    const FGHAssetVersion Before(Log, Stock);
                     for (int32 I = 0; I < 2; ++I)
-                        PortControl->ServerPort(Action, FString(), Item, Count, Before, BagVersion, Layout, 0);
-                    return Log.Revision == Before + 1;
+                        PortControl->ServerPort(Action, FString(), Item, Count, Before, 0);
+                    return Log.Revision == Before.Journal + 1;
                 };
                 if (!TestTrue(TEXT("购船与加油各付款一次"),
                     SubmitTwice(A::BuyShip, INDEX_NONE, 0) && Log.Ship.bOwned && Log.Wallet.Balance == 2 &&

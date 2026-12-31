@@ -81,6 +81,7 @@ public:
     }
     const FGHPlanetDefinition* Find(const FString& Id) const;
     bool CanFly(const FString& From, const FString& To, bool bTestHome = false) const;
+    bool IsFreightStop(const FString& Id) const;
     const FGHPlanetDefinition* StartSite(const FString& Requested, bool bPreset) const;
     const FGHStreamingRadii* Policy(const FString& Key) const;
     FString Validate(const TSet<FString>& TemplateIds) const;

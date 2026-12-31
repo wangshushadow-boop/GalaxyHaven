@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Components/ActorComponent.h"
+#include "Galaxy/GHPlayerIdentity.h"
 #include "Galaxy/GHTransit.h"
 #include "GHPlanetTravel.generated.h"
 
@@ -21,7 +22,7 @@ private:
     void ServerVisit(const FString& Planet, const FGHFlightPlan& Plan);
     UFUNCTION(Server, Reliable)
     void ServerPort(EGHPortAction Action, const FString& Target, int32 Material, int32 Quantity,
-        int32 Journal, int32 Bag, int32 Layout, int64 Deed);
+        const FGHAssetVersion& Assets, int64 Deed);
     UFUNCTION(Client, Reliable)
     void ClientResult(const FText& Message);
     UFUNCTION(Client, Reliable)
@@ -29,7 +30,7 @@ private:
     bool AtPort(bool bRequireGround) const;
     void Depart(const FString& Planet, const FGHFlightPlan& Plan, bool bReady);
     void ResolvePort(EGHPortAction Action, const FString& Target, int32 Material, int32 Quantity,
-        int32 Journal, int32 Bag, int32 Layout, int64 Deed);
+        FGHAssetVersion Assets, int64 Deed);
     FText Feedback;
     double ReadyAt = 0.;
     bool bWaiting = false;

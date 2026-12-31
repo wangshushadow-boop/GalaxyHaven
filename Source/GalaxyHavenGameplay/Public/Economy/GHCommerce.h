@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Components/ActorComponent.h"
+#include "Galaxy/GHPlayerIdentity.h"
 #include "Production/GHFarm.h"
 #include "GHCommerce.generated.h"
 
@@ -38,6 +39,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHMarketEntry
     UPROPERTY() bool bSold = false;
     UPROPERTY() FGHDeliveryTerms Delivery;
     UPROPERTY() int64 ArrivesAt = 0;
+    UPROPERTY() bool bExpired = false;
     UPROPERTY() bool bArrived = false;
     UPROPERTY() bool bAvailable = false;
 
@@ -50,9 +52,9 @@ struct GALAXYHAVENGAMEPLAY_API FGHMarketEntry
         using A = EGHCommerceAction;
         if (!bAvailable) return A::Refresh;
         if (Delivery.Pending) return A::Pickup;
-        if (bMine) return bSold || Now >= ExpiresAt ? A::Claim : A::Cancel;
+        if (bMine) return bSold || bExpired || Now >= ExpiresAt ? A::Claim : A::Cancel;
         if (Incoming()) return bArrived ? A::Receive : A::Refresh;
-        if (Now >= ExpiresAt) return A::Refresh;
+        if (bExpired || Now >= ExpiresAt) return A::Refresh;
         if (bRegional) return A::SellRegional;
         return Delivery.Origin == Delivery.Destination ? A::Buy : A::Ship;
     }
@@ -71,9 +73,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHCommerceRequest
     UPROPERTY() int32 Material = INDEX_NONE;
     UPROPERTY() int32 Quantity = 0;
     UPROPERTY() int32 UnitPrice = 0;
-    UPROPERTY() int32 Journal = 0;
-    UPROPERTY() int32 Inventory = 0;
-    UPROPERTY() int32 Layout = 0;
+    UPROPERTY() FGHAssetVersion Assets;
 };
 
 USTRUCT()

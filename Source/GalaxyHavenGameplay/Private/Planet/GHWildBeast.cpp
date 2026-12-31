@@ -136,7 +136,7 @@ void AGHWildBeast::SetPhase(EGHWildPhase Next, AGHPlanetCharacter* NewTarget)
 
 FGHCounterInput AGHWildBeast::CounterInput() const
 {
-    return {AttackPower, FGHTrainingSnapshot(GetWorld()).Guard, {}, 0};
+    return {AttackPower, {}};
 }
 
 void AGHWildBeast::NotifyDefeat(AGHPlanetCharacter& Killer, double DefeatTime)

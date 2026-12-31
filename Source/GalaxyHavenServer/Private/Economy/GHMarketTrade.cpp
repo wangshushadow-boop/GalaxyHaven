@@ -3,7 +3,6 @@
 #include "Galaxy/GHTransit.h"
 #include "Planet/GHPlanetCatalog.h"
 #include "Players/GHCharacterRecord.h"
-#include "Quest/GHQuestCatalog.h"
 
 namespace GH::Market
 {
@@ -32,7 +31,8 @@ namespace GH::Market
         {
             // 退货回原站，在途货物保留原目的地。下架后仅在主星代领。
             if (Row.bMine) Terms.Destination = Terms.Origin;
-            if (!Quests::FreightStop(Terms.Destination)) Terms.Destination = GetDefault<UGHPlanetCatalog>()->DefaultId;
+            const auto* Sites = GetDefault<UGHPlanetCatalog>();
+            if (!Sites->IsFreightStop(Terms.Destination)) Terms.Destination = Sites->DefaultId;
             Row.bAvailable = Terms.Destination == Planet;
             return;
         }

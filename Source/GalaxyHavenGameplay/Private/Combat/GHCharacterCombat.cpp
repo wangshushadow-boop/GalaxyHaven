@@ -54,8 +54,9 @@ EGHDefenseOutcome AGHPlanetCharacter::ReceiveCounterattack(const AActor& Attacke
     if (!Source || Attacker.GetWorld() != GetWorld() || Source->Health() <= 0 || Source->Encounter() <= 0 ||
         GH::Planet::CrossesProtected(*GetWorld(), Attacker.GetActorLocation(), GetActorLocation()))
         return EGHDefenseOutcome::Inactive;
-    const bool bPractice = Rules.PracticeArmor.IsSet();
-    const int32 GearDefense = bPractice && *Rules.PracticeArmor >= 0 ? *Rules.PracticeArmor : GH::Defaults::ArmorDefense;
+    const bool bPractice = Rules.Practice.IsSet();
+    const int32 GearDefense = bPractice && Rules.Practice->ArmorDefense >= 0 ?
+        Rules.Practice->ArmorDefense : GH::Defaults::ArmorDefense;
     const Modifier Gear[]{{ModifierKind::Flat, Hands().HasArmor() ? GearDefense : 0}};
     const auto Armor = evaluate(0, Gear, 0, 100);
     if (Armor.status != ValueStatus::Success) return EGHDefenseOutcome::Inactive;
@@ -68,7 +69,8 @@ EGHDefenseOutcome AGHPlanetCharacter::ReceiveCounterattack(const AActor& Attacke
         (Frame.bSword ? HeldItem() == EGHHeldItem::Sword : bPractice);
     // 已获准的防御沿用快照。配置无效时拒绝新招，普通反击仍按基准值结算。
     const FGHGuardRules DefaultGuard;
-    const auto& Guard = bGuard ? Moves.Guard : Rules.Guard.Valid() ? Rules.Guard : DefaultGuard;
+    const auto& Guard = bGuard ? Moves.Guard :
+        bPractice && Rules.Practice->Guard.Valid() ? Rules.Practice->Guard : DefaultGuard;
     const bool bFront = bGuard && Guard.Covers(GH::Planet::FrameFor(GetWorld()).UpAt(GetActorLocation()),
         GetActorForwardVector(), Attacker.GetActorLocation() - GetActorLocation());
     float Phase = 0.f;

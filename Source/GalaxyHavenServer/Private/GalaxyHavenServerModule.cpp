@@ -28,7 +28,8 @@ public:
             GH::Home::LoadWorld.BindRaw(Store.Get(), &FGHCharacterStore::ReadWorld);
             GH::Commerce::Read.BindRaw(Store.Get(), &FGHCharacterStore::ReadMarket);
             GH::Commerce::Trade.BindRaw(Store.Get(), &FGHCharacterStore::TradeMarket);
-            GH::Coop::Clock.BindStatic(&GH::Coop::ReadBootClock);
+            GH::Time::Clock.BindStatic(&GH::Time::ReadBootClock);
+            GH::Time::Calendar.BindRaw(Store.Get(), &FGHCharacterStore::ServerSeconds);
             GH::Coop::Read.BindRaw(Store.Get(), &FGHCharacterStore::ReadCoop);
             GH::Coop::Write.BindRaw(Store.Get(), &FGHCharacterStore::WriteCoop);
             GH::Coop::ReadGuildLedger.BindRaw(Store.Get(), &FGHCharacterStore::ReadGuildLedger);
@@ -52,7 +53,8 @@ public:
         GH::Home::Save.Unbind();
         GH::Commerce::Read.Unbind();
         GH::Commerce::Trade.Unbind();
-        GH::Coop::Clock.Unbind();
+        GH::Time::Clock.Unbind();
+        GH::Time::Calendar.Unbind();
         GH::Coop::Read.Unbind();
         GH::Coop::Write.Unbind();
         GH::Coop::ReadGuildLedger.Unbind();
