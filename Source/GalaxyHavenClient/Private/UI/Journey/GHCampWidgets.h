@@ -1,8 +1,10 @@
 #pragma once
 
 #include "Journey/GHCampActions.h"
+#include "Misc/Attribute.h"
 
 class SWidget;
+class SVerticalBox;
 class AGHPlanetCharacter;
 class UGHInventoryComponent;
 class UGHCommerceComponent;
@@ -20,6 +22,9 @@ namespace GH::Camp
 
     FString MonsterName(const UWorld* World, int32 Id);
     TSharedRef<SWidget> Entries(TWeakObjectPtr<UGHJourney> Journal, EGHAction Command, TSharedPtr<FWorkPreview> Preview = {});
+    void AddWorkOrders(SVerticalBox& Rows, TWeakObjectPtr<UGHJourney> Journal);
+    TSharedRef<SWidget> EntryButton(const FEntryAction& Entry, const FText& Text, TAttribute<FText> Tip,
+        TFunction<bool()> Enabled, TFunction<void()> Submit);
     FName DefinitionTag(EGHAction Command, int32 Id);
     FName EquipmentTag(int32 Id);
     TSharedRef<SWidget> OfferRow(FEntryAction Choice, const FGHOffer& Entry,

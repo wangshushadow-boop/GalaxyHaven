@@ -77,7 +77,8 @@ private:
     void Remember(const FGHDebugReply& Reply);
     bool CanPrepare();
     void RefreshPreview();
-    TSharedRef<SWidget> MakeRow(EGHParam Id);
+    TSharedRef<SWidget> MakeRow(const GH::Debug::FDef& Item);
+    TSharedRef<SWidget> NumberField(EGHParam Id, bool bRelated);
     double Value(EGHParam Id) const;
     FText Status() const;
     void ClearDraft();

@@ -6,6 +6,7 @@
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "Inventory/GHInventoryComponent.h"
+#include "Galaxy/GHPlayerIdentity.h"
 #include "Inventory/GHItemCatalog.h"
 #include "Inventory/GHStock.h"
 #include "Building/GHPartShape.h"
@@ -21,7 +22,9 @@ namespace GH::Camp
         {
             uint8 Material;
             EGHShape Shape;
-            int32 Count, Inventory, Layout, JournalRevision, Catalog;
+            int32 Count;
+            FGHAssetVersion Assets;
+            int32 Catalog;
             TWeakObjectPtr<APawn> Pawn;
             bool operator==(const FInputs&) const = default;
         };
@@ -40,8 +43,8 @@ namespace GH::Camp
             const auto& State = Journal->State();
             const auto& Snapshot = Bag->GetSnapshot();
             const auto* Player = Cast<APlayerController>(Bag->GetOwner());
-            const FInputs Inputs{Pick->Material, Pick->Shape, Pick->Count, Snapshot.Revision, Snapshot.Layout.Version,
-                State.Revision, Pack::ItemCatalogVersion(), Player ? Player->GetPawn() : nullptr};
+            const FInputs Inputs{Pick->Material, Pick->Shape, Pick->Count, {State, Snapshot},
+                Pack::ItemCatalogVersion(), Player ? Player->GetPawn() : nullptr};
             if (Inputs != Pick->Last)
             {
                 Pick->Last = Inputs;
@@ -64,10 +67,7 @@ namespace GH::Camp
         };
         auto Buttons = SNew(SHorizontalBox)
             + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(3,0,9,0)
-            [
-                SNew(STextBlock).ColorAndOpacity(Cyan).Text(INVTEXT("方材工作台"))
-                    .Font(FCoreStyle::GetDefaultFontStyle("Bold",14))
-            ]
+            [MakeCaption(INVTEXT("方材工作台"), 14, Cyan)]
             + SHorizontalBox::Slot().AutoWidth()
             [
                 SNew(SButton).Tag("StockMaterial").IsFocusable(false).ButtonStyle(Button()).TextStyle(Action())

@@ -28,16 +28,15 @@ bool FGHFrontier::Valid() const
     using P = EGHFrontierPhase;
     using R = EGHFrontierResult;
     if (!HasValidTarget()) return false;
-    if (Prizes.Num() > PrizeLimit - ((Phase == P::Matching || Phase == P::Duel) ? 2 : 0)) return false;
+    if (Prizes.Num() > GH::Coop::PrizeCapacity(Phase == P::Matching || Phase == P::Duel)) return false;
     TSet<FString> Unpaid;
     for (const auto& Prize : Prizes)
     {
-        if (Prize.Pilot.IsEmpty() || Unpaid.Contains(Prize.Pilot) ||
+        if (!GH::Coop::AddPrizeOwner(Unpaid, Prize.Pilot) ||
             (Prize.Coins != Stake && Prize.Coins != 2 * Stake)) return false;
         if ((Phase == P::Recovery || Phase == P::Occupied) &&
             (Prize.Pilot == North.Pilot || Prize.Pilot == South.Pilot) &&
             (Winner.IsEmpty() ? Prize.Coins != Stake : Winner != Prize.Pilot || Prize.Coins != 2 * Stake)) return false;
-        Unpaid.Add(Prize.Pilot);
     }
     const auto Sound = [](FGHOrbitalShip Ship)
     {
@@ -210,11 +209,11 @@ namespace GH::Coop
         if (Action == A::Join)
         {
             if (!C.bShip) return TEXT("请先在主星星港购买飞船。");
-            if (C.Peer.IsEmpty() || C.Me == C.Peer) return TEXT("本次银河没有可用对手。");
+            if (!C.HasPeer()) return TEXT("本次银河没有可用对手。");
             if (Prize != INDEX_NONE) return TEXT("请先领取本人的押金或奖励。");
             if (Zone.Phase == P::Open)
             {
-                if (Zone.Prizes.Num() > Zone.PrizeLimit - 2) return TEXT("未结奖池已满，请先结清往期押金。");
+                if (Zone.Prizes.Num() > PrizeCapacity(true)) return TEXT("未结奖池已满，请先结清往期押金。");
                 // 候战也锁定双方角色。换名单重启后，新角色不能替原对手接受邀战。
                 Zone.Target = UTF8_TO_TCHAR(Galaxy::FrontierId);
                 N.Pilot = C.Me;

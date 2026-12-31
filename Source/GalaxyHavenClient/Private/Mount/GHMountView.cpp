@@ -2,10 +2,8 @@
 #include "Mount/GHMountComponent.h"
 #include "Galaxy/GHShipComponent.h"
 #include "Planet/GHPlanetCharacter.h"
-#include "Components/DynamicMeshComponent.h"
+#include "GHVisualMesh.h"
 #include "Components/SkeletalMeshComponent.h"
-#include "DynamicMesh/DynamicMeshAttributeSet.h"
-#include "Materials/MaterialInterface.h"
 
 namespace GH::Mount
 {
@@ -21,25 +19,13 @@ namespace GH::Mount
         {
             FDynamicMesh3 Mesh;
 
-            FModel()
-            {
-                Mesh.EnableAttributes();
-                Mesh.Attributes()->EnablePrimaryColors();
-            }
+            Visual::FColoredMesh Model{Mesh};
 
             void Quad(FVector A, FVector B, FVector C, FVector D, FColor Tint)
             {
                 const auto N = ((C - A) ^ (B - A)).GetSafeNormal();
                 const FLinearColor Color = FLinearColor(Tint) * float(.77 + .21*N.Z + .14*N.X - .13*N.Y);
-                auto* Colors = Mesh.Attributes()->PrimaryColors();
-                const int32 I = Mesh.VertexCount();
-                for (const auto& P : {A,B,C,D})
-                {
-                    Mesh.AppendVertex(P);
-                    Colors->AppendElement(FVector4f(Color.R,Color.G,Color.B,1));
-                }
-                for (const auto& T : {FIndex3i(I,I+1,I+2), FIndex3i(I,I+2,I+3)})
-                    Colors->SetTriangle(Mesh.AppendTriangle(T),T);
+                Model.Quad(A,B,C,D,Color);
             }
 
             void Beam(FVector A, FVector B, double Width, double Height, FColor Color, double Scale = 1.)
@@ -48,14 +34,10 @@ namespace GH::Mount
                 const FVector Normal = FMath::Abs(X.Y) < .99 ? FVector::RightVector : FVector::ForwardVector;
                 const FVector Y = FVector::VectorPlaneProject(Normal,X).GetSafeNormal() * Width;
                 const FVector Z = (X ^ Y.GetSafeNormal()) * Height;
-                const FVector Corners[] = {-Y-Z,Y-Z,Y+Z,-Y+Z};
-                for (int32 I = 0; I < 4; ++I)
+                Visual::Prism(A,B,Y,Z,Scale,[&](FVector P, FVector Q, FVector R, FVector S)
                 {
-                    const FVector L = Corners[I], R = Corners[(I+1) % 4];
-                    Quad(A+L,B+L*Scale,B+R*Scale,A+R,Color);
-                }
-                Quad(A-Y-Z,A+Y-Z,A+Y+Z,A-Y+Z,Color);
-                Quad(B-(Y+Z)*Scale,B-(Y-Z)*Scale,B+(Y+Z)*Scale,B+(Y-Z)*Scale,Color);
+                    Quad(P,Q,R,S,Color);
+                });
             }
 
             void Ring(double Inner, double Outer, double HalfWidth, FColor Color)
@@ -168,18 +150,13 @@ namespace GH::Mount
             auto* Body = Player.FindComponentByTag<UDynamicMeshComponent>(FrameTag);
             if (bMounted && !Body)
             {
-                auto* Material = LoadObject<UMaterialInterface>(nullptr,
-                    TEXT("/Engine/EngineDebugMaterials/VertexColorViewMode_ColorOnly.VertexColorViewMode_ColorOnly"));
+                auto* Material = GH::Visual::VertexMaterial();
                 const auto Part = [&](FName Tag, USceneComponent* Parent, FDynamicMesh3 Mesh, FTransform Offset)
                 {
-                    auto* Piece = NewObject<UDynamicMeshComponent>(&Player);
+                    auto* Piece = Visual::NewMesh(Player,Material);
                     Piece->SetupAttachment(Parent);
                     Piece->ComponentTags.Add(Tag);
                     Piece->SetRelativeTransform(Offset);
-                    Piece->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-                    Piece->SetCanEverAffectNavigation(false);
-                    Piece->SetTangentsType(EDynamicMeshComponentTangentsMode::NoTangents);
-                    Piece->SetMaterial(0,Material);
                     Piece->SetMesh(MoveTemp(Mesh));
                     Piece->RegisterComponent();
                     return Piece;

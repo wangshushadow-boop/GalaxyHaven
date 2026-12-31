@@ -28,13 +28,6 @@ namespace GH::Building
 {
     namespace
     {
-        TSharedRef<SWidget> BlueprintLabel(const FString& Value, FLinearColor Tint = UIStyle::Light, int32 Size = 11)
-        {
-            const auto Text = UIStyle::MakeCaption(FText::FromString(Value), Size, Tint);
-            Text->SetAutoWrapText(true);
-            return Text;
-        }
-
         const auto BlueprintButton = EditorButtons(FMargin(10,6));
     }
 
@@ -359,7 +352,7 @@ namespace GH::Building
         };
         Rows->AddSlot()[SNew(SHorizontalBox)
             + SHorizontalBox::Slot()[BlueprintButton(TEXT("‹"),[Flip]{ return Flip(-1); })]
-            + SHorizontalBox::Slot()[BlueprintLabel(FString::Printf(TEXT("%d / %d"),Current+1,Pages))]
+            + SHorizontalBox::Slot()[UIStyle::Paragraph(FString::Printf(TEXT("%d / %d"),Current+1,Pages),UIStyle::Light,11,true)]
             + SHorizontalBox::Slot()[BlueprintButton(TEXT("›"),[Flip]{ return Flip(1); })]];
         return Current*RowsPerPage;
     }
@@ -452,8 +445,8 @@ namespace GH::Building
             Hint += BuildText::English() ?
                 FString::Printf(TEXT("   ·   %d groups"),Draft.Groups.Num()) :
                 FString::Printf(TEXT("   ·   %d 组"),Draft.Groups.Num());
-        const auto Heading = BlueprintLabel(bChooseTarget ? BuildText::String(TEXT("选择覆盖目标"),TEXT("Choose a design to overwrite")) : bGroups ?
-            BuildText::String(TEXT("组合编辑"),TEXT("Edit groups")) : BuildText::String(TEXT("定制构件   ·   选择要保留的零件"),TEXT("Customize   ·   Select the pieces to keep")), Cyan, 15);
+        const auto Heading = Paragraph(bChooseTarget ? BuildText::String(TEXT("选择覆盖目标"),TEXT("Choose a design to overwrite")) : bGroups ?
+            BuildText::String(TEXT("组合编辑"),TEXT("Edit groups")) : BuildText::String(TEXT("定制构件   ·   选择要保留的零件"),TEXT("Customize   ·   Select the pieces to keep")), Cyan, 15, true);
         return SNew(SVerticalBox)
             + SVerticalBox::Slot().AutoHeight()[SGHMovableWindow::TitleBar(Heading,FOnClicked::CreateSP(this,&SBlueprintPanel::Exit))]
             + SVerticalBox::Slot().AutoHeight().Padding(0,3)[Filters]

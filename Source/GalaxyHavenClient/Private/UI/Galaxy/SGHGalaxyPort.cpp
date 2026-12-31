@@ -10,7 +10,6 @@
 #include "UI/GHUIStyle.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/SBoxPanel.h"
-#include "Widgets/Text/STextBlock.h"
 
 TSharedRef<SWidget> SGHGalaxyMap::PortOptions(const FString& Target)
 {
@@ -37,9 +36,7 @@ TSharedRef<SWidget> SGHGalaxyMap::PortOptions(const FString& Target)
 
     const auto Note = [&](const FString& Text, FLinearColor Color = Light)
     {
-        const auto Label = MakeCaption(FText::FromString(Text), 12, Color, false);
-        Label->SetAutoWrapText(true);
-        Stack->AddSlot().AutoHeight().Padding(0, 5)[Label];
+        Stack->AddSlot().AutoHeight().Padding(0, 5)[Paragraph(Text, Color)];
     };
     const auto Operate = [&](FName Tag, const FString& Text, A Action, int32 Item = INDEX_NONE, int32 Count = 0)
     {
@@ -67,6 +64,13 @@ TSharedRef<SWidget> SGHGalaxyMap::PortOptions(const FString& Target)
     }
     if (Target != From)
     {
+        const auto Fly = [&](FName Tag, FText Label, EGHRoute Route)
+        {
+            Stack->AddSlot().AutoHeight()[ActionButton(Tag, Label, [Travel, Target, Route]{
+                if (Travel.IsValid()) Travel->Visit(Target, Route);
+                return FReply::Handled();
+            })];
+        };
         const auto Shuttle = Quote(EGHRoute::Shuttle, From, Target, Load);
         if (Shuttle.Valid())
         {
@@ -80,11 +84,7 @@ TSharedRef<SWidget> SGHGalaxyMap::PortOptions(const FString& Target)
         {
             Note(FString::Printf(TEXT("货船  %d 秒 · %d 油 · 限 %d 件"), Cargo.Seconds, Cargo.Fuel, Cargo.Capacity));
             if (Ship.bOwned && Ship.Fuel >= Cargo.Fuel)
-                Stack->AddSlot().AutoHeight()[ActionButton(TEXT("FlyShip"), INVTEXT("驾驶飞船直达"), [Travel, Target]
-                {
-                    if (Travel.IsValid()) Travel->Visit(Target, EGHRoute::Ship);
-                    return FReply::Handled();
-                })];
+                Fly(TEXT("FlyShip"), INVTEXT("驾驶飞船直达"), EGHRoute::Ship);
         }
         else if (Load > Hold) Note(FString::Printf(TEXT("货船超载 · 随行总量上限 %d 件"), Hold), Gold);
         const auto Gate = Quote(EGHRoute::Gate, From, Target, Load);
@@ -92,11 +92,7 @@ TSharedRef<SWidget> SGHGalaxyMap::PortOptions(const FString& Target)
         if (bLinked && Gate.Valid())
         {
             Note(FString::Printf(TEXT("虫洞  %d 秒 · %d 星币 · 限 %d 件"), Gate.Seconds, Gate.Coins, Gate.Capacity));
-            Stack->AddSlot().AutoHeight()[ActionButton(TEXT("UseGate"), INVTEXT("穿越虫洞"), [Travel, Target]
-            {
-                if (Travel.IsValid()) Travel->Visit(Target, EGHRoute::Gate);
-                return FReply::Handled();
-            })];
+            Fly(TEXT("UseGate"), INVTEXT("穿越虫洞"), EGHRoute::Gate);
         }
         else if (bLinked) Note(FString::Printf(TEXT("虫洞超载 · 随行总量上限 %d 件"), GateCapacity), Gold);
         else if (Source && Source->bOwner && Source->Gate.IsEmpty() &&

@@ -14,6 +14,10 @@ bool FGHFrontierTest::RunTest(const FString&)
     using R = EGHFrontierResult;
     const FString One = TEXT("one"), Two = TEXT("two"), Other = TEXT("other");
     FGHFrontier Zone;
+    Zone.Prizes.Add(FGHFrontierPrize{One, Zone.Stake});
+    Zone.Prizes.Add(FGHFrontierPrize{One, 2 * Zone.Stake});
+    TestFalse(TEXT("同一角色不能同时持有押金和奖池奖励"), Zone.Valid());
+    Zone = {};
     FContext C;
     C.Now = 100;
     int64 Balance = 0;

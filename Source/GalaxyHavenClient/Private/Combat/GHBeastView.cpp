@@ -2,11 +2,9 @@
 #include "Combat/GHImpactRouter.h"
 #include "Debug/GHDebug.h"
 #include "Combat/GHTrainingBeast.h"
-#include "Components/DynamicMeshComponent.h"
-#include "DynamicMesh/DynamicMeshAttributeSet.h"
+#include "GHVisualMesh.h"
 #include "Engine/World.h"
 #include "Generators/SphereGenerator.h"
-#include "Materials/MaterialInterface.h"
 #include "Planet/GHWildBeast.h"
 
 void UGHBeastView::Initialize(FSubsystemCollectionBase& Collection)
@@ -62,8 +60,7 @@ void UGHBeastView::Build(FModel& Model, AActor& Beast, USceneComponent* Parent)
     const bool bWild = Model.Wild.IsValid();
 
     // 无碰撞网格表现躯干、头部和反击预警。顶点色按当地光照方向烘焙。
-    auto* Material = LoadObject<UMaterialInterface>(nullptr,
-        TEXT("/Engine/EngineDebugMaterials/VertexColorViewMode_ColorOnly.VertexColorViewMode_ColorOnly"));
+    auto* Material = GH::Visual::VertexMaterial();
     FSphereGenerator Sphere;
     Sphere.NumPhi = 8;
     Sphere.NumTheta = 12;
@@ -73,36 +70,25 @@ void UGHBeastView::Build(FModel& Model, AActor& Beast, USceneComponent* Parent)
     FDynamicMesh3 Mesh;
     const auto Add = [&](FVector Center, FVector Radius, FColor Tint, FRotator Turn = FRotator::ZeroRotator)
     {
-        if (!Mesh.HasAttributes())
-        {
-            Mesh.EnableAttributes();
-            Mesh.Attributes()->EnablePrimaryColors();
-        }
-        auto* Colors = Mesh.Attributes()->PrimaryColors();
+        GH::Visual::FColoredMesh Surface(Mesh);
         const int32 Base = Mesh.VertexCount();
         for (int32 Index : Unit.VertexIndicesItr())
         {
             const FVector P = Unit.GetVertex(Index);
-            Mesh.AppendVertex(Center + Turn.RotateVector(P * Radius));
             const FVector N = Turn.RotateVector(P / Radius).GetSafeNormal();
             const FLinearColor C = FLinearColor(Tint) * float(.72 + .29*N.Z + .12*N.X - .12*N.Y);
-            Colors->AppendElement(FVector4f(C.R,C.G,C.B,1));
+            Surface.Vertex(Center + Turn.RotateVector(P * Radius), C);
         }
         for (int32 Index : Unit.TriangleIndicesItr())
         {
             const auto T = Unit.GetTriangle(Index);
-            const FIndex3i Tri(Base + T.A, Base + T.B, Base + T.C);
-            Colors->SetTriangle(Mesh.AppendTriangle(Tri), Tri);
+            Surface.Face(Base + T.A, Base + T.B, Base + T.C);
         }
     };
     const auto Finish = [&]()
     {
-        auto* Part = NewObject<UDynamicMeshComponent>(&Beast);
+        auto* Part = GH::Visual::NewMesh(Beast, Material);
         Part->SetupAttachment(Parent);
-        Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-        Part->SetCanEverAffectNavigation(false);
-        Part->SetTangentsType(EDynamicMeshComponentTangentsMode::NoTangents);
-        Part->SetMaterial(0, Material);
         Part->SetMesh(MoveTemp(Mesh));
         Part->RegisterComponent();
         Mesh = FDynamicMesh3();

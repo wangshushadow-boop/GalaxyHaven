@@ -1,8 +1,4 @@
 #include "UI/Journey/GHCampWidgets.h"
-#include "UI/GHUIStyle.h"
-#include "Widgets/Input/SButton.h"
-#include "Widgets/SBoxPanel.h"
-#include "Widgets/Text/STextBlock.h"
 #include "Combat/GHTrainingBeast.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
@@ -12,7 +8,6 @@
 
 namespace GH::Camp
 {
-    using namespace UIStyle;
     using A = EGHAction;
 
     FString MonsterName(const UWorld* World, int32 Id)
@@ -134,17 +129,10 @@ namespace GH::Camp
             const auto& Current = Entry.Journal->State().Quest.Get(Entry.Id);
             return Current.Stage == Stage && (Stage == EGHQuest::Available || Stage == EGHQuest::Ready || Current.CampHunt());
         };
-        return SNew(SButton).Tag(QuestTag(Offer.Id)).IsFocusable(false).HAlign(HAlign_Center)
-            .TextStyle(Action()).ButtonStyle(Button()).ContentPadding(FMargin(4, 4))
-            .ButtonColorAndOpacity(Ink).ForegroundColor(Light).IsEnabled_Lambda(Enabled)
-            .ToolTipText(Tip).OnClicked_Lambda([Enabled, Entry]
-            {
-                if (Entry.Command == A::Accept) Entry.Submit();
-                else if (Enabled()) Entry.Journal->SendDefinition(Entry.Command, Entry.Id);
-                return FReply::Handled();
-            })
-            [
-                SNew(STextBlock).TextStyle(Action()).Text(Caption).Justification(ETextJustify::Center).WrapTextAt(326.f)
-            ];
+        return EntryButton(Entry, Caption, Tip, Enabled, [Enabled, Entry]
+        {
+            if (Entry.Command == A::Accept) Entry.Submit();
+            else if (Enabled()) Entry.Journal->SendDefinition(Entry.Command, Entry.Id);
+        });
     }
 }

@@ -49,7 +49,6 @@ struct GALAXYHAVENGAMEPLAY_API FGHFrontier
 {
     GENERATED_BODY()
 
-    static constexpr int32 PrizeLimit = 64;
     static constexpr int32 Stake = 4;
     static constexpr int32 Center = 3;
     static constexpr int32 ControlGoal = 3;

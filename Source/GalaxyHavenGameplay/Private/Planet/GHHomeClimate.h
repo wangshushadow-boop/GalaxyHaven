@@ -40,7 +40,7 @@ namespace GH::Planet
         void Index(const FBox& Bounds, int32 ReachId);
         void AddReach(const FWaterReach& Reach);
 
-        std::optional<gametools::planet::SphereGrid> Grid;
+        const gametools::planet::SphereGrid* Grid = nullptr;
         TArray<FVertex> Vertices;
         TArray<FWaterReach> Reaches;
         TMap<FIntVector, FRegion> Nearby;

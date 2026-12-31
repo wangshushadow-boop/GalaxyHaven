@@ -246,16 +246,10 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home,
             + SHorizontalBox::Slot().AutoWidth().Padding(13,0,0,0)
             [
                 SNew(SVerticalBox)
-                + SVerticalBox::Slot().AutoHeight()
-                [
-                    SNew(STextBlock).Text(FText::FromString(Home.Name)).ColorAndOpacity(Light)
-                    .Font(FCoreStyle::GetDefaultFontStyle("Bold",16))
-                ]
+                + SVerticalBox::Slot().AutoHeight()[MakeCaption(FText::FromString(Home.Name), 16)]
                 + SVerticalBox::Slot().AutoHeight().Padding(0,2,0,0)
-                [
-                    SNew(STextBlock).ColorAndOpacity(Cyan).Font(FCoreStyle::GetDefaultFontStyle("Bold",10))
-                    .Text(FText::FromString(FString::Printf(TEXT("%s    /    %s %d m"), *Home.Id, GH::Building::BuildText::English() ? TEXT("Diameter") : TEXT("直径"), Home.DiameterM)))
-                ]
+                [MakeCaption(FText::FromString(FString::Printf(TEXT("%s    /    %s %d m"), *Home.Id,
+                    GH::Building::BuildText::English() ? TEXT("Diameter") : TEXT("直径"), Home.DiameterM)), 10, Cyan)]
             ]
             + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Top).Padding(12,0,0,0)
             [SNew(SFlightIcon, ESymbol::Stripes, 21.f)]

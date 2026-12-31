@@ -1,8 +1,7 @@
 #include "Planet/GHPlanetShell.h"
 #include "Planet/GHPlanetMesh.h"
 #include "Async/ParallelFor.h"
-#include "Components/DynamicMeshComponent.h"
-#include "DynamicMesh/DynamicMeshAttributeSet.h"
+#include "GHVisualMesh.h"
 
 namespace GH::Planet
 {
@@ -116,17 +115,14 @@ namespace GH::Planet
     FDynamicMesh3 FPlanetShell::BuildPatch(int32 Index) const
     {
         FDynamicMesh3 Mesh;
-        Mesh.EnableAttributes();
-        Mesh.Attributes()->EnablePrimaryColors();
-        auto* Paint = Mesh.Attributes()->PrimaryColors();
+        Visual::FColoredMesh Model(Mesh);
         auto* Shading = Mesh.Attributes()->PrimaryNormals();
         TMap<int32, int32> Vertices;
         const auto Vertex = [&](int32 Id)
         {
             if (const int32* Found = Vertices.Find(Id)) return *Found;
-            const int32 V = Mesh.AppendVertex(Points[Id]);
+            const int32 V = Model.Vertex(Points[Id], Colors[Id]);
             Vertices.Add(Id, V);
-            Paint->AppendElement(Colors[Id]);
             Shading->AppendElement(Normals[Id]);
             return V;
         };
@@ -136,9 +132,8 @@ namespace GH::Planet
             if (!Missing[I]) continue;
             const auto& F = Faces[I];
             const FIndex3i T{Vertex(F.X), Vertex(F.Y), Vertex(F.Z)};
-            const int32 Face = Mesh.AppendTriangle(T);
-            Paint->SetTriangle(Face, T);
-            Shading->SetTriangle(Face, T);
+            const int32 Face = Model.Face(T);
+            if (Face >= 0) Shading->SetTriangle(Face, T);
         }
         return Mesh;
     }

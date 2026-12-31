@@ -1,28 +1,25 @@
 #include "Players/GHCharacterStore.h"
 #include "Players/GHCharacterRecord.h"
 #include "Planet/GHPlanetCatalog.h"
-#include "SQLitePreparedStatement.h"
+#include "Players/GHStoreSql.h"
 #include "Misc/Crc.h"
 
 namespace
 {
     using namespace GH::Home;
-    constexpr auto Prepare = ESQLitePreparedStatementFlags::None;
     using Step = ESQLitePreparedStatementStepResult;
 
     bool ReadSite(FSQLiteDatabase& Database, FDeed& Site)
     {
         FSQLitePreparedStatement Query;
-        if (!Query.Create(Database, TEXT("SELECT revision,owner,guest,access,template,until,sealed,gate,frozen FROM Homes WHERE id=?1"), Prepare) ||
-            !Query.SetBindingValueByIndex(1, Site.Id)) return false;
+        if (!GH::Sql::Prepare(Query, Database,
+            TEXT("SELECT revision,owner,guest,access,template,until,sealed,gate,frozen FROM Homes WHERE id=?1"),
+            Site.Id)) return false;
         const auto Result = Query.Step(nullptr);
         if (Result == Step::Done) return true;
         int32 Access = 0, Sealed = 0, Frozen = 0;
-        if (Result != Step::Row || !Query.GetColumnValueByIndex(0, Site.Revision) ||
-            !Query.GetColumnValueByIndex(1, Site.Owner) || !Query.GetColumnValueByIndex(2, Site.Guest) ||
-            !Query.GetColumnValueByIndex(3, Access) || !Query.GetColumnValueByIndex(4, Site.TemplateId) ||
-            !Query.GetColumnValueByIndex(5, Site.Until) || !Query.GetColumnValueByIndex(6, Sealed) ||
-            !Query.GetColumnValueByIndex(7, Site.Gate) || !Query.GetColumnValueByIndex(8, Frozen) ||
+        if (Result != Step::Row || !GH::Sql::Read(Query, Site.Revision, Site.Owner, Site.Guest, Access,
+            Site.TemplateId, Site.Until, Sealed, Site.Gate, Frozen) ||
             Site.Revision <= 0 || Site.Until < 0 || Sealed < 0 || Sealed > 1 ||
             Access < 0 || Access > int32(EGHHomeAccess::Builder)) return false;
         Site.bSealed = Sealed != 0;
@@ -37,22 +34,18 @@ namespace
     bool ReadExpiry(FSQLiteDatabase& Expiries, const FString& Id, int64& Revision, int64& Until)
     {
         FSQLitePreparedStatement Query;
-        if (!Query.Create(Expiries, TEXT("SELECT revision,until FROM HomeExpiry WHERE id=?1"), Prepare) ||
-            !Query.SetBindingValueByIndex(1, Id)) return false;
+        if (!GH::Sql::Prepare(Query, Expiries, TEXT("SELECT revision,until FROM HomeExpiry WHERE id=?1"), Id)) return false;
         const auto Result = Query.Step(nullptr);
         if (Result == Step::Done) return true;
-        return Result == Step::Row && Query.GetColumnValueByIndex(0, Revision) && Revision > 0 &&
-            Query.GetColumnValueByIndex(1, Until) && Until > 0;
+        return Result == Step::Row && GH::Sql::Read(Query, Revision, Until) && Revision > 0 && Until > 0;
     }
 
     bool RecordExpiry(FSQLiteDatabase& Expiries, const FDeed& Site)
     {
-        FSQLitePreparedStatement Save;
-        return Save.Create(Expiries,
+        return GH::Sql::Execute(Expiries,
             TEXT("INSERT INTO HomeExpiry(id,revision,until) VALUES(?1,?2,?3) ")
-            TEXT("ON CONFLICT(id) DO UPDATE SET revision=?2,until=?3 WHERE revision<?2"), Prepare) &&
-            Save.SetBindingValueByIndex(1, Site.Id) && Save.SetBindingValueByIndex(2, Site.Revision - 1) &&
-            Save.SetBindingValueByIndex(3, Site.Until) && Save.Execute();
+            TEXT("ON CONFLICT(id) DO UPDATE SET revision=?2,until=?3 WHERE revision<?2"),
+            Site.Id, Site.Revision - 1, Site.Until);
     }
 
     bool NotExpired(FSQLiteDatabase& Expiries, const FString& Id, int64 Revision)
@@ -67,26 +60,25 @@ namespace
         FSQLitePreparedStatement Save;
         if (Change.World && !Change.bAcquire)
         {
-            if (!Save.Create(Database, TEXT("UPDATE Homes SET world=?3,crc=?4 WHERE id=?1 AND revision=?2 AND owner<>''"), Prepare))
-                return false;
+            if (!GH::Sql::Prepare(Save, Database,
+                TEXT("UPDATE Homes SET world=?3,crc=?4 WHERE id=?1 AND revision=?2 AND owner<>''"),
+                Site.Id, Site.Revision)) return false;
         }
         else
         {
             // 仅封存行可清空，封存行也只能清空。重租保留递增版本，旧请求不能跨租约生效。
-            if (!Save.Create(Database,
+            if (!GH::Sql::Prepare(Save, Database,
                 TEXT("INSERT INTO Homes(id,revision,owner,guest,access,template,until,world,crc,sealed,gate) ")
                 TEXT("SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11 WHERE (?2=1 AND ?8 IS NOT NULL) OR EXISTS(")
                 TEXT("SELECT 1 FROM Homes WHERE id=?1 AND revision=?2-1 AND (owner='')=(?8 IS NOT NULL)) ")
                 TEXT("ON CONFLICT(id) DO UPDATE SET revision=?2,owner=?3,guest=?4,access=?5,template=?6,until=?7,sealed=?10,gate=?11,frozen=0,")
                 TEXT("world=CASE WHEN ?3<>'' THEN COALESCE(?8,world) END,crc=CASE WHEN ?3<>'' THEN COALESCE(?9,crc) END ")
                 TEXT("WHERE revision=?2-1 AND sealed=(?3='') AND (sealed=1 OR until=0 OR ")
-                TEXT("(?10=1 AND ?7=until) OR (until>?12 AND (frozen=0 OR ?10=1)))"), Prepare) ||
-                !Save.SetBindingValueByIndex(3, Site.Owner) || !Save.SetBindingValueByIndex(4, Site.Guest) ||
-                !Save.SetBindingValueByIndex(5, int32(Site.Access)) || !Save.SetBindingValueByIndex(6, Site.TemplateId) ||
-                !Save.SetBindingValueByIndex(7, Site.Until) || !Save.SetBindingValueByIndex(10, int32(Site.bSealed)) ||
+                TEXT("(?10=1 AND ?7=until) OR (until>?12 AND (frozen=0 OR ?10=1)))"),
+                Site.Id, Site.Revision, Site.Owner, Site.Guest, int32(Site.Access), Site.TemplateId, Site.Until) ||
+                !Save.SetBindingValueByIndex(10, int32(Site.bSealed)) ||
                 !Save.SetBindingValueByIndex(11, Site.Gate) || !Save.SetBindingValueByIndex(12, Now) || Now <= 0) return false;
         }
-        if (!Save.SetBindingValueByIndex(1, Site.Id) || !Save.SetBindingValueByIndex(2, Site.Revision)) return false;
         if (Change.World)
         {
             const auto& Bytes = *Change.World;
@@ -153,10 +145,9 @@ bool FGHCharacterStore::ReadWorld(uint32 Seed, const GH::Home::FDeed& Site, TArr
     const int64 Now = ServerSeconds();
     if (!Galaxy || *Galaxy != Seed || !Now || Site.Owner.IsEmpty() || Site.bFrozen || Site.Expired(Now) ||
         !NotExpired(Expiries, Site.Id, Site.Revision) ||
-        !Query.Create(Database, TEXT("SELECT crc,world FROM Homes WHERE id=?1 AND revision=?2 AND owner=?3 AND sealed=0 AND frozen=0"), Prepare) ||
-        !Query.SetBindingValueByIndex(1, Site.Id) || !Query.SetBindingValueByIndex(2, Site.Revision) ||
-        !Query.SetBindingValueByIndex(3, Site.Owner) || Query.Step(nullptr) != Step::Row) return false;
-    return Query.GetColumnValueByIndex(0, CRC) && Query.GetColumnValueByIndex(1, Out) &&
+        !GH::Sql::Prepare(Query, Database, TEXT("SELECT crc,world FROM Homes WHERE id=?1 AND revision=?2 AND owner=?3 AND sealed=0 AND frozen=0"),
+            Site.Id, Site.Revision, Site.Owner) || Query.Step(nullptr) != Step::Row) return false;
+    return GH::Sql::Read(Query, CRC, Out) &&
         !Out.IsEmpty() && uint32(CRC) == FCrc::MemCrc32(Out.GetData(), Out.Num());
 }
 

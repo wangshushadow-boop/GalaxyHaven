@@ -19,6 +19,7 @@
 #include "Widgets/Layout/SScrollBox.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/Text/STextBlock.h"
+#include <limits>
 
 namespace GH::Debug
 {
@@ -371,24 +372,20 @@ void SGHDebugPanel::RefreshRows()
                         !Request && EditSource != EEditSource::Preset &&
                         (Pending.IsEmpty() || Def(Pending[0].Changes[0].Id()).SameGroup(Def(First)));
                 })
-                [RelatedEditor(Category,ReadValue,[this](P Id,double N){ EditRelated(Id,N); })]
+                [RelatedEditor(Category, Model, ReadValue, [this](P Id){ return NumberField(Id, true); })]
             ];
         }
     }
-    TArray<P> Ids;
+    const auto Add = [this](const FDef& D)
+    {
+        if (Matches(D)) Rows->AddSlot().AutoHeight().Padding(0,2)[MakeRow(D)];
+    };
     if (Category == TEXT("最近修改") || Category == TEXT("★"))
     {
         for (const auto& Key : Category == TEXT("★") ? Favorites : Recent)
-            if (const auto* D = GH::Debug::Find(Key)) Ids.Add(D->Id);
+            if (const auto* D = GH::Debug::Find(Key)) Add(*D);
     }
-    else for (const auto& D : Definitions())
-        if (Category.IsEmpty() || Category == D.Domain) Ids.Add(D.Id);
-    for (const auto Id : Ids)
-    {
-        const auto& D = Def(Id);
-        if (!Matches(D)) continue;
-        Rows->AddSlot().AutoHeight().Padding(0,2)[ MakeRow(D.Id) ];
-    }
+    else for (const auto& D : Definitions()) Add(D);
     if (!Rows->GetChildren()->Num())
         Rows->AddSlot().AutoHeight()[Label(Category == TEXT("★") ? TEXT("点参数左侧的星标加入收藏。游戏中可用快捷键微调首项。") : TEXT("当前筛选下没有参数"))];
 }
@@ -409,10 +406,32 @@ FText SGHDebugPanel::ParameterInfo(EGHParam Id) const
     return FText::FromString(MoveTemp(Info));
 }
 
-TSharedRef<SWidget> SGHDebugPanel::MakeRow(EGHParam Id)
+TSharedRef<SWidget> SGHDebugPanel::NumberField(EGHParam Id, bool bRelated)
+{
+    const auto* Key = GH::Debug::Def(Id).Key;
+    auto Field = SNew(SEditableTextBox).Tag(bRelated ? FName() : FName(Key))
+        .Text_Lambda([this,Id]{ return FText::FromString(GH::Debug::Number(Value(Id))); })
+        .OnTextCommitted_Lambda([this,Id,bRelated](const FText& Text, ETextCommit::Type Commit)
+        {
+            if (Commit == ETextCommit::OnCleared) return;
+            double N = 0;
+            const FString Input = Text.ToString().TrimStartAndEnd();
+            if (Input.IsNumeric() && LexTryParseString(N, *Input) && FMath::IsFinite(N)) EditRelated(Id, N);
+            else if (bRelated) EditRelated(Id, std::numeric_limits<double>::quiet_NaN());
+            else
+            {
+                InvalidInputs.Add(Id);
+                Error = TEXT("请输入有限数值，或放弃无效修改");
+            }
+        });
+    if (bRelated) Field->SetToolTipText(FText::FromString(Key));
+    return Field;
+}
+
+TSharedRef<SWidget> SGHDebugPanel::MakeRow(const GH::Debug::FDef& D)
 {
     using namespace GH::Debug;
-    const auto D = Def(Id);
+    const auto Id = D.Id;
     return SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
         .BorderBackgroundColor(FLinearColor(.04f,.062f,.09f)).Padding(8,6)
         .ToolTipText_Lambda([this,D]
@@ -482,24 +501,7 @@ TSharedRef<SWidget> SGHDebugPanel::MakeRow(EGHParam Id)
                     .OnCheckStateChanged_Lambda([this,Id](ECheckBoxState State){ Edit(Id,State==ECheckBoxState::Checked ? 1 : 0); })
                 ]
                 + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-                [
-                    SNew(SBox).WidthOverride(88)
-                    [
-                        SNew(SEditableTextBox).Tag(FName(D.Key))
-                        .Text_Lambda([this,Id]{ return FText::FromString(Number(Value(Id))); })
-                        .OnTextCommitted_Lambda([this,Id](const FText& Text,ETextCommit::Type Commit)
-                        {
-                            if (Commit == ETextCommit::OnCleared) return;
-                            double N = 0;
-                            const FString Input = Text.ToString().TrimStartAndEnd();
-                            if (Input.IsNumeric() && LexTryParseString(N,*Input) && FMath::IsFinite(N))
-                            {
-                                if (N != Value(Id) || InvalidInputs.Contains(Id)) Edit(Id,N);
-                            }
-                            else { InvalidInputs.Add(Id); Error = TEXT("请输入有限数值，或放弃无效修改"); }
-                        })
-                    ]
-                ]
+                [ SNew(SBox).WidthOverride(88)[NumberField(Id, false)] ]
                 + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(7,0)
                 [ SNew(SBox).WidthOverride(42)[ Label(D.Unit) ] ]
                 + SHorizontalBox::Slot().AutoWidth()

@@ -1,8 +1,8 @@
 #include "Building/GHBuildingView.h"
+#include "GHVisualMesh.h"
 #include "Building/GHBlockMaterial.h"
 #include "Building/GHPartShape.h"
 #include "DynamicMesh/DynamicMesh3.h"
-#include "DynamicMesh/DynamicMeshAttributeSet.h"
 #include "Engine/Texture2D.h"
 #include "GameFramework/Actor.h"
 #include "Inventory/GHStock.h"
@@ -150,12 +150,7 @@ namespace GH::Building
         const FTransform* Frame, const FGHPartSpec* Spec)
     {
         if (Spec && !Module::ValidSpec(*Spec)) return;
-        if (!Mesh.HasAttributes())
-        {
-            Mesh.EnableAttributes();
-            Mesh.Attributes()->EnablePrimaryColors();
-        }
-        auto* Colors = Mesh.Attributes()->PrimaryColors();
+        Visual::FColoredMesh Model(Mesh);
         auto* UVs = Mesh.Attributes()->PrimaryUV();
         const int32 Length = Spec ? Module::ShapeIndex(Spec->Shape) : INDEX_NONE;
         const FVector Size(Module::PitchCm,Module::PitchCm,Spec ? Module::SpanCm(*Spec) : 0.);
@@ -172,14 +167,12 @@ namespace GH::Building
             const int32 I = Mesh.VertexCount();
             for (const FVector& Corner : {Face-U-V, Face-U+V, Face+U+V, Face+U-V})
             {
-                Mesh.AppendVertex(Frame ? Frame->TransformPosition(Corner) : Corner);
-                Colors->AppendElement(FVector4f(Tint.R,Tint.G,Tint.B,1));
+                Model.Vertex(Frame ? Frame->TransformPosition(Corner) : Corner,Tint);
                 if (Panel) UVs->AppendElement(Panel->UV(Corner/Size + FVector(.5),Axis));
             }
             for (const auto& T : {FIndex3i(I,I+1,I+2), FIndex3i(I,I+2,I+3)})
             {
-                const int32 Triangle = Mesh.AppendTriangle(T);
-                Colors->SetTriangle(Triangle,T);
+                const int32 Triangle = Model.Face(T);
                 if (Panel) UVs->SetTriangle(Triangle,T);
             }
         }
@@ -198,12 +191,7 @@ namespace GH::Building
         TArray<FVector> Vertices;
         TArray<int32> Indices;
         Module::Mesh(Part,Vertices,Indices);
-        if (!Mesh.HasAttributes())
-        {
-            Mesh.EnableAttributes();
-            Mesh.Attributes()->EnablePrimaryColors();
-        }
-        auto* Colors = Mesh.Attributes()->PrimaryColors();
+        Visual::FColoredMesh Model(Mesh);
         auto* UVs = Mesh.Attributes()->PrimaryUV();
         const auto Tint = Paint(Part.Spec);
         const auto Bounds = Part.StockBounds();
@@ -221,14 +209,12 @@ namespace GH::Building
             // 切口和余盒仍从同一根方材取样，不在每个子盒上重复生成接缝。
             for (const FVector& P : {A,C,B})
             {
-                Mesh.AppendVertex(Frame ? Frame->TransformPosition(P) : P);
+                Model.Vertex(Frame ? Frame->TransformPosition(P) : P,Shade);
                 const FVector UVW = (P-Bounds.Min)/Bounds.GetSize();
                 UVs->AppendElement(Panel.UV(UVW,Axis));
-                Colors->AppendElement(FVector4f(Shade.R,Shade.G,Shade.B,1.f));
             }
             const FIndex3i Corners(First,First+1,First+2);
-            const int32 Triangle = Mesh.AppendTriangle(Corners);
-            Colors->SetTriangle(Triangle,Corners);
+            const int32 Triangle = Model.Face(Corners);
             UVs->SetTriangle(Triangle,Corners);
         }
     }

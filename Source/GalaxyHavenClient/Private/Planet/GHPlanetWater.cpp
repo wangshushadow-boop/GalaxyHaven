@@ -1,14 +1,13 @@
 #include "Planet/GHPlanetWater.h"
+#include "Shared/GHGrid.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHHomeTerrain.h"
 #include "Planet/GHPlanetMesh.h"
 #include "Algo/Reverse.h"
 #include "Async/Async.h"
-#include "Components/DynamicMeshComponent.h"
-#include "DynamicMesh/DynamicMeshAttributeSet.h"
+#include "GHVisualMesh.h"
 #include "Engine/AssetManager.h"
 #include "Engine/StreamableManager.h"
-#include "Materials/MaterialInterface.h"
 
 namespace GH::Planet
 {
@@ -63,7 +62,7 @@ namespace GH::Planet
             {
                 const auto Changed = [&](FVector P)
                 {
-                    const FIntVector Base(FMath::FloorToInt(P.X), FMath::FloorToInt(P.Y), FMath::FloorToInt(P.Z));
+                    const auto Base = CellAt(P);
                     for (int32 I = 0; I < 8; ++I)
                         if (Field.GetChanges().Contains(Base + FIntVector(I & 1, (I >> 1) & 1, I >> 2))) return true;
                     return false;
@@ -75,9 +74,7 @@ namespace GH::Planet
             FDynamicMesh3 Mesh(const FHomeTerrain& Field) const
             {
                 FDynamicMesh3 Result;
-                Result.EnableAttributes();
-                Result.Attributes()->EnablePrimaryColors();
-                auto* Colors = Result.Attributes()->PrimaryColors();
+                Visual::FColoredMesh Model(Result);
                 auto* Normals = Result.Attributes()->PrimaryNormals();
                 TBitArray<> Hidden(false, Points.Num());
                 bool bEdited = false;
@@ -86,21 +83,18 @@ namespace GH::Planet
                         Keys->Visit([&](FChunkKey Key) { bEdited |= Field.IsEdited(Key); });
                 for (const auto& Point : Points)
                 {
-                    const int32 I = Result.AppendVertex(Point.P * 100.);
-                    if (bEdited && !Visible(Field, Point)) Hidden[I] = true;
-                    Normals->AppendElement(FVector3f(Point.P.GetSafeNormal()));
                     const float Depth = float(FMath::Clamp(Point.Depth / 2., 0., 1.));
                     const FLinearColor Tint = FMath::Lerp(FLinearColor(.09f, .45f, .39f),
                         FLinearColor(.015f, .115f, .24f), Depth);
-                    Colors->AppendElement(FVector4f(Tint.R, Tint.G, Tint.B, Depth));
+                    const int32 I = Model.Vertex(Point.P * 100., FVector4f(Tint.R, Tint.G, Tint.B, Depth));
+                    if (bEdited && !Visible(Field, Point)) Hidden[I] = true;
+                    Normals->AppendElement(FVector3f(Point.P.GetSafeNormal()));
                 }
                 for (const auto& T : Faces)
                 {
                     if (Hidden[T.A] || Hidden[T.B] || Hidden[T.C]) continue;
-                    const int32 I = Result.AppendTriangle(T);
-                    if (I < 0) continue;
-                    Normals->SetTriangle(I, T);
-                    Colors->SetTriangle(I, T);
+                    const int32 I = Model.Face(T);
+                    if (I >= 0) Normals->SetTriangle(I, T);
                 }
                 return Result;
             }
@@ -140,9 +134,7 @@ namespace GH::Planet
 
         FWaterPatch& PatchFor(FWaterMap& Map, FVector P)
         {
-            constexpr double Size = 3. * FHomeTerrain::ChunkSize;
-            return Map.FindOrAdd(FChunkKey(FMath::FloorToInt(P.X / Size), FMath::FloorToInt(P.Y / Size),
-                FMath::FloorToInt(P.Z / Size)));
+            return Map.FindOrAdd(CellAt(P, 3. * FHomeTerrain::ChunkSize));
         }
 
         FWaterSection BuildLake(const FHomeTerrain& Field, const FWaterReach& Lake, FWaterMap& Map)

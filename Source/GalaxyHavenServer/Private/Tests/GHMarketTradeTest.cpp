@@ -76,6 +76,10 @@ bool FGHMarketTradeTest::RunTest(const FString&)
     Buyer.Bag.MaterialLimit = Order.Quantity = 64;
     TestTrue(TEXT("买家不得拆单"), !Plan(Buyer, 99) && !Buyer.Bag.Quantity(Grain) && Buyer.Journal.Wallet.Balance == 500);
     Buyer.Bag.MaterialLimit = Order.Quantity = Lot.Quantity;
+    Base.Journal.Wallet.Balance = Buyer.Journal.Wallet.Balance = 296;
+    TestTrue(TEXT("余额不足时不入包、不推进版本"), !Plan(Buyer, 99) && !Buyer.Bag.Quantity(Grain) &&
+        Buyer.Journal.Revision == Base.Journal.Revision && Buyer.Journal.Wallet.Balance == 296);
+    Base.Journal.Wallet.Balance = Buyer.Journal.Wallet.Balance = 500;
     TestTrue(TEXT("完整成交按原报价整笔结算"), Plan(Buyer, 99) && Buyer.Bag.Quantity(Grain) == 99 &&
         Buyer.Journal.Wallet.Balance == 203 && Buyer.Drops.IsEmpty());
 

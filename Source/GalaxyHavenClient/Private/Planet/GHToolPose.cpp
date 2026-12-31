@@ -1,5 +1,6 @@
 #include "Planet/GHToolPose.h"
 #include "Animation/GHCombatPose.h"
+#include "Animation/GHLimb.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
@@ -104,19 +105,12 @@ namespace GH::Planet
             // 用当前步态的骨长解两段手臂，肘部向身体外侧弯曲，超出臂展时只限制目标。
             void Solve(TConstArrayView<FTransform> Pose, const FTransform& Shoulder, FVector Wrist, FVector Pole)
             {
-                const FVector Origin = Shoulder.GetLocation();
-                const FVector UpperAxis = Pose[Lower].GetLocation() - Pose[Upper].GetLocation();
-                const FVector LowerAxis = Pose[Hand].GetLocation() - Pose[Lower].GetLocation();
-                const double A = UpperAxis.Size(), B = LowerAxis.Size();
-                const FVector Dir = (Wrist-Origin).GetSafeNormal();
-                const double D = FMath::Clamp((Wrist-Origin).Size(),FMath::Abs(A-B)+.1,A+B-.35);
-                const double Along = (A*A-B*B+D*D)/(2.*D);
+                const FVector Offset = Wrist - Shoulder.GetLocation();
+                const FVector Dir = Offset.GetSafeNormal();
                 const FVector Bend = FVector::VectorPlaneProject(Pole,Dir).GetSafeNormal();
-                const FVector Elbow = Dir*Along + Bend*FMath::Sqrt(FMath::Max(0.,A*A-Along*Along));
-                const FQuat UpperSwing = FQuat::FindBetweenVectors(UpperAxis,Elbow);
-                UpperRot = UpperSwing * Pose[Upper].GetRotation();
-                const FQuat LowerSwing = FQuat::FindBetweenVectors(UpperSwing.RotateVector(LowerAxis),Dir*D-Elbow);
-                LowerRot = LowerSwing * UpperSwing * Pose[Lower].GetRotation();
+                const auto Turns = Animation::BendLimb(Pose[Upper],Pose[Lower],Pose[Hand],Dir,Bend,Offset.Size(),.35);
+                UpperRot = Turns.Root;
+                LowerRot = Turns.Joint;
             }
 
             void Apply(const FReferenceSkeleton& Bones, TArray<FTransform>& Pose, FQuat Rotation) const
@@ -257,11 +251,7 @@ namespace GH::Planet
         if (!Bow)
         {
             AimAngles.Reset();
-            if (!Strike)
-            {
-                Trace.Clip = TEXT("KnightSword");
-            }
-            else
+            if (Strike)
             {
                 const bool Light = Frame.Motion == EGHMotion::Strike;
                 const double Raise = Light ? Ease(0,.14f)*(1.-Ease(.14f,.42f)) : 0.;
@@ -300,8 +290,8 @@ namespace GH::Planet
                     Goal += Front*(Remaining*4.*Cut*(1.-Cut));
                 }
                 Arm(false,Goal,BladeRotation*Grip.GetRotation().Inverse(),Side-Up*.85);
-                Trace.Clip = TEXT("KnightSword");
             }
+            Trace.Clip = TEXT("KnightSword");
             CloseGrip(Bones,Pose,false,HandR,Tips);
             return;
         }

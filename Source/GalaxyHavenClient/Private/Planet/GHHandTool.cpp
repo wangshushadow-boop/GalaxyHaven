@@ -4,14 +4,12 @@
 #include "Inventory/GHItemCatalog.h"
 #include "Inventory/GHItemProfiles.h"
 #include "Planet/GHPlanetCharacter.h"
-#include "Components/DynamicMeshComponent.h"
+#include "GHVisualMesh.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
 #include "Components/StaticMeshComponent.h"
 #include "Misc/PackageName.h"
-#include "DynamicMesh/DynamicMeshAttributeSet.h"
-#include "Materials/MaterialInterface.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Engine/Texture2D.h"
 
@@ -23,35 +21,17 @@ namespace GH::Planet
     static FDynamicMesh3 BuildHandTool(EGHHeldItem Item, bool bBit = false)
     {
         FDynamicMesh3 Mesh;
-        Mesh.EnableAttributes();
-        Mesh.Attributes()->EnablePrimaryColors();
-        auto* Colors = Mesh.Attributes()->PrimaryColors();
+        Visual::FColoredMesh Model(Mesh);
         const FColor Grip(44,65,83), Steel(190,219,226), Gold(247,156,42), Aqua(34,230,212);
-        const auto Face = [&](FVector A, FVector B, FVector C, FVector D, FColor Tint)
-        {
-            const FVector N = ((C-A) ^ (B-A)).GetSafeNormal();
-            const FLinearColor Color = FLinearColor(Tint) * float(.68 + N.Z*.24 + N.X*.08);
-            const int32 I = Mesh.VertexCount();
-            for (const auto& V : {A,B,C,D})
-            {
-                Mesh.AppendVertex(V);
-                Colors->AppendElement(FVector4f(Color.R,Color.G,Color.B,1));
-            }
-            for (const auto& T : {FIndex3i(I,I+1,I+2),FIndex3i(I,I+2,I+3)})
-                Colors->SetTriangle(Mesh.AppendTriangle(T),T);
-        };
         const auto Part = [&](FVector A, FVector B, double W, double H, FColor Color, double Scale = 1.)
         {
             const FVector Axis = (B-A).GetSafeNormal();
             const FVector Y = FVector::RightVector * W, Z = (Axis ^ FVector::RightVector) * H;
-            const FVector Corners[] = {-Y-Z,Y-Z,Y+Z,-Y+Z};
-            for (int32 I = 0; I < 4; ++I)
+            Visual::Prism(A,B,Y,Z,Scale,[&](FVector P, FVector Q, FVector R, FVector S)
             {
-                const FVector L = Corners[I], R = Corners[(I+1)%4];
-                Face(A+L,B+L*Scale,B+R*Scale,A+R,Color);
-            }
-            Face(A-Y-Z,A+Y-Z,A+Y+Z,A-Y+Z,Color);
-            Face(B-(Y+Z)*Scale,B-(Y-Z)*Scale,B+(Y+Z)*Scale,B+(Y-Z)*Scale,Color);
+                const FVector N = ((R-P) ^ (Q-P)).GetSafeNormal();
+                Model.Quad(P,Q,R,S,FLinearColor(Color)*float(.68 + N.Z*.24 + N.X*.08));
+            });
         };
         if (Item == EGHHeldItem::Sword)
         {
@@ -119,8 +99,7 @@ namespace GH::Planet
         Part->SetGenerateOverlapEvents(false);
         Part->SetCastShadow(false);
         Part->SetTangentsType(EDynamicMeshComponentTangentsMode::NoTangents);
-        Part->SetMaterial(0,LoadObject<UMaterialInterface>(nullptr,
-            TEXT("/Engine/EngineDebugMaterials/VertexColorViewMode_ColorOnly.VertexColorViewMode_ColorOnly")));
+        Part->SetMaterial(0,GH::Visual::VertexMaterial());
         Part->RegisterComponent();
         return Part;
     }
@@ -129,9 +108,7 @@ namespace GH::Planet
     static FDynamicMesh3 BuildArmor(const FVector& Size, uint8 Slot)
     {
         FDynamicMesh3 Mesh;
-        Mesh.EnableAttributes();
-        Mesh.Attributes()->EnablePrimaryColors();
-        auto* Colors = Mesh.Attributes()->PrimaryColors();
+        Visual::FColoredMesh Model(Mesh);
         constexpr int32 Sides = 16;
         constexpr double Height[] = {-1,-.86,-.56,.08,.22,.60,.87,1};
         constexpr double Radius[] = {.38,.76,.94,1,1,.93,.74,.38};
@@ -155,14 +132,7 @@ namespace GH::Planet
                 if (Slot == 5 && Normal.X > .65 && Row == 2) Base = FColor(254,168,63);
                 const FLinearColor Tint = bStrip ? FLinearColor(FColor(44,241,236)) :
                     FLinearColor(Base)*float(.5+.28*Normal.Z+.14*Normal.Y+.09*Normal.X);
-                const int32 First = Mesh.VertexCount();
-                for (const FVector& V : {A,B,C,D})
-                {
-                    Mesh.AppendVertex(V);
-                    Colors->AppendElement(FVector4f(Tint.R,Tint.G,Tint.B,1));
-                }
-                for (const auto& Tri : {FIndex3i(First,First+1,First+2),FIndex3i(First,First+2,First+3)})
-                    Colors->SetTriangle(Mesh.AppendTriangle(Tri),Tri);
+                Model.Quad(A,B,C,D,Tint);
             }
         return Mesh;
     }

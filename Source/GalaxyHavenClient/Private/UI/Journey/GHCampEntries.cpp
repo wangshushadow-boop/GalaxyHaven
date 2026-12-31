@@ -22,6 +22,23 @@ namespace GH::Camp
     using namespace UIStyle;
     using A = EGHAction;
 
+    TSharedRef<SWidget> EntryButton(const FEntryAction& Entry, const FText& Text, TAttribute<FText> Tip,
+        TFunction<bool()> Enabled, TFunction<void()> Submit)
+    {
+        const A Op = Entry.Command;
+        const bool bQuest = Op == A::Accept || Op == A::TurnIn || Op == A::Hunt;
+        const bool bTrade = Op == A::Trade, bCraft = Op == A::CraftRecipe;
+        const bool bAccent = !bTrade && !bQuest;
+        const float Width = bTrade ? 152.f : bCraft ? 248.f : 326.f;
+        return SNew(SButton).Tag(bQuest ? QuestTag(Entry.Id) : DefinitionTag(Op, Entry.Id))
+            .IsFocusable(false).HAlign(HAlign_Center).TextStyle(Action()).ButtonStyle(Button())
+            .ContentPadding(FMargin(4, bQuest || bCraft ? 4 : 5))
+            .ButtonColorAndOpacity(bAccent ? Cyan : Ink).ForegroundColor(bAccent ? Ink : Light)
+            .ToolTipText(Tip).IsEnabled_Lambda(MoveTemp(Enabled))
+            .OnClicked_Lambda([Submit = MoveTemp(Submit)]{ Submit(); return FReply::Handled(); })
+            [SNew(STextBlock).TextStyle(Action()).Text(Text).Justification(ETextJustify::Center).WrapTextAt(Width)];
+    }
+
     static FName PageTag(A Command, int32 Step)
     {
         return FName(*FString::Printf(TEXT("CampPage_%d_%d"), int32(Command), Step));
@@ -79,6 +96,12 @@ namespace GH::Camp
                 return;
             }
             const int32 Pages = FMath::DivideAndRoundUp(Count, PageSize);
+            const auto TurnButton = [this,Pages](int32 Step)
+            {
+                return SNew(SButton).Tag(PageTag(Command, Step)).Text(Step < 0 ? INVTEXT("上一页") : INVTEXT("下一页"))
+                    .ButtonStyle(Button()).TextStyle(Action()).IsFocusable(false)
+                    .IsEnabled(Page + Step >= 0 && Page + Step < Pages).OnClicked(this,&SCampEntries::Turn,Step);
+            };
             ChildSlot
             [
                 SNew(SVerticalBox)
@@ -86,21 +109,11 @@ namespace GH::Camp
                 + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
                 [
                     SNew(SHorizontalBox)
-                    + SHorizontalBox::Slot().AutoWidth()
-                    [
-                        SNew(SButton).Tag(PageTag(Command,-1)).Text(INVTEXT("上一页")).ButtonStyle(Button())
-                        .TextStyle(Action()).IsFocusable(false).IsEnabled(Page > 0).OnClicked(this,&SCampEntries::Turn,-1)
-                    ]
+                    + SHorizontalBox::Slot().AutoWidth()[TurnButton(-1)]
                     + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(8,0)
-                    [
-                        SNew(STextBlock).TextStyle(Action()).ColorAndOpacity(Light)
-                        .Text(FText::Format(INVTEXT("{0} / {1}"),Page+1,Pages))
-                    ]
-                    + SHorizontalBox::Slot().AutoWidth()
-                    [
-                        SNew(SButton).Tag(PageTag(Command,1)).Text(INVTEXT("下一页")).ButtonStyle(Button())
-                        .TextStyle(Action()).IsFocusable(false).IsEnabled(Page+1 < Pages).OnClicked(this,&SCampEntries::Turn,1)
-                    ]
+                    [SNew(STextBlock).TextStyle(Action()).ColorAndOpacity(Light)
+                        .Text(FText::Format(INVTEXT("{0} / {1}"),Page+1,Pages))]
+                    + SHorizontalBox::Slot().AutoWidth()[TurnButton(1)]
                 ]
             ];
         }

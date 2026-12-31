@@ -1,16 +1,13 @@
 #include "Building/GHBuildingView.h"
 #include "Building/GHPartShape.h"
-#include "Components/DynamicMeshComponent.h"
+#include "GHVisualMesh.h"
 #include "DynamicMesh/DynamicMesh3.h"
-#include "DynamicMesh/DynamicMeshAttributeSet.h"
-#include "Materials/MaterialInterface.h"
 #include "Planet/GHHomeScene.h"
 #include "UObject/StrongObjectPtr.h"
 
 namespace GH::Building
 {
     using UE::Geometry::FDynamicMesh3;
-    using UE::Geometry::FIndex3i;
 
     // 槽位随现场记录保持稳定。只合并显示，命中和编辑仍由各件原有的碰撞盒定位。
     struct FBuildingBatches
@@ -66,12 +63,7 @@ namespace GH::Building
                 Module::Mesh(Block,Corners,Indices);
                 for (auto& P : Corners) P /= Module::HalfWidth;
             }
-            if (!Mesh.HasAttributes())
-            {
-                Mesh.EnableAttributes();
-                Mesh.Attributes()->EnablePrimaryColors();
-            }
-            auto* Colors = Mesh.Attributes()->PrimaryColors();
+            Visual::FColoredMesh Model(Mesh);
             auto Pose = Part.Pose();
             Pose.AddToTranslation(-Origin);
             const auto Paint = FBuildingView::Paint(Part.Spec);
@@ -82,16 +74,12 @@ namespace GH::Building
                 const FVector Center = Region.GetCenter(), Extent = Region.GetExtent();
                 for (const auto& P : Corners)
                 {
-                    Mesh.AppendVertex(Pose.TransformPosition(Center + P*Extent));
                     // 同一角相邻三个面的平均明暗，切换时沿用近景的材质和饰面。
                     const auto C = Paint * float(.65 + .09*P.Z + .04*P.X - .03*P.Y);
-                    Colors->AppendElement(FVector4f(C.R,C.G,C.B,1.f));
+                    Model.Vertex(Pose.TransformPosition(Center + P*Extent),C);
                 }
                 for (int32 I = 0; I < Indices.Num(); I += 3)
-                {
-                    const FIndex3i Face(Base+Indices[I],Base+Indices[I+2],Base+Indices[I+1]);
-                    Colors->SetTriangle(Mesh.AppendTriangle(Face),Face);
-                }
+                    Model.Face(Base+Indices[I],Base+Indices[I+2],Base+Indices[I+1]);
             }
         }
 
@@ -101,7 +89,7 @@ namespace GH::Building
             static const FName Tag(TEXT("HomeBuildingDrilled"));
             for (const USceneComponent* Child : Box.GetAttachChildren())
                 if (Child && Child->ComponentHasTag(Tag)) return;
-            auto* Visual = FBuildingView::MakeVisual(*Box.GetOwner(),Material.Get());
+            auto* Visual = GH::Visual::NewScenery(*Box.GetOwner(),Material.Get());
             Visual->ComponentTags.Add(Tag);
             Visual->SetupAttachment(&Box);
             Visual->SetRelativeTransform(Part.Pose().GetRelativeTransform(Box.GetComponentTransform()));
@@ -123,7 +111,7 @@ namespace GH::Building
                 if (!bVisible) continue;
                 if (!Visual)
                 {
-                    Visual = FBuildingView::MakeVisual(Scene,bDistant ? DistantMaterial.Get() : Material.Get());
+                    Visual = GH::Visual::NewScenery(Scene,bDistant ? DistantMaterial.Get() : Material.Get());
                     Visual->ComponentTags.Add(bDistant ? TEXT("HomeBuildingDistant") : TEXT("HomeBuildingBatch"));
                     Origin = Part.Pose().GetLocation();
                     Visual->SetWorldLocation(Origin);

@@ -1,6 +1,6 @@
 #include "Players/GHCharacterStore.h"
 #include "Coop/GHGuild.h"
-#include "SQLitePreparedStatement.h"
+#include "Players/GHStoreSql.h"
 
 // 每次操作对每个受影响公会最多记一笔。发货、到站分别入账，退会和会长变更均不改变归属。
 bool FGHCharacterStore::WriteGuildLedger(const FGHGuild& Guild, int64 Revision)
@@ -14,12 +14,8 @@ bool FGHCharacterStore::WriteGuildLedger(const FGHGuild& Guild, int64 Revision)
     {
         const auto& E = Change.Entry;
         if (!E.Valid() || Change.GuildId <= 0 || Change.Seq <= 0 || Change.Seq > Revision ||
-            !Insert.SetBindingValueByIndex(1, Change.GuildId) || !Insert.SetBindingValueByIndex(2, Change.Seq) ||
-            !Insert.SetBindingValueByIndex(3, Revision) || !Insert.SetBindingValueByIndex(4, E.Actor) ||
-            !Insert.SetBindingValueByIndex(5, E.Planet) || !Insert.SetBindingValueByIndex(6, E.At) ||
-            !Insert.SetBindingValueByIndex(7, int32(E.Action)) || !Insert.SetBindingValueByIndex(8, E.Material) ||
-            !Insert.SetBindingValueByIndex(9, E.Quantity) || !Insert.SetBindingValueByIndex(10, E.Balance) ||
-            !Insert.SetBindingValueByIndex(11, E.Fee) || !Insert.Execute() || !ChangedOne()) return false;
+            !GH::Sql::Bind(Insert, Change.GuildId, Change.Seq, Revision, E.Actor, E.Planet, E.At, int32(E.Action),
+                E.Material, E.Quantity, E.Balance, E.Fee) || !Insert.Execute() || !ChangedOne()) return false;
         Insert.Reset();
     }
     return true;
@@ -39,11 +35,9 @@ bool FGHCharacterStore::ReadGuildLedger(uint32 Seed, int32 Slot, int32 Page, FGH
     if (Last <= 0) return false;
     const int64 First = FMath::Max<int64>(1, Last - LedgerPageSize + 1);
     FSQLitePreparedStatement Query;
-    if (!Query.Create(Database,
+    if (!GH::Sql::Prepare(Query, Database,
         TEXT("SELECT seq,actor,planet,at_sec,action,material,quantity,balance,fee FROM GuildLedger ")
-        TEXT("WHERE guild=?1 AND seq BETWEEN ?2 AND ?3 ORDER BY seq DESC"), ESQLitePreparedStatementFlags::None) ||
-        !Query.SetBindingValueByIndex(1, Mine->Id) || !Query.SetBindingValueByIndex(2, First) ||
-        !Query.SetBindingValueByIndex(3, Last)) return false;
+        TEXT("WHERE guild=?1 AND seq BETWEEN ?2 AND ?3 ORDER BY seq DESC"), Mine->Id, First, Last)) return false;
     TArray<FGHGuildEntry> Entries;
     for (int64 Expected = Last; Expected >= First; --Expected)
     {
@@ -51,11 +45,8 @@ bool FGHCharacterStore::ReadGuildLedger(uint32 Seed, int32 Slot, int32 Page, FGH
         int64 Seq = 0;
         int32 Action = 0;
         if (Query.Step(nullptr) != ESQLitePreparedStatementStepResult::Row ||
-            !Query.GetColumnValueByIndex(0, Seq) || Seq != Expected || !Query.GetColumnValueByIndex(1, E.Actor) ||
-            !Query.GetColumnValueByIndex(2, E.Planet) || !Query.GetColumnValueByIndex(3, E.At) ||
-            !Query.GetColumnValueByIndex(4, Action) || Action < 0 || Action > MAX_uint8 ||
-            !Query.GetColumnValueByIndex(5, E.Material) || !Query.GetColumnValueByIndex(6, E.Quantity) ||
-            !Query.GetColumnValueByIndex(7, E.Balance) || !Query.GetColumnValueByIndex(8, E.Fee)) return false;
+            !GH::Sql::Read(Query, Seq, E.Actor, E.Planet, E.At, Action, E.Material, E.Quantity, E.Balance, E.Fee) ||
+            Seq != Expected || Action < 0 || Action > MAX_uint8) return false;
         E.Action = uint8(Action);
         if (!E.Valid()) return false;
     }

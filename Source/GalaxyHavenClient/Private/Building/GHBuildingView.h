@@ -26,7 +26,6 @@ namespace GH::Building
         static UMaterialInstanceDynamic* PlacementMaterial(AActor& Owner);
         static void AppendBox(UE::Geometry::FDynamicMesh3& Mesh, FVector Center, FVector Extent, FLinearColor Tint,
             const FTransform* Frame, const FGHPartSpec* Spec = nullptr);
-        static UDynamicMeshComponent* MakeVisual(AActor& Owner, UMaterialInterface* Material);
         static constexpr int32 BatchSize = 32;
         void BindScene(AGHHomeScene& Scene, TConstArrayView<FPiece> Pieces, UMaterialInterface* Material);
         void UnbindScene();

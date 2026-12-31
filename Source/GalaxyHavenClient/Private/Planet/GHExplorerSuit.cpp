@@ -82,11 +82,6 @@ namespace GH::Planet
         bool ApplyClimbPose(USkeletalMeshComponent& Body, TArray<FTransform>& Pose, float Phase)
         {
             const auto& Bones = Body.GetSkeletalMeshAsset()->GetRefSkeleton();
-            const int32 Pelvis = Body.GetBoneIndex(TEXT("pelvis"));
-            const int32 Spine = Body.GetBoneIndex(TEXT("spine_01"));
-            const int32 Neck = Body.GetBoneIndex(TEXT("neck_01"));
-            if (Pose.Num() != Bones.GetNum() || Pelvis < 0 || Spine < 0 || Neck < 0) return false;
-
             // 每上升一米循环一次。左手与右脚同时支撑半程，再离墙抬高换点。
             const auto Target = [Phase](double Side, bool bHand)
             {
@@ -96,39 +91,17 @@ namespace GH::Planet
                 return bHand ? FVector(24.*Side,31.-10.*Lift,154.+Height)
                              : FVector(19.*Side,14.-9.*Lift,36.+Height);
             };
-            Animation::FLimb Limbs[] = {
-                {Body.GetBoneIndex(TEXT("thigh_l")),Body.GetBoneIndex(TEXT("calf_l")),Body.GetBoneIndex(TEXT("foot_l")),
-                    Target(1.,false),{1.,.65,0.}},
-                {Body.GetBoneIndex(TEXT("thigh_r")),Body.GetBoneIndex(TEXT("calf_r")),Body.GetBoneIndex(TEXT("foot_r")),
-                    Target(-1.,false),{-1.,.65,0.}},
-                {Body.GetBoneIndex(TEXT("upperarm_l")),Body.GetBoneIndex(TEXT("lowerarm_l")),Body.GetBoneIndex(TEXT("hand_l")),
-                    Target(1.,true),{.85,-.65,-1.}},
-                {Body.GetBoneIndex(TEXT("upperarm_r")),Body.GetBoneIndex(TEXT("lowerarm_r")),Body.GetBoneIndex(TEXT("hand_r")),
-                    Target(-1.,true),{-.85,-.65,-1.}}
+            using Animation::FLimb;
+            FLimb Limbs[] = {
+                FLimb::Leg(Bones,true,Target(1.,false),{1.,.65,0.}),
+                FLimb::Leg(Bones,false,Target(-1.,false),{-1.,.65,0.}),
+                FLimb::Arm(Bones,true,Target(1.,true),{.85,-.65,-1.}),
+                FLimb::Arm(Bones,false,Target(-1.,true),{-.85,-.65,-1.})
             };
-            for (const auto& Limb : Limbs)
-                if (Limb.First < 0 || Limb.Middle < 0 || Limb.End < 0 ||
-                    Bones.GetParentIndex(Limb.Middle) != Limb.First || Bones.GetParentIndex(Limb.End) != Limb.Middle)
-                    return false;
             // 双掌贴墙，手指朝上。Quinn 左右手的局部指向相反。
             Limbs[2].EndTurn = FRotationMatrix::MakeFromXY(FVector::UpVector,-FVector::RightVector).ToQuat();
             Limbs[3].EndTurn = FRotationMatrix::MakeFromXY(-FVector::UpVector,FVector::RightVector).ToQuat();
-            const auto& Ref = Bones.GetRefBonePose();
-            for (int32 I = 1; I < Pose.Num(); ++I)
-            {
-                auto& Bone = Pose[I];
-                Bone = Ref[I] * Pose[Bones.GetParentIndex(I)];
-                if (I == Pelvis) Bone.SetLocation(FVector(-3.*FMath::Sin(2.*UE_PI*Phase),-10.,88.));
-                else if (I == Spine || I == Neck)
-                    Bone.SetRotation(FQuat(FVector::ForwardVector,I == Spine ? -.21 : .42) * Bone.GetRotation());
-                for (auto& Limb : Limbs)
-                {
-                    if (I == Limb.First) Limb.Solve(Bone,Ref);
-                    else if (I == Limb.Middle) Bone.SetRotation(Limb.MiddleTurn);
-                    else if (I == Limb.End) Bone.SetRotation(Limb.EndTurn);
-                }
-            }
-            return true;
+            return Animation::ApplyFixedPose(Bones,Pose,Limbs,FVector(-3.*FMath::Sin(2.*UE_PI*Phase),-10.,88.),-.21,.42);
         }
 
         struct FCharacterPose

@@ -1,6 +1,4 @@
-#include "UI/Journey/GHWorkPanel.h"
 #include "UI/Journey/GHCampWidgets.h"
-#include "Journey/GHCampActions.h"
 #include "Data/GHOfferCatalog.h"
 #include "Production/GHProductionPlans.h"
 #include "UI/GHUIStyle.h"
@@ -31,7 +29,7 @@ namespace GH::Camp
         default: return TEXT("可开工");
         }
     }
-    TSharedRef<SWidget> WorkStatus(TWeakObjectPtr<UGHJourney> Journal, TSharedRef<FWorkPreview> Work)
+    static TSharedRef<SWidget> WorkStatus(TWeakObjectPtr<UGHJourney> Journal, TSharedRef<FWorkPreview> Work)
     {
         const auto Text = [Journal,Work]
         {
@@ -63,37 +61,31 @@ namespace GH::Camp
             .Text_Lambda(Text).ToolTipText_Lambda(Text).OverflowPolicy(ETextOverflowPolicy::Ellipsis);
     }
 
-    TSharedRef<SWidget> WorkControls(TWeakObjectPtr<UGHJourney> Journal, TSharedRef<FWorkPreview> Work)
+    void AddWorkOrders(SVerticalBox& Rows, TWeakObjectPtr<UGHJourney> Journal)
     {
-        return SNew(SHorizontalBox)
-            + SHorizontalBox::Slot().Padding(3)
+        const auto Work = MakeShared<FWorkPreview>();
+        Rows.AddSlot().VAlign(VAlign_Center)[WorkStatus(Journal, Work)];
+        Rows.AddSlot().AutoHeight()[Entries(Journal, EGHAction::StartRecipe, Work)];
+
+        const auto Bar = SNew(SHorizontalBox);
+        const auto Add = [&](FName Tag, FText Caption, auto Enabled, auto Click)
+        {
+            Bar->AddSlot().Padding(3)
             [
-                SNew(SButton).Tag(TEXT("CampWorkplace")).Text(INVTEXT("切换工位")).HAlign(HAlign_Center)
+                SNew(SButton).Tag(Tag).Text(Caption).HAlign(HAlign_Center)
                 .ButtonStyle(Button()).TextStyle(Action()).IsFocusable(false)
                 .ButtonColorAndOpacity(Cyan).ForegroundColor(Ink).ContentPadding(FMargin(4,7))
-                .IsEnabled_Lambda([Journal]
-                {
-                    return Journal.IsValid() && Journal->State().Production.Places.ContainsByPredicate(
-                        [](const auto& Site){ return Site.Id && Site.Selectable(); });
-                })
-                .OnClicked_Lambda([Journal,Work]
-                {
-                    if (Journal.IsValid()) Work->Cycle(Journal->State());
-                    return FReply::Handled();
-                })
-            ]
-            + SHorizontalBox::Slot().Padding(3)
-            [
-                SNew(SButton).Tag(TEXT("CampCollect")).Text(INVTEXT("领取工单")).HAlign(HAlign_Center)
-                .ButtonStyle(Button()).TextStyle(Action()).IsFocusable(false)
-                .ButtonColorAndOpacity(Cyan).ForegroundColor(Ink).ContentPadding(FMargin(4,7))
-                .IsEnabled_Lambda([Journal,Work]{ return CanCommand(Journal, EGHAction::Collect, &Work.Get()); })
-                .OnClicked_Lambda([Journal,Work]
-                {
-                    if (CanCommand(Journal, EGHAction::Collect, &Work.Get()))
-                        Journal->SendWork(Work->Place(Journal->State()).Id, 0);
-                    return FReply::Handled();
-                })
+                .IsEnabled_Lambda(Enabled).OnClicked_Lambda([Click]{ Click(); return FReply::Handled(); })
             ];
+        };
+        Add("CampWorkplace", INVTEXT("切换工位"), [Journal]{
+            return Journal.IsValid() && Journal->State().Production.Places.ContainsByPredicate(
+                [](const auto& Site){ return Site.Id && Site.Selectable(); });
+        }, [Journal,Work]{ if (Journal.IsValid()) Work->Cycle(Journal->State()); });
+        const auto CanCollect = [Journal,Work]{ return CanCommand(Journal, EGHAction::Collect, &Work.Get()); };
+        Add("CampCollect", INVTEXT("领取工单"), CanCollect, [Journal,Work,CanCollect]{
+            if (CanCollect()) Journal->SendWork(Work->Place(Journal->State()).Id, 0);
+        });
+        Rows.AddSlot().AutoHeight()[Bar];
     }
 }

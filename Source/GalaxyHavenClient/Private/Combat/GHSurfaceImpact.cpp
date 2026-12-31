@@ -1,8 +1,7 @@
 #include "Combat/GHImpactRouter.h"
 #include "Building/GHBlockTypes.h"
 #include "Building/GHBuildingDebris.h"
-#include "Components/DynamicMeshComponent.h"
-#include "DynamicMesh/DynamicMeshAttributeSet.h"
+#include "GHVisualMesh.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -69,38 +68,26 @@ namespace
             Soil ? FColor(121,89,56) : FColor(175,158,134));
         FRandomStream Noise(Seed);
         FDynamicMesh3 Mesh;
-        Mesh.EnableAttributes();
-        Mesh.Attributes()->EnablePrimaryColors();
-        auto* Colors = Mesh.Attributes()->PrimaryColors();
-        const auto Vertex = [&](FVector V, FLinearColor Color)
-        {
-            Mesh.AppendVertex(V);
-            Colors->AppendElement(FVector4f(Color.R,Color.G,Color.B,1.f));
-        };
-        const auto Face = [&](int32 A, int32 B, int32 C)
-        {
-            const FIndex3i Tri(A,B,C);
-            Colors->SetTriangle(Mesh.AppendTriangle(Tri),Tri);
-        };
+        GH::Visual::FColoredMesh Model(Mesh);
         constexpr int32 Count = 16;
-        Vertex(FVector::ZeroVector,FLinearColor(.003f,.002f,.002f));
+        Model.Vertex(FVector::ZeroVector,FLinearColor(.003f,.002f,.002f));
         for (int32 I=0; I<Count; ++I)
         {
             const double A = UE_TWO_PI*I/Count;
             const FVector Ray = FVector(FMath::Cos(A),FMath::Sin(A),0.)*Radius;
             const float R = Noise.FRandRange(Metal ? .92f : .72f,1.05f);
-            Vertex(Ray*(R*.48),FLinearColor(.012f,.009f,.007f));
-            Vertex(Ray*(R*.66),Rim*Noise.FRandRange(.28f,1.f));
-            Vertex(Ray*(Wood && I%8==0 ? 1.9 : R),Rim*.13f);
+            Model.Vertex(Ray*(R*.48),FLinearColor(.012f,.009f,.007f));
+            Model.Vertex(Ray*(R*.66),Rim*Noise.FRandRange(.28f,1.f));
+            Model.Vertex(Ray*(Wood && I%8==0 ? 1.9 : R),Rim*.13f);
         }
         for (int32 I=0; I<Count; ++I)
         {
             const int32 A = 1+I*3, B = 1+((I+1)%Count)*3;
-            Face(0,B,A);
+            Model.Face(0,B,A);
             for (int32 J=0; J<2; ++J)
             {
-                Face(A+J,B+J,B+J+1);
-                Face(A+J,B+J+1,A+J+1);
+                Model.Face(A+J,B+J,B+J+1);
+                Model.Face(A+J,B+J+1,A+J+1);
             }
         }
         return Mesh;
@@ -142,21 +129,19 @@ void UGHImpactRouter::HitSurface(AGHPlanetCharacter& Pawn, FVector Point, FVecto
         Marks.Add({Mesh,Parent,Surface,Hit.ImpactPoint,Hit.ImpactNormal,Now});
         return;
     }
+    auto* Owner = Parent->GetOwner();
+    if (!Owner) return;
     if (Marks.Num()>=MaxMarks)
     {
         if (auto* Old = Marks[0].Mesh.Get()) Old->DestroyComponent();
         Marks.RemoveAt(0,1,EAllowShrinking::No);
     }
-    auto* Mark = NewObject<UDynamicMeshComponent>(Parent->GetOwner(),NAME_None,RF_Transient);
-    Mark->SetTangentsType(EDynamicMeshComponentTangentsMode::NoTangents);
-    Mark->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-    Mark->SetCanEverAffectNavigation(false);
+    auto* Mark = GH::Visual::NewMesh(*Owner,MarkMaterial,RF_Transient);
     Mark->SetCastShadow(false);
     Mark->SetupAttachment(Parent);
     const FTransform Frame(FRotationMatrix::MakeFromZ(Hit.ImpactNormal).ToQuat(),Hit.ImpactPoint+Hit.ImpactNormal*.35);
     Mark->SetRelativeTransform(Frame.GetRelativeTransform(Parent->GetComponentTransform()));
     Mark->SetMesh(BulletMark(Surface,int32(GetTypeHash(Point))));
-    Mark->SetMaterial(0,MarkMaterial);
     Mark->RegisterComponent();
     Marks.Add({Mark,Parent,Surface,Hit.ImpactPoint,Hit.ImpactNormal,Now});
 }

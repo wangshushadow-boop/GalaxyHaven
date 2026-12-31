@@ -51,14 +51,16 @@ namespace GH::Market
         FGHCharacterRecord& Record, const FGHJournal& Live, int32& Pending)
     {
         using A = EGHCommerceAction;
-        using E = Inventory::EChange;
+        using E = EGHResult;
         const auto Action = Request.Action;
         if (!Live.CanAdvance() || Record.Journal.Revision != Live.Revision ||
             Request.Material < 0 || Request.Material >= Inventory::MaterialCount() || Request.Quantity <= 0 ||
             Request.Quantity > Commerce::MaxQuantity || Request.UnitPrice <= 0 || Request.UnitPrice > Commerce::MaxUnitPrice)
             return TEXT("商品或交易数量、单价无效。");
 
-        int32 Goods = -Request.Quantity;
+        Inventory::FAmounts Change{};
+        auto& Goods = Change[Request.Material];
+        Goods = -Request.Quantity;
         int64 Coins = 0;
         Pending = 0;
         if (Action != A::List)
@@ -92,24 +94,19 @@ namespace GH::Market
             }
         }
 
-        int64 Balance = Live.Wallet.Balance;
-        if (Economy::ApplyBalance(Balance, Coins) != EGHResult::Success) return TEXT("余额不足或超过上限。");
-        if (Goods)
+        // 托管单允许原包不动、余货留站。其他交易失败时整份 Record 都会被丢弃。
+        TOptional<FGHInventorySnapshot> Candidate;
+        auto& Bag = Pending && Goods ? Candidate.Emplace(Record.Bag) : Record.Bag;
+        int64 Balance;
+        const auto Result = Live.PlanSettlement(Bag, Coins, Change, Balance);
+        if (Result == E::Funds) return TEXT("余额不足或超过上限。");
+        if (Result == E::Success && Candidate)
         {
-            Inventory::FAmounts Change{};
-            Change[Request.Material] = Goods;
-            TOptional<FGHInventorySnapshot> Candidate;
-            auto& Bag = Pending ? Candidate.Emplace(Record.Bag) : Record.Bag;
-            const auto Result = Live.PendingGrants().PlanMaterials(Bag, Change);
-            if (Result == E::Success && Pending)
-            {
-                Record.Bag = MoveTemp(Bag);
-                Pending -= Goods;
-            }
-            else if (Result != E::Success && (!Pending ||
-                (Result != E::NoCapacity && Result != E::NoSlot && Result != E::DeliveryBlocked)))
-                return TEXT("请检查物资数量、背包空间及待交付预留。");
+            Record.Bag = MoveTemp(Bag);
+            Pending -= Goods;
         }
+        else if (Result != E::Success && (!Pending || (Result != E::NoRoom && Result != E::DeliveryBlocked)))
+            return TEXT("请检查物资数量、背包空间及待交付预留。");
         if (Action == A::Pickup && Pending == Offer.Delivery.Pending)
             return TEXT("请先腾出背包空间，余货仍保存在本站。");
         Record.Journal.SettleBalance(Balance, Record.Journal.Wallet.PlayedMs);

@@ -62,22 +62,17 @@ namespace GH::Animation
             return Center + FMath::Lerp(FMath::Lerp(From,Fold,Tuck),Extend,Open);
         };
         FLimb Limbs[] = {
-            {Body.GetBoneIndex(TEXT("thigh_r")),Body.GetBoneIndex(TEXT("calf_r")),Body.GetBoneIndex(TEXT("foot_r")),
-                Sweep({-15,-19,-64},{-15,14,-20},{-17,-18,-74}),{-.18,1,0}},
-            {Body.GetBoneIndex(TEXT("thigh_l")),Body.GetBoneIndex(TEXT("calf_l")),Body.GetBoneIndex(TEXT("foot_l")),
-                Sweep({15,-12,-61},{16,19,-17},{18,21,-63}),{.22,1,0}},
-            {Body.GetBoneIndex(TEXT("upperarm_r")),Body.GetBoneIndex(TEXT("lowerarm_r")),Body.GetBoneIndex(TEXT("hand_r")),
-                Sweep({-44,46,54},{-27,36,3},{-64,17,26}),{-.65,-.3,-1}},
-            {Body.GetBoneIndex(TEXT("upperarm_l")),Body.GetBoneIndex(TEXT("lowerarm_l")),Body.GetBoneIndex(TEXT("hand_l")),
-                Sweep({44,46,54},{27,38,6},{64,-8,23}),{.65,-.3,-1}}
+            FLimb::Leg(Bones,false,Sweep({-15,-19,-64},{-15,14,-20},{-17,-18,-74}),{-.18,1,0}),
+            FLimb::Leg(Bones,true,Sweep({15,-12,-61},{16,19,-17},{18,21,-63}),{.22,1,0}),
+            FLimb::Arm(Bones,false,Sweep({-44,46,54},{-27,36,3},{-64,17,26}),{-.65,-.3,-1}),
+            FLimb::Arm(Bones,true,Sweep({44,46,54},{27,38,6},{64,-8,23}),{.65,-.3,-1})
         };
         const auto& Ref = Bones.GetRefBonePose();
         const int32 Count = bSwing ? 4 : 2;
         for (int32 K = 0; K < Count; ++K)
         {
             auto& Limb = Limbs[K];
-            if (Limb.First < 1 || Limb.Middle < 1 || Limb.End < 1 ||
-                Bones.GetParentIndex(Limb.Middle) != Limb.First || Bones.GetParentIndex(Limb.End) != Limb.Middle)
+            if (!Limb.Connected(Bones))
                 return;
             if (K < 2)
             {

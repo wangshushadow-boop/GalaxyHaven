@@ -92,6 +92,9 @@ bool FGHExpeditionTest::RunTest(const FString&)
     Leader.bResource = Partner.bResource = false;
     Leader.bHub = Partner.bHub = true;
     const auto Completed = S;
+    Hidden = S;
+    Hidden.Prizes[1].Player = Hidden.Prizes[0].Player;
+    TestFalse(TEXT("同一角色的已领、未领凭据不能重复出现"), Hidden.Valid());
     Leader.Peer = Other.Me;
     TestTrue(TEXT("更换名单不转移旧队员报酬，新队伍中的他人也无法领取"),
         Do(Leader, A::Invite) && Do(Other, A::Accept) && !Do(Other, A::Claim) && S.Prize(Partner.Me));

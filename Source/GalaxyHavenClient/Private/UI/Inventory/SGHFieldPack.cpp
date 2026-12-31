@@ -164,14 +164,11 @@ namespace GH::Pack
         const int32 Index = Definition && Definition->IsWearable() && !Definition->ExtraSlots
             ? int32(EEntry::Helmet) + int32(Definition->Slot) : int32(Item);
         // 图集末尾两项用于面板装饰，新增道具走独立图标。
-        if (Index >= Icons.Num()-2)
+        if (Index >= Icons.Num()-2 || !Icons[Index].GetResourceObject())
             return SNew(SItemArt,TAttribute<EEntry>(Item),Size);
-        const auto& Icon = Icons[Index];
-        if (Icon.GetResourceObject())
-            return SNew(SBox).WidthOverride(Size*1.24f).HeightOverride(Size)
-                [SNew(SImage).Image(&Icon).ColorAndOpacity(Index == int32(Item) ? FLinearColor::White : Cyan)
-                    .Visibility(EVisibility::HitTestInvisible)];
-        return SNew(SItemArt,TAttribute<EEntry>(Item),Size);
+        return SNew(SBox).WidthOverride(Size*1.24f).HeightOverride(Size)
+            [SNew(SImage).Image(&Icons[Index]).ColorAndOpacity(Index == int32(Item) ? FLinearColor::White : Cyan)
+                .Visibility(EVisibility::HitTestInvisible)];
     }
 
     TSharedRef<SWidget> SFieldPack::BuildIcon(EEntry Item)
@@ -304,21 +301,16 @@ namespace GH::Pack
         const int32 Capacity = Layout().Capacity();
         // 六行内显示当前可用格，装备页另留一个明确标记的背部穿戴位。
         const int32 Columns = FMath::Max(6, FMath::DivideAndRoundUp(Capacity + int32(Tab == EPage::Equipment), 6));
-        if (Tab == EPage::All)
+        auto* Page = Tab == EPage::All ? nullptr : &Memory->Pages[int32(Tab)];
+        if (Page)
         {
-            for (int32 I = 0; I < Capacity; ++I)
-                Grid->AddSlot(I % Columns,I / Columns)[MakeTile(BagSlot(I))];
-        }
-        else
-        {
-            auto& Page = Memory->Pages[int32(Tab)];
-            Page.Refresh(Tab,Layout());
+            Page->Refresh(Tab,Layout());
             Blanks.SetNum(Capacity);
-            for (int32 I = 0; I < Capacity; ++I)
-            {
-                const int32 Index = Page.Positions[I].Index;
-                Grid->AddSlot(I % Columns,I / Columns)[Index == INDEX_NONE ? MakeBlank(I) : MakeTile(Index,I)];
-            }
+        }
+        for (int32 I = 0; I < Capacity; ++I)
+        {
+            const int32 Index = Page ? Page->Positions[I].Index : BagSlot(I);
+            Grid->AddSlot(I % Columns,I / Columns)[Index == INDEX_NONE ? MakeBlank(I) : MakeTile(Index,Page ? I : INDEX_NONE)];
         }
         if (Tab == EPage::Equipment)
             Grid->AddSlot(Capacity % Columns,Capacity / Columns)[MakeTile(BackSlot)];

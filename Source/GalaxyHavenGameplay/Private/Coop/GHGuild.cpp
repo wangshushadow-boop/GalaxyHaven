@@ -130,7 +130,6 @@ namespace GH::Coop
             return TEXT("请在主星管理公会，或在资源星办理托运。");
         auto* G = GuildOf(State.Charters, C.Me);
         auto* Other = GuildOf(State.Charters, C.Peer);
-        const bool bPeer = !C.Peer.IsEmpty() && C.Peer != C.Me;
         if (Action == A::Create || Action == A::Join)
         {
             if (G) return TEXT("已有所属公会。");
@@ -210,7 +209,7 @@ namespace GH::Coop
         switch (Action)
         {
         case A::Invite:
-            if (!bPeer || Other || !G->Member.IsEmpty() || !G->Invitation.IsEmpty()) return TEXT("暂不可邀请该成员。");
+            if (!C.HasPeer() || Other || !G->Member.IsEmpty() || !G->Invitation.IsEmpty()) return TEXT("暂不可邀请该成员。");
             G->Invitation = C.Peer;
             break;
         case A::CancelInvite:
@@ -225,7 +224,7 @@ namespace GH::Coop
         case A::Propose:
         case A::Accept:
             // 单向提议不占用对方的盟约。收到提议时必须显式接受，不能用提议绕过确认。
-            if (!bPeer || !Other || Other->Leader != C.Peer || !G->Pact.IsEmpty() ||
+            if (!C.HasPeer() || !Other || Other->Leader != C.Peer || !G->Pact.IsEmpty() ||
                 (Action == A::Accept) != (Other->Pact == C.Me)) return TEXT("请核对双方盟约。");
             G->Pact = C.Peer;
             break;
@@ -236,7 +235,7 @@ namespace GH::Coop
             break;
         case A::Transfer:
         case A::Disband:
-            if (Action == A::Transfer && (!bPeer || G->Member != C.Peer)) return TEXT("只能移交给当前名单中的成员。");
+            if (Action == A::Transfer && (!C.HasPeer() || G->Member != C.Peer)) return TEXT("只能移交给当前名单中的成员。");
             if (Action == A::Disband && (!G->Member.IsEmpty() || !G->Empty()))
                 return TEXT("解散前请清空仓库、在途货物和成员。");
             // 盟约基于两位会长的授权，不跟随领导权自动转让。

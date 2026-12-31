@@ -41,13 +41,12 @@ namespace GH::Planet
     bool FHomeLayout::Place(uint32 Seed, const FLandform& Land, const FGHPlanetTemplateRow& Config)
     {
         // 只在选址时看未塑形的粗地势，后续的排水与通行复核仍读塑形后的地面。
-        static const auto Grid = MapSphere::SphereGrid::build(3);
-        if (!Grid) return false;
-        const auto Vertices = Grid->directions();
+        const auto& Grid = PlanetGrid<3>();
+        const auto Vertices = Grid.directions();
         std::vector<double> Heights;
         Heights.reserve(Vertices.size());
         for (const auto& V : Vertices) Heights.push_back(QuantizeM(Land.Height(FromPointM(V))));
-        const auto Slopes = MapSphere::vertex_slopes(*Grid, R, Heights);
+        const auto Slopes = MapSphere::vertex_slopes(Grid, R, Heights);
         if (!Slopes) return false;
 
         // 在种子落点及一圈邻点中比较预计最大整地量。为山脊和覆岩预留抬升空间。
@@ -60,13 +59,13 @@ namespace GH::Planet
         };
         const uint32 Start = Galaxy::Sample(Seed, "home/site") % uint32(Vertices.size());
         uint32 Index = Start;
-        for (uint32 I : Grid->neighbors(Start))
+        for (uint32 I : Grid.neighbors(Start))
             if (CostMM(I) < CostMM(Index)) Index = I;
         Base = Level(Index);
 
         // 下坡朝向台地外侧，反向沿大圆推进到山脊中点。平地或谷底用种子定向。
         const auto& Down = (*Slopes)[Index].downhill;
-        const auto Neighbors = Grid->neighbors(Index);
+        const auto Neighbors = Grid.neighbors(Index);
         const auto Next = Down ? Down->neighbor : Neighbors[Galaxy::Sample(Seed, "home/heading") % Neighbors.size()];
         const auto Frame = MapSphere::local_frame(Vertices[Index], Vertices[Next]);
         if (!Frame) return false;

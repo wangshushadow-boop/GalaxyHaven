@@ -1,4 +1,5 @@
 #include "AI/GHWildHabitat.h"
+#include "Shared/GHGrid.h"
 #include "Combat/GHMonsterDefinition.h"
 #include "Planet/GHHomeTerrain.h"
 
@@ -16,27 +17,6 @@ namespace GH::AI
             const double Soil = FMath::SmoothStep(0., 2., Env.SoilDepthM);
             const double Gentle = 1. - FMath::SmoothStep(.1, .55, Env.RegionalGrade);
             return FMath::Lerp(.5, 1., Mild * Moist * Soil * Gentle);
-        }
-
-        FIntVector GroveCell(FVector PointM)
-        {
-            const FVector P = PointM / GroveRadiusM;
-            return {FMath::FloorToInt32(P.X), FMath::FloorToInt32(P.Y), FMath::FloorToInt32(P.Z)};
-        }
-
-        bool NearTree(const TMultiMap<FIntVector, FVector>& Roots, FVector FootM)
-        {
-            if (Roots.IsEmpty()) return false;
-            const FIntVector Cell = GroveCell(FootM);
-            for (int32 Z = -1; Z <= 1; ++Z)
-            for (int32 Y = -1; Y <= 1; ++Y)
-            for (int32 X = -1; X <= 1; ++X)
-            {
-                const FIntVector Neighbor = Cell + FIntVector(X, Y, Z);
-                for (auto It = Roots.CreateConstKeyIterator(Neighbor); It; ++It)
-                    if (FVector::DistSquared(FootM, It.Value()) <= GroveRadiusM * GroveRadiusM) return true;
-            }
-            return false;
         }
     }
 
@@ -65,7 +45,7 @@ namespace GH::AI
         const auto Trees = Field.Trees();
         TMultiMap<FIntVector, FVector> Roots;
         Roots.Reserve(Trees.Num());
-        for (const auto& Tree : Trees) Roots.Add(GroveCell(Tree.RootM), Tree.RootM);
+        for (const auto& Tree : Trees) Roots.Add(CellAt(Tree.RootM, GroveRadiusM), Tree.RootM);
 
         const double RadiusM = Field.Radius();
         FHabitatStats Rejected;
@@ -94,7 +74,9 @@ namespace GH::AI
             EHabitat Habitat = EHabitat::Open;
             if (Env.Bank > 0.) Habitat = EHabitat::Bank;
             else if (FootM.Size() - RadiusM >= 5.) Habitat = EHabitat::Highland;
-            else if (NearTree(Roots, FootM)) Habitat = EHabitat::Grove;
+            else if (AnyNeighbor(Roots, CellAt(FootM, GroveRadiusM), [&](FVector Root)
+                { return FVector::DistSquared(FootM, Root) <= GroveRadiusM * GroveRadiusM; }))
+                Habitat = EHabitat::Grove;
             Sites.Add({Sample, Habitat, DenSuitability(Env)});
         }
         if (Stats) *Stats = Rejected;

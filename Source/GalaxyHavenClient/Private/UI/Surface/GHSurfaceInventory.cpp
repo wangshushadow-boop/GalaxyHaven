@@ -139,13 +139,7 @@ FText SGHPlanetView::ActiveTool() const
 {
     switch (Modes.Action())
     {
-    case EGHBuildAction::Place:
-    {
-        GH::Pack::FBinding Choice;
-        Choice.Item = ActiveEntry();
-        Choice.Spec = Construction.Part();
-        return Choice.Name();
-    }
+    case EGHBuildAction::Place: return GH::Pack::FBinding{ActiveEntry(), Construction.Part()}.Name();
     case EGHBuildAction::Block: return GH::Building::BuildText::Label(TEXT("修复零件"),TEXT("Repair part"));
     case EGHBuildAction::Shorten: return GH::Building::BuildText::Label(TEXT("截短"),TEXT("Trim"));
     case EGHBuildAction::Dismantle: return GH::Building::BuildText::Label(TEXT("拆除"),TEXT("Dismantle"));

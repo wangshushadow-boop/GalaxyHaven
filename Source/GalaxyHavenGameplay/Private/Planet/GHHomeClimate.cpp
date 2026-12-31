@@ -1,4 +1,5 @@
 #include "Planet/GHHomeClimate.h"
+#include "Shared/GHGrid.h"
 #include "Planet/GHHomeLayout.h"
 #include "Planet/GHPlanetNoise.h"
 #include "Async/ParallelFor.h"
@@ -16,27 +17,10 @@ namespace GH::Planet
         namespace Basin = gametools::planet;
         namespace LandRules = gametools::terrain;
 
+        constexpr double ClimateCellM = 8.;
         constexpr double BankM = 7., LakeRadiusM = 9., MaxRiverRadiusM = 5.;
         constexpr LandRules::RiverChannel RiverProfile{.8, 2.2, 1.4, .5, .5};
         constexpr LandRules::WetnessRange TopographicRange{.01, 3., 7.5};
-
-        FIntVector ClimateCell(FVector P)
-        {
-            return {FMath::FloorToInt32(P.X / 8.), FMath::FloorToInt32(P.Y / 8.), FMath::FloorToInt32(P.Z / 8.)};
-        }
-
-        // 一个顶点的插值影响不会越过相邻三角形。用最长弦为保护区和空间索引留足余量。
-        double MaxChord(const Basin::SphereGrid& Grid, double Radius)
-        {
-            const auto Points = Grid.directions();
-            double LongestSquared = 0.;
-            for (uint32 I = 0; I < Points.size(); ++I)
-            for (uint32 J : Grid.neighbors(I))
-                if (J > I)
-                    LongestSquared = FMath::Max(LongestSquared,
-                        FVector::DistSquared(FromPointM(Points[I]), FromPointM(Points[J])));
-            return FMath::Sqrt(LongestSquared) * Radius + .001;
-        }
 
         std::optional<std::vector<double>> MoveTopsoil(const Basin::SphereGrid& Grid, double Radius,
             const FGHPlanetTemplateRow& Config, const std::vector<double>& Heights,
@@ -57,8 +41,7 @@ namespace GH::Planet
     bool FHomeClimate::Build(uint32 Seed, double RadiusM, const FGHPlanetTemplateRow& Config,
         const FHomeLayout& Layout, TFunctionRef<double(FVector)> BaseHeight)
     {
-        Grid = Basin::SphereGrid::build(Config.bResourceForest ? 6 : 4);
-        if (!Grid) return false;
+        Grid = Config.bResourceForest ? &PlanetGrid<6>() : &PlanetGrid<4>();
         Radius = RadiusM;
         Reaches.Reset();
         Nearby.Reset();
@@ -67,7 +50,8 @@ namespace GH::Planet
         const auto Areas = Basin::vertex_areas(*Grid, Radius);
         if (!Areas) return false;
         const int32 Count = int32(Directions.size());
-        const double EdgeM = MaxChord(*Grid, Radius);
+        // 最长弦覆盖相邻三角形的插值范围，毫米余量留给量化误差。
+        const double EdgeM = Grid->max_chord() * Radius + .001;
         // 河段任一点距较近端点不超过半条弦。河岸和湖岸也不能进入保护带。
         const double WaterMargin = BankM + FMath::Max(LakeRadiusM, MaxRiverRadiusM + .5 * EdgeM);
         const bool bWet = Config.RunoffPercent > 0;
@@ -181,15 +165,12 @@ namespace GH::Planet
 
     void FHomeClimate::Index(const FBox& Bounds, int32 ReachId)
     {
-        const auto Lo = ClimateCell(Bounds.Min), Hi = ClimateCell(Bounds.Max);
-        for (int32 Z = Lo.Z; Z <= Hi.Z; ++Z)
-        for (int32 Y = Lo.Y; Y <= Hi.Y; ++Y)
-        for (int32 X = Lo.X; X <= Hi.X; ++X)
+        VisitCells(CellAt(Bounds.Min, ClimateCellM), CellAt(Bounds.Max, ClimateCellM), [&](FIntVector Key)
         {
-            auto& Region = Nearby.FindOrAdd(FIntVector(X,Y,Z));
+            auto& Region = Nearby.FindOrAdd(Key);
             if (ReachId == INDEX_NONE) Region.bMovedSoil = true;
             else Region.Reaches.Add(ReachId);
-        }
+        });
     }
 
     void FHomeClimate::AddReach(const FWaterReach& Reach)
@@ -204,7 +185,7 @@ namespace GH::Planet
     {
         FChange Result;
         const FVector P = Unit * Radius;
-        const auto* Region = Nearby.Find(ClimateCell(P));
+        const auto* Region = Nearby.Find(CellAt(P, ClimateCellM));
         // 纯几何采样只在土厚发生变化的邻域定位球面三角形。
         if (Environment || (Region && Region->bMovedSoil))
         {

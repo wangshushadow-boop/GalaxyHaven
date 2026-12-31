@@ -1,4 +1,5 @@
 #include "Building/GHBuildingGrid.h"
+#include "Shared/GHGrid.h"
 #include "Building/GHBuildBaseline.h"
 #include "Building/GHModuleGround.h"
 
@@ -7,21 +8,6 @@ namespace GH::Building
     namespace
     {
         constexpr double CellSizeCm = 200.;
-
-        FIntVector GridCell(const FVector& P)
-        {
-            const auto Cell = [](double V) { return FMath::FloorToInt32(V/CellSizeCm); };
-            return {Cell(P.X),Cell(P.Y),Cell(P.Z)};
-        }
-
-        template<typename F>
-        void VisitCells(FIntVector Min, FIntVector Max, F Visit)
-        {
-            for (int32 Z = Min.Z; Z <= Max.Z; ++Z)
-                for (int32 Y = Min.Y; Y <= Max.Y; ++Y)
-                    for (int32 X = Min.X; X <= Max.X; ++X)
-                        Visit(FIntVector(X,Y,Z));
-        }
     }
 
     void FBuildingGrid::Reset(TConstArrayView<FPiece> Parts)
@@ -112,7 +98,7 @@ namespace GH::Building
                 FixedBounds += Box;
                 // 斜放的方材在重力坐标系下的底面中心可能落在世界包围盒之外。
                 if (P.GroundModule()) Box += Module::GroundOrigin(P);
-                Next = {GridCell(Box.Min),GridCell(Box.Max)};
+                Next = {CellAt(Box.Min,CellSizeCm),CellAt(Box.Max,CellSizeCm)};
             }
             auto& Old = Slot.Region;
             if (Next == Old) return;
@@ -140,7 +126,7 @@ namespace GH::Building
     void FBuildingGrid::CollectCells(const FBox& Region, TSet<FIntVector>& Visited, TSet<int32>& Indices) const
     {
         if (Cells.IsEmpty()) return;
-        VisitCells(GridCell(Region.Min),GridCell(Region.Max),[&](FIntVector Cell)
+        VisitCells(CellAt(Region.Min,CellSizeCm),CellAt(Region.Max,CellSizeCm),[&](FIntVector Cell)
         {
             bool bSeen;
             Visited.Add(Cell,&bSeen);
@@ -220,7 +206,7 @@ namespace GH::Building
         };
         if (!Grid || Grid->Num() != Parts.Num()) return Parts.ContainsByPredicate(Covers);
         // 单点只落在一个网格中。只问是否有实体，无需收集、去重或排序。
-        if (const auto* Members = Grid->Cells.Find(GridCell(Point)))
+        if (const auto* Members = Grid->Cells.Find(CellAt(Point,CellSizeCm)))
             for (int32 I : *Members)
                 if (Covers(Parts[I])) return true;
         return false;
@@ -233,7 +219,7 @@ namespace GH::Building
         if (Grid && Grid->Num() == Parts.Num())
         {
             TArray<int32,TInlineAllocator<64>> Hits;
-            const auto Min = GridCell(Region.Min), Max = GridCell(Region.Max);
+            const auto Min = CellAt(Region.Min,CellSizeCm), Max = CellAt(Region.Max,CellSizeCm);
             const auto Collect = [&](FIntVector Cell, const TArray<int32>& Members)
             {
                 // 跨格的长杆只在两段网格范围的第一个公共格加入，避免反复排序同一件。

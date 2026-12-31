@@ -51,46 +51,19 @@ namespace GH::Mount
 
         const auto& Bones = Body.GetSkeletalMeshAsset()->GetRefSkeleton();
         if (Pose.Num() != Bones.GetNum() || Pose.IsEmpty()) return false;
-        const int32 Pelvis = Body.GetBoneIndex(TEXT("pelvis"));
-        const int32 Spine = Body.GetBoneIndex(TEXT("spine_01"));
-        const int32 Neck = Body.GetBoneIndex(TEXT("neck_01"));
-        if (Pelvis < 0 || Spine < 0 || Neck < 0) return false;
-
         // Quinn 网格沿 +Y 朝前，+X 为左。车把中心高 108 厘米，踏板上沿高 20 厘米。
         FLimb Limbs[] = {
-            { Body.GetBoneIndex(TEXT("thigh_l")), Body.GetBoneIndex(TEXT("calf_l")), Body.GetBoneIndex(TEXT("foot_l")),
-                {20,2,29}, {.24,1,0} },
-            { Body.GetBoneIndex(TEXT("thigh_r")), Body.GetBoneIndex(TEXT("calf_r")), Body.GetBoneIndex(TEXT("foot_r")),
-                {-20,2,29}, {-.24,1,0} },
-            { Body.GetBoneIndex(TEXT("upperarm_l")), Body.GetBoneIndex(TEXT("lowerarm_l")), Body.GetBoneIndex(TEXT("hand_l")),
-                {17,18,111}, {.55,-.8,-.6} },
-            { Body.GetBoneIndex(TEXT("upperarm_r")), Body.GetBoneIndex(TEXT("lowerarm_r")), Body.GetBoneIndex(TEXT("hand_r")),
-                {-17,18,111}, {-.55,-.8,-.6} }
+            FLimb::Leg(Bones,true,{20,2,29}, {.24,1,0}),
+            FLimb::Leg(Bones,false,{-20,2,29}, {-.24,1,0}),
+            FLimb::Arm(Bones,true,{17,18,111}, {.55,-.8,-.6}),
+            FLimb::Arm(Bones,false,{-17,18,111}, {-.55,-.8,-.6})
         };
-        for (const auto& Limb : Limbs)
-            if (Limb.First < 0 || Limb.Middle < 0 || Limb.End < 0 ||
-                Bones.GetParentIndex(Limb.Middle) != Limb.First || Bones.GetParentIndex(Limb.End) != Limb.Middle)
-                return false;
         Limbs[2].EndTurn = FRotationMatrix::MakeFromXY(FVector::RightVector,FVector::UpVector).ToQuat();
         Limbs[3].EndTurn = FRotationMatrix::MakeFromXY(-FVector::RightVector,-FVector::UpVector).ToQuat();
 
         // 消除跑步动画的交替迈步和根部起伏。下马后恢复动画蓝图本帧求得的姿态。
         const double Lean = .15 + .15*FMath::Clamp(Speed/FMath::Max(1.f, Player->GetCharacterMovement()->GetMaxSpeed()),0.,1.);
-        const auto& Ref = Bones.GetRefBonePose();
-        for (int32 I = 1; I < Pose.Num(); ++I)
-        {
-            auto& Bone = Pose[I];
-            Bone = Ref[I] * Pose[Bones.GetParentIndex(I)];
-            if (I == Pelvis) Bone.SetLocation(FVector(0,-6,85));
-            else if (I == Spine || I == Neck)
-                Bone.SetRotation(FQuat(FVector::ForwardVector,I == Spine ? -Lean : Lean*.78) * Bone.GetRotation());
-            for (auto& Limb : Limbs)
-            {
-                if (I == Limb.First) Limb.Solve(Bone,Ref);
-                else if (I == Limb.Middle) Bone.SetRotation(Limb.MiddleTurn);
-                else if (I == Limb.End) Bone.SetRotation(Limb.EndTurn);
-            }
-        }
+        if (!Animation::ApplyFixedPose(Bones,Pose,Limbs,FVector(0,-6,85),-Lean,Lean*.78)) return false;
         CurlFingers(Bones,Pose);
         return true;
     }

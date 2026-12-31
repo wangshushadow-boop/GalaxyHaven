@@ -1,6 +1,5 @@
 #include "UI/Surface/SGHPlanetView.h"
 #include "UI/Journey/GHCampWidgets.h"
-#include "UI/Journey/GHWorkPanel.h"
 #include "Debug/GHDebug.h"
 #include "Economy/GHCommerce.h"
 #include "UI/Coop/GHCoopPanel.h"
@@ -36,8 +35,7 @@ namespace GH::Camp
         return SNew(SBorder).BorderImage(Frame()).Padding(14,10)
         [
             SNew(SVerticalBox)
-            + SVerticalBox::Slot().AutoHeight().Padding(0,0,0,4)
-            [SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",15)).ColorAndOpacity(Cyan).Text(Title)]
+            + SVerticalBox::Slot().AutoHeight().Padding(0,0,0,4)[MakeCaption(Title, 15, Cyan)]
             + SVerticalBox::Slot()[Content]
         ];
     }
@@ -50,15 +48,16 @@ namespace GH::Camp
         {
             const auto Tag = Command == A::Open ? FName(TEXT("CampReconnect")) :
                 FName(*(TEXT("Camp") + StaticEnum<A>()->GetNameStringByValue(int64(Command))));
+            const auto Enabled = [Journal,Command]{ return CanCommand(Journal, Command); };
             Row->AddSlot().Padding(3,3)
             [
                 SNew(SButton).Tag(Tag).IsFocusable(false).HAlign(HAlign_Center).VAlign(VAlign_Center)
                 .TextStyle(Action()).ButtonStyle(Button()).ContentPadding(FMargin(4,7))
                 .ButtonColorAndOpacity(Ink).ForegroundColor(Light)
                 .Text_Lambda([Journal,Command]{return Journal.IsValid() ? Label(Command,*Journal.Get()) : FText::GetEmpty();})
-                .IsEnabled_Lambda([Journal,Command]{ return CanCommand(Journal, Command); })
-                .OnClicked_Lambda([Journal,Command]{
-                    if (CanCommand(Journal, Command)) Journal->Send(Command);
+                .IsEnabled_Lambda(Enabled)
+                .OnClicked_Lambda([Journal,Command,Enabled]{
+                    if (Enabled()) Journal->Send(Command);
                     return FReply::Handled();
                 })
             ];
@@ -82,7 +81,6 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
         return SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular",12)).ColorAndOpacity(Color)
             .Text_Lambda(Text);
     };
-    const auto Work = MakeShared<FWorkPreview>();
     auto Resources = SNew(SVerticalBox);
     if (Role == EGHPlanetRole::TestHome)
     {
@@ -116,9 +114,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
             },Gold)
         ];
     }
-    Resources->AddSlot().VAlign(VAlign_Center)[WorkStatus(Journal, Work)];
-    Resources->AddSlot().AutoHeight()[Entries(Journal, A::StartRecipe, Work)];
-    Resources->AddSlot().AutoHeight()[WorkControls(Journal, Work)];
+    AddWorkOrders(Resources.Get(), Journal);
 
     auto Encounter = SNew(SVerticalBox)
         + SVerticalBox::Slot().AutoHeight()[Line([Journal]{return QuestSummary(Journal);},Gold)]
@@ -232,8 +228,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
                         [
                             SNew(SHorizontalBox)
                             + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-                            [SNew(STextBlock).Text(bHub ? INVTEXT("中央主星 · 公共服务站") : INVTEXT("地表服务站")).ColorAndOpacity(Light)
-                                .Font(FCoreStyle::GetDefaultFontStyle("Bold",20))]
+                            [MakeCaption(bHub ? INVTEXT("中央主星 · 公共服务站") : INVTEXT("地表服务站"), 20)]
                             + SHorizontalBox::Slot().VAlign(VAlign_Center).Padding(18,0)
                             [
                                 Line([this,Journal]{

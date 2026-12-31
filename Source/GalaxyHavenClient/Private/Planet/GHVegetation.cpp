@@ -1,15 +1,14 @@
 #include "Planet/GHPlanetMesh.h"
+#include "Shared/GHGrid.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHHomeTerrain.h"
-#include "Components/DynamicMeshComponent.h"
+#include "GHVisualMesh.h"
 #include "Components/InstancedStaticMeshComponent.h"
-#include "DynamicMesh/DynamicMeshAttributeSet.h"
 #include "DynamicMesh/MeshNormals.h"
 #include "Engine/AssetManager.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StreamableManager.h"
 #include "HAL/IConsoleManager.h"
-#include "Materials/MaterialInterface.h"
 #include "UObject/StrongObjectPtr.h"
 
 namespace GH::Planet
@@ -17,7 +16,6 @@ namespace GH::Planet
     namespace
     {
         using UE::Geometry::FDynamicMesh3;
-        using UE::Geometry::FIndex3i;
         TAutoConsoleVariable<float> GrassDensity(TEXT("gh.GrassDensity"), .7f,
             TEXT("本机林下装饰密度，0 关闭，1 最密。"));
 
@@ -78,23 +76,9 @@ namespace GH::Planet
         {
             FDynamicMesh3 Mesh;
 
-            FPlants()
-            {
-                Mesh.EnableAttributes();
-                Mesh.Attributes()->EnablePrimaryColors();
-            }
+            Visual::FColoredMesh Model{Mesh};
 
-            int32 Vertex(FVector P, FLinearColor Color)
-            {
-                Mesh.Attributes()->PrimaryColors()->AppendElement(FVector4f(Color.R,Color.G,Color.B,1));
-                return Mesh.AppendVertex(P * 100.);
-            }
-
-            void Face(int32 A, int32 B, int32 C)
-            {
-                const FIndex3i T(A,B,C);
-                Mesh.Attributes()->PrimaryColors()->SetTriangle(Mesh.AppendTriangle(T),T);
-            }
+            int32 Vertex(FVector P, FLinearColor Color) { return Model.Vertex(P * 100., Color); }
 
             // 两圈顶点共用一套拓扑。树干收尖，树冠的轮廓、叶色和偏心由稳定编号决定。
             void Tree(const FTree& Item, const FEnvironment& Climate, uint32 Seed, bool bDetailed)
@@ -124,10 +108,10 @@ namespace GH::Planet
                     for (int32 I = 0; I < Sides; ++I)
                     {
                         const int32 A = Start + 2*I, B = Start + 2*((I+1)%Sides);
-                        Face(Bottom,A,B);
-                        Face(A,A+1,B+1);
-                        Face(A,B+1,B);
-                        Face(Peak,B+1,A+1);
+                        Model.Face(Bottom,A,B);
+                        Model.Face(A,A+1,B+1);
+                        Model.Face(A,B+1,B);
+                        Model.Face(Peak,B+1,A+1);
                     }
                 };
                 // 粗球面和真实根点之间有插值误差，远景只往下延长树干，树顶保持原高度。
@@ -172,8 +156,8 @@ namespace GH::Planet
                 for (int32 I = 0; I < 5; ++I)
                 {
                     const int32 A = Start + I, B = Start + (I + 1) % 5;
-                    Face(Bottom, A, B);
-                    Face(Top, B, A);
+                    Model.Face(Bottom, A, B);
+                    Model.Face(Top, B, A);
                 }
             }
 
@@ -291,11 +275,6 @@ namespace GH::Planet
             double MaxCrownM = 0.;
             TMap<FVisual,FGround> GroundBySurface;
 
-            static FIntVector Cell(FVector P, double Size)
-            {
-                return {FMath::FloorToInt32(P.X / Size), FMath::FloorToInt32(P.Y / Size), FMath::FloorToInt32(P.Z / Size)};
-            }
-
             FVegetation(AGHHomeScene& Owner, TSharedRef<const FHomeTerrain> Terrain, UMaterialInterface* Colors)
                 : Scene(&Owner), Field(MoveTemp(Terrain)), Material(Colors)
             {
@@ -307,9 +286,9 @@ namespace GH::Planet
                 for (int32 I = 0; I < Trees.Num(); ++I)
                 {
                     const auto& Tree = Trees[I];
-                    Roots.FindOrAdd(Cell(Tree.RootM, FHomeTerrain::ChunkSize)).Add(I);
+                    Roots.FindOrAdd(CellAt(Tree.RootM, FHomeTerrain::ChunkSize)).Add(I);
                     MaxCrownM = FMath::Max(MaxCrownM, CrownRadius(Tree));
-                    const int32 Index = ByCell.FindOrAdd(Cell(Tree.RootM, GroveSizeM), Groves.Num());
+                    const int32 Index = ByCell.FindOrAdd(CellAt(Tree.RootM, GroveSizeM), Groves.Num());
                     if (Index == Groves.Num()) Groves.AddDefaulted();
                     Groves[Index].Indices.Add(I);
                     TreeViews.Add(FTreeView{Index});

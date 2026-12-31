@@ -23,6 +23,8 @@ namespace GH::UIStyle
     TSharedRef<SWidget> Divider(FLinearColor Tint = Cyan.CopyWithNewOpacity(.55f));
     TSharedRef<STextBlock> MakeCaption(const FText& Text, int32 Size = 12, FLinearColor Tint = Light, bool bBold = true);
 
+    TSharedRef<SWidget> Paragraph(const FString& Text, FLinearColor Tint = Light, int32 Size = 12, bool bBold = false);
+
     TSharedRef<SButton> ActionButton(FName Tag, TAttribute<FText> Text, TFunction<FReply()> Click,
         TOptional<FLinearColor> Accent = {}, FMargin Padding = FMargin(13,7));
 

@@ -17,6 +17,6 @@ namespace GH::Debug
     };
 
     FRelated Related(const FString& Domain,TFunctionRef<double(P)> ReadValue);
-    TSharedRef<SWidget> RelatedEditor(const FString& Domain,TFunction<double(P)> ReadValue,
-        TFunction<void(P,double)> EditValue);
+    TSharedRef<SWidget> RelatedEditor(const FString& Domain, const FRelated& Description,
+        TFunction<double(P)> ReadValue, TFunctionRef<TSharedRef<SWidget>(P)> Field);
 }

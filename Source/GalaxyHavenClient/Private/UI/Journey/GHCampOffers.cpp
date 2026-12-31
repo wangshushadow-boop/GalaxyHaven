@@ -101,19 +101,7 @@ namespace GH::Camp
         };
         return SNew(SHorizontalBox)
             + SHorizontalBox::Slot()
-            [
-                SNew(SButton).Tag(DefinitionTag(Choice.Command, Entry.Id)).IsFocusable(false).HAlign(HAlign_Center)
-                .ButtonStyle(Button()).ContentPadding(FMargin(4, 4)).ButtonColorAndOpacity(Cyan).ForegroundColor(Ink)
-                .ToolTipText(Text).IsEnabled_Lambda(CanMake)
-                .OnClicked_Lambda([CanMake, Choice]
-                {
-                    if (CanMake()) Choice.Submit();
-                    return FReply::Handled();
-                })
-                [
-                    SNew(STextBlock).TextStyle(Action()).Text(Text).Justification(ETextJustify::Center).WrapTextAt(248.f)
-                ]
-            ]
+            [EntryButton(Choice, Text, Text, CanMake, [CanMake,Choice]{ if (CanMake()) Choice.Submit(); })]
             + SHorizontalBox::Slot().AutoWidth().Padding(4, 0)
             [
                 SNew(SButton).Tag(EquipmentTag(Entry.Id)).IsFocusable(false).HAlign(HAlign_Center)
@@ -143,21 +131,14 @@ namespace GH::Camp
                 .HAlign(HAlign_Center).VAlign(VAlign_Center)
                 [SNew(STextBlock).TextStyle(Action()).Text(Text).ColorAndOpacity(Muted)
                     .Justification(ETextJustify::Center).WrapTextAt(152.f)];
-        return SNew(SButton).Tag(DefinitionTag(Choice.Command, Entry.Id)).IsFocusable(false).HAlign(HAlign_Center)
-            .TextStyle(Action()).ButtonStyle(Button()).ContentPadding(FMargin(4, 5))
-            .ButtonColorAndOpacity(Trade ? Ink : Cyan).ForegroundColor(Trade ? Light : Ink)
-            .ToolTipText_Lambda([Choice, Preview, Text]
-            {
-                if (!Preview || !Choice.Journal.IsValid()) return Text;
-                const auto Status = Preview->Check(*Choice.Journal.Get(), Choice.Command, Choice.Id);
-                if (Status == EGHResult::Success || Status == EGHResult::Invalid) return Text;
-                return FText::Format(INVTEXT("{0}\n{1}"), Text, Interaction::Failure(Interaction::EVerb::StartWork, Status));
-            })
-            .IsEnabled_Lambda([Choice, Preview]{ return Choice.Enabled(Preview.Get()); })
-            .OnClicked_Lambda([Choice, Preview]{ Choice.Submit(Preview.Get()); return FReply::Handled(); })
-            [
-                SNew(STextBlock).TextStyle(Action()).Text(Text).Justification(ETextJustify::Center)
-                .WrapTextAt(Trade ? 152.f : 326.f)
-            ];
+        const auto Tip = TAttribute<FText>::CreateLambda([Choice, Preview, Text]
+        {
+            if (!Preview || !Choice.Journal.IsValid()) return Text;
+            const auto Status = Preview->Check(*Choice.Journal.Get(), Choice.Command, Choice.Id);
+            if (Status == EGHResult::Success || Status == EGHResult::Invalid) return Text;
+            return FText::Format(INVTEXT("{0}\n{1}"), Text, Interaction::Failure(Interaction::EVerb::StartWork, Status));
+        });
+        return EntryButton(Choice, Text, Tip, [Choice, Preview]{ return Choice.Enabled(Preview.Get()); },
+            [Choice, Preview]{ Choice.Submit(Preview.Get()); });
     }
 }

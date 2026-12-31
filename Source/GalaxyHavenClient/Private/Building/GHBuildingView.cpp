@@ -2,8 +2,7 @@
 #include "Building/GHBuildingDebris.h"
 #include "Building/GHPartShape.h"
 #include "Building/GHWinch.h"
-#include "Components/DynamicMeshComponent.h"
-#include "Materials/MaterialInterface.h"
+#include "GHVisualMesh.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Settings/GHPlayerSettings.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -134,19 +133,6 @@ namespace GH::Building
         return Mesh;
     }
 
-    UDynamicMeshComponent* FBuildingView::MakeVisual(AActor& Scene, UMaterialInterface* Material)
-    {
-        auto* Visual = NewObject<UDynamicMeshComponent>(&Scene);
-        Visual->SetTangentsType(EDynamicMeshComponentTangentsMode::NoTangents);
-        Visual->SetCanEverAffectNavigation(false);
-        Visual->SetGenerateOverlapEvents(false);
-        Visual->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-        Visual->SetDeferredCollisionUpdatesEnabled(true, false);
-        Visual->SetCastShadow(false);
-        Visual->SetMaterial(0, Material);
-        return Visual;
-    }
-
     void FBuildingView::AddDebris(AGHBuildingDebris& Group, UMaterialInterface* Material)
     {
         if (!Group.IsActiveGroup()) return;
@@ -159,7 +145,7 @@ namespace GH::Building
         for (const auto& Member : Group.GetMembers())
             FBuildingView::AppendBody(Mesh,Member,&Member.Relative);
         if (!Mesh.TriangleCount()) return;
-        auto* Visual = MakeVisual(Group,BodyMaterial(Material));
+        auto* Visual = GH::Visual::NewScenery(Group,BodyMaterial(Material));
         Visual->ComponentTags.Add(VisualTag);
         Visual->SetupAttachment(Root);
         Visual->SetMesh(MoveTemp(Mesh));
@@ -195,7 +181,7 @@ namespace GH::Building
         auto* Material = PreviewBase.Get();
         if (!Preview.IsValid())
         {
-            Preview = MakeVisual(Scene, Material);
+            Preview = GH::Visual::NewScenery(Scene, Material);
             Preview->ComponentTags.Add(TEXT("HomeBuildingPreview"));
             Preview->RegisterComponent();
             LastOpacity = 1.f;
@@ -278,7 +264,7 @@ namespace GH::Building
         }
         if (!Guide.IsValid())
         {
-            Guide = MakeVisual(*LocalScene.Get(), PreviewBase.Get());
+            Guide = GH::Visual::NewScenery(*LocalScene.Get(), PreviewBase.Get());
             Guide->ComponentTags.Add(TEXT("HomeWinchPreview"));
             Guide->SetMesh(MakeMesh({}, EOutline::Guide));
             Guide->RegisterComponent();
@@ -299,7 +285,7 @@ namespace GH::Building
             auto& Visual = Pool[Used++];
             if (!Visual.IsValid())
             {
-                Visual = MakeVisual(*Scene, PreviewBase.Get());
+                Visual = GH::Visual::NewScenery(*Scene, PreviewBase.Get());
                 Visual->ComponentTags.Add(Shape == EOutline::Rope ? TEXT("HomeWinchRope") : TEXT("HomeWinchAnchor"));
                 Visual->SetMesh(MakeMesh({}, Shape));
                 Visual->RegisterComponent();

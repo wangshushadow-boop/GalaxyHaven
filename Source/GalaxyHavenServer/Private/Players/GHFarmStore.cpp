@@ -1,6 +1,6 @@
 #include "Players/GHCharacterStore.h"
 #include "Players/GHCharacterRecord.h"
-#include "SQLitePreparedStatement.h"
+#include "Players/GHStoreSql.h"
 
 // 一次离线补算可能跨多个批次。只准备一次语句，随角色、仓库及产权事务一起提交。
 bool FGHCharacterStore::WriteFarmEvents(int32 Slot, const FGHCharacterRecord& Record)
@@ -15,12 +15,8 @@ bool FGHCharacterStore::WriteFarmEvents(int32 Slot, const FGHCharacterRecord& Re
     {
         const FString Action = StaticEnum<EGHFarmAction>()->GetNameStringByValue(int64(Event.Action));
         if (Action.IsEmpty() || Event.At <= 0 || Event.Batch < 0 || Event.Input < 0 || Event.Output < 0 || Event.Cost < 0 ||
-            !Insert.SetBindingValueByIndex(1, Players[Slot]) || !Insert.SetBindingValueByIndex(2, Record.FarmPlanet) ||
-            !Insert.SetBindingValueByIndex(3, Record.Journal.Revision) || !Insert.SetBindingValueByIndex(4, Seq++) ||
-            !Insert.SetBindingValueByIndex(5, Action) || !Insert.SetBindingValueByIndex(6, Event.At) ||
-            !Insert.SetBindingValueByIndex(7, Event.Batch) || !Insert.SetBindingValueByIndex(8, Event.Input) ||
-            !Insert.SetBindingValueByIndex(9, Event.Output) || !Insert.SetBindingValueByIndex(10, Event.Cost) ||
-            !Insert.SetBindingValueByIndex(11, Recovery) || !Insert.Execute()) return false;
+            !GH::Sql::Bind(Insert, Players[Slot], Record.FarmPlanet, Record.Journal.Revision, Seq++, Action,
+                Event.At, Event.Batch, Event.Input, Event.Output, Event.Cost, Recovery) || !Insert.Execute()) return false;
         Insert.Reset();
     }
     return true;

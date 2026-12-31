@@ -2,7 +2,7 @@
 #include "Camera/GHCamera.h"
 #include "Camera/GHCameraProjection.h"
 #include "Components/LineBatchComponent.h"
-#include "Components/DynamicMeshComponent.h"
+#include "GHVisualMesh.h"
 #include "DynamicMesh/DynamicMesh3.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Building/GHPartShape.h"
@@ -154,7 +154,7 @@ namespace GH::Building
                 Pending.Reset();
                 return;
             }
-            Ghost = FBuildingView::MakeVisual(Owner,Material);
+            Ghost = GH::Visual::NewScenery(Owner,Material);
             Ghost->RegisterComponent();
             Displayed.Reset();
         }

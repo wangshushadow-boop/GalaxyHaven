@@ -1,4 +1,5 @@
 #include "Planet/GHChunkStreaming.h"
+#include "Shared/GHGrid.h"
 #include "Planet/GHHomeScene.h"
 #include "GameToolsSpace.h"
 #include <gametools/math/grid.hpp>
@@ -39,8 +40,8 @@ namespace GH::Planet
     TOptional<FChunkKey> ChunkAt(FVector LocalM)
     {
         if (LocalM.ContainsNaN() || LocalM.GetAbsMax() > MAX_int32) return {};
-        const auto Cell = gametools::voxel::split_cell({FMath::FloorToInt(LocalM.X),
-            FMath::FloorToInt(LocalM.Y), FMath::FloorToInt(LocalM.Z)}, ChunkEdge);
+        const auto P = CellAt(LocalM);
+        const auto Cell = gametools::voxel::split_cell({P.X, P.Y, P.Z}, ChunkEdge);
         if (!Cell || !FitsChunk(Cell->chunk)) return {};
         return GridVector(Cell->chunk);
     }
@@ -52,6 +53,13 @@ namespace GH::Planet
         const auto Range = gametools::voxel::chunk_samples(K, ChunkEdge, ChunkBorder);
         if (!Range) return {};
         return FChunkSamples{InKey, GridVector(Range->min), GridVector(Range->max)};
+    }
+
+    void FChunkSamples::ForPoint(FIntVector P, TFunctionRef<void(FChunkKey)> Visit)
+    {
+        const auto Range = gametools::voxel::chunks_for_sample({P.X, P.Y, P.Z}, ChunkEdge, ChunkBorder);
+        check(Range.has_value());
+        VisitCells(GridVector(Range->min), GridVector(Range->max), Visit);
     }
 
     bool FChunkDemand::AddObserver(FVector LocalM, const FGHStreamingRadii& Radii)
@@ -92,16 +100,9 @@ namespace GH::Planet
     TOptional<FChunkBox> FChunkBox::Query(const FBox& BoundsM, double MarginM)
     {
         const auto Range = gametools::math::grid_range(ToAabb(BoundsM), ChunkEdge, MarginM);
-        if (!Range || !FitsChunk(Range->min) || !FitsChunk(Range->max)) return {};
-        const FChunkKey Lo = GridVector(Range->min), Hi = GridVector(Range->max);
-        int32 Budget = MaxCandidates;
-        for (int32 I = 0; I < 3; ++I)
-        {
-            const int32 Width = Hi[I] - Lo[I] + 1;
-            if (Width <= 0 || Width > Budget) return {};
-            Budget /= Width;
-        }
-        return FChunkBox{Lo, Hi};
+        if (!Range || !FitsChunk(Range->min) || !FitsChunk(Range->max) ||
+            !Range->cell_count(MaxCandidates).value_or(0)) return {};
+        return FChunkBox{GridVector(Range->min), GridVector(Range->max)};
     }
 
     TOptional<FChunkBox> FChunkBox::FromWorld(const FPlanetFrame& Frame, const FBox& BoundsCm, double MarginCm)

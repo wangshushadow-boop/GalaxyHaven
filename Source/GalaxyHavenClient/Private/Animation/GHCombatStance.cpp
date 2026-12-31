@@ -24,14 +24,10 @@ namespace GH::Animation
         const FVector Up = FVector::UpVector;
         // Quinn 沿 +Y 向前。左脚在前，收剑时重心移向右后脚，呼吸不改变落脚点。
         FLimb Limbs[] = {
-            {Bones.FindBoneIndex(TEXT("thigh_l")),Bones.FindBoneIndex(TEXT("calf_l")),
-                Bones.FindBoneIndex(TEXT("foot_l")),{16,15,0},{.22,1,0}},
-            {Bones.FindBoneIndex(TEXT("thigh_r")),Bones.FindBoneIndex(TEXT("calf_r")),
-                Bones.FindBoneIndex(TEXT("foot_r")),{-17,-14,0},{-.42,1,0}},
-            {Bones.FindBoneIndex(TEXT("upperarm_l")),Bones.FindBoneIndex(TEXT("lowerarm_l")),
-                Bones.FindBoneIndex(TEXT("hand_l")),{24-5*Draw,10+34*Draw,-39+33*Draw},{.7,-.25,-1}},
-            {Bones.FindBoneIndex(TEXT("upperarm_r")),Bones.FindBoneIndex(TEXT("lowerarm_r")),
-                Bones.FindBoneIndex(TEXT("hand_r")),{-34-9*Draw,5-11*Draw,-43+49*Draw+Breath},{-.8,-.95,-1}}
+            FLimb::Leg(Bones,true,{16,15,0},{.22,1,0}),
+            FLimb::Leg(Bones,false,{-17,-14,0},{-.42,1,0}),
+            FLimb::Arm(Bones,true,{24-5*Draw,10+34*Draw,-39+33*Draw},{.7,-.25,-1}),
+            FLimb::Arm(Bones,false,{-34-9*Draw,5-11*Draw,-43+49*Draw+Breath},{-.8,-.95,-1})
         };
         if (Guard)
         {
@@ -53,8 +49,7 @@ namespace GH::Animation
         for (int32 K = 0; K < Count; ++K)
         {
             auto& Limb = Limbs[K];
-            if (Limb.First <= 0 || Limb.Middle <= 0 || Limb.End <= 0 ||
-                Bones.GetParentIndex(Limb.Middle) != Limb.First || Bones.GetParentIndex(Limb.End) != Limb.Middle)
+            if (!Limb.Connected(Bones))
             {
                 Limb.First = Limb.Middle = Limb.End = INDEX_NONE;
                 continue;

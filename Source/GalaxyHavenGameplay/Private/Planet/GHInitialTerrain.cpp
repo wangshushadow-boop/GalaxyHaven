@@ -1,4 +1,5 @@
 #include "Planet/GHHomeTerrain.h"
+#include "Shared/GHGrid.h"
 #include "Planet/GHLandform.h"
 #include "Planet/GHPlanetCatalog.h"
 #include "Planet/GHHomeLayout.h"
@@ -236,16 +237,10 @@ namespace GH::Planet
 
     TArray<FSurfaceSite> FHomeTerrain::BuildSurfaceSites() const
     {
-        const auto* SiteGrid = &Initial->Climate.SurfaceGrid();
-        if (SiteGrid->directions().size() != 2562)
-        {
-            // 资源林气候网更密，独立选取四级球网，不依赖不同细分层的编号关系。
-            static const auto Grid = Sphere::SphereGrid::build(4);
-            if (!Grid) return {};
-            SiteGrid = &*Grid;
-        }
-        const auto Directions = SiteGrid->directions();
-        const auto Areas = Sphere::vertex_areas(*SiteGrid, Radius());
+        // 野生动物始终使用四级球网，独立于气候网的细分等级。
+        const auto& SiteGrid = PlanetGrid<4>();
+        const auto Directions = SiteGrid.directions();
+        const auto Areas = Sphere::vertex_areas(SiteGrid, Radius());
         if (!Areas) return {};
 
         // 首次探索只走到山口，完整主路和木材路线仍由 IsReserved 保护。
@@ -331,7 +326,7 @@ namespace GH::Planet
     bool FHomeTerrain::IsSolid(FVector LocalM) const
     {
         if (LocalM.ContainsNaN() || LocalM.Size() > OuterRadius() + 2.) return false;
-        const FIntVector Base(FMath::FloorToInt(LocalM.X), FMath::FloorToInt(LocalM.Y), FMath::FloorToInt(LocalM.Z));
+        const FIntVector Base = CellAt(LocalM);
         const FVector T = LocalM - FVector(Base);
         double Value = 0.;
         for (int32 Z = 0; Z <= 1; ++Z)

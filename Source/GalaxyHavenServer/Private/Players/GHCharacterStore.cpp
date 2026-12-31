@@ -9,7 +9,7 @@
 #include "Serialization/MemoryReader.h"
 #include "Serialization/MemoryWriter.h"
 #include "Serialization/ObjectAndNameAsStringProxyArchive.h"
-#include "SQLitePreparedStatement.h"
+#include "Players/GHStoreSql.h"
 
 namespace
 {
@@ -46,15 +46,15 @@ namespace
             !Main.Execute(TEXT("PRAGMA synchronous=FULL"))) return false;
 
         // 首次建库先持久化标识，ready 随业务表一同提交。初始化中断只能接着创建同一对库。
-        if (bNew && (!Query.Create(Main, TEXT("CREATE TABLE SavePair AS SELECT ?1 AS seed,hex(randomblob(16)) AS id,0 AS ready"), Flags) ||
-            !Query.SetBindingValueByIndex(1, int64(Seed)) || !Query.Execute() || !Query.Destroy())) return false;
+        if (bNew && (!GH::Sql::Prepare(Query, Main,
+            TEXT("CREATE TABLE SavePair AS SELECT ?1 AS seed,hex(randomblob(16)) AS id,0 AS ready"), int64(Seed)) ||
+            !Query.Execute() || !Query.Destroy())) return false;
         FString Id;
         int32 Ready = 0;
         if (!Main.Execute(TEXT("BEGIN EXCLUSIVE")) ||
-            !Query.Create(Main, TEXT("SELECT id,ready FROM SavePair WHERE seed=?1 AND length(id)=32 AND ")
-                TEXT("(ready=1 OR (ready=0 AND NOT EXISTS(SELECT 1 FROM sqlite_master WHERE name<>'SavePair')))"), Flags) ||
-            !Query.SetBindingValueByIndex(1, int64(Seed)) || Query.Step(nullptr) != EStep::Row ||
-            !Query.GetColumnValueByIndex(0, Id) || !Query.GetColumnValueByIndex(1, Ready) ||
+            !GH::Sql::Prepare(Query, Main, TEXT("SELECT id,ready FROM SavePair WHERE seed=?1 AND length(id)=32 AND ")
+                TEXT("(ready=1 OR (ready=0 AND NOT EXISTS(SELECT 1 FROM sqlite_master WHERE name<>'SavePair')))"), int64(Seed)) ||
+            Query.Step(nullptr) != EStep::Row || !GH::Sql::Read(Query, Id, Ready) ||
             Query.Step(nullptr) != EStep::Done || !Query.Destroy()) return false;
 
         bInitialize = !Ready;
@@ -66,15 +66,14 @@ namespace
             if (!Query.Create(Expiry, TEXT("SELECT 1 FROM sqlite_master LIMIT 1"), Flags)) return false;
             const auto Existing = Query.Step(nullptr);
             if ((Existing != EStep::Done && Existing != EStep::Row) || !Query.Destroy()) return false;
-            if (Existing == EStep::Done && (!Query.Create(Expiry, TEXT("CREATE TABLE SavePair AS SELECT ?1 AS id"), Flags) ||
-                !Query.SetBindingValueByIndex(1, Id) || !Query.Execute() || !Query.Destroy())) return false;
+            if (Existing == EStep::Done && (!GH::Sql::Prepare(Query, Expiry, TEXT("CREATE TABLE SavePair AS SELECT ?1 AS id"), Id) ||
+                !Query.Execute() || !Query.Destroy())) return false;
             if (!Main.Execute(TEXT("UPDATE SavePair SET ready=1"))) return false;
         }
         else if (!Main.Execute(TEXT("SELECT 1 FROM Characters,FarmLedger,Homes,Market,Calendar LIMIT 0"))) return false;
 
-        return Query.Create(Expiry, TEXT("SELECT 1 FROM SavePair WHERE id=?1"), Flags) &&
-            Query.SetBindingValueByIndex(1, Id) && Query.Step(nullptr) == EStep::Row &&
-            Query.Step(nullptr) == EStep::Done && Query.Destroy() &&
+        return GH::Sql::Prepare(Query, Expiry, TEXT("SELECT 1 FROM SavePair WHERE id=?1"), Id) &&
+            Query.Step(nullptr) == EStep::Row && Query.Step(nullptr) == EStep::Done && Query.Destroy() &&
             (Ready ? Expiry.Execute(TEXT("SELECT revision,until FROM HomeExpiry LIMIT 0")) :
                 Expiry.Execute(TEXT("CREATE TABLE IF NOT EXISTS HomeExpiry(id TEXT PRIMARY KEY,")
                     TEXT("revision INTEGER NOT NULL CHECK(revision>0),until INTEGER NOT NULL CHECK(until>0)) WITHOUT ROWID")));
@@ -154,8 +153,7 @@ bool FGHCharacterStore::Read(uint32 Seed, int32 Slot, FGHCharacterRecord& Out)
 {
     if (!Players.IsValidIndex(Slot) || !Open(Seed)) return false;
     FSQLitePreparedStatement Query;
-    if (!Query.Create(Database, TEXT("SELECT version,crc,data FROM Characters WHERE name=?1"), ESQLitePreparedStatementFlags::None) ||
-        !Query.SetBindingValueByIndex(1, Players[Slot])) return false;
+    if (!GH::Sql::Prepare(Query, Database, TEXT("SELECT version,crc,data FROM Characters WHERE name=?1"), Players[Slot])) return false;
     const auto Result = Query.Step(nullptr);
     if (Result == ESQLitePreparedStatementStepResult::Done) return true; // 仅查无记录时发放开局物资。
     int32 Version = 0, CRC = 0;
@@ -205,9 +203,10 @@ bool FGHCharacterStore::WriteRow(int32 Slot, FGHCharacterRecord& Record)
         Data.IsEmpty() || Data.Num() > MaxRecordBytes) return false;
     // 单行单语句即事务。背包、运单、工单和钱包不能分开覆盖。
     FSQLitePreparedStatement Save;
-    return Save.Create(Database, TEXT("INSERT INTO Characters VALUES(?1,?2,?3,?4) ON CONFLICT(name) DO UPDATE SET version=excluded.version,crc=excluded.crc,data=excluded.data"), ESQLitePreparedStatementFlags::None) &&
-        Save.SetBindingValueByIndex(1, Players[Slot]) && Save.SetBindingValueByIndex(2, SaveVersion) &&
-        Save.SetBindingValueByIndex(3, int32(FCrc::MemCrc32(Data.GetData(), Data.Num()))) &&
+    return GH::Sql::Prepare(Save, Database,
+        TEXT("INSERT INTO Characters VALUES(?1,?2,?3,?4) ON CONFLICT(name) DO UPDATE SET ")
+        TEXT("version=excluded.version,crc=excluded.crc,data=excluded.data"),
+        Players[Slot], SaveVersion, int32(FCrc::MemCrc32(Data.GetData(), Data.Num()))) &&
         Save.SetBindingValueByIndex(4, TConstArrayView<uint8>(Data), false) && Save.Execute();
 }
 

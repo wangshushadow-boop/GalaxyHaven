@@ -1,4 +1,5 @@
 #include "Planet/GHHomeForest.h"
+#include "Shared/GHGrid.h"
 #include "Planet/GHHomeClimate.h"
 #include "Planet/GHHomeTerrain.h"
 #include "Planet/GHPlanetNoise.h"
@@ -31,30 +32,11 @@ namespace GH::Planet
             return Env.Moisture >= .75 ? WetWood : SparseWood;
         }
 
-        FIntVector Bucket(FVector P)
-        {
-            return {FMath::FloorToInt32(P.X), FMath::FloorToInt32(P.Y), FMath::FloorToInt32(P.Z)};
-        }
-
-        // 按实际米制距离比较，不把球面三角形和显示区块的边界当作隔离带。
-        bool Crowded(const TMultiMap<FIntVector, FVector>& Occupied, FIntVector Key, FVector Root, double Spacing)
-        {
-            for (int32 Z = -1; Z <= 1; ++Z)
-            for (int32 Y = -1; Y <= 1; ++Y)
-            for (int32 X = -1; X <= 1; ++X)
-            {
-                const auto Neighbor = Key + FIntVector(X,Y,Z);
-                for (auto It = Occupied.CreateConstKeyIterator(Neighbor); It; ++It)
-                    if (FVector::DistSquared(Root, It.Value()) < Spacing * Spacing) return true;
-            }
-            return false;
-        }
-
         // 区域坡度影响生长，根部一米范围的实际坡度和下方实体决定能否扎根。
         bool CanRoot(const FHomeTerrain& Field, FVector Root)
         {
             const FVector Up = Root.GetSafeNormal();
-            const FIntVector Probe = Bucket(Root - Up * .8 + FVector(.5));
+            const FIntVector Probe = CellAt(Root - Up * .8 + FVector(.5));
             return Field.MaterialAt(Probe) == Inventory::Soil && Field.IsSolid(Root - Up * 1.8);
         }
 
@@ -126,12 +108,14 @@ namespace GH::Planet
         });
 
         TArray<FTree> Trees;
+        const double Spacing = Config.TreeSpacingM;
         TMultiMap<FIntVector, FVector> Occupied;
         for (const auto& Candidate : Candidates)
         {
             const auto& Tree = Candidate.Tree;
-            const auto Key = Bucket(Tree.RootM / Config.TreeSpacingM);
-            if (Crowded(Occupied, Key, Tree.RootM, Config.TreeSpacingM)) continue;
+            const auto Key = CellAt(Tree.RootM / Spacing);
+            if (AnyNeighbor(Occupied, Key, [&](FVector Root)
+                { return FVector::DistSquared(Tree.RootM, Root) < Spacing * Spacing; })) continue;
             Occupied.Add(Key, Tree.RootM);
             Trees.Add(Tree);
             if (Trees.Num() == Limit) break;

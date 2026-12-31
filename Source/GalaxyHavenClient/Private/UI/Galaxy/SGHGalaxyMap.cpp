@@ -226,9 +226,7 @@ void SGHGalaxyMap::UpdateDetails()
     const auto AddInfo = [&](const TCHAR* Key, const FString& Value)
     {
         Stack->AddSlot().AutoHeight().Padding(0, 15, 0, 4)[MakeCaption(FText::FromString(Key), 11, Muted, false)];
-        const auto Content = MakeCaption(FText::FromString(Value), 13, Light, false);
-        Content->SetAutoWrapText(true);
-        Stack->AddSlot().AutoHeight()[Content];
+        Stack->AddSlot().AutoHeight()[Paragraph(Value, Light, 13)];
     };
     AddInfo(TEXT("星球直径"), FString::Printf(TEXT("%d m"), P.DiameterM));
     if (P.bFrontier)

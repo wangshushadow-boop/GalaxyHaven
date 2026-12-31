@@ -2,7 +2,6 @@
 
 namespace GH::Coop
 {
-    constexpr int32 PrizeLimit = 64;
     constexpr uint8 AllLit = (1 << LampCount) - 1;
 
     static uint8 Toggle(int32 Index)
@@ -86,7 +85,7 @@ namespace GH::Coop
         }
         if (Action == A::Invite)
         {
-            if (S.Deadline || !C.bHub || C.Peer.IsEmpty() || C.Peer == C.Me || S.EventId == MAX_int64)
+            if (S.Deadline || !C.bHub || !C.HasPeer() || S.EventId == MAX_int64)
                 return TEXT("请在主星邀请同伴，一次只能开启一项救援。");
             int32 Pending = 0;
             for (const auto& Award : S.Prizes)
@@ -95,7 +94,7 @@ namespace GH::Coop
                 if (Award.Player == C.Me || Award.Player == C.Peer) return TEXT("双方请先领取上次救援的报酬。");
                 ++Pending;
             }
-            if (Pending > PrizeLimit - 2) return TEXT("待领名额已满，请先结清救援报酬。");
+            if (Pending > PrizeCapacity(true)) return TEXT("待领名额已满，请先结清救援报酬。");
             S.Prizes.RemoveAll([](const auto& P){ return P.bClaimed; });
             ++S.EventId;
             S.Captain = C.Me;
@@ -151,13 +150,12 @@ const FGHRescuePrize* FGHExpedition::Prize(const FString& Player) const
 bool FGHExpedition::Valid() const
 {
     using namespace GH::Coop;
-    if (EventId < 0 || Deadline < 0 || Prizes.Num() > PrizeLimit - (Deadline ? 2 : 0)) return false;
+    if (EventId < 0 || Deadline < 0 || Prizes.Num() > PrizeCapacity(Deadline != 0)) return false;
     TSet<FString> Seen;
     for (const auto& Award : Prizes)
     {
-        if (Award.Player.IsEmpty() || Seen.Contains(Award.Player) || Award.EventId <= 0 || Award.EventId > EventId ||
+        if (!AddPrizeOwner(Seen, Award.Player) || Award.EventId <= 0 || Award.EventId > EventId ||
             (Deadline && (Award.EventId == EventId || Seat(Award.Player)))) return false;
-        Seen.Add(Award.Player);
     }
     if (Deadline)
     {

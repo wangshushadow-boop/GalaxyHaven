@@ -1,6 +1,5 @@
 #include "Galaxy/GHPlanetTravel.h"
 #include "Containers/Ticker.h"
-#include "Economy/GHTradePlans.h"
 #include "Engine/World.h"
 #include "Facility/GHFieldStation.h"
 #include "Galaxy/GHGalaxyGameState.h"
@@ -113,15 +112,11 @@ void UGHPlanetTravel::ResolvePort(EGHPortAction Action, const FString& Target, i
     default: return ClientResult(INVTEXT("无效星港操作。"));
     }
 
-    int64 Balance = Live.Wallet.Balance;
-    if (GH::Economy::ApplyBalance(Balance, -Price) != EGHResult::Success) return ClientResult(INVTEXT("余额不足。"));
     auto Candidate = PC->Inventory->GetSnapshot();
-    if (Action == A::Load || Action == A::Unload || Action == A::BuildGate)
-    {
-        using E = GH::Inventory::EChange;
-        if (Live.PendingGrants().PlanMaterials(Candidate, Delta) != E::Success)
-            return ClientResult(INVTEXT("请检查材料、背包容量和工单预留。"));
-    }
+    int64 Balance;
+    const auto Result = Live.PlanSettlement(Candidate, -Price, Delta, Balance);
+    if (Result == EGHResult::Funds) return ClientResult(INVTEXT("余额不足。"));
+    if (Result != EGHResult::Success) return ClientResult(INVTEXT("请检查材料、背包容量和工单预留。"));
     if (Action == A::BuildGate && !Host->PrepareGateTarget(PC->PlayerSlot, Target))
         return ClientResult(INVTEXT("目标公共星港未就绪，未扣费。"));
     Next.SettleBalance(Balance, PC->Session->PlayedMs());

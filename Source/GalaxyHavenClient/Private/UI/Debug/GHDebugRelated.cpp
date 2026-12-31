@@ -1,14 +1,12 @@
 #include "UI/Debug/GHDebugRelated.h"
 #include "Action/GHActions.h"
 #include "Rendering/DrawElements.h"
-#include "Widgets/Input/SEditableTextBox.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SWrapBox.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/SLeafWidget.h"
 #include "Widgets/Text/STextBlock.h"
-#include <limits>
 
 namespace GH::Debug
 {
@@ -180,38 +178,21 @@ namespace GH::Debug
         TFunction<FRelated()> Model;
     };
 
-    TSharedRef<SWidget> RelatedEditor(const FString& Domain,TFunction<double(P)> ReadValue,
-        TFunction<void(P,double)> EditValue)
+    TSharedRef<SWidget> RelatedEditor(const FString& Domain, const FRelated& Description,
+        TFunction<double(P)> ReadValue, TFunctionRef<TSharedRef<SWidget>(P)> Field)
     {
         const auto Model=[Domain,ReadValue]{ return Related(Domain,ReadValue); };
-        const auto Description=Model();
         const auto Fields=SNew(SWrapBox).UseAllottedSize(true);
         for (const auto Id : Description.Keys)
-        {
-            const auto D=Def(Id);
             Fields->AddSlot().Padding(0,5,10,4)
             [
                 SNew(SBox).WidthOverride(115)
                 [
                     SNew(SVerticalBox)
-                    + SVerticalBox::Slot().AutoHeight()[SNew(STextBlock).Text(FText::FromString(D.Label))]
-                    + SVerticalBox::Slot().AutoHeight()
-                    [
-                        SNew(SEditableTextBox).ToolTipText(FText::FromString(D.Key))
-                        .Text_Lambda([ReadValue,Id]{ return FText::FromString(FString::Printf(TEXT("%.10g"),ReadValue(Id))); })
-                        .OnTextCommitted_Lambda([EditValue,Id](const FText& Text,ETextCommit::Type Commit)
-                        {
-                            if (Commit==ETextCommit::OnCleared) return;
-                            double N=0;
-                            const auto Input=Text.ToString().TrimStartAndEnd();
-                            if (!Input.IsNumeric() || !LexTryParseString(N,*Input) || !FMath::IsFinite(N))
-                                EditValue(Id,std::numeric_limits<double>::quiet_NaN());
-                            else EditValue(Id,N);
-                        })
-                    ]
+                    + SVerticalBox::Slot().AutoHeight()[SNew(STextBlock).Text(FText::FromString(Def(Id).Label))]
+                    + SVerticalBox::Slot().AutoHeight()[Field(Id)]
                 ]
             ];
-        }
         auto Box=SNew(SVerticalBox)
             + SVerticalBox::Slot().AutoHeight()[SNew(STextBlock).Text(FText::FromString(Description.Title+TEXT("     /     生效条件见下方各项")))]
             + SVerticalBox::Slot().AutoHeight()[Fields];

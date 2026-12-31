@@ -1,5 +1,6 @@
 #include "Players/GHPlayerSession.h"
 #include "Inventory/GHInventoryComponent.h"
+#include "Economy/GHTradePlans.h"
 #include "Galaxy/GHPlayerIdentity.h"
 #include "Quest/GHQuestPlans.h"
 #include "Production/GHOrderRules.h"
@@ -10,6 +11,15 @@ FGHInventoryReservation FGHJournal::PendingGrants(const FGHWorkplace* Candidate,
     Result.Gather = (NextQuest ? *NextQuest : Quest).GatherNeeds();
     Production.ForEachOrder([&](const auto& Order){ GH::Production::ReserveOrder(Result, Order); }, Candidate);
     return Result;
+}
+
+EGHResult FGHJournal::PlanSettlement(FGHInventorySnapshot& Bag, int64 Coins, const GH::Inventory::FAmounts& Materials,
+    int64& Balance) const
+{
+    using namespace GH::Inventory;
+    Balance = Wallet.Balance;
+    if (GH::Economy::ApplyBalance(Balance, Coins) != EGHResult::Success) return EGHResult::Funds;
+    return Materials == FAmounts{} ? EGHResult::Success : InventoryResult(PendingGrants().PlanMaterials(Bag, Materials));
 }
 
 void UGHPlayerSession::BindInventory()

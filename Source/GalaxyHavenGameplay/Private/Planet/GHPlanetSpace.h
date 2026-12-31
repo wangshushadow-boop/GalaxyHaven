@@ -1,13 +1,22 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include <array>
+#include <gametools/planet/grid.hpp>
 #include <cmath>
 
 namespace GH::Planet
 {
     // 星心局部米制坐标。UE 的前、右、上分别映射到 GameTools 的 -Z、+X、+Y。
-    using FPointM = std::array<double, 3>;
+    using FPointM = gametools::planet::Point;
+
+    // 仅共享只读单位球拓扑。地貌、气候和采样数据仍归各星球所有。
+    template<unsigned Level>
+    const gametools::planet::SphereGrid& PlanetGrid()
+    {
+        static_assert(Level <= gametools::planet::SphereGrid::max_subdivisions);
+        static const auto Grid = gametools::planet::SphereGrid::build(Level);
+        return *Grid;
+    }
 
     inline FPointM ToPointM(FVector P) { return {P.Y, P.Z, -P.X}; }
     inline FVector FromPointM(FPointM P) { return {-P[2], P[0], P[1]}; }

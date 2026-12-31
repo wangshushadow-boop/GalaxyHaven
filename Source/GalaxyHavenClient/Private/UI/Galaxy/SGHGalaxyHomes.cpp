@@ -15,9 +15,7 @@ TSharedRef<SWidget> SGHGalaxyMap::HomeOptions(const FString& Id)
     const auto Stack = SNew(SVerticalBox);
     const auto Note = [&](const FString& Text, FLinearColor Tint = Light)
     {
-        const auto Label = MakeCaption(FText::FromString(Text), 12, Tint, false);
-        Label->SetAutoWrapText(true);
-        Stack->AddSlot().AutoHeight().Padding(0, 6)[Label];
+        Stack->AddSlot().AutoHeight().Padding(0, 6)[Paragraph(Text, Tint)];
     };
     Stack->AddSlot().AutoHeight()[MakeCaption(FText::FromString(TEXT("私人家园  /  ") + Id), 18)];
     if (!Player.IsValid()) return Stack;

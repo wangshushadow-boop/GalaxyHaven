@@ -14,9 +14,7 @@ namespace GH::Coop
 
     void FPanel::Line(const FString& Text, FLinearColor Color)
     {
-        const auto Caption = MakeCaption(FText::FromString(Text), 13, Color, false);
-        Caption->SetAutoWrapText(true);
-        Body->AddSlot().AutoHeight().Padding(0, 4)[Caption];
+        Body->AddSlot().AutoHeight().Padding(0, 4)[Paragraph(Text, Color, 13)];
     }
 
     void FPanel::Countdown(const FString& Label, int64 EndTime)

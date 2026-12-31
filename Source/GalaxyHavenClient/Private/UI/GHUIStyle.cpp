@@ -25,4 +25,11 @@ namespace GH::UIStyle
         return SNew(STextBlock).Text(Text).ColorAndOpacity(Tint)
             .Font(FCoreStyle::GetDefaultFontStyle(bBold ? "Bold" : "Regular", Size));
     }
+
+    TSharedRef<SWidget> Paragraph(const FString& Text, FLinearColor Tint, int32 Size, bool bBold)
+    {
+        const auto Label = MakeCaption(FText::FromString(Text), Size, Tint, bBold);
+        Label->SetAutoWrapText(true);
+        return Label;
+    }
 }

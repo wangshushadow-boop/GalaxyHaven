@@ -4,13 +4,12 @@
 #include "Players/GHCharacterRecord.h"
 #include "Serialization/MemoryReader.h"
 #include "Serialization/MemoryWriter.h"
-#include "SQLitePreparedStatement.h"
+#include "Players/GHStoreSql.h"
 
 namespace
 {
     const int64 MaxCoopTime = FDateTime::MaxValue().ToUnixTimestamp();
     constexpr int32 MaxCoopBytes = 1024 * 1024;
-    constexpr auto PrepareCoop = ESQLitePreparedStatementFlags::None;
 
     bool OpenRecovery(FSQLiteDatabase& Db)
     {
@@ -23,20 +22,17 @@ namespace
     bool RecordRecovery(FSQLiteDatabase& Db, EGHCoopTopic Topic, const FGHCoopState& Next)
     {
         const int32 Seats = Topic == EGHCoopTopic::Expedition ? Next.Expedition.Credit : 0;
-        FSQLitePreparedStatement Save;
-        return Save.Create(Db,
+        return GH::Sql::Execute(Db,
             TEXT("INSERT INTO CoopRecovery(topic,revision,observed,seats) VALUES(?1,?2,?3,?4) ")
             TEXT("ON CONFLICT(topic) DO UPDATE SET revision=?2,observed=?3,seats=?4 ")
-            TEXT("WHERE revision<?2 OR (revision=?2 AND observed<=?3)"), PrepareCoop) &&
-            Save.SetBindingValueByIndex(1, int32(Topic)) && Save.SetBindingValueByIndex(2, Next.Revision - 1) &&
-            Save.SetBindingValueByIndex(3, Next.Updated) && Save.SetBindingValueByIndex(4, Seats) && Save.Execute();
+            TEXT("WHERE revision<?2 OR (revision=?2 AND observed<=?3)"),
+            int32(Topic), Next.Revision - 1, Next.Updated, Seats);
     }
 
     bool Recover(FSQLiteDatabase& Db, EGHCoopTopic Topic, FGHCoopState& State)
     {
         FSQLitePreparedStatement Query;
-        if (!Query.Create(Db, TEXT("SELECT revision,observed,seats FROM CoopRecovery WHERE topic=?1"), PrepareCoop) ||
-            !Query.SetBindingValueByIndex(1, int32(Topic))) return false;
+        if (!GH::Sql::Prepare(Query, Db, TEXT("SELECT revision,observed,seats FROM CoopRecovery WHERE topic=?1"), int32(Topic))) return false;
         const auto Step = Query.Step(nullptr);
         if (Step == ESQLitePreparedStatementStepResult::Done) return true;
         int64 Revision = 0, Observed = 0;
@@ -103,8 +99,7 @@ bool FGHCharacterStore::ReadCoop(uint32 Seed, EGHCoopTopic Topic, FGHCoopState& 
 {
     if (Topic > EGHCoopTopic::Frontier || !Open(Seed)) return false;
     FSQLitePreparedStatement ReadState;
-    if (!ReadState.Create(Database, TEXT("SELECT revision,crc,data FROM Coop WHERE topic=?1"), PrepareCoop) ||
-        !ReadState.SetBindingValueByIndex(1, int32(Topic))) return false;
+    if (!GH::Sql::Prepare(ReadState, Database, TEXT("SELECT revision,crc,data FROM Coop WHERE topic=?1"), int32(Topic))) return false;
     const auto Step = ReadState.Step(nullptr);
     if (Step == ESQLitePreparedStatementStepResult::Done)
     {
@@ -114,8 +109,7 @@ bool FGHCharacterStore::ReadCoop(uint32 Seed, EGHCoopTopic Topic, FGHCoopState& 
     int64 Revision = 0;
     int32 CRC = 0;
     TArray<uint8> Data;
-    if (Step != ESQLitePreparedStatementStepResult::Row || !ReadState.GetColumnValueByIndex(0, Revision) ||
-        !ReadState.GetColumnValueByIndex(1, CRC) || !ReadState.GetColumnValueByIndex(2, Data) ||
+    if (Step != ESQLitePreparedStatementStepResult::Row || !GH::Sql::Read(ReadState, Revision, CRC, Data) ||
         Data.IsEmpty() || Data.Num() > MaxCoopBytes || uint32(CRC) != FCrc::MemCrc32(Data.GetData(), Data.Num())) return false;
     FGHCoopState Loaded;
     FMemoryReader Stream(Data, true);
@@ -146,9 +140,8 @@ bool FGHCharacterStore::WriteCoop(uint32 Seed, EGHCoopTopic Topic, FGHCoopState&
         const TCHAR* Sql = Next.Revision == 1 ?
             TEXT("INSERT INTO Coop(topic,revision,crc,data) VALUES(?1,?2,?3,?4)") :
             TEXT("UPDATE Coop SET revision=?2,crc=?3,data=?4 WHERE topic=?1 AND revision=?2-1");
-        const bool bSaved = Query.Create(Database, Sql, PrepareCoop) &&
-            Query.SetBindingValueByIndex(1, int32(Topic)) && Query.SetBindingValueByIndex(2, Next.Revision) &&
-            Query.SetBindingValueByIndex(3, int32(FCrc::MemCrc32(Data.GetData(), Data.Num()))) &&
+        const bool bSaved = GH::Sql::Prepare(Query, Database, Sql, int32(Topic), Next.Revision,
+            int32(FCrc::MemCrc32(Data.GetData(), Data.Num()))) &&
             Query.SetBindingValueByIndex(4, TConstArrayView<uint8>(Data), false) && Query.Execute();
         if (!Record && Next.Guild.Pending.IsEmpty()) return bSaved;
         if (!bSaved || !ChangedOne()) return false;
@@ -157,14 +150,9 @@ bool FGHCharacterStore::WriteCoop(uint32 Seed, EGHCoopTopic Topic, FGHCoopState&
         FString Materials;
         for (int32 I = 0; I < GH::Inventory::MaterialCount(); ++I)
             if (Effect.Materials[I]) Materials += FString::Printf(TEXT("%d=%d "), I, Effect.Materials[I]);
-        FSQLitePreparedStatement Ledger;
-        return Ledger.Create(Database,
+        return GH::Sql::Execute(Database,
             TEXT("INSERT INTO CoopLedger(topic,revision,player,planet,action,at_sec,coins,materials) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)"),
-            PrepareCoop) &&
-            Ledger.SetBindingValueByIndex(1, int32(Topic)) && Ledger.SetBindingValueByIndex(2, Next.Revision) &&
-            Ledger.SetBindingValueByIndex(3, Context.Me) && Ledger.SetBindingValueByIndex(4, Context.Planet) &&
-            Ledger.SetBindingValueByIndex(5, int32(Context.Action)) && Ledger.SetBindingValueByIndex(6, Context.Now) &&
-            Ledger.SetBindingValueByIndex(7, Effect.Coins) && Ledger.SetBindingValueByIndex(8, Materials) && Ledger.Execute();
+            int32(Topic), Next.Revision, Context.Me, Context.Planet, int32(Context.Action), Context.Now, Effect.Coins, Materials);
     });
     if (!bCommitted && !bRecorded)
         UE_LOG(LogTemp, Error, TEXT("协作结算未提交，操作已暂停，请恢复存储并等待重试成功。主题 %d"), int32(Topic));

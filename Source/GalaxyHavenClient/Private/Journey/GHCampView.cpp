@@ -1,8 +1,6 @@
 #include "Journey/GHCampView.h"
 #include "Facility/GHFieldStation.h"
-#include "Components/DynamicMeshComponent.h"
-#include "DynamicMesh/DynamicMeshAttributeSet.h"
-#include "Materials/MaterialInterface.h"
+#include "GHVisualMesh.h"
 
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
@@ -16,14 +14,9 @@ namespace
 {
     UDynamicMeshComponent* AddStationPart(AGHFieldStation& Station, FName Tag)
     {
-        auto* Model = NewObject<UDynamicMeshComponent>(&Station);
+        auto* Model = GH::Visual::NewMesh(Station, GH::Visual::VertexMaterial());
         Model->ComponentTags.Add(Tag);
         Model->SetupAttachment(Station.GetRootComponent());
-        Model->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-        Model->SetCanEverAffectNavigation(false);
-        Model->SetTangentsType(EDynamicMeshComponentTangentsMode::NoTangents);
-        Model->SetMaterial(0, LoadObject<UMaterialInterface>(nullptr,
-            TEXT("/Engine/EngineDebugMaterials/VertexColorViewMode_ColorOnly.VertexColorViewMode_ColorOnly")));
         Model->RegisterComponent();
         return Model;
     }
@@ -40,9 +33,7 @@ namespace
     {
         using namespace UE::Geometry;
         FDynamicMesh3 Mesh;
-        Mesh.EnableAttributes();
-        Mesh.Attributes()->EnablePrimaryColors();
-        auto* Colors = Mesh.Attributes()->PrimaryColors();
+        GH::Visual::FColoredMesh Model(Mesh);
         const auto Beam = [&](FVector Center, FVector Extent, FColor Tint, double Pitch = 0.)
         {
             const FQuat Rotation = FRotator(Pitch, 0, 0).Quaternion();
@@ -55,14 +46,8 @@ namespace
                 V[(Axis+2)%3] = 1;
                 const FVector D = Rotation.RotateVector(N);
                 const auto Lit = FLinearColor(Tint) * float(.75 + .21*D.Z + .14*D.X - .09*D.Y);
-                const int32 Base = Mesh.VertexCount();
-                for (auto Corner : {N-U-V, N-U+V, N+U+V, N+U-V})
-                {
-                    Mesh.AppendVertex(Center + Rotation.RotateVector(Corner * Extent));
-                    Colors->AppendElement(FVector4f(Lit.R,Lit.G,Lit.B,1));
-                }
-                for (auto Face : {FIndex3i(Base,Base+1,Base+2), FIndex3i(Base,Base+2,Base+3)})
-                    Colors->SetTriangle(Mesh.AppendTriangle(Face), Face);
+                const auto Point = [&](FVector Corner) { return Center + Rotation.RotateVector(Corner * Extent); };
+                Model.Quad(Point(N-U-V),Point(N-U+V),Point(N+U+V),Point(N+U-V),Lit);
             }
         };
 

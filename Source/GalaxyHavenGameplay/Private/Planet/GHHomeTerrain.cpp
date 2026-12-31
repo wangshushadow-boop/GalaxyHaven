@@ -1,4 +1,5 @@
 #include "Planet/GHHomeTerrain.h"
+#include "Shared/GHGrid.h"
 #include "Planet/GHPlanetSpace.h"
 #include "Planet/GHPlanetCatalog.h"
 #include "Planet/GHHomeScene.h"
@@ -8,7 +9,6 @@
 #include "Engine/World.h"
 #include "Misc/Crc.h"
 #include <gametools/terrain/field.hpp>
-#include <gametools/voxel/chunk.hpp>
 #include <gametools/voxel/components.hpp>
 
 namespace GH::Planet
@@ -129,12 +129,8 @@ namespace GH::Planet
         if (!Box) return {};
         const FBox Bounds = FromBoundsM(Box->min, Box->max);
         const auto Operation = Tool == ETool::Fill ? T::Brush::Fill : T::Brush::Dig;
-        const auto Floor = [](FVector V)
-        {
-            return FIntVector(FMath::FloorToInt(V.X), FMath::FloorToInt(V.Y), FMath::FloorToInt(V.Z));
-        };
-        const auto Lo = Floor(Bounds.Min);
-        const auto Hi = Floor(Bounds.Max);
+        const auto Lo = CellAt(Bounds.Min);
+        const auto Hi = CellAt(Bounds.Max);
         for (int32 Z = Lo.Z; Z <= Hi.Z; ++Z)
         for (int32 Y = Lo.Y; Y <= Hi.Y; ++Y)
         for (int32 X = Lo.X; X <= Hi.X; ++X)
@@ -260,17 +256,6 @@ namespace GH::Planet
         return SortedChunks(Dirty);
     }
 #endif
-
-    void FChunkSamples::ForPoint(FIntVector P, TFunctionRef<void(FChunkKey)> Visit)
-    {
-        const auto Range = gametools::voxel::chunks_for_sample({P.X, P.Y, P.Z},
-            FHomeTerrain::ChunkSize, FHomeTerrain::ChunkHalo);
-        check(Range.has_value());
-        for (int32 Z = int32(Range->min[2]); Z <= Range->max[2]; ++Z)
-        for (int32 Y = int32(Range->min[1]); Y <= Range->max[1]; ++Y)
-        for (int32 X = int32(Range->min[0]); X <= Range->max[0]; ++X)
-            Visit(FChunkKey(X, Y, Z));
-    }
 
     uint32 FHomeTerrain::RegionEditsCRC(const TSet<FChunkKey>& Keys, uint32 CRC) const
     {

@@ -168,11 +168,7 @@ namespace GH::Pack
                             SNew(SBox).WidthOverride(63).HeightOverride(19)
                             [
                                 SNew(SScaleBox).StretchDirection(EStretchDirection::DownOnly)
-                                [
-                                    SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",10))
-                                    .ColorAndOpacity(Light)
-                                    .Text(Choice.Name())
-                                ]
+                                [MakeCaption(Choice.Name(), 10)]
                             ]
                         ]);
                 }

@@ -2,8 +2,7 @@
 #include "Building/GHBuildingDebris.h"
 #include "Building/GHHomeBuilding.h"
 #include "Components/DirectionalLightComponent.h"
-#include "Components/DynamicMeshComponent.h"
-#include "DynamicMesh/DynamicMeshAttributeSet.h"
+#include "GHVisualMesh.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Facility/GHFieldStation.h"
@@ -11,7 +10,6 @@
 #include "GameFramework/PlayerController.h"
 #include "Inventory/GHGroundItem.h"
 #include "Inventory/GHStorageChest.h"
-#include "Materials/MaterialInterface.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Planet/GHDistantPlanet.h"
 #include "Planet/GHFallenRock.h"
@@ -43,8 +41,7 @@ void SGHPlanetView::OpenScene(APlayerController& Controller)
     ConfigureBuildTools(*World);
     bNetworkPlayer = Controller.GetNetMode() == NM_Client;
     auto* State = World->GetGameState<AGHGalaxyGameState>();
-    TerrainMaterial.Reset(LoadObject<UMaterialInterface>(nullptr,
-        TEXT("/Engine/EngineDebugMaterials/VertexColorViewMode_ColorOnly.VertexColorViewMode_ColorOnly")));
+    TerrainMaterial.Reset(GH::Visual::VertexMaterial());
     auto* Ground = LoadObject<UMaterialInterface>(nullptr,
         TEXT("/Game/GalaxyHaven/Terrain/M_GHBrushGround.M_GHBrushGround"));
     SceneryMaterial.Reset(LoadObject<UMaterialInterface>(nullptr,

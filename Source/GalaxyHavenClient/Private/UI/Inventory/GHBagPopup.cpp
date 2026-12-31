@@ -157,7 +157,6 @@ namespace GH::Pack
     {
         if (bMenu) return;
         TSharedPtr<SBorder> Tile;
-        EEntry Item = EEntry::Empty;
         int32 Index = INDEX_NONE;
         if (!Drag.Active() && Layout().Slots.Num() == Total)
         {
@@ -166,17 +165,12 @@ namespace GH::Pack
                 if (!IsTileVisible(I) || !Tiles[I]->IsHovered() || !Layout().Slots[I].Count) continue;
                 Tile = Tiles[I];
                 Index = I;
-                Item = Layout().Slots[I].Item();
                 break;
             }
             if (!Tile && !bChest && Hand->IsHovered())
             {
                 Index = HeldSlot();
-                if (Index != INDEX_NONE)
-                {
-                    Tile = Hand;
-                    Item = Layout().Slots[Index].Item();
-                }
+                if (Index != INDEX_NONE) Tile = Hand;
             }
         }
         if (Tile != HoveredTile.Pin())
@@ -186,7 +180,7 @@ namespace GH::Pack
             HoverSince = FPlatformTime::Seconds();
         }
         if (!Tile || Popup->GetVisibility().IsVisible() || FPlatformTime::Seconds() - HoverSince < .18) return;
-        ShowPopup(ItemInfo(Item,Index),false);
+        ShowPopup(ItemInfo(Layout().Slots[Index].Item(),Index),false);
     }
 
     TSharedRef<SWidget> SFieldPack::ItemInfo(EEntry Item, int32 Index)

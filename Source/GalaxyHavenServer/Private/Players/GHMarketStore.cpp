@@ -3,7 +3,7 @@
 #include "Inventory/GHItemCatalog.h"
 #include "Players/GHCharacterRecord.h"
 #include "Planet/GHPlanetCatalog.h"
-#include "SQLitePreparedStatement.h"
+#include "Players/GHStoreSql.h"
 
 // 每单只有一份货。卖家收款 settled 与买家托运签收 received 独立，任一方均可先领取。
 // pending 只记退货或签收后尚未入包的余量，仍占原挂单或托运额度。
@@ -39,13 +39,6 @@ namespace GH::Market
     using A = EGHCommerceAction;
     using Step = ESQLitePreparedStatementStepResult;
 
-    static bool BindSql(FSQLitePreparedStatement& Query, FSQLiteDatabase& DB, const TCHAR* Sql, const auto&... Values)
-    {
-        int32 Index = 0;
-        return Query.Create(DB, Sql, ESQLitePreparedStatementFlags::None) &&
-            (Query.SetBindingValueByIndex(++Index, Values) && ...);
-    }
-
     static bool ReadRegion(FSQLiteDatabase& DB, const FGHRegionalDemand& Rule, int32 Index, int64 Now,
         FGHMarketEntry& Row)
     {
@@ -54,7 +47,7 @@ namespace GH::Market
         const int64 End = (Now / Hour + 1) * Hour;
         FSQLitePreparedStatement Query;
         int32 Sold = 0;
-        if (!BindSql(Query, DB, TEXT("SELECT COALESCE(SUM(quantity),0) FROM Market WHERE region=?1 AND expires=?2 AND product=?3"),
+        if (!GH::Sql::Prepare(Query, DB, TEXT("SELECT COALESCE(SUM(quantity),0) FROM Market WHERE region=?1 AND expires=?2 AND product=?3"),
             Rule.PlanetId, End, int32(Item->Entry)) || Query.Step(nullptr) != Step::Row ||
             !Query.GetColumnValueByIndex(0, Sold) || Sold < 0 || Sold > Quota) return false;
         if (Sold < Quota) QuoteRegion(Row, Index, Item->Material, Rule.UnitPrice, Sold, End);
@@ -68,20 +61,15 @@ namespace GH::Market
         FString Sql = TEXT("SELECT id,product,quantity,price,expires,seller=?1,buyer IS NOT NULL,")
             TEXT("origin,destination,fee,due,arrived,pending,expired FROM Market WHERE ");
         Sql += Filter;
-        return BindSql(Query, DB, *Sql, Player, Key);
+        return GH::Sql::Prepare(Query, DB, *Sql, Player, Key);
     }
 
     static bool ReadLot(FSQLitePreparedStatement& Query, const FString& Planet, FGHMarketEntry& Row)
     {
         int32 Product = 0, Mine = 0, Sold = 0, Arrived = 0, Expired = 0;
-        if (!Query.GetColumnValueByIndex(0, Row.Id) || !Query.GetColumnValueByIndex(1, Product) ||
-            !Query.GetColumnValueByIndex(2, Row.Quantity) || !Query.GetColumnValueByIndex(3, Row.UnitPrice) ||
-            !Query.GetColumnValueByIndex(4, Row.ExpiresAt) || !Query.GetColumnValueByIndex(5, Mine) ||
-            !Query.GetColumnValueByIndex(6, Sold) || !Query.GetColumnValueByIndex(7, Row.Delivery.Origin) ||
-            !Query.GetColumnValueByIndex(8, Row.Delivery.Destination) || !Query.GetColumnValueByIndex(9, Row.Delivery.Fee) ||
-            !Query.GetColumnValueByIndex(10, Row.ArrivesAt) || !Query.GetColumnValueByIndex(11, Arrived) ||
-            !Query.GetColumnValueByIndex(12, Row.Delivery.Pending) || !Query.GetColumnValueByIndex(13, Expired) ||
-            Product < 0 || Product > Pack::LastVariantId) return false;
+        if (!Sql::Read(Query, Row.Id, Product, Row.Quantity, Row.UnitPrice, Row.ExpiresAt, Mine, Sold,
+            Row.Delivery.Origin, Row.Delivery.Destination, Row.Delivery.Fee, Row.ArrivesAt, Arrived,
+            Row.Delivery.Pending, Expired) || Product < 0 || Product > Pack::LastVariantId) return false;
         Row.Material = Pack::MaterialIndex(Pack::EEntry(Product));
         Row.bMine = Mine != 0;
         Row.bSold = Sold != 0;
@@ -94,51 +82,50 @@ namespace GH::Market
     static bool WriteTrade(FSQLiteDatabase& DB, const FString& Actor, const FString& Planet,
         const FGHCommerceRequest& R, const FGHMarketEntry& Offer, int32 Revision, int32 Pending, int64 Now)
     {
-        FSQLitePreparedStatement Query;
         if (Now <= 0) return false;
         const int32 Product = int32(Pack::MaterialEntries()[R.Material]);
         switch (R.Action)
         {
         case A::List:
-            return BindSql(Query, DB,
+            return Sql::Execute(DB,
                 TEXT("INSERT INTO Market(seller,revision,product,quantity,price,created,expires,origin) ")
                 TEXT("SELECT ?1,?2,?3,?4,?5,?6,?7,?10 WHERE ")
                 TEXT("(SELECT COUNT(*) FROM Market WHERE seller=?1 AND (settled IS NULL OR (buyer IS NULL AND pending>0)))<?8 AND ")
                 TEXT("(SELECT COUNT(*) FROM Market WHERE settled IS NULL AND buyer IS NULL AND expired=0 AND expires>?6)<?9"),
                 Actor, Revision, Product, R.Quantity, R.UnitPrice, Now, Now + Commerce::ListingHours * Hour,
-                Commerce::SellerLimit, MaxOpenLots, Planet) && Query.Execute();
+                Commerce::SellerLimit, MaxOpenLots, Planet);
         case A::SellRegional:
-            return BindSql(Query, DB,
+            return Sql::Execute(DB,
                 TEXT("INSERT INTO Market(seller,revision,product,quantity,price,created,expires,region,sold,settled) ")
                 TEXT("SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?6,?6 WHERE ?6<?7 AND ?4=1 AND ?9<?10 AND ")
                 TEXT("(SELECT COALESCE(SUM(quantity),0) FROM Market WHERE region=?8 AND expires=?7 AND product=?3)=?9"),
                 Actor, Revision, Product, R.Quantity, R.UnitPrice, Now, Offer.ExpiresAt, Planet,
-                Quota - Offer.Quantity, Quota) && Query.Execute();
+                Quota - Offer.Quantity, Quota);
         case A::Buy:
-            return BindSql(Query, DB,
+            return Sql::Execute(DB,
                 TEXT("UPDATE Market SET buyer=?2,sold=?3 WHERE id=?1 AND seller<>?2 AND expired=0 AND expires>?3 ")
-                TEXT("AND buyer IS NULL AND settled IS NULL AND origin=?4"), R.Id, Actor, Now, Planet) && Query.Execute();
+                TEXT("AND buyer IS NULL AND settled IS NULL AND origin=?4"), R.Id, Actor, Now, Planet);
         case A::Ship:
-            return BindSql(Query, DB,
+            return Sql::Execute(DB,
                 TEXT("UPDATE Market SET buyer=?2,sold=?3,destination=?4,fee=?5,due=?3+?6 ")
                 TEXT("WHERE id=?1 AND seller<>?2 AND expired=0 AND expires>?3 AND buyer IS NULL AND settled IS NULL AND origin<>?4 ")
                 TEXT("AND (SELECT COUNT(*) FROM Market WHERE buyer=?2 AND due>0 AND (received IS NULL OR pending>0))<?7"),
-                R.Id, Actor, Now, Planet, Offer.Delivery.Fee, Offer.Delivery.Seconds, Commerce::ShipmentLimit) && Query.Execute();
+                R.Id, Actor, Now, Planet, Offer.Delivery.Fee, Offer.Delivery.Seconds, Commerce::ShipmentLimit);
         case A::Receive:
-            return BindSql(Query, DB,
+            return Sql::Execute(DB,
                 TEXT("UPDATE Market SET received=?3,pending=?4 WHERE id=?1 AND buyer=?2 AND due>0 ")
-                TEXT("AND received IS NULL AND arrived=1"), R.Id, Actor, Now, Pending) && Query.Execute();
+                TEXT("AND received IS NULL AND arrived=1"), R.Id, Actor, Now, Pending);
         case A::Cancel:
         case A::Claim:
-            return BindSql(Query, DB,
+            return Sql::Execute(DB,
                 TEXT("UPDATE Market SET settled=?3,pending=CASE WHEN buyer IS NULL THEN ?6 ELSE pending END ")
                 TEXT("WHERE id=?1 AND seller=?2 AND settled IS NULL AND (buyer IS NOT NULL)=?4 ")
                 TEXT("AND (buyer IS NOT NULL OR expired=1 OR expires<=?3)=?5"),
-                R.Id, Actor, Now, int32(Offer.bSold), int32(R.Action == A::Claim), Pending) && Query.Execute();
+                R.Id, Actor, Now, int32(Offer.bSold), int32(R.Action == A::Claim), Pending);
         case A::Pickup:
-            return BindSql(Query, DB,
+            return Sql::Execute(DB,
                 TEXT("UPDATE Market SET pending=?3 WHERE id=?1 AND COALESCE(buyer,seller)=?2 AND pending=?4 AND pending>?3"),
-                R.Id, Actor, Pending, Offer.Delivery.Pending) && Query.Execute();
+                R.Id, Actor, Pending, Offer.Delivery.Pending);
         default: return false;
         }
     }
@@ -148,10 +135,9 @@ bool FGHCharacterStore::OpenMarket(uint32 Seed, int32 Slot, int64 Now)
 {
     if (!Galaxy || *Galaxy != Seed || !Players.IsValidIndex(Slot) || Now <= 0) return false;
     // 独立确认到期，不能随之后失败的订单或角色写入一起回滚。
-    FSQLitePreparedStatement Expire;
-    return GH::Market::BindSql(Expire, Database,
+    return GH::Sql::Execute(Database,
         TEXT("UPDATE Market SET expired=1 WHERE expired=0 AND buyer IS NULL AND settled IS NULL AND expires<=?1"),
-        Now) && Expire.Execute();
+        Now);
 }
 
 bool FGHCharacterStore::ReadMarket(uint32 Seed, int32 Slot, const FString& Planet, TArray<FGHMarketEntry>& Out)
@@ -173,10 +159,9 @@ bool FGHCharacterStore::ReadMarket(uint32 Seed, int32 Slot, const FString& Plane
         if (Quote.Quantity) Rows.Add(Quote);
     }
     // 按服务器时钟惰性补算。已经确认到站的货物在回拨后也可签收。
-    FSQLitePreparedStatement Arrivals;
-    if (!BindSql(Arrivals, Database,
+    if (!GH::Sql::Execute(Database,
         TEXT("UPDATE Market SET arrived=1 WHERE buyer=?1 AND due>0 AND (received IS NULL OR pending>0) AND arrived=0 AND due<=?2"),
-        Players[Slot], Now) || !Arrivals.Execute()) return false;
+        Players[Slot], Now)) return false;
     // 分别索引本人的待结单、待签收和全服在售单。IN 按主键去重，不扫描已结历史。
     FSQLitePreparedStatement Query;
     if (!BindLots(Query, Database,

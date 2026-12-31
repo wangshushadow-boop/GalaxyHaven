@@ -1,6 +1,5 @@
 #include "Coop/GHCoopComponent.h"
 #include "Coop/GHCoopRuntime.h"
-#include "Economy/GHTradePlans.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Galaxy/GHGalaxyHost.h"
@@ -179,12 +178,11 @@ void UGHCoopComponent::ServerRequest_Implementation(const FGHCoopIntent& Intent)
     {
         const auto& Inventory = *PC->Inventory;
         auto& Record = Assets.Emplace(Slot->Capture(*PC->Session, Inventory.GetSnapshot(), Inventory.Ammunition(), Log));
-        int64 Balance = Log.Wallet.Balance;
-        if (!Log.CanAdvance() || GH::Economy::ApplyBalance(Balance, Effect.Coins) != EGHResult::Success)
-            return Reply(INVTEXT("余额不足或超过上限。"));
-        if (Effect.Materials != GH::Inventory::FAmounts{} &&
-            Log.PendingGrants().PlanMaterials(Record.Bag, Effect.Materials) != GH::Inventory::EChange::Success)
-            return Reply(INVTEXT("请检查材料、背包容量和交付预留。"));
+        int64 Balance = 0;
+        const auto Result = Log.CanAdvance() ?
+            Log.PlanSettlement(Record.Bag, Effect.Coins, Effect.Materials, Balance) : EGHResult::JournalLimit;
+        if (Result == EGHResult::JournalLimit || Result == EGHResult::Funds) return Reply(INVTEXT("余额不足或超过上限。"));
+        if (Result != EGHResult::Success) return Reply(INVTEXT("请检查材料、背包容量和交付预留。"));
         Record.Journal.SettleBalance(Balance, Record.Journal.Wallet.PlayedMs);
     }
     if (!Commit(*Host, Topic, *Live, Next, Id, C, Effect, Assets ? &Assets.GetValue() : nullptr))

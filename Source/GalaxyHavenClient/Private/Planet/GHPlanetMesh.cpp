@@ -2,8 +2,7 @@
 #include "Planet/GHEnvironment.h"
 #include "Planet/GHHomeTerrain.h"
 #include "Planet/GHHomeScene.h"
-#include "Components/DynamicMeshComponent.h"
-#include "DynamicMesh/DynamicMeshAttributeSet.h"
+#include "GHVisualMesh.h"
 #include "Generators/SphereGenerator.h"
 
 namespace GH::Planet
@@ -12,15 +11,8 @@ namespace GH::Planet
 
     UDynamicMeshComponent* MakeScenery(AGHHomeScene& Scene, UMaterialInterface* Material)
     {
-        auto* Visual = NewObject<UDynamicMeshComponent>(&Scene, NAME_None, RF_Transient);
-        Visual->SetCanEverAffectNavigation(false);
-        Visual->SetGenerateOverlapEvents(false);
-        Visual->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-        Visual->SetDeferredCollisionUpdatesEnabled(true, false);
-        Visual->SetCastShadow(false);
+        auto* Visual = GH::Visual::NewScenery(Scene, Material, RF_Transient);
         Visual->SetWorldLocation(FrameFor(Scene.GetWorld()).CenterCm);
-        Visual->SetTangentsType(EDynamicMeshComponentTangentsMode::NoTangents);
-        Visual->SetMaterial(0, Material);
         return Visual;
     }
 

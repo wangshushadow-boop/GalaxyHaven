@@ -1,6 +1,6 @@
 #include "Players/GHBootClock.h"
 #include "SQLiteDatabase.h"
-#include "SQLitePreparedStatement.h"
+#include "Players/GHStoreSql.h"
 
 namespace GH::Time
 {
@@ -27,8 +27,7 @@ namespace GH::Time
         {
             FString Previous;
             int64 Origin = 0, Started = 0, Stopped = 0;
-            if (!Query.GetColumnValueByIndex(0, Previous) || !Query.GetColumnValueByIndex(1, Origin) ||
-                !Query.GetColumnValueByIndex(2, Started) || !Query.GetColumnValueByIndex(3, Stopped) ||
+            if (!GH::Sql::Read(Query, Previous, Origin, Started, Stopped) ||
                 Origin <= 0 || Started < 0 || Origin > MAX_int64 - FMath::Max(Tick.Millis, Started) ||
                 (Stopped && Stopped < Origin + Started)) return false;
             const bool bContinuous = Tick.Boot.IsValid() && Boot == Previous && Tick.Millis >= Started &&
@@ -38,9 +37,8 @@ namespace GH::Time
         }
         if (!Query.Destroy() || LastMs <= Tick.Millis) return false;
         OriginMs = LastMs - Tick.Millis;
-        return Query.Create(Database, TEXT("INSERT OR REPLACE INTO Calendar(id,boot,origin,started,stopped) VALUES(1,?1,?2,?3,0)"), Flags) &&
-            Query.SetBindingValueByIndex(1, Boot) && Query.SetBindingValueByIndex(2, OriginMs) &&
-            Query.SetBindingValueByIndex(3, Tick.Millis) && Query.Execute();
+        return Sql::Execute(Database, TEXT("INSERT OR REPLACE INTO Calendar(id,boot,origin,started,stopped) VALUES(1,?1,?2,?3,0)"),
+            Boot, OriginMs, Tick.Millis);
     }
 
     int64 FServerCalendar::Sample() const
@@ -58,10 +56,8 @@ namespace GH::Time
 
     bool FServerCalendar::Stop(FSQLiteDatabase& Database) const
     {
-        FSQLitePreparedStatement Save;
         const int64 At = Sample();
-        return At && Save.Create(Database, TEXT("UPDATE Calendar SET stopped=?1 WHERE id=1"), ESQLitePreparedStatementFlags::None) &&
-            Save.SetBindingValueByIndex(1, At) && Save.Execute();
+        return At && Sql::Execute(Database, TEXT("UPDATE Calendar SET stopped=?1 WHERE id=1"), At);
     }
 }
 
