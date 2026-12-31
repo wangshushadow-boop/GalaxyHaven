@@ -39,6 +39,7 @@ bool FGHFarmTest::RunTest(const FString&)
     ToChest[Seed] = -1;
     if (!TestTrue(TEXT("谷种从背包转出"), Bag.PlanMaterials(ToChest) == EChange::Success)) return false;
     ++Bag.Chest[Seed];
+    Farm.Checkpoint(1, Bag.MaterialLimit);
     if (!TestTrue(TEXT("建造和播种各扣料一次，欠费不雇工"),
         Act(A::BuildField, 1) && Act(A::BuildPen, 1) && !Act(A::Hire, 1) && Act(A::Sow, 1) &&
         !Act(A::Sow, 1) && !Bag.Chest[Seed] && !Bag.Chest[Soil] && !Bag.Chest[Plank])) return false;
@@ -88,6 +89,37 @@ bool FGHFarmTest::RunTest(const FString&)
         Away.Recover(Preview, 400) && Ledger.Num() == 3 && Away.Recover(Limited.Chest, 400, 500, &Ledger) &&
         Preview == Limited.Chest && Preview[Grain] == 20 && Preview[Seed] == 9 && Ledger.Num() == 4 &&
         Ledger.Last().Action == A::Harvest && Ledger.Last().Output == 4 && Ledger.Last().At == Away.Field.Due)) return false;
+
+    // 追平时开工，租期截止当秒不属于可生产区间。清单和实际回收都不依赖在线计时器。
+    FGHFarmState Deferred;
+    Deferred.Field.bBuilt = Deferred.bHired = true;
+    Deferred.MaterialLimit = Limited.MaterialLimit;
+    Deferred.ChangedAt = 100;
+    Deferred.Checkpoint(99, Limited.MaterialLimit);
+    const int64 Due = 100 + FGHFarmTerms::Current().FieldSeconds;
+    auto Stock = Bag.Chest;
+    Stock[Grain] = 0;
+    Stock[Seed] = 1;
+    auto Early = Stock;
+    Ledger.Reset();
+    if (!TestTrue(TEXT("回拨跨退租，按追平时间开工且恰好到期只退料"),
+        Deferred.Recover(Early, Due, Due + 10, &Ledger) && Early == Stock && Ledger.Num() == 2 &&
+        Ledger[0].At == 100 && Ledger[1].Action == A::ReturnSeed && Ledger[1].At == Due + 10)) return false;
+    Ledger.Reset();
+    Preview = Stock;
+    if (!TestTrue(TEXT("追平后成熟可回收，清单不消费复工请求"),
+        Deferred.Recover(Preview, Due + 1) && Deferred.Recover(Stock, Due + 1, Due + 10, &Ledger) &&
+        Preview == Stock && Stock[Grain] == 4 && !Stock[Seed] && Ledger.Num() == 2 &&
+        Ledger[0].At == 100 && Ledger[1].Action == A::Harvest && Ledger[1].At == Due)) return false;
+    Deferred.bHired = false;
+    TestFalse(TEXT("未雇工不得挂起自动复工"), Deferred.Valid());
+    FGHFarmState Unbuilt;
+    Unbuilt.Checkpoint(100, Bag.MaterialLimit);
+    auto Materials = Bag;
+    Materials.Chest[Soil] = 2;
+    TestTrue(TEXT("不能在材料存入之前建造"), Unbuilt.Valid() &&
+        !Unbuilt.Apply(A::BuildField, Materials, Balance, 99).IsEmpty() && Materials.Chest[Soil] == 2 &&
+        Unbuilt.Apply(A::BuildField, Materials, Balance, 100).IsEmpty());
 
     FAmounts Take{};
     Swap(Take[Grain], Bag.Chest[Grain]);

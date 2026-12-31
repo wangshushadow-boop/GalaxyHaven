@@ -358,7 +358,7 @@ namespace GH::Pack
                         return FText::FromString(FString::Printf(TEXT("%s %d"),bStore ? TEXT("存入") : TEXT("取出"),N));
                     })
                     .OnClicked_Lambda([this,I,bStore]{
-                        if (Bag.IsValid()) Bag->RequestTransfer(I,bStore);
+                        if (Bag.IsValid()) Bag->RequestTransfer(I, bStore, Chest);
                         return FReply::Handled();
                     });
             };

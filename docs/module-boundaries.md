@@ -300,7 +300,7 @@ python3 Tests/verify_planets.py home 500 a2 --restore
 ### 家园经营与市场
 
 - [农场](../Source/GalaxyHavenGameplay/Private/Production/GHFarm.cpp)按星位保存批次。私人物资只存一份，农场从箱子扣料，成品入箱后才记为已结算。普通工单继续使用原工位、工人授权和交付预留。
-- [玩家会话](../Source/GalaxyHavenGameplay/Private/Players/GHSessionEconomy.cpp)在登录、批次到期、存取物资和容量变化时调度生产。存取先按原库存结清到期批次，再按新库存尝试复工。两步共用同一服务端时间，库存组件校验交付预留后一次提交。时钟回拨时保留复工请求，追平后自动重试。存档只持久化结果，[生产流水](../Source/GalaxyHavenServer/Private/Players/GHFarmStore.cpp)与角色、家园变更一起提交或回滚。
+- [玩家会话](../Source/GalaxyHavenGameplay/Private/Players/GHSessionEconomy.cpp)在登录、批次到期、存取物资和容量变化时调度生产。专服复核预览数量和库存版本，按原库存结清到期批次，按确认数量存取，再尝试复工。三步共用同一服务端时间，库存组件校验交付预留后一次提交。满仓或缺料时也记录存取时间。时钟回拨期间的变更合并为星位上的一次待复工事件，在线、离线及租期截止结算都从追平时刻处理。[生产流水](../Source/GalaxyHavenServer/Private/Players/GHFarmStore.cpp)与角色、家园变更一起提交或回滚。
 - [经营入口](../Source/GalaxyHavenGameplay/Private/Economy/GHCommerce.cpp)下发工时和雇工费，复核服务站、权限与版本。[交易规则](../Source/GalaxyHavenServer/Private/Economy/GHMarketTrade.cpp)校验报价并试算钱货。[市场存储](../Source/GalaxyHavenServer/Private/Players/GHMarketStore.cpp)按订单或区域查询，条件更新和角色写入共用事务。成功后才发布余额与背包，放不下的退货按订单进入个人待领队列。
 
 ### P4 交互与可选采集委托

@@ -34,7 +34,13 @@ namespace GH::Farm
 
 bool FGHFarmState::Valid() const
 {
-    if (Empty() ? (ChangedAt || MaterialLimit || bHired) : (ChangedAt <= 0 || MaterialLimit <= 0)) return false;
+    // 建造前已存入的材料同样有最早可用时间。
+    if ((bHired && Empty()) || (bResumePending && !bHired)) return false;
+    if (ChangedAt == 0)
+    {
+        if (!Empty() || MaterialLimit) return false;
+    }
+    else if (ChangedAt < 0 || MaterialLimit <= 0) return false;
     return ChangedAt <= MAX_int64 - GH::Farm::MaxOffline && GH::Farm::Valid(Field, ChangedAt) &&
         GH::Farm::Valid(Pen, ChangedAt);
 }
@@ -45,9 +51,9 @@ bool FGHFarmState::NeedsAdvance(int64 Now) const
     return Next && Next <= Now;
 }
 
-void FGHFarmState::Checkpoint(int64 Now)
+void FGHFarmState::Checkpoint(int64 Now, int32 Limit)
 {
-    if (Valid()) GH::Farm::Checkpoint(*this, Now);
+    if (Valid()) GH::Farm::Checkpoint(*this, Now, Limit);
 }
 
 bool FGHFarmState::Advance(FGHInventorySnapshot& Bag, int64 Now, TArray<FGHFarmEvent>* Events)

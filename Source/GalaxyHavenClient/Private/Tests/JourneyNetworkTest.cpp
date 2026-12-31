@@ -849,7 +849,7 @@ namespace GH::JourneyTests
                 FGHChestPreview Preview;
                 if (Wood != InitialWood - PackComponent.ChestCost() || !PackComponent.HasChest() ||
                     !PackComponent.ChestOption(&Preview).Available() || Preview.Deposit[Inventory::Metal] != 1) return false;
-                PackComponent.RequestTransfer(Inventory::Metal, true);
+                PackComponent.RequestTransfer(Inventory::Metal, true, Preview);
                 Step = 13;
                 return false;
             }

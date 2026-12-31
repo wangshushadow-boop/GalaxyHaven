@@ -17,9 +17,10 @@ struct FGHInventoryReservation;
 UENUM()
 enum class EGHDropSource : uint8 { Bag, Stock };
 
-// 箱子面板的一次查询结果。只用于展示，提交时重新计算。
+// 按钮显示的数量和库存版本一起提交，专服复核原库存与生产结算后的可转移量。
 struct FGHChestPreview
 {
+    int32 Revision = 0;
     GH::Inventory::FAmounts Held{}, Stored{}, Deposit{}, Withdraw{};
     EGHResult Blocked[2][GH::Inventory::ResourceCount]{};
     int32 Amount(uint8 Item, bool bToChest) const
@@ -222,7 +223,7 @@ public:
     void ServerMove(int32 From, int32 To, int32 Amount, int32 LayoutVersion);
     UFUNCTION(Server, Reliable)
     void ServerSort(int32 LayoutVersion);
-    void RequestTransfer(uint8 Item, bool bToChest);
+    void RequestTransfer(uint8 Item, bool bToChest, const FGHChestPreview& View);
     bool IsPending() const { return bPending || Snapshot.Revision < ConfirmedRevision; }
     // 回执只在到达时通知界面，不随库存保存或在下次开箱时重放。
     DECLARE_EVENT_OneParam(UGHInventoryComponent, FChestResult, EGHResult);
@@ -272,7 +273,7 @@ private:
     TSet<EGHDropSource> DropFailures;
 
     UFUNCTION(Server, Reliable)
-    void ServerTransfer(uint8 Item, bool bToChest, int32 ExpectedRevision);
+    void ServerTransfer(uint8 Item, bool bToChest, int32 Amount, int32 ExpectedRevision);
 
     UFUNCTION(Client, Reliable)
     void ClientTransferResult(uint8 Item, int32 Moved, int32 ServerRevision, EGHResult Result);

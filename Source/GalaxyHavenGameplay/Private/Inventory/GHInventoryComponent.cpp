@@ -379,14 +379,13 @@ void UGHInventoryComponent::ServerSort_Implementation(int32 LayoutVersion)
 
 // 同一份移堆结果用于临界版本的预览和专服实际提交。调用前已核对箱子归属和材料下标。
 static GH::Inventory::EChange ApplyTransfer(FGHInventorySnapshot& Stock, GH::Inventory::FAmounts Totals,
-    uint8 Item, bool bToChest, int32 Batch, int32 Expected, int32& Moved)
+    uint8 Item, bool bToChest, int32 Amount, int32 Expected)
 {
     using namespace GH::Inventory;
     int32& Held = Totals[Item];
     int32 Stored = Stock.Chest[Item], Revision = Stock.Revision;
-    Moved = TryMove(bToChest ? Held : Stored, bToChest ? Stored : Held,
-        Revision, Expected, Batch, Stock.Limit(Item), Batch);
-    if (!Moved) return EChange::Stale;
+    if (!TryMove(bToChest ? Held : Stored, bToChest ? Stored : Held,
+        Revision, Expected, Amount, Stock.Limit(Item))) return EChange::Stale;
     const auto Result = Stock.Layout.Reconcile(Totals);
     if (Result != EChange::Success) return Result;
     Stock.Chest[Item] = Stored;
@@ -410,6 +409,7 @@ GH::Interaction::FOption UGHInventoryComponent::ChestOption(FGHChestPreview* Out
     if (!Option.Available()) return Option;
     const auto Totals = Snapshot.Layout.Materials();
     if (!Totals || Snapshot.Chest.Num() != MaterialCount()) return Option;
+    Out->Revision = Snapshot.Revision;
     Out->Held = *Totals;
     const auto Pending = PendingGrants();
     const bool bCheck = Pending.NeedsCheckAfterWrite(Snapshot);
@@ -433,10 +433,10 @@ GH::Interaction::FOption UGHInventoryComponent::ChestOption(FGHChestPreview* Out
                 Out->Blocked[bStore][Item] = EGHResult::NoRoom;
                 return 0;
             }
-            if (!bCheck) return Preview(bStore ? Held : Stored, bStore ? Stored : Held, Batch, Limit, Batch);
+            const int32 Moved = Preview(bStore ? Held : Stored, bStore ? Stored : Held, Limit, Batch);
+            if (!bCheck || !Moved) return Moved;
             auto Next = Snapshot;
-            int32 Moved = 0;
-            auto Result = ApplyTransfer(Next, *Totals, Item, bStore, Batch, Snapshot.Revision, Moved);
+            auto Result = ApplyTransfer(Next, *Totals, Item, bStore, Moved, Snapshot.Revision);
             if (Result == EChange::Success) Result = Pending.Check(Next);
             Out->Blocked[bStore][Item] = InventoryResult(Result);
             return Result == EChange::Success ? Moved : 0;
@@ -494,36 +494,39 @@ void UGHInventoryComponent::ClientChestResult_Implementation(EGHResult Result)
     ChestResult.Broadcast(Result);
 }
 
-void UGHInventoryComponent::RequestTransfer(uint8 Item, bool bToChest)
+void UGHInventoryComponent::RequestTransfer(uint8 Item, bool bToChest, const FGHChestPreview& View)
 {
     const auto* Player = Cast<APlayerController>(GetOwner());
-    if (!Player || !Player->IsLocalController() || IsPending()) return;
-    FGHChestPreview Current;
-    if (!ChestOption(&Current).Available() || !Current.Amount(Item, bToChest)) return;
+    const int32 Amount = View.Amount(Item, bToChest);
+    if (!Player || !Player->IsLocalController() || IsPending() || Amount <= 0 ||
+        View.Revision != Snapshot.Revision || !ChestOption().Available()) return;
     bPending = true;
-    ServerTransfer(Item, bToChest, Snapshot.Revision);
+    ServerTransfer(Item, bToChest, Amount, View.Revision);
 }
 
-void UGHInventoryComponent::ServerTransfer_Implementation(uint8 Item, bool bToChest, int32 ExpectedRevision)
+void UGHInventoryComponent::ServerTransfer_Implementation(uint8 Item, bool bToChest, int32 Amount, int32 ExpectedRevision)
 {
     using namespace GH::Inventory;
     if (!Snapshot.Revision) return;
-    int32 Moved = 0;
-    auto Result = ChestOption().Status();
-    if (auto Totals = Snapshot.Layout.Materials(); Result == EGHResult::Success && Totals &&
-        GetOwner()->HasAuthority() && Item < MaterialCount() && Snapshot.CanTransfer())
+    const auto Reply = [&](EGHResult Result)
     {
-        if (!CommitTransfer.IsBound() || Snapshot.Revision != ExpectedRevision) Result = EGHResult::Stale;
-        else Result = CommitTransfer.Execute(*this, [&](FGHInventorySnapshot& Next)
-        {
-            return InventoryResult(ApplyTransfer(Next, *Totals, Item, bToChest,
-                TransferLimit(GetWorld(), Item), ExpectedRevision, Moved));
-        });
-        if (Result != EGHResult::Success) Moved = 0;
-        else if (!GH::Players::CommitCharacter(GetOwner())) return;
-    }
-    if (!Moved && Result == EGHResult::Success) Result = EGHResult::Stale;
-    ClientTransferResult(Item, Moved, Snapshot.Revision, Result);
+        ClientTransferResult(Item, Result == EGHResult::Success ? Amount : 0, Snapshot.Revision, Result);
+    };
+    if (const auto Status = ChestOption().Status(); Status != EGHResult::Success) return Reply(Status);
+    const auto Totals = Snapshot.Layout.Materials();
+    if (!Totals || !GetOwner()->HasAuthority() || Item >= MaterialCount() || !Snapshot.CanTransfer() ||
+        Snapshot.Revision != ExpectedRevision || !CommitTransfer.IsBound() || Amount <= 0) return Reply(EGHResult::Stale);
+
+    // 先按原库存复核按钮数量，再在到期批次结算后的候选库存上精确转移。
+    const int32 Held = (*Totals)[Item], Stored = Snapshot.Chest[Item];
+    if (Amount != Preview(bToChest ? Held : Stored, bToChest ? Stored : Held,
+        Snapshot.Limit(Item), TransferLimit(GetWorld(), Item))) return Reply(EGHResult::Stale);
+    const auto Result = CommitTransfer.Execute(*this, [&](FGHInventorySnapshot& Next)
+    {
+        return InventoryResult(ApplyTransfer(Next, *Totals, Item, bToChest, Amount, ExpectedRevision));
+    });
+    if (Result == EGHResult::Success && !GH::Players::CommitCharacter(GetOwner())) return;
+    Reply(Result);
 }
 
 void UGHInventoryComponent::ClientTransferResult_Implementation(uint8 Item, int32 Moved, int32 ServerRevision, EGHResult Result)

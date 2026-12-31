@@ -52,17 +52,22 @@ namespace GH::Farm
 
     inline std::int64_t NextDue(const auto& Farm)
     {
+        // 回拨时的存取在上次结算时刻生效，早于任何尚未成熟的批次。
+        if (Farm.bResumePending) return Farm.ChangedAt;
         std::int64_t Next = 0;
         for (const auto* Job : {&Farm.Field, &Farm.Pen})
             if (!Job->bReady && Job->Due && (!Next || Job->Due < Next)) Next = Job->Due;
         return Next;
     }
 
-    // 离线额度从最后一次在线存档算起。尚未处理的到期事件不能借存档移动起算点。
-    inline void Checkpoint(auto& Farm, std::int64_t Now)
+    // 缺料或满仓时也要记录库存的时间边界，不能越过尚未处理的事件。
+    inline void Checkpoint(auto& Farm, std::int64_t Now, int Limit)
     {
-        if (Farm.bHired && Now > Farm.ChangedAt && Now <= INT64_MAX - MaxOffline && NextDue(Farm) > Now)
-            Farm.ChangedAt = Now;
+        const auto Next = NextDue(Farm);
+        if (Limit <= 0 || Now <= 0 || Now > INT64_MAX - MaxOffline || (Next && Next <= Now)) return;
+        Farm.MaterialLimit = Limit;
+        if (Now < Farm.ChangedAt) Farm.bResumePending = Farm.bHired;
+        else Farm.ChangedAt = Now;
     }
 
     // 没有活动工单时只从当前时间重新开工，不补发缺料、满仓或未雇工期间的产量。
@@ -95,6 +100,8 @@ namespace GH::Farm
         {
             const auto Next = NextDue(Farm);
             if (!Next || Next > End) break;
+            // 多次存取只按最终库存尝试一次，即使仍缺料也消费该事件。
+            Farm.bResumePending = false;
             for (auto* Job : {&Field, &Pen})
                 if (!Job->bReady && Job->Due == Next) Job->bReady = Changed = true;
             if (Next == Now) break;

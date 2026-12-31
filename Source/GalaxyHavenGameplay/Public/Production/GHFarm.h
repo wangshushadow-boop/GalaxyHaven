@@ -55,12 +55,13 @@ struct GALAXYHAVENGAMEPLAY_API FGHFarmState
     UPROPERTY() FGHFarmBatch Pen;
     UPROPERTY() bool bHired = false;
     UPROPERTY(NotReplicated) int32 MaterialLimit = 0; // 归属家园的仓储容量，跨星后仍按此上限补算。
-    UPROPERTY(NotReplicated) int64 ChangedAt = 0; // 离线补算的起点，客户端只需各批到期时间。
+    UPROPERTY(NotReplicated) int64 ChangedAt = 0; // 已结算到的时间，也是当前库存最早可用的时刻。
+    UPROPERTY(NotReplicated) bool bResumePending = false; // 时钟回拨期间库存变更，追平 ChangedAt 时复工。
 
     bool Empty() const { return !Field.bBuilt && !Pen.bBuilt; }
     bool Valid() const;
     bool NeedsAdvance(int64 Now) const;
-    void Checkpoint(int64 Now);
+    void Checkpoint(int64 Now, int32 Limit);
     // 只试算批次和箱内物资，整笔操作共用一次库存版本更新。
     bool Advance(FGHInventorySnapshot& Bag, int64 Now, TArray<FGHFarmEvent>* Events = nullptr);
     FString Apply(EGHFarmAction Action, FGHInventorySnapshot& Bag, int64& Balance, int64 Now,

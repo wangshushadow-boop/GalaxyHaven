@@ -229,10 +229,18 @@ bool FGHCharacterStoreTest::RunTest(const FString&)
             Site.Places.AddDefaulted();
             Site.Farm.MaterialLimit = Bag.MaterialLimit;
             Site.Farm.Field.bBuilt = true;
+            Site.Farm.ChangedAt = 100;
+            Site.Farm.bHired = true;
+            Site.Farm.Checkpoint(99, Bag.MaterialLimit);
+            FGHCharacterRecord Pending;
+            if (!TestTrue(TEXT("回拨后的复工时间随星位读档"), FGHCharacterRecord::Write.Execute(Host->Seed, 1, Parcel) &&
+                FGHCharacterRecord::Read.Execute(Host->Seed, 1, Pending) && Pending.Assets.Contains(TEXT("H2")) &&
+                Pending.Assets.FindChecked(TEXT("H2")).Farm.bResumePending &&
+                Pending.Assets.FindChecked(TEXT("H2")).Farm.ChangedAt == 100)) return false;
+            Site.Farm.bHired = Site.Farm.bResumePending = false;
             Site.Farm.Field.Input = 1;
             Site.Farm.Field.Output = 4;
             Site.Farm.Field.Due = 130;
-            Site.Farm.ChangedAt = 100;
             FGHCharacterRecord Crops;
             if (!TestTrue(TEXT("重读未收获批次"), FGHCharacterRecord::Write.Execute(Host->Seed, 1, Parcel) &&
                 FGHCharacterRecord::Read.Execute(Host->Seed, 1, Crops) && Crops.Assets.Contains(TEXT("H2")) &&

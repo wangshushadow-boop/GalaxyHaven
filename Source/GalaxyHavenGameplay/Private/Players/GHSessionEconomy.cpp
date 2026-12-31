@@ -32,21 +32,27 @@ EGHResult UGHPlayerSession::CommitTransfer(UGHInventoryComponent& Inventory,
     auto Bag = Current;
     auto Next = Journal.Production.Farm;
     TArray<FGHFarmEvent> Events;
-    bool bChanged = Next.NeedsAdvance(Now);
-    if (bChanged && !Next.Advance(Bag, Now, &Events)) return EGHResult::Blocked;
+    bool bChanged = false;
+    if (Next.NeedsAdvance(Now))
+    {
+        bChanged = Next.Advance(Bag, Now, &Events);
+        // 撤回补料后，复工请求可以结清而不产生新批次。
+        if (Next.NeedsAdvance(Now)) return EGHResult::Blocked;
+    }
     if (const auto Result = Transfer(Bag); Result != EGHResult::Success) return Result;
+    Next.Checkpoint(Now, Bag.MaterialLimit);
     if (Next.bHired && Now >= Next.ChangedAt) bChanged |= Next.Advance(Bag, Now, &Events);
     if (bChanged && !Journal.CanAdvance()) return EGHResult::JournalLimit;
 
     return Inventory.CommitSnapshot(MoveTemp(Bag), Current.Revision, Current.Layout.Version, [&]
     {
+        Journal.Production.Farm = Next;
         if (bChanged)
         {
-            Journal.Production.Farm = Next;
             PendingFarmEvents.Append(MoveTemp(Events));
             InventoryChanged();
         }
-        bFarmRetry = Next.bHired && Now < Next.ChangedAt;
+        bFarmRetry = false;
     });
 }
 
@@ -56,15 +62,11 @@ void UGHPlayerSession::AdvanceFarm(UGHInventoryComponent& Inventory, bool bStock
     auto& Farm = Journal.Production.Farm;
     if (!bBound || Farm.Empty() || !GH::Home::Allowed(*GetOwner(), EGHHomeRight::Manage)) return;
     const int64 Now = FDateTime::UtcNow().ToUnixTimestamp();
-    // UTC 回拨期间不提前结算、不丢失复工请求。即使没有活动批次，也在时钟追平后检查一次。
-    if (Now < Farm.ChangedAt)
+    const bool bClockBehind = Now < Farm.ChangedAt;
+    if (bClockBehind && !bStockChanged) return;
+    if (bClockBehind || (!bStockChanged && !bFarmRetry && !Farm.NeedsAdvance(Now)))
     {
-        bFarmRetry = Farm.bHired;
-        return;
-    }
-    if (!bStockChanged && !bFarmRetry && !Farm.NeedsAdvance(Now))
-    {
-        Farm.Checkpoint(Now);
+        Farm.Checkpoint(Now, Inventory.GetSnapshot().MaterialLimit);
         return;
     }
     // 复工被交付预留阻止时可能没有下一批到期，保留重试信号直到结算成功。
@@ -100,8 +102,8 @@ FString UGHPlayerSession::TendFarm(UGHInventoryComponent& Inventory, TOptional<E
         if (!Next.Advance(Bag, Now, &Events))
         {
             if (Next.NeedsAdvance(Now)) return TEXT("未能结算到期批次。");
-            Farm.MaterialLimit = Next.MaterialLimit;
-            Farm.Checkpoint(Now);
+            Next.Checkpoint(Now, Bag.MaterialLimit);
+            Farm = Next;
             return {};
         }
         ++Bag.Revision;

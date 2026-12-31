@@ -30,7 +30,7 @@ namespace
         Batch Field, Pen;
         int MaterialLimit = 100;
         std::vector<Event> Events;
-        bool bHired = true;
+        bool bHired = true, bResumePending = false;
         std::int64_t ChangedAt = 1;
         int Seeds = 20, Grain = 0, Eggs = 0, Limit = 100;
 
@@ -102,6 +102,38 @@ int main()
     Check(Paused.Step(15000) && Paused.Field.Settled == 1 && Paused.Field.Due == 15030, __LINE__);
     Check(!Paused.Step(14999) && Paused.Seeds == 8, __LINE__);
 
+    // 仓满时补料也要推进时间。回拨后腾出空间，重登与持续在线按同一时刻开工。
+    Home Full;
+    Full.Pen.bBuilt = false;
+    Full.Grain = Full.Limit;
+    Full.Seeds = 1;
+    Checkpoint(Full, 300, Full.Limit);
+    Check(!Full.Step(300) && Full.ChangedAt == 300, __LINE__);
+    Full.Grain -= Crop.Output;
+    Checkpoint(Full, 100, Full.Limit);
+    Check(NextDue(Full) == 300 && !Full.Step(299) && Full.Events.empty(), __LINE__);
+    auto Relog = Full;
+    Checkpoint(Relog, 350, Relog.Limit);
+    Check(Full.Step(300) && Full.Step(330) && Relog.Step(350) && !Relog.Step(350), __LINE__);
+    Check(Full.Events == Relog.Events && Relog.Events == std::vector<Event>{
+        {300, 1, 1, 0, true}, {330, 1, 0, 4, true}} && Relog.Grain == Full.Limit &&
+        !Relog.Seeds && !Relog.bResumePending, __LINE__);
+
+    // 回拨中分次补料或撤料，以追平时的实际库存为准，不能留下空转事件。
+    Home Barn;
+    Barn.Field.bBuilt = false;
+    Barn.Grain = 1;
+    Checkpoint(Barn, 300, Barn.Limit);
+    Check(!Barn.Step(300), __LINE__);
+    ++Barn.Grain;
+    Checkpoint(Barn, 100, Barn.Limit);
+    auto Withdrawn = Barn;
+    --Withdrawn.Grain;
+    Checkpoint(Withdrawn, 200, Withdrawn.Limit);
+    Check(!Withdrawn.Step(350) && !NextDue(Withdrawn) && Withdrawn.Events.empty(), __LINE__);
+    Check(Barn.Step(350) && Barn.Eggs == 2 && Barn.Events.front().At == 300 &&
+        Barn.Events.back().At == 345 && !NextDue(Barn), __LINE__);
+
     // 补算封顶后保留最后一批的进度。读档、重复请求和时钟回拨都不能重复派发。
     Home Away;
     Check(Away.Step(1) && Away.Step(86401), __LINE__);
@@ -109,6 +141,12 @@ int main()
         Away.Eggs == 12 && Away.Seeds == 9 && Away.Field.Due == 86431 && Away.Pen.Due == 86446, __LINE__);
     Home AtCap;
     Check(AtCap.Step(1) && AtCap.Step(301) && AtCap.Events == Away.Events && Away.Events[1].At == 31, __LINE__);
+    auto Deferred = Home{};
+    Checkpoint(Deferred, 2, Deferred.Limit);
+    Checkpoint(Deferred, 1, Deferred.Limit);
+    Check(Deferred.Step(86402) && Deferred.Field.Settled == Away.Field.Settled &&
+        Deferred.Pen.Settled == Away.Pen.Settled && Deferred.Field.Due == 86432 &&
+        Deferred.Pen.Due == 86447 && Deferred.Events.front().At == 2, __LINE__);
     const auto Saved = Away;
     Check(!Away.Step(86401) && !Away.Step(1) && Away == Saved, __LINE__);
     Away.bHired = false;
@@ -117,9 +155,9 @@ int main()
     // 已在线 29 秒不占离线额度。超出上限后下一批仍应只差一秒。
     Home Leaving;
     Check(Leaving.Step(1), __LINE__);
-    Checkpoint(Leaving, 30);
-    Checkpoint(Leaving, 29);
-    Checkpoint(Leaving, 31);
+    Checkpoint(Leaving, 30, Leaving.Limit);
+    Checkpoint(Leaving, 29, Leaving.Limit);
+    Checkpoint(Leaving, 31, Leaving.Limit);
     Check(Leaving.ChangedAt == 30, __LINE__);
     for (int Elapsed : {300, 301, 86400})
     {

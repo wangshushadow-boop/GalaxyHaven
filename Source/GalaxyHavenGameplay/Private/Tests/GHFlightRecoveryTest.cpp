@@ -160,7 +160,11 @@ bool FGHFlightRecoveryTest::RunTest(const FString&)
             FText Error;
             if (!TestTrue(TEXT("准备建箱材料"), Bag->ApplyMaterials(Materials, Stock.Revision, Error))) return true;
             Bag->ServerBuildChest(Stock.Revision, Bag->ChestCost());
-            Bag->ServerTransfer(GH::Inventory::Stone, true, Stock.Revision);
+            const int32 Revision = Stock.Revision;
+            Bag->ServerTransfer(GH::Inventory::Stone, true, 2, Revision);
+            if (!TestTrue(TEXT("拒绝与预览不符的数量，库存版本不变"),
+                Stock.Revision == Revision && !Stock.Chest[GH::Inventory::Stone])) return true;
+            Bag->ServerTransfer(GH::Inventory::Stone, true, 1, Revision);
             if (!TestTrue(TEXT("测试家园存入一份石材"), Bag->HasChest() && Stock.Chest[GH::Inventory::Stone] == 1)) return true;
             Session->EnterCamp(*AGHFieldStation::StationAt(*World, EGHStationSite::Service));
             FGHProductionOrder Order;
