@@ -4,6 +4,8 @@ from contextlib import closing
 from pathlib import Path
 import re
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -114,6 +116,52 @@ class HomeStoreTest(SQLiteStoreCase):
             self.assertIsNone(db.execute(self.snapshot, ("H2", 2, "pilot")).fetchone())
             self.assertEqual(db.execute("SELECT crc,world FROM Homes WHERE id='H2'").fetchone(), (42, b"evacuated"))
             self.assertEqual(db.execute(sql("SELECT version,crc,data"), ("pilot",)).fetchone()[2], b"paid")
+
+    def test_expiry_survives_failed_seal_and_crash(self):
+        self.db.execute(self.deed, ("H2", 1, "pilot", "guest", 2, "Home", 99, b"terrain", 41, 0))
+        self.db.close()
+        expiry = str(self.path) + ".expiry"
+        write = sql("INSERT INTO HomeExpiry")
+        # 主库拒绝封存后立刻退出，不执行清理或重试。
+        command = """
+import os, sqlite3, sys
+_, world, expiry, create, write, deed = sys.argv
+db = sqlite3.connect(world, isolation_level=None)
+db.execute("PRAGMA query_only=ON")
+log = sqlite3.connect(expiry, isolation_level=None)
+log.execute(create)
+log.execute(write, ("H2", 1, 99))
+try:
+    db.execute(deed, ("H2", 2, "pilot", "", 0, "Home", 99, None, None, 1))
+except sqlite3.OperationalError as error:
+    if "readonly" in str(error):
+        os._exit(73)
+    raise
+"""
+        result = subprocess.run([sys.executable, "-c", command, self.path, expiry,
+                                 sql("CREATE TABLE IF NOT EXISTS HomeExpiry"), write, self.deed], timeout=15)
+        self.assertEqual(result.returncode, 73)
+        with closing(sqlite3.connect(expiry, isolation_level=None)) as log, \
+                closing(sqlite3.connect(self.path, isolation_level=None)) as db:
+            read = sql("SELECT revision,until FROM HomeExpiry")
+            self.assertIsNone(log.execute(read, ("H3",)).fetchone())
+            revision, until = log.execute(read, ("H2",)).fetchone()
+            self.assertEqual(db.execute(self.read, ("H2",)).fetchone(),
+                             (revision, "pilot", "guest", 2, "Home", until, 0))
+            # 回拨到截止时间之前，仍按已记录的产权版本封存。
+            self.assertGreater(until, 98)
+            seal = ("H2", revision + 1, "pilot", "", 0, "Home", until, None, None, 1)
+            db.execute(self.deed, seal)
+            self.assertEqual(db.execute(self.read, ("H2",)).fetchone(), (2, "pilot", "", 0, "Home", 99, 1))
+            db.execute(self.deed, ("H2", 3, "", "", 0, "", 0, None, None, 0))
+            db.execute(self.deed, ("H2", 4, "guest", "", 0, "Arid", 99, b"new", 42, 0))
+            # 即使新租约截止时间相同，重放旧记录也不能封存新租约。
+            db.execute(self.deed, seal)
+            self.assertEqual(db.execute(self.change).fetchone(), (0,))
+            self.assertEqual(db.execute(self.snapshot, ("H2", 4, "guest")).fetchone(), (42, b"new"))
+            log.execute(write, ("H2", 4, 99))
+            log.execute(write, ("H2", revision, until))
+            self.assertEqual(log.execute(read, ("H2",)).fetchone(), (4, 99))
 
     def test_sealed_constraints(self):
         self.db.execute(self.deed, ("H2", 1, "pilot", "", 0, "Home", 99, b"initial", 41, 0))

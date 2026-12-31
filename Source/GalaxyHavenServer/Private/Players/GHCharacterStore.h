@@ -13,7 +13,12 @@ class FGHCharacterStore
 {
 public:
     explicit FGHCharacterStore(const FString& Names);
-    ~FGHCharacterStore() { if (Galaxy) Database.Close(); }
+    ~FGHCharacterStore()
+    {
+        if (!Galaxy) return;
+        Expiries.Close();
+        Database.Close();
+    }
     bool Read(uint32 Seed, int32 Slot, FGHCharacterRecord& Out);
     bool Write(uint32 Seed, int32 Slot, FGHCharacterRecord Record);
     bool SealHome(const GH::Home::FDeed& Site);
@@ -30,7 +35,9 @@ private:
     bool OpenMarket(uint32 Seed, int32 Slot);
     bool bMarketReady = false;
     bool WriteRow(int32 Slot, FGHCharacterRecord& Record);
+    bool OpenHomeExpiry(const FString& File);
     FSQLiteDatabase Database;
+    FSQLiteDatabase Expiries;
     TArray<FString> Players;
     bool Open(uint32 Seed);
     TOptional<uint32> Galaxy;

@@ -441,8 +441,12 @@ bool FGHCharacterStoreTest::RunTest(const FString&)
             Registry.CanEnter(1, Deed->Id) && !Deed->Allows(Deed->Guest, EGHHomeRight::Manage, 1))) return false;
         // 只推进租约到截止秒，下一次专服重启将重新读取早于截止时间的真实时钟。
         Host->Homes.Advance(Deed->Until);
+        const auto* Pending = Host->Homes.Find(Deed->Id);
+        if (!TestTrue(TEXT("主库封存写入失败，回拨后仍冻结原租约"),
+            Pending && Pending->bSealPending && !Pending->bSealed && Pending->Revision == Deed->Revision &&
+            !Host->Homes.CanEnter(0, Deed->Id) && !Host->Homes.CanEnter(1, Deed->Id))) return false;
     }
-    else if (!TestTrue(TEXT("到期落库后重启回拨，主人和访客均不能重入"),
+    else if (!TestTrue(TEXT("重启后按到期记录补封，主人和访客均不能重入"),
         Deed && Deed->bSealed && Deed->Revision == 2 && Deed->Owner == Registry.Names[0] &&
         Deed->Guest.IsEmpty() && Deed->Until > FDateTime::UtcNow().ToUnixTimestamp() &&
         !Registry.CanEnter(0, Deed->Id) && !Registry.CanEnter(1, Deed->Id))) return false;

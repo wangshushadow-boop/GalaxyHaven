@@ -6,6 +6,8 @@ from pathlib import Path
 import re
 import secrets
 import shutil
+import sqlite3
+from contextlib import closing
 import subprocess
 import sys
 import tempfile
@@ -68,7 +70,16 @@ def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traff
         folder = ROOT / "Saved/Automation" / run_id
         folder.mkdir(parents=True)
         try:
-            return all(run_session(editor, case, *args, restart=(run_id, step)) for step in range(3))
+            for step in range(3):
+                if step:
+                    # 第二轮模拟主库未写入封存，第三轮恢复写入。仅操作本次测试专服的隔离存档。
+                    with closing(sqlite3.connect(folder / "2026.sqlite", isolation_level=None)) as db:
+                        db.execute("CREATE TRIGGER skip_seal BEFORE UPDATE OF sealed ON Homes "
+                                   "WHEN NEW.sealed=1 BEGIN SELECT RAISE(IGNORE); END" if step == 1 else
+                                   "DROP TRIGGER skip_seal")
+                if not run_session(editor, case, *args, restart=(run_id, step)):
+                    return False
+            return True
         finally:
             shutil.rmtree(folder)
     if case == "A2Restore":

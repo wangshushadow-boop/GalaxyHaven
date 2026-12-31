@@ -31,6 +31,34 @@ namespace
         return Site.Guest != Site.Owner && Site.Guest.IsEmpty() == !Access && !Site.TemplateId.IsEmpty();
     }
 
+    // 每个星位只保留最近一次自然到期的原产权版本。回收再出租后版本只增不减。
+    bool ReadExpiry(FSQLiteDatabase& Expiries, const FString& Id, int64& Revision, int64& Until)
+    {
+        FSQLitePreparedStatement Query;
+        if (!Query.Create(Expiries, TEXT("SELECT revision,until FROM HomeExpiry WHERE id=?1"), Prepare) ||
+            !Query.SetBindingValueByIndex(1, Id)) return false;
+        const auto Result = Query.Step(nullptr);
+        if (Result == Step::Done) return true;
+        return Result == Step::Row && Query.GetColumnValueByIndex(0, Revision) && Revision > 0 &&
+            Query.GetColumnValueByIndex(1, Until) && Until > 0;
+    }
+
+    bool RecordExpiry(FSQLiteDatabase& Expiries, const FDeed& Site)
+    {
+        FSQLitePreparedStatement Save;
+        return Save.Create(Expiries,
+            TEXT("INSERT INTO HomeExpiry(id,revision,until) VALUES(?1,?2,?3) ")
+            TEXT("ON CONFLICT(id) DO UPDATE SET revision=?2,until=?3 WHERE revision<?2"), Prepare) &&
+            Save.SetBindingValueByIndex(1, Site.Id) && Save.SetBindingValueByIndex(2, Site.Revision - 1) &&
+            Save.SetBindingValueByIndex(3, Site.Until) && Save.Execute();
+    }
+
+    bool NotExpired(FSQLiteDatabase& Expiries, const FString& Id, int64 Revision)
+    {
+        int64 ExpiredRevision = 0, Until = 0;
+        return ReadExpiry(Expiries, Id, ExpiredRevision, Until) && ExpiredRevision < Revision;
+    }
+
     bool StoreChange(FSQLiteDatabase& Database, const FCommit& Change)
     {
         const auto& Site = Change.Site;
@@ -67,6 +95,24 @@ namespace
     }
 }
 
+bool FGHCharacterStore::OpenHomeExpiry(const FString& File)
+{
+    // 主库独占锁也保护同一银河的到期记录。已建产权表的存档不能用空日志代替丢失的记录。
+    FSQLitePreparedStatement Query;
+    if (!Query.Create(Database, TEXT("SELECT 1 FROM sqlite_master WHERE type='table' AND name='Homes'"), Prepare))
+        return false;
+    const auto Result = Query.Step(nullptr);
+    if (Result != Step::Row && Result != Step::Done) return false;
+    const bool bNew = Result == Step::Done;
+    using Mode = ESQLiteDatabaseOpenMode;
+    const FString Path = File + TEXT(".expiry");
+    return Expiries.Open(*Path, bNew ? Mode::ReadWriteCreate : Mode::ReadWrite) &&
+        Expiries.Execute(TEXT("PRAGMA synchronous=FULL")) &&
+        (bNew ? Expiries.Execute(TEXT("CREATE TABLE IF NOT EXISTS HomeExpiry(id TEXT PRIMARY KEY,")
+            TEXT("revision INTEGER NOT NULL CHECK(revision>0),until INTEGER NOT NULL CHECK(until>0)) WITHOUT ROWID")) :
+            Expiries.Execute(TEXT("SELECT revision,until FROM HomeExpiry LIMIT 0")));
+}
+
 bool FGHCharacterStore::LoadHomes(uint32 Seed, GH::Home::FRegistry& Out)
 {
     if (Players.IsEmpty() || !Open(Seed) ||
@@ -82,23 +128,36 @@ bool FGHCharacterStore::LoadHomes(uint32 Seed, GH::Home::FRegistry& Out)
         if (Definition.Role != EGHPlanetRole::Home) continue;
         auto& Site = Registry.Sites.AddDefaulted_GetRef();
         Site.Id = Definition.Id;
-        if (!ReadSite(Database, Site)) return false;
+        int64 Revision = 0, Until = 0;
+        if (!ReadSite(Database, Site) || !ReadExpiry(Expiries, Site.Id, Revision, Until)) return false;
+        if (Revision > Site.Revision) return false;
+        if (Revision && Revision == Site.Revision && !Site.bSealed)
+        {
+            if (Until != Site.Until) return false;
+            Site.bSealPending = true;
+        }
     }
     Out = MoveTemp(Registry);
     return true;
 }
 
-// 自然到期无需在线角色，单条带版本条件的语句原子封存，保留原世界。
+// 先独立提交到期事实。即使随后主库拒写或进程中断，重启也先冻结原租约再重试。
 bool FGHCharacterStore::SealHome(const GH::Home::FDeed& Site)
 {
-    return Galaxy && Site.bSealed && StoreChange(Database, GH::Home::FCommit{Site}) && ChangedOne();
+    if (!Galaxy || !Site.bSealed || Site.Revision <= 1 || Site.Until <= 0) return false;
+    const bool bRecorded = RecordExpiry(Expiries, Site);
+    const bool bSealed = StoreChange(Database, GH::Home::FCommit{Site}) && ChangedOne();
+    if (!bRecorded && !bSealed)
+        UE_LOG(LogTemp, Error, TEXT("家园 %s 到期记录与主库均写入失败，请恢复存储并等待封存成功后再重启"), *Site.Id);
+    return bSealed;
 }
 
 bool FGHCharacterStore::ReadWorld(uint32 Seed, const GH::Home::FDeed& Site, TArray<uint8>& Out)
 {
     FSQLitePreparedStatement Query;
     int32 CRC = 0;
-    if (!Galaxy || *Galaxy != Seed || Site.Owner.IsEmpty() ||
+    if (!Galaxy || *Galaxy != Seed || Site.Owner.IsEmpty() || Site.bSealPending || Site.bSealed ||
+        !NotExpired(Expiries, Site.Id, Site.Revision) ||
         !Query.Create(Database, TEXT("SELECT crc,world FROM Homes WHERE id=?1 AND revision=?2 AND owner=?3 AND sealed=0"), Prepare) ||
         !Query.SetBindingValueByIndex(1, Site.Id) || !Query.SetBindingValueByIndex(2, Site.Revision) ||
         !Query.SetBindingValueByIndex(3, Site.Owner) || Query.Step(nullptr) != Step::Row) return false;
@@ -108,5 +167,9 @@ bool FGHCharacterStore::ReadWorld(uint32 Seed, const GH::Home::FDeed& Site, TArr
 
 bool FGHCharacterStore::CommitHome(uint32 Seed, int32 Slot, FGHCharacterRecord& Record, const GH::Home::FCommit& Change)
 {
+    // 撤离快照可以继续保存。过期前的续租、转购和授权请求不能覆盖待封存的产权。
+    const auto& Site = Change.Site;
+    if (!Galaxy || *Galaxy != Seed || Site.Revision <= 0) return false;
+    if (!Change.World && !Site.Owner.IsEmpty() && !NotExpired(Expiries, Site.Id, Site.Revision - 1)) return false;
     return CommitChange(Seed, Slot, Record, [&]{ return StoreChange(Database, Change); });
 }

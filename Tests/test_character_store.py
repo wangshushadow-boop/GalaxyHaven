@@ -55,10 +55,20 @@ os._exit(73)
             self.assertRaises(argparse.ArgumentTypeError, workspace.character_names, invalid)
 
     def test_restart_uses_new_tickets_and_isolated_save(self):
+        def start(args, **kwargs):
+            if "-server" in args:
+                run_id = next(flag.split("=")[1] for flag in map(str, args) if flag.startswith("-GHSaveTest="))
+                with closing(sqlite3.connect(self.folder / "Saved/Automation" / run_id / "2026.sqlite")) as db:
+                    db.execute("CREATE TABLE IF NOT EXISTS Homes(sealed INTEGER)")
+                    db.execute("INSERT INTO Homes VALUES(0)")
+                    changed = db.execute("UPDATE Homes SET sealed=1").rowcount
+                    self.assertEqual(changed, int("-GHSaveStep=1" not in args))
+            return Mock()
+
         with patch.object(journey, "ROOT", self.folder), redirect_stdout(StringIO()), \
                 patch.object(workspace, "log_directory", return_value=self.folder), \
                 patch.object(workspace, "wait_for_server", return_value="127.0.0.1:7777"), \
-                patch.object(journey.subprocess, "Popen", side_effect=lambda *a, **kw: Mock()) as launch, \
+                patch.object(journey.subprocess, "Popen", side_effect=start) as launch, \
                 patch.object(journey, "wait_for_tests", return_value=True):
             self.assertTrue(journey.run_case("Editor", "CharacterStore", 7777))
         servers = [call for call in launch.call_args_list if "-server" in call.args[0]]

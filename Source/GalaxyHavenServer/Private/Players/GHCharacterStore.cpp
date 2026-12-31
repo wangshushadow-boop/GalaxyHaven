@@ -93,9 +93,10 @@ bool FGHCharacterStore::Open(uint32 Seed)
             TEXT("revision INTEGER NOT NULL,seq INTEGER NOT NULL,action TEXT NOT NULL,at_sec INTEGER NOT NULL,")
             TEXT("batch INTEGER NOT NULL,input INTEGER NOT NULL,output INTEGER NOT NULL,cost INTEGER NOT NULL,")
             TEXT("recovery INTEGER NOT NULL,PRIMARY KEY(player,planet,revision,seq)) WITHOUT ROWID")) ||
-        !Database.Execute(TEXT("COMMIT")))
+        !OpenHomeExpiry(File) || !Database.Execute(TEXT("COMMIT")))
     {
         if (Lock.IsValid()) Lock.Destroy();
+        if (Expiries.IsValid()) Expiries.Close();
         Database.Close();
         return false;
     }
