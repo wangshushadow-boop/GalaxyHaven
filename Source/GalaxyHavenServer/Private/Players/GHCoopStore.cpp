@@ -8,6 +8,7 @@
 
 namespace
 {
+    const int64 MaxCoopTime = FDateTime::MaxValue().ToUnixTimestamp();
     constexpr int32 MaxCoopBytes = 1024 * 1024;
     constexpr auto PrepareCoop = ESQLitePreparedStatementFlags::None;
 
@@ -43,7 +44,7 @@ namespace
         if (Step != ESQLitePreparedStatementStepResult::Row || !Query.GetColumnValueByIndex(0, Revision) ||
             Revision <= 0 || Revision > State.Revision) return false;
         if (Revision < State.Revision) return true; // 主库已经提交，不重放。
-        if (!Query.GetColumnValueByIndex(1, Observed) || Observed < State.Updated ||
+        if (!Query.GetColumnValueByIndex(1, Observed) || Observed < State.Updated || Observed > MaxCoopTime ||
             !Query.GetColumnValueByIndex(2, Seats) || Seats < 0 || Seats > GH::Coop::BothRescuers) return false;
         if (Seats)
         {
@@ -60,10 +61,11 @@ namespace
 // 只保存本次变更的主题。校验主题、物品索引和版本，禁止损坏的存档退回初始状态。
 bool FGHCharacterStore::SerializeCoop(FArchive& Stream, EGHCoopTopic Topic, FGHCoopState& Data)
 {
-    constexpr uint8 Schema = 2;
+    constexpr uint8 Schema = 3;
     uint8 Version = Schema, Key = uint8(Topic);
-    Stream << Version << Key << Data.Revision << Data.Updated;
-    if (Version != Schema || Key != uint8(Topic) || Data.Revision <= 0 || Data.Updated <= 0) return false;
+    Stream << Version << Key << Data.Revision << Data.Updated << Data.Boot << Data.OriginMs;
+    if (Version != Schema || Key != uint8(Topic) || Data.Revision <= 0 || Data.Updated <= 0 ||
+        Data.Updated > MaxCoopTime || Data.OriginMs > Data.Updated * 1000) return false;
     const auto Save = [&](auto& State)
     {
         return SerializeRecord(Stream, State.StaticStruct(), &State) && State.Valid();
@@ -124,7 +126,8 @@ bool FGHCharacterStore::WriteCoop(uint32 Seed, EGHCoopTopic Topic, FGHCoopState&
     if (!SerializeCoop(Stream, Topic, Next) || Data.Num() > MaxCoopBytes) return false;
 
     // 先在独立到期库记下时间和贡献。主库失败后按同一版本重算，角色操作仍只在主库提交。
-    const bool bRecorded = !bSystem || RecordRecovery(Expiries, Topic, Next);
+    // 计时中断由旧档的启动标识决定。主库失败仍按旧档中止，不能把新 UTC 写成旧局的超时证据。
+    const bool bRecorded = !bSystem || (!Next.bInterrupted && RecordRecovery(Expiries, Topic, Next));
     const bool bCommitted = CommitChange(Seed, Slot, Record, [&]
     {
         FSQLitePreparedStatement Query;
@@ -151,8 +154,8 @@ bool FGHCharacterStore::WriteCoop(uint32 Seed, EGHCoopTopic Topic, FGHCoopState&
             Ledger.SetBindingValueByIndex(5, int32(Context.Action)) && Ledger.SetBindingValueByIndex(6, Context.Now) &&
             Ledger.SetBindingValueByIndex(7, Effect.Coins) && Ledger.SetBindingValueByIndex(8, Materials) && Ledger.Execute();
     });
-    if (!bRecorded && !bCommitted)
-        UE_LOG(LogTemp, Error, TEXT("协作到期库与主库均未写入，请恢复存储并等待重试成功。主题 %d"), int32(Topic));
+    if (!bCommitted && !bRecorded)
+        UE_LOG(LogTemp, Error, TEXT("协作结算未提交，操作已暂停，请恢复存储并等待重试成功。主题 %d"), int32(Topic));
     return bCommitted;
 }
 
@@ -169,12 +172,14 @@ bool FGHCoopRecoveryTest::RunTest(const FString&)
     FSQLiteDatabase Db;
     if (!Db.Open(TEXT(":memory:"), ESQLiteDatabaseOpenMode::ReadWriteCreate) || !OpenRecovery(Db)) return false;
 
+    const FGuid Boot(1, 2, 3, 4);
+    const FBootClock Reboot{FGuid(1, 2, 3, 5), 800};
     FGHCoopState Battle, Guild;
-    Battle.StartClock(1000, 0.);
+    Battle.StartClock({Boot, 250}, 1000);
     Guild.Updated = 1060;
-    Guild.StartClock(1002, 2.);
+    Guild.StartClock({Boot, 2250}, 1002);
     TestTrue(TEXT("公会存档时间偏快一分钟，不改变战区已过秒数"),
-        Guild.TimeAt(3.) == 1061 && Battle.TimeAt(3.) == 1003);
+        Guild.TimeAt(3250) == 1061 && Battle.TimeAt(3250) == 1003);
 
     FContext C;
     C.bHub = C.bShip = C.bFrontier = true;
@@ -192,19 +197,45 @@ bool FGHCoopRecoveryTest::RunTest(const FString&)
         !Order(TEXT("b"), TEXT("a"), EFrontier::Join, 1000) ||
         !Order(TEXT("a"), TEXT("b"), EFrontier::Fire, 1001)) return false;
 
+    auto Reload = Battle;
+    Reload.StartClock({Boot, 3250}, 1063);
+    TestTrue(TEXT("校快一分钟后重启仍只经过三秒，不发奖金"),
+        Reload.TimeAt(3250) == 1003 && !Reload.Advance(T::Frontier, Reload.TimeAt(3250)) &&
+        Reload.Frontier.Prizes.IsEmpty());
+    Reload.StartClock({Boot, 45249}, 900);
+    TestTrue(TEXT("两库均未写入时从原开机时刻补算，反复重启不延长回合"),
+        !Reload.Advance(T::Frontier, Reload.TimeAt(45249)) &&
+        Reload.Advance(T::Frontier, Reload.TimeAt(45250)) && Reload.Frontier.Winner == TEXT("a") &&
+        Reload.Frontier.Prizes.Num() == 1 && !Reload.Advance(T::Frontier, Reload.TimeAt(45251)));
+
+    auto Interrupted = Battle;
+    Interrupted.StartClock(Reboot, 1063);
+    TestTrue(TEXT("跨系统启动不能凭单方指令判胜，双方各退一份押金"),
+        Interrupted.Advance(T::Frontier, Interrupted.TimeAt(Reboot.Millis)) &&
+        Interrupted.Frontier.Result == EGHFrontierResult::Interrupted && Interrupted.Frontier.Winner.IsEmpty() &&
+        Interrupted.Frontier.Prizes.Num() == 2 && Interrupted.Frontier.Prizes[0].Coins == FGHFrontier::Stake &&
+        Interrupted.Frontier.Prizes[1].Coins == FGHFrontier::Stake && Interrupted.Frontier.Valid());
+
     // 副库写完后主库提交失败，进程重启时仍是交战状态，机器时间退回开战前。
     auto Ended = Battle;
     ++Ended.Revision;
     Ended.Updated = Battle.Frontier.Until;
     if (!AdvanceFrontier(Ended.Frontier, Ended.Updated) || !RecordRecovery(Db, T::Frontier, Ended) ||
         !Recover(Db, T::Frontier, Battle)) return false;
-    Battle.StartClock(900, 20.);
+    auto Confirmed = Battle;
+    Confirmed.StartClock(Reboot, 900);
+    TestTrue(TEXT("跨系统启动保留到期库已确认的单方超时结果"),
+        Confirmed.Advance(T::Frontier, Confirmed.TimeAt(Reboot.Millis)) && Confirmed.Frontier.Valid() &&
+        Confirmed.Frontier.Prizes.Num() == 1 && Confirmed.Frontier.Prizes[0].Pilot == TEXT("a") &&
+        Confirmed.Frontier.Prizes[0].Coins == 2 * FGHFrontier::Stake);
+    Battle.StartClock({Boot, 45250}, 900);
     TestTrue(TEXT("只能补算原胜负，不接受迟到的第二道指令"),
-        AdvanceFrontier(Battle.Frontier, Battle.TimeAt(20.)) && Battle.Frontier.Winner == TEXT("a") &&
-        Battle.Frontier.Prizes.Num() == 1 && !AdvanceFrontier(Battle.Frontier, Battle.TimeAt(21.)));
+        Battle.Advance(T::Frontier, Battle.TimeAt(45250)) && Battle.Frontier.Winner == TEXT("a") &&
+        Battle.Frontier.Prizes.Num() == 1 && !Battle.Advance(T::Frontier, Battle.TimeAt(46250)));
     TestTrue(TEXT("主库已提交则忽略旧记录"), Recover(Db, T::Frontier, Ended) && Ended.Frontier.Prizes.Num() == 1);
 
     FGHCoopState Rescue;
+    Rescue.StartClock({Boot, 250}, 80);
     Rescue.Revision = 3;
     Rescue.Updated = 80;
     Rescue.Expedition.bAccepted = true;
@@ -213,6 +244,10 @@ bool FGHCoopRecoveryTest::RunTest(const FString&)
     Rescue.Expedition.Planet = TEXT("A1");
     Rescue.Expedition.EventId = 2;
     Rescue.Expedition.Deadline = 100;
+    auto Lost = Rescue;
+    Lost.StartClock(Reboot, 85);
+    TestTrue(TEXT("跨系统启动不能重开时间不明的救援"),
+        Lost.Advance(T::Expedition, Lost.TimeAt(Reboot.Millis)) && !Lost.Expedition.Deadline);
     auto After = Rescue;
     ++After.Revision;
     After.Updated = 90;

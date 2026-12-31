@@ -178,6 +178,16 @@ namespace GH::Coop
         return true;
     }
 
+    void InterruptFrontier(FGHFrontier& Zone, int64 Observed, int64 Now)
+    {
+        // 只按上次已确认的时间裁决超时。没有到期凭据的对战按中断退押金。
+        AdvanceFrontier(Zone, Observed);
+        if (Zone.Phase == EGHFrontierPhase::Duel)
+            Finish(Zone, Now, EGHFrontierResult::Interrupted, {});
+        else if (Zone.Phase == EGHFrontierPhase::Matching) CancelMatch(Zone);
+        else ResetZone(Zone); // 保留已结算的奖金，结束无法确认剩余时长的占领或复原。
+    }
+
     FString ApplyFrontier(FGHFrontier& Zone, const FContext& C, FEffect& Effect)
     {
         using A = EFrontier;

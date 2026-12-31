@@ -31,11 +31,16 @@ struct GALAXYHAVENGAMEPLAY_API FGHCoopState
 {
     GENERATED_BODY()
     UPROPERTY() int64 Revision = 0;
-    // 以下时间只在专服使用。主题独立对时一次，运行中只累计单调时钟的增量。
+    // 专服按主题持久化开机原点，进程重启仍沿用同一毫秒时间轴。
     int64 Updated = 0;
-    double ClockOffset = 0.;
-    void StartClock(int64 Utc, double Tick) { ClockOffset = double(FMath::Max(Updated, Utc)) - Tick; }
-    int64 TimeAt(double Tick) const { return FMath::Max(Updated, int64(ClockOffset + Tick)); }
+    FGuid Boot;
+    int64 OriginMs = 0;
+    bool bInterrupted = false;
+    void StartClock(const GH::Coop::FBootClock& Clock, int64 Utc);
+    int64 TimeAt(int64 Millis) const { return (OriginMs + Millis) / 1000; }
+    int64 ServerTime() const;
+    bool Advance(EGHCoopTopic Topic, int64 Now);
+
     UPROPERTY() FGHExpedition Expedition;
     GH::Coop::FRescueCredit PendingRescue;
     UPROPERTY() FGHGuild Guild;
@@ -48,6 +53,8 @@ struct GALAXYHAVENGAMEPLAY_API FGHCoopState
 
 namespace GH::Coop
 {
+    DECLARE_DELEGATE_RetVal(FBootClock, FClock);
+    extern GALAXYHAVENGAMEPLAY_API FClock Clock;
     DECLARE_DELEGATE_RetVal_ThreeParams(bool, FRead, uint32, EGHCoopTopic, FGHCoopState&);
     DECLARE_DELEGATE_RetVal_SevenParams(bool, FWrite, uint32, EGHCoopTopic, FGHCoopState&, int32,
         const FContext&, const FEffect&, FGHCharacterRecord*);

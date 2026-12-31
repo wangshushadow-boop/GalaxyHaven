@@ -6,8 +6,8 @@ struct FGHGalaxyHost;
 
 namespace GH::Coop
 {
-    // 命中时只读当前事件。定时器和玩家操作在读取后还需结算到期状态和待提交贡献。
-    FGHCoopState* Load(FGHGalaxyHost& Host, EGHCoopTopic Topic, FContext& C);
+    // 所有入口先结算到期。战斗合并本次击败后再写贡献，定时器和玩家操作还要补写待提交贡献。
+    FGHCoopState* ReadCurrent(FGHGalaxyHost& Host, EGHCoopTopic Topic, FContext& C);
     FGHCoopState* Synchronize(FGHGalaxyHost& Host, EGHCoopTopic Topic, FContext& C);
     bool FlushRescue(FGHGalaxyHost& Host, FGHCoopState& Live, int64 Now);
     bool Commit(FGHGalaxyHost& Host, EGHCoopTopic Topic, FGHCoopState& Live, FGHCoopState& Next,

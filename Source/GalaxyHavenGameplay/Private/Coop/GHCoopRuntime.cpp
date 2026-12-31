@@ -1,24 +1,63 @@
 #include "Coop/GHCoopRuntime.h"
 #include "Galaxy/GHGalaxyHost.h"
 
+void FGHCoopState::StartClock(const GH::Coop::FBootClock& Clock, int64 Utc)
+{
+    if (Revision && Boot.IsValid() && Boot == Clock.Boot && TimeAt(Clock.Millis) >= Updated) return;
+
+    // 机器重启或无法核实启动标识时，不能用系统时间推断输赢。
+    bInterrupted = Expedition.Deadline || Frontier.Until;
+    Boot = Clock.Boot;
+    OriginMs = FMath::Max(Utc, Updated) * 1000 - Clock.Millis;
+}
+
+int64 FGHCoopState::ServerTime() const
+{
+    if (!GH::Coop::Clock.IsBound()) return 0;
+    const auto Tick = GH::Coop::Clock.Execute();
+    if (Tick.Millis < 0 || Tick.Boot != Boot) return 0;
+    const int64 Now = TimeAt(Tick.Millis);
+    return Now >= Updated ? Now : 0;
+}
+
+bool FGHCoopState::Advance(EGHCoopTopic Topic, int64 Now)
+{
+    using namespace GH::Coop;
+    switch (Topic)
+    {
+    case EGHCoopTopic::Expedition:
+        return AdvanceExpedition(Expedition, bInterrupted ? Expedition.Deadline : Now);
+    case EGHCoopTopic::Guild:
+        return AdvanceGuild(Guild, Now);
+    case EGHCoopTopic::Frontier:
+        if (!bInterrupted) return AdvanceFrontier(Frontier, Now);
+        InterruptFrontier(Frontier, Updated, Now);
+        return true;
+    default: return false;
+    }
+}
+
 namespace GH::Coop
 {
+    FClock Clock;
     FRead Read;
     FWrite Write;
 
-    FGHCoopState* Load(FGHGalaxyHost& Host, EGHCoopTopic Topic, FContext& C)
+    static FGHCoopState* Load(FGHGalaxyHost& Host, EGHCoopTopic Topic, FContext& C)
     {
-        if (!Read.IsBound() || !Write.IsBound() || Topic > EGHCoopTopic::Frontier) return nullptr;
-        auto* State = Host.Coop.Find(Topic);
-        if (!State)
+        if (!Read.IsBound() || !Write.IsBound() || !Clock.IsBound() || Topic > EGHCoopTopic::Frontier) return nullptr;
+        if (auto* State = Host.Coop.Find(Topic))
         {
-            FGHCoopState Saved;
-            if (!Read.Execute(Host.Seed, Topic, Saved)) return nullptr;
-            Saved.StartClock(FDateTime::UtcNow().ToUnixTimestamp(), FPlatformTime::Seconds());
-            State = &Host.Coop.Add(Topic, MoveTemp(Saved));
+            C.Now = State->ServerTime();
+            return C.Now > 0 ? State : nullptr;
         }
-        C.Now = State->TimeAt(FPlatformTime::Seconds());
-        return State;
+        FGHCoopState Saved;
+        if (!Read.Execute(Host.Seed, Topic, Saved)) return nullptr;
+        const auto Tick = Clock.Execute();
+        if (Tick.Millis < 0) return nullptr;
+        Saved.StartClock(Tick, FDateTime::UtcNow().ToUnixTimestamp());
+        C.Now = Saved.TimeAt(Tick.Millis);
+        return C.Now > 0 ? &Host.Coop.Add(Topic, MoveTemp(Saved)) : nullptr;
     }
 
     bool Commit(FGHGalaxyHost& Host, EGHCoopTopic Topic, FGHCoopState& Live, FGHCoopState& Next,
@@ -28,6 +67,7 @@ namespace GH::Coop
         ++Next.Revision;
         Next.Updated = C.Now;
         if (!Write.Execute(Host.Seed, Topic, Next, Id, C, Effect, Record)) return false;
+        Next.bInterrupted = false;
         Next.Guild.Pending.Reset();
         Live = MoveTemp(Next);
         // 密令只回给提交者，直至本轮结束。其他操作只通知版本变化。
@@ -56,27 +96,21 @@ namespace GH::Coop
         return Commit(Host, EGHCoopTopic::Expedition, Live, Next, INDEX_NONE, C);
     }
 
-    static bool Advance(EGHCoopTopic Topic, FGHCoopState& S, int64 Now)
+    FGHCoopState* ReadCurrent(FGHGalaxyHost& Host, EGHCoopTopic Topic, FContext& C)
     {
-        switch (Topic)
-        {
-        case EGHCoopTopic::Expedition: return AdvanceExpedition(S.Expedition, Now);
-        case EGHCoopTopic::Guild: return AdvanceGuild(S.Guild, Now);
-        case EGHCoopTopic::Frontier: return AdvanceFrontier(S.Frontier, Now);
-        default: return false;
-        }
-    }
-
-    FGHCoopState* Synchronize(FGHGalaxyHost& Host, EGHCoopTopic Topic, FContext& C)
-    {
-        const bool bPublish = Topic == EGHCoopTopic::Frontier && !Host.Coop.Contains(Topic);
         auto* Live = Load(Host, Topic, C);
-        if (!Live) return nullptr;
-        if (Topic == EGHCoopTopic::Expedition && !FlushRescue(Host, *Live, C.Now)) return nullptr;
+        if (!Live)
+        {
+            if (Topic == EGHCoopTopic::Frontier) PublishFrontier(Host, nullptr);
+            return nullptr;
+        }
+        // 高频命中只在到期时复制状态。首次发现到期就提交，不等下一次主星定时器。
+        if (Topic == EGHCoopTopic::Expedition && !Live->bInterrupted &&
+            (!Live->Expedition.Deadline || C.Now < Live->Expedition.Deadline)) return Live;
 
         // 同一条路径处理空服到期和操作前补算。系统结算没有角色，不借用发起查询的玩家身份。
         auto Next = *Live;
-        if (Advance(Topic, Next, C.Now))
+        if (Next.Advance(Topic, C.Now))
         {
             Next.PendingRescue = {};
             FContext System;
@@ -87,7 +121,14 @@ namespace GH::Coop
                 return nullptr;
             }
         }
-        else if (bPublish) PublishFrontier(Host, &Live->Frontier);
+        else if (Topic == EGHCoopTopic::Frontier) PublishFrontier(Host, &Live->Frontier);
+        return Live;
+    }
+
+    FGHCoopState* Synchronize(FGHGalaxyHost& Host, EGHCoopTopic Topic, FContext& C)
+    {
+        auto* Live = ReadCurrent(Host, Topic, C);
+        if (Live && Topic == EGHCoopTopic::Expedition && !FlushRescue(Host, *Live, C.Now)) return nullptr;
         return Live;
     }
 }

@@ -176,11 +176,15 @@ bool FGHCharacterStoreTest::RunTest(const FString&)
         !GH::Home::LoadRegistry.Execute(Host->Seed, Registry) || Registry.Names.Num() != 2) return false;
 
     if (!Coop::Read.IsBound() || !Coop::Write.IsBound()) return false;
+    const Coop::FBootClock Tick{FGuid(1, 2, 3, 4), 1537};
     constexpr auto Guild = EGHCoopTopic::Guild;
     FGHCoopState Group;
     if (!Coop::Read.Execute(Host->Seed, Guild, Group)) return false;
     if (Step)
     {
+        if (!TestTrue(TEXT("重启后恢复原启动标识和毫秒计时原点"),
+            Group.Boot == Tick.Boot && Group.TimeAt(Tick.Millis) == 100 &&
+            Group.TimeAt(Tick.Millis + 999) == 100 && Group.TimeAt(Tick.Millis + 1000) == 101)) return false;
         const auto* Saved = Group.Guild.Find(Registry.Names[0]);
         if (!TestTrue(TEXT("专服重启换槽后，公会仓和流水跟随原角色"), Group.Revision == 2 && Saved &&
             Saved->Leader == Registry.Names[0] && Saved->Stock[Inventory::Plank] == 1 && Saved->EntryCount == 1 &&
@@ -243,7 +247,8 @@ bool FGHCharacterStoreTest::RunTest(const FString&)
             C.Me = Registry.Names[1];
             C.Planet = Owner.Planet;
             C.bHub = true;
-            C.Now = Group.Updated = 100;
+            Group.StartClock(Tick, 100);
+            C.Now = Group.Updated = Group.TimeAt(Tick.Millis);
             C.Action = uint8(Coop::EGuild::Create);
             Coop::FEffect Effect;
             if (Group.Revision || !Coop::ApplyGuild(Group.Guild, C, Effect).IsEmpty()) return false;

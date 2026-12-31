@@ -313,9 +313,9 @@ python3 Tests/verify_planets.py home 500 a2 --restore
 ### 银河协作与边境争夺
 
 - `Gameplay/Coop` 分开维护救援、公会和 F1 的规则。服务端从当前登录角色、星球和服务站构造操作上下文。击败贡献只由野外战斗提供，客户端无权指定事件、结算对象或资产增减。组织和战区都不持有家园产权。
-- 同一银河各世界共用专服进度。[协作运行时](../Source/GalaxyHavenGameplay/Private/Coop/GHCoopRuntime.cpp)按主题取当前时间与该主题存档时间的较大值作为起点，之后用单调时钟计时。主星定时器和玩家操作共用到期处理。一次击败的所有有效救援贡献合并提交。
+- 同一银河各世界共用专服进度。[协作运行时](../Source/GalaxyHavenGameplay/Private/Coop/GHCoopRuntime.cpp)按主题保存计时原点。[专服时钟](../Source/GalaxyHavenServer/Private/Players/GHBootClock.cpp)提供系统启动标识和开机毫秒数，同一次开机内按原点恢复。主星定时器、玩家操作、野外命中与击败共用到期处理。一次击败的所有有效救援贡献合并提交。
 - 星图提供独立的 C 至 F1 争夺航线。专服校验战区目标，只向各世界公开阶段和占领者。首道战术指令单独持久化，双方完成下令才公开本轮结果。
-- [协作存档](../Source/GalaxyHavenServer/Private/Players/GHCoopStore.cpp)在系统结算前将原版本、观测时间和救援席位写入独立到期库。重启时只补算与主库版本相符的记录。协作进度、个人收支、库存、钱包和[公会账目](../Source/GalaxyHavenServer/Private/Players/GHGuildLedger.cpp)在主库同一事务中提交。公会账目按固定公会编号和流水序号分页，专服根据当前成员身份确定可查的公会。
+- [协作存档](../Source/GalaxyHavenServer/Private/Players/GHCoopStore.cpp)在到期或贡献结算前将原版本、观测时间和救援席位写入独立到期库。重启时只补算与主库版本相符的记录。计时无法恢复时，先保留已确认的超时结果，未决战局退押金，未完成的救援关闭。中断处理只在主库提交，失败时仍按原档重试，避免把新系统时间当成旧战局的超时凭据。协作进度、个人收支、库存、钱包和[公会账目](../Source/GalaxyHavenServer/Private/Players/GHGuildLedger.cpp)在主库同一事务中提交。公会账目按固定公会编号和流水序号分页，专服根据当前成员身份确定可查的公会。
 
 ### P4 交互与可选采集委托
 

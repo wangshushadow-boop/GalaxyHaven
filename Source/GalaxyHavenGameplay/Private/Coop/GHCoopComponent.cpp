@@ -67,7 +67,7 @@ namespace GH::Coop
         auto* Host = FGHGalaxyHost::For(*PC->GetWorld());
         FContext C;
         if (!Host || !Identify(*Host, *PC, C) || !C.bResource) return 0;
-        const auto* Live = Load(*Host, EGHCoopTopic::Expedition, C);
+        const auto* Live = ReadCurrent(*Host, EGHCoopTopic::Expedition, C);
         return Live ? ActiveExpedition(Live->Expedition, C) : 0;
     }
 
@@ -76,7 +76,7 @@ namespace GH::Coop
         // 同一次击败只取一次结算时间，所有合格席位一起提交。失败时保留待补写的席位。
         auto* Host = FGHGalaxyHost::For(World);
         FContext C;
-        auto* Live = Host ? Load(*Host, EGHCoopTopic::Expedition, C) : nullptr;
+        auto* Live = Host ? ReadCurrent(*Host, EGHCoopTopic::Expedition, C) : nullptr;
         if (!Live) return;
         for (const auto& Hit : Hits)
         {

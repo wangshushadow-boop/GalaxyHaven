@@ -58,8 +58,12 @@ void AGHGalaxyGameState::PublishChart()
     Chart = MoveTemp(Next);
     if (const auto* Host = FGHGalaxyHost::For(*GetWorld()))
         if (const auto* State = Host->Coop.Find(EGHCoopTopic::Frontier);
-            State && (!State->Frontier.Until || State->TimeAt(FPlatformTime::Seconds()) < State->Frontier.Until))
-            Chart.UpdateFrontier(&State->Frontier);
+            State && !State->bInterrupted)
+        {
+            const int64 Now = State->ServerTime();
+            if (Now > 0 && (!State->Frontier.Until || Now < State->Frontier.Until))
+                Chart.UpdateFrontier(&State->Frontier);
+        }
     WorldCatalogs->Publish(Chart.Generation.PlanetId);
     if (auto* Store = GetWorld()->GetSubsystem<UGHDebugTuning>())
     {

@@ -83,6 +83,7 @@ namespace GH::Coop
 {
     GALAXYHAVENGAMEPLAY_API FString ApplyFrontier(FGHFrontier& State, const FContext& C, FEffect& Effect);
     GALAXYHAVENGAMEPLAY_API bool AdvanceFrontier(FGHFrontier& State, int64 Now);
+    void InterruptFrontier(FGHFrontier& Zone, int64 Observed, int64 Now);
     GALAXYHAVENGAMEPLAY_API void FilterFrontier(FGHFrontier& State, const FString& Me);
     void PublishFrontier(const FGHGalaxyHost& Host, const FGHFrontier* Zone);
 }

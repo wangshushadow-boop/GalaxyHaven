@@ -82,7 +82,7 @@ namespace GH::Coop
                 P.Line(TEXT("到保护区外，各参与击败一只野兽，可围攻同一只。倒地前须直接命中并在附近存活，完成后返回本站。"));
             else RuinPanel(P, S, S.bPartnerTurn == (Seat == 2));
         }
-        P.Line(TEXT("断线后可在期限内继续，离队或超时将结束双方本次救援，已获战利品保留。"), Muted);
+        P.Line(TEXT("断线后可在期限内继续。离队、超时或计时无法恢复时，双方本次救援结束，已获战利品保留。"), Muted);
         P.Button(TEXT("离队并中止救援"), A::Leave);
     }
 }

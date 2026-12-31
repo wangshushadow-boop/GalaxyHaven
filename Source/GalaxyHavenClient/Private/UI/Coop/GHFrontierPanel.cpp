@@ -85,7 +85,7 @@ namespace GH::Coop
         case R::Surrender: return TEXT("一方撤退");
         case R::Timeout: return TEXT("一方超时");
         case R::Draw: return TEXT("平局");
-        case R::Interrupted: return TEXT("双方超时");
+        case R::Interrupted: return TEXT("对战中断");
         default: return TEXT("");
         }
     }
@@ -110,7 +110,7 @@ namespace GH::Coop
         {
             P.Line(FString::Printf(TEXT("双人自愿参战，每人押 %d 星币。胜者领 %d 星币、控制 F1 共 %d 秒，败者损失押金。"),
                 Zone.Stake, 2 * Zone.Stake, Zone.OccupationSeconds));
-            P.Line(FString::Printf(TEXT("邀战 %d 秒内有效，双方均可取消。取消、平局或双方超时退还押金。开战后退出或单方超时判负。押金与奖金在此领取。"),
+            P.Line(FString::Printf(TEXT("邀战 %d 秒内有效，双方均可取消。取消、平局、双方超时或计时无法恢复时退还押金。开战后退出或单方超时判负。押金与奖金在此领取。"),
                 Zone.MatchSeconds));
             P.Line(FString::Printf(TEXT("应战即开战，每回合 %d 秒，关窗、离站或掉线均不停表，重连可续战。真实飞船、货物、家园及公共星球不受损。"),
                 Zone.TurnSeconds), Alert);
