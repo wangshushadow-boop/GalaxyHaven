@@ -89,6 +89,7 @@ void SGHPlanetView::ReleaseCamera()
     DismissPanel();
     ChangeTool({});
     InterruptInput(GH::Planet::EInputLoss::SwitchMode);
+    RangedFlash = RangedFlashDuration = 0.f;
     if (Walker.IsValid()) Walker->Hands().PreviewCarry(false);
     Pickup = GH::Interaction::FOption(GH::Interaction::EVerb::PickUp);
     Walker.Reset();

@@ -56,22 +56,24 @@ bool AGHBeast::Strike(AGHPlanetCharacter& Pawn, int32 Power, FGHImpactEvent& Eve
 void AGHBeast::CommitHit(AGHPlanetCharacter& Pawn, const gametools::combat::StrikeResult& Hit,
     FGHImpactEvent& Event, int32 DrainBp)
 {
+    // 登记贡献、吸血和倒地转换都可能触发同步回调，整次命中沿用同一份归属。
+    const FGHCombatSource Source(Pawn);
     Event.Damage(Hit);
     HitPoints = Hit.after.hp;
     const bool bPoison = Event.Source == EGHImpactSource::Poison;
     if (bPoison)
         ForceNetUpdate();
     else if (Hit.applied || Hit.absorbed)
-        RecordHit(Pawn, Hit.applied, Event.Source == EGHImpactSource::Arrow || Event.Source == EGHImpactSource::Firearm);
+        RecordHit(Source, Hit.applied, Event.Source == EGHImpactSource::Arrow || Event.Source == EGHImpactSource::Firearm);
 
     // 每个目标只按实扣生命取整。击败回调可能重入或清空攻击者动作，须先完成本击恢复。
     if (DrainBp && Hit.applied > 0 && Event.Source == EGHImpactSource::Melee &&
-        Event.bSword && Event.Matches(Pawn))
+        Event.bSword && Source.Current())
         Pawn.DrainHealth(Hit.applied, DrainBp);
     if (Hit.downed_now)
     {
         ClearPoison();
-        NotifyDefeat(Pawn, bPoison ? Event.ServerMs / 1000. : GetWorld()->GetTimeSeconds());
+        NotifyDefeat(Source, bPoison ? Event.ServerMs / 1000. : GetWorld()->GetTimeSeconds());
     }
 }
 
@@ -80,8 +82,9 @@ void AGHBeast::RangedHit(AGHPlanetCharacter& Pawn, FVector Point,
 {
     if (!HasAuthority() || Power < 0 || (Source != EGHImpactSource::Arrow && Source != EGHImpactSource::Firearm)) return;
     // 补算毒伤可能触发击败回调，必须先记录原射手及目标代次。
+    const FGHArrowSource Shooter(Pawn);
     auto Event = FGHImpactEvent::Contact(Pawn, *this, Source, Point, -Direction);
-    if (!SettleEffects() || !IsValid(&Pawn)) return;
+    if (!SettleEffects() || !Shooter.Get()) return;
     Event.Instance = ShotId;
     const double Now = GetWorld()->GetTimeSeconds();
     const bool bContinue = RangedEncounter == Encounter() && Now <= RangedChainUntil;
@@ -100,21 +103,21 @@ void AGHBeast::RangedHit(AGHPlanetCharacter& Pawn, FVector Point,
         };
         ApplyControl(Direction, Hits[Event.Tier]);
         if (Source == EGHImpactSource::Arrow && Effect.Kind == FGHArrowEffect::EKind::Poison &&
-            Effect.Valid() && Event.Matches(Pawn))
-            ApplyPoison(Pawn, Effect);
+            Effect.Valid() && Shooter.Get())
+            ApplyPoison(Shooter, Effect);
     }
     if (IsValid(&Pawn)) Pawn.Actions().PublishImpact(Event);
 }
 
-void AGHBeast::ApplyPoison(AGHPlanetCharacter& Shooter, const FGHArrowEffect& Effect)
+void AGHBeast::ApplyPoison(const FGHArrowSource& Shooter, const FGHArrowEffect& Effect)
 {
-    auto* Poison = Poisons.FindByPredicate([&](const FPoison& P) { return P.Source.Get() == &Shooter; });
+    auto* Poison = Poisons.FindByPredicate([&](const FPoison& P) { return P.Source == Shooter; });
     if (!Poison)
     {
         Poison = &Poisons.AddDefaulted_GetRef();
         Poison->Encounter = Encounter();
     }
-    Poison->Apply(FGHArrowSource(Shooter), Effect, GH::Archery::TimeMs(*GetWorld()), PoisonSerial);
+    Poison->Apply(Shooter, Effect, GH::Archery::TimeMs(*GetWorld()), PoisonSerial);
     GH::Archery::Schedule(*this, PoisonTimer, Poisons, &AGHBeast::AdvancePoison);
 }
 

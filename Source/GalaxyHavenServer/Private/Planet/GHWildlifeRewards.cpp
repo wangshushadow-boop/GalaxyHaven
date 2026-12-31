@@ -3,13 +3,13 @@
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Planet/GHHomeScene.h"
 
-void UGHWildlife::OnDirectHit(AGHWildBeast& Beast, AGHPlanetCharacter& Player)
+void UGHWildlife::OnDirectHit(AGHWildBeast& Beast, const FGHCombatSource& Player)
 {
     if (auto* Walker = FindWalker(Beast))
         FieldHunt.Record(Walker->Encounter, Beast, Player);
 }
 
-void UGHWildlife::OnDefeated(AGHWildBeast& Beast, AGHPlanetCharacter& Killer, double DefeatTime)
+void UGHWildlife::OnDefeated(AGHWildBeast& Beast, const FGHCombatSource& Killer, double DefeatTime)
 {
     auto* Walker = FindWalker(Beast);
     if (!Walker) return;

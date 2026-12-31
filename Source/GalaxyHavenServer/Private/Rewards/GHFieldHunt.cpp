@@ -3,20 +3,9 @@
 #include "Engine/World.h"
 #include "GameFramework/PlayerState.h"
 #include "Galaxy/GHWorldCatalogs.h"
-#include "Players/GHOnlineSession.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHWildBeast.h"
 #include "Rewards/GHQuestRewards.h"
-
-namespace
-{
-    UGHPlayerSession* FieldSession(AGHPlanetCharacter* Pawn, const UWorld* World)
-    {
-        if (!IsValid(Pawn) || Pawn->Health() <= 0) return nullptr;
-        return GH::Players::FindOnlineSession(Pawn, World);
-    }
-
-}
 
 void FGHFieldHunt::Start(const TOptional<FGHFieldHuntRules>& SceneRules)
 {
@@ -27,22 +16,20 @@ void FGHFieldHunt::Start(const TOptional<FGHFieldHuntRules>& SceneRules)
     LootSeed = (uint64(Seed.A) << 32) | Seed.B;
 }
 
-void FGHFieldHunt::Record(FEncounter& Encounter, const AGHWildBeast& Beast, AGHPlanetCharacter& Player) const
+void FGHFieldHunt::Record(FEncounter& Encounter, const AGHWildBeast& Beast, const FGHCombatSource& Player) const
 {
     if (!Rules || !Encounter.Generation || Encounter.Generation != Beast.Encounter()) return;
-    auto* Session = FieldSession(&Player, Beast.GetWorld());
-    if (!Session) return;
-    const auto& Quests = Session->State().Quest;
+    if (!FGHQuestRewards::FindRecipient(Player, Beast.GetWorld())) return;
+    const auto& Quests = Player.Session->State().Quest;
     const int32 Count = Quests.Entries.Num();
     const int32 Accepted = Quests.MatchingDefeat(EGHQuestKind::FieldHunt, Beast.MonsterId(), Count) ? Count : 0;
     const int64 Rescue = GH::Coop::ActiveEvent(Player);
     if (!Rescue && !Accepted) return;
 
-    const int32 Life = Player.Actions().Life();
-    const FContribution Hit{&Player, Life, Accepted, Beast.GetWorld()->GetTimeSeconds(), Session, Rescue};
+    const FContribution Hit{Player, Accepted, Beast.GetWorld()->GetTimeSeconds(), Rescue};
     auto* Current = Encounter.Contributions.FindByPredicate([&](const FContribution& Previous)
     {
-        return Previous.Pawn.Get() == &Player && Previous.Life == Life;
+        return Previous.Source == Player;
     });
     if (Current) *Current = Hit;
     else Encounter.Contributions.Add(Hit);
@@ -61,17 +48,16 @@ void FGHFieldHunt::Prune(FEncounter& Encounter, const AGHWildBeast* Beast, doubl
     const double CreditTime = DefeatPoint ? Now : FMath::Min(Now, Beast->NextPoisonTime().Get(Now));
     Encounter.Contributions.RemoveAllSwap([&](const FContribution& Hit)
     {
-        auto* Pawn = Hit.Pawn.Get();
-        auto* Session = Hit.Session.Get();
-        if (!Session || FieldSession(Pawn, Beast->GetWorld()) != Session ||
-            (!Hit.Rescue && !Session->State().Quest.MatchingDefeat(EGHQuestKind::FieldHunt, Beast->MonsterId(), Hit.Accepted))) return true;
+        const auto* Pawn = FGHQuestRewards::FindRecipient(Hit.Source, Beast->GetWorld());
+        if (!Pawn || (!Hit.Rescue && !Hit.Source.Session->State().Quest.MatchingDefeat(
+            EGHQuestKind::FieldHunt, Beast->MonsterId(), Hit.Accepted))) return true;
         // 只在击败时检查距离。有效期内短暂离开后返回仍算贡献。
-        return !Rules->HasCredit(Hit.Life, Pawn->Actions().Life(), Hit.LastHitTime, CreditTime,
+        return !Rules->HasCredit(Hit.Source.Actor.Life, Pawn->Actions().Life(), Hit.LastHitTime, CreditTime,
             DefeatPoint ? FVector::DistSquared(Pawn->GetActorLocation(), *DefeatPoint) : 0.);
     }, EAllowShrinking::No);
 }
 
-void FGHFieldHunt::Defeated(FEncounter& Encounter, const AGHWildBeast& Beast, AGHPlanetCharacter& Killer,
+void FGHFieldHunt::Defeated(FEncounter& Encounter, const AGHWildBeast& Beast, const FGHCombatSource& Killer,
     double DefeatTime, const UGHWorldCatalogs& Catalogs)
 {
     if (!Encounter.Generation || Encounter.Generation != Beast.Encounter() || Beast.Health() != 0 ||
@@ -83,34 +69,21 @@ void FGHFieldHunt::Defeated(FEncounter& Encounter, const AGHWildBeast& Beast, AG
     Encounter.Generation = 0;
     TArray<GH::Coop::FRescueHit, TInlineAllocator<2>> Rescuers;
     for (const auto& Hit : Hits)
-        if (Hit.Rescue) Rescuers.Add({Hit.Pawn.Get(), Hit.Rescue});
+        if (Hit.Rescue) Rescuers.Add({Hit.Source, Hit.Rescue});
     if (!Rescuers.IsEmpty()) GH::Coop::CreditDefeat(*Beast.GetWorld(), Rescuers);
     if (DefeatSerial == MAX_int32) return;
     const FDefeatEvent Event{EGHMonsterSite::Field, Beast.MonsterId(), Beast.Encounter(), ++DefeatSerial};
 
-    struct FBeneficiary
+    // 掉落与助攻共用命中时的归属。先合并击杀者自己的任务进度，救援写入后逐人复核。
+    const auto Grant = [&](const FGHCombatSource& Source, FDefeatEligibility Eligibility)
     {
-        UGHPlayerSession* Session;
-        int32 PlayerId;
-        FDefeatEligibility Eligibility;
+        const auto* Player = FGHQuestRewards::FindRecipient(Source, Beast.GetWorld());
+        if (!Player) return;
+        FGHQuestRewards::GrantDefeat(*Source.Session.Get(), Catalogs.Monsters(), Catalogs.Loot(),
+            Event, Player->GetPlayerState()->GetPlayerId(), Eligibility, LootSeed);
     };
-    TArray<FBeneficiary, TInlineAllocator<2>> Recipients;
-    if (auto* Session = FieldSession(&Killer, Beast.GetWorld()))
-        Recipients.Add({Session, Killer.GetPlayerState()->GetPlayerId(), {true, 0}});
+    const auto* KillerHit = Hits.FindByPredicate([&](const FContribution& Hit){ return Hit.Source == Killer; });
+    Grant(Killer, {true, KillerHit ? KillerHit->Accepted : 0});
     for (const auto& Hit : Hits)
-    {
-        if (!Hit.Accepted) continue;
-        const auto* Pawn = Hit.Pawn.Get();
-        auto* Match = Recipients.FindByPredicate([&](const FBeneficiary& Entry)
-        {
-            return Entry.Session == Hit.Session.Get();
-        });
-        if (Match) Match->Eligibility.Accepted = Hit.Accepted;
-        else Recipients.Add({Hit.Session.Get(), Pawn->GetPlayerState()->GetPlayerId(), {false, Hit.Accepted}});
-    }
-    for (const auto& Entry : Recipients)
-    {
-        FGHQuestRewards::GrantDefeat(*Entry.Session, Catalogs.Monsters(), Catalogs.Loot(),
-            Event, Entry.PlayerId, Entry.Eligibility, LootSeed);
-    }
+        if (Hit.Accepted && &Hit != KillerHit) Grant(Hit.Source, {false, Hit.Accepted});
 }

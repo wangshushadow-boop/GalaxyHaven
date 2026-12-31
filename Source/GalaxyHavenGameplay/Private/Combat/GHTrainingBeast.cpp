@@ -223,19 +223,14 @@ bool AGHTrainingBeast::CanReach(const AGHPlanetCharacter& Character) const
     return (!HasAuthority() || Brain) && HasSight(Character, GH::Debug::Read(GetWorld(),EGHParam::TrainingRangeCm));
 }
 
-AGHTrainingBeast::FParticipant::FParticipant(AGHPlanetCharacter& Character, bool bMeleeHit)
-    : Actor(Character), bMelee(bMeleeHit)
-{
-}
-
 AGHTrainingBeast::FParticipant::FPresence AGHTrainingBeast::FParticipant::Resolve(
     double At, const FVector* Center, double RangeSq) const
 {
     using namespace gametools::combat;
-    auto* Character = Actor.Current();
+    auto* Character = Credit.Current();
     if (!Character || !Character->IsPlayerControlled() || Character->Health() <= 0) return {};
 
-    const Contribution Hit{Actor.Life, Character->Actions().Life(), At, RangedUntil,
+    const Contribution Hit{Credit.Actor.Life, Character->Actions().Life(), At, RangedUntil,
         Center ? FVector::DistSquared(Character->GetActorLocation(), *Center) : 0., RangeSq, Deadline::Exclusive};
     const bool bRanged = qualifies_for_credit(Hit);
     if (!bRanged && !bMelee) return {};
@@ -250,9 +245,9 @@ void AGHTrainingBeast::ApplyControl(FVector, const FGHMeleeControl& Rules)
     StaggerUntil = Now + Rules.StaggerMs / 1000.;
 }
 
-void AGHTrainingBeast::RecordHit(AGHPlanetCharacter& Character, int32 Applied, bool bRanged)
+void AGHTrainingBeast::RecordHit(const FGHCombatSource& Source, int32 Applied, bool bRanged)
 {
-    const int32 Index = Participants.AddUnique(FParticipant{Character, !bRanged});
+    const int32 Index = Participants.AddUnique(FParticipant{Source, !bRanged});
     auto& Member = Participants[Index];
     if (bRanged)
     {
@@ -261,21 +256,21 @@ void AGHTrainingBeast::RecordHit(AGHPlanetCharacter& Character, int32 Applied, b
         Member.RangedUntil = (GH::Archery::TimeMs(*GetWorld()) + DurationMs) / 1000.;
     }
     else Member.bMelee = true;
-    UE_LOG(LogTemp, Verbose, TEXT("Training strike encounter=%d serial=%d applied=%d hp=%d down=%d"),
-        Generation, Character.Actions().AuthorityFrame().Serial, Applied, HitPoints, !HitPoints);
+    UE_LOG(LogTemp, Verbose, TEXT("Training strike encounter=%d applied=%d hp=%d down=%d"),
+        Generation, Applied, HitPoints, !HitPoints);
     ForceNetUpdate();
 }
 
-void AGHTrainingBeast::NotifyDefeat(AGHPlanetCharacter&, double DefeatTime)
+void AGHTrainingBeast::NotifyDefeat(const FGHCombatSource&, double DefeatTime)
 {
-    TArray<FGHActorIntent> Eligible;
+    TArray<FGHCombatSource> Eligible;
     // 贡献时限按致命伤时刻判断，控制权、生命代次和距离按结算现场复核。
     const double RewardSq = FMath::Square(GH::Debug::Read(GetWorld(), EGHParam::TrainReward));
     const FVector Center = GetActorLocation();
     for (const auto& Player : Participants)
     {
         const auto [Pawn, bRanged] = Player.Resolve(DefeatTime, &Center, RewardSq);
-        if (Pawn && (bRanged || CanReach(*Pawn))) Eligible.Add(Player.Actor);
+        if (Pawn && (bRanged || CanReach(*Pawn))) Eligible.Add(Player.Credit);
     }
     Participants.Reset();
     Targets.Reset();

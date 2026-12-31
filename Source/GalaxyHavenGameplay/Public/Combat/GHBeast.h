@@ -4,6 +4,7 @@
 #include "Combat/GHCombatTarget.h"
 #include "Combat/GHTrainingRules.h"
 #include "Engine/TimerHandle.h"
+#include "Combat/GHCombatSource.h"
 #include "GameFramework/Actor.h"
 #include "GHBeast.generated.h"
 
@@ -40,8 +41,8 @@ protected:
     void CommitHit(AGHPlanetCharacter& Pawn, const gametools::combat::StrikeResult& Hit,
         FGHImpactEvent& Event, int32 DrainBp = 0);
     virtual void ApplyControl(FVector Direction, const FGHMeleeControl& Rules) PURE_VIRTUAL(AGHBeast::ApplyControl, );
-    virtual void RecordHit(AGHPlanetCharacter& Character, int32 Applied, bool bRanged) PURE_VIRTUAL(AGHBeast::RecordHit, );
-    virtual void NotifyDefeat(AGHPlanetCharacter& Killer, double DefeatTime) PURE_VIRTUAL(AGHBeast::NotifyDefeat, );
+    virtual void RecordHit(const FGHCombatSource& Source, int32 Applied, bool bRanged) PURE_VIRTUAL(AGHBeast::RecordHit, );
+    virtual void NotifyDefeat(const FGHCombatSource& Killer, double DefeatTime) PURE_VIRTUAL(AGHBeast::NotifyDefeat, );
     UPROPERTY(Replicated) int32 HitPoints = 0;
     UPROPERTY(Replicated) int32 Generation = 1;
 
@@ -55,7 +56,7 @@ private:
     uint64 PoisonSerial = 0;
     FTimerHandle PoisonTimer;
     void AdvancePoison();
-    void ApplyPoison(AGHPlanetCharacter& Shooter, const FGHArrowEffect& Effect);
+    void ApplyPoison(const FGHArrowSource& Shooter, const FGHArrowEffect& Effect);
 
     double RangedChainUntil = 0.;
     int32 RangedEncounter = 0;

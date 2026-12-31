@@ -1,10 +1,9 @@
 #pragma once
 
 #include "Quest/GHQuestCatalog.h"
+#include "Combat/GHCombatSource.h"
 
-class AGHPlanetCharacter;
 class AGHWildBeast;
-class UGHPlayerSession;
 class UGHWorldCatalogs;
 
 // 世界持有击败序号和场景规则，每只兽单独持有本次生命的贡献。
@@ -12,11 +11,9 @@ class FGHFieldHunt
 {
     struct FContribution
     {
-        TWeakObjectPtr<AGHPlanetCharacter> Pawn;
-        int32 Life;
+        FGHCombatSource Source;
         int32 Accepted;
         double LastHitTime;
-        TWeakObjectPtr<UGHPlayerSession> Session;
         int64 Rescue; // 命中时锁定副本，新队伍不能继承旧伤害。
     };
 
@@ -36,9 +33,9 @@ public:
     void Start(const TOptional<FGHFieldHuntRules>& SceneRules);
     void Stop() { Rules.Reset(); }
     bool TracksAssists() const { return Rules.IsSet(); }
-    void Record(FEncounter& Encounter, const AGHWildBeast& Beast, AGHPlanetCharacter& Player) const;
+    void Record(FEncounter& Encounter, const AGHWildBeast& Beast, const FGHCombatSource& Player) const;
     void Prune(FEncounter& Encounter, const AGHWildBeast* Beast, double Now, TOptional<FVector> DefeatPoint = {}) const;
-    void Defeated(FEncounter& Encounter, const AGHWildBeast& Beast, AGHPlanetCharacter& Killer,
+    void Defeated(FEncounter& Encounter, const AGHWildBeast& Beast, const FGHCombatSource& Killer,
         double DefeatTime, const UGHWorldCatalogs& Catalogs);
 
 private:

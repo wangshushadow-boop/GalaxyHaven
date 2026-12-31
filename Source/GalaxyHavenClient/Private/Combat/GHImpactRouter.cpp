@@ -8,6 +8,7 @@
 #include "GameFramework/GameStateBase.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Combat/GHRangedComponent.h"
+#include <utility>
 
 void UGHImpactRouter::Blade(AGHPlanetCharacter& Pawn, const FGHActionView& View, FVector Base, FVector Tip)
 {
@@ -210,6 +211,15 @@ bool UGHImpactRouter::FCue::IsCurrent() const
         GH::Combat::Generation(Other.Get()) == Encounter;
 }
 
+UGHImpactRouter::FAimHints UGHImpactRouter::TakeAimHints(AGHPlanetCharacter& Pawn)
+{
+    // 离开地表视角期间可能换控或复活。只消费该角色当前控制期的个人提示。
+    auto* Source = Sources.Find(&Pawn);
+    if (!Source) return {};
+    const auto Hints = std::exchange(Source->Hints, {});
+    return Source->Epoch.Matches(Pawn) ? Hints : FAimHints{};
+}
+
 void UGHImpactRouter::Receive(AGHPlanetCharacter& Pawn, const FGHImpactEvent& Event)
 {
     if (Pawn.GetWorld()!=GetWorld() || GetWorld()->GetNetMode()!=NM_Client) return;
@@ -312,7 +322,7 @@ void UGHImpactRouter::Present(AGHPlanetCharacter& Pawn, const FGHImpactEvent& E,
     if (E.Outcome==O::Miss)
     {
         ++Counts.Misses;
-        if (bLocal && E.Reason==EGHMissReason::Range) bTooFar = true;
+        if (bLocal && E.Reason==EGHMissReason::Range) Source.Hints.bTooFar = true;
         return;
     }
     const bool bIncoming = E.Source==EGHImpactSource::Counter;
@@ -332,7 +342,12 @@ void UGHImpactRouter::Present(AGHPlanetCharacter& Pawn, const FGHImpactEvent& E,
     if (!bIncoming)
     {
         ++Counts.Hits;
-        if (bLocal) ++Counts.LocalHits;
+        if (bLocal)
+        {
+            ++Counts.LocalHits;
+            if (E.Source==EGHImpactSource::Arrow) Source.Hints.bArrow = true;
+            if (E.Source==EGHImpactSource::Firearm) Source.Hints.bFirearm = true;
+        }
         if (Stop>0 && !bRangedHit && E.EventSeq>Source.Sequence)
         {
             Source.Press = E.OriginPress;
@@ -371,16 +386,10 @@ void UGHImpactRouter::Present(AGHPlanetCharacter& Pawn, const FGHImpactEvent& E,
 
     AActor* Target = bIncoming ? static_cast<AActor*>(&Pawn) : Other;
     const FVector Point = Target->GetActorTransform().TransformPosition(E.LocalPoint);
-    if (bLocal && E.Source==EGHImpactSource::Arrow)
-    {
-        bArrow = true; // 本机箭声由原准星提示统一触发
-    }
-    else
-    {
-        if (bLocal && E.Source==EGHImpactSource::Firearm) bFirearm = true;
+    // 本机箭声随准星提示一起消费。
+    if (!bLocal || E.Source!=EGHImpactSource::Arrow)
         Sound(bGuard ? (E.Outcome==O::GuardBroken ? EAudio::Break : EAudio::Block) :
             bRangedHit ? EAudio::Ranged : E.bSword ? EAudio::Slice : EAudio::Punch,Point,Grade,bLocal);
-    }
     if (bLocal && bFresh && OnImpactShake.IsBound())
     {
         FGHImpactShake Shake;

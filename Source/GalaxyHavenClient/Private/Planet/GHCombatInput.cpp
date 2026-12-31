@@ -158,15 +158,14 @@ void SGHPlanetView::UpdateAimFeedback(float DeltaSeconds)
     if (auto* FX = Walker->GetWorld()->GetSubsystem<UGHImpactRouter>())
     {
         // 箭可能在换枪后才命中，以服务端回执区分来源，锁定本次提示的时长。
-        const bool bArrowHit = FX->TakeArrow();
-        const bool bFirearmHit = FX->TakeFirearm();
-        if (bArrowHit) BowSound(EBowSound::Hit);
-        if (bArrowHit || bFirearmHit)
+        const auto Hints = FX->TakeAimHints(*Walker.Get());
+        if (Hints.bArrow) BowSound(EBowSound::Hit);
+        if (Hints.bArrow || Hints.bFirearm)
         {
-            const auto Id = bFirearmHit ? EGHParam::FirearmHitMs : EGHParam::BowHitMs;
+            const auto Id = Hints.bFirearm ? EGHParam::FirearmHitMs : EGHParam::BowHitMs;
             RangedFlash = RangedFlashDuration = float(GH::Debug::Read(Walker->GetWorld(),Id) * .001);
         }
-        if (FX->TakeTooFar()) NotifyMelee(INVTEXT("靠近后出招"));
+        if (Hints.bTooFar) NotifyMelee(INVTEXT("靠近后出招"));
     }
 }
 

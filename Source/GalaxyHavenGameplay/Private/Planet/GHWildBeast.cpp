@@ -139,35 +139,37 @@ FGHCounterInput AGHWildBeast::CounterInput() const
     return {AttackPower, {}};
 }
 
-void AGHWildBeast::NotifyDefeat(AGHPlanetCharacter& Killer, double DefeatTime)
+void AGHWildBeast::NotifyDefeat(const FGHCombatSource& Killer, double DefeatTime)
 {
     SetPhase(EGHWildPhase::Down);
     Defeated.ExecuteIfBound(*this, Killer, DefeatTime);
 }
 
-void AGHWildBeast::RecordHit(AGHPlanetCharacter& Character, int32 Applied, bool bRanged)
+void AGHWildBeast::RecordHit(const FGHCombatSource& Source, int32 Applied, bool bRanged)
 {
+    auto* Character = Source.Current();
+    if (!Character) return;
     if (HitPoints)
     {
         bReconsiderTactic = true;
         // 预警和收招保留已经锁定的目标。远程开战后，近战补刀也会推迟回血。
         if (CurrentPhase == EGHWildPhase::Roam || CurrentPhase == EGHWildPhase::Return ||
-            (bRanged && CurrentPhase == EGHWildPhase::Chase && !FocusedOn(&Character, Character.Actions().Life())))
-            SetPhase(EGHWildPhase::Chase, &Character);
+            (bRanged && CurrentPhase == EGHWildPhase::Chase && !FocusedOn(Character, Character->Actions().Life())))
+            SetPhase(EGHWildPhase::Chase, Character);
         else ForceNetUpdate();
         if (bRanged || HealAfter)
         {
             const double Now = GetWorld()->GetTimeSeconds();
-            if (bRanged && FocusedOn(&Character, Character.Actions().Life()))
+            if (bRanged && FocusedOn(Character, Character->Actions().Life()))
             {
-                LastKnown = Character.GetActorLocation();
+                LastKnown = Character->GetActorLocation();
                 ProvokedUntil = Now + GH::Debug::Read(GetWorld(), EGHParam::WildProvokedMs) * .001;
             }
             HealAfter = Now + GH::Debug::Read(GetWorld(), EGHParam::WildHealDelayMs) * .001;
         }
     }
     // 致命直击也先登记贡献。毒伤不经过 RecordHit，不能借每跳伤害刷新贡献。
-    if (Applied > 0) DirectHit.ExecuteIfBound(*this, Character);
+    if (Applied > 0) DirectHit.ExecuteIfBound(*this, Source);
     UE_LOG(LogTemp, Display, TEXT("Wild hit id=%d generation=%d applied=%d hp=%d down=%d"),
         Number, Generation, Applied, HitPoints, !HitPoints);
 }

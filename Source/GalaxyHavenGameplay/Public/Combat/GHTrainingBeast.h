@@ -1,7 +1,6 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Action/GHActorIntent.h"
 #include "Combat/GHBeast.h"
 #include "Combat/GHTrainingRules.h"
 #include "Combat/GHMonsterCatalog.h"
@@ -34,7 +33,7 @@ public:
     virtual FGHCounterInput CounterInput() const override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
 
-    DECLARE_MULTICAST_DELEGATE_TwoParams(FOnDefeated, AGHTrainingBeast&, const TArray<FGHActorIntent>&);
+    DECLARE_MULTICAST_DELEGATE_TwoParams(FOnDefeated, AGHTrainingBeast&, const TArray<FGHCombatSource>&);
     static FOnDefeated Defeated;
 
     // 表现订阅方只在客户端模块中注册，不在专用服构建模型。
@@ -52,8 +51,8 @@ private:
     friend struct FGHBeastCondition;
     static EGHResult SpawnNear(AGHPlanetCharacter& Character, int32 Id, int32 InitialEncounter, AGHTrainingBeast*& OutBeast);
     bool TickBrain(float DeltaSeconds);
-    virtual void RecordHit(AGHPlanetCharacter& Character, int32 Applied, bool bRanged) override;
-    virtual void NotifyDefeat(AGHPlanetCharacter& Killer, double DefeatTime) override;
+    virtual void RecordHit(const FGHCombatSource& Source, int32 Applied, bool bRanged) override;
+    virtual void NotifyDefeat(const FGHCombatSource& Killer, double DefeatTime) override;
     virtual void ApplyControl(FVector Direction, const FGHMeleeControl& Rules) override;
     double StaggerUntil = 0.;
     void SensePlayers();
@@ -77,8 +76,7 @@ private:
     TWeakObjectPtr<AGHPlanetCharacter> Focus;
     struct FParticipant
     {
-        FParticipant(AGHPlanetCharacter& Character, bool bMeleeHit);
-        FGHActorIntent Actor;
+        FGHCombatSource Credit;
         // 同一控制期的同一生命只登记一次。近战须持续在场，弓箭和枪械按远程命中时限保留。
         bool bMelee;
         double RangedUntil = 0.;
@@ -91,7 +89,7 @@ private:
         FPresence Resolve(double At, const FVector* Center = nullptr, double RangeSq = 0.) const;
         bool operator==(const FParticipant& Other) const
         {
-            return Actor == Other.Actor;
+            return Credit == Other.Credit;
         }
     };
     TArray<FParticipant> Participants;

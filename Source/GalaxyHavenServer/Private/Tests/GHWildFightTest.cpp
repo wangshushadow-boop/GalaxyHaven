@@ -15,6 +15,7 @@
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHWildBeast.h"
+#include "Combat/GHCombatSource.h"
 #include "TimerManager.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHWildFightTest, "GalaxyHaven.Server.WildFight",
@@ -383,18 +384,19 @@ bool FGHWildFightTest::RunTest(const FString&)
             auto* Poisoned = World->SpawnActor<AGHWildBeast>(Bottom + FVector(500,0,0), FRotator::ZeroRotator);
             if (!TestNotNull(TEXT("创建毒箭目标"), Poisoned)) return false;
             int32 Defeats = 0, DirectHits = 0;
-            AGHPlanetCharacter* Winner = nullptr;
+            FGHActorIntent Winner;
             ON_SCOPE_EXIT
             {
                 Poisoned->DirectHit.Unbind();
                 Poisoned->Defeated.Unbind();
                 Poisoned->Destroy();
             };
-            Poisoned->DirectHit.BindLambda([&](AGHWildBeast&, AGHPlanetCharacter&) { ++DirectHits; });
-            Poisoned->Defeated.BindLambda([&](AGHWildBeast&, AGHPlanetCharacter& Killer, double)
+            Poisoned->DirectHit.BindLambda([&](AGHWildBeast&, const FGHCombatSource&) { ++DirectHits; });
+            Poisoned->Defeated.BindLambda([&](AGHWildBeast&, const FGHCombatSource& Killer, double)
             {
                 ++Defeats;
-                Winner = &Killer;
+                Winner = Killer.Actor;
+                TestTrue(TEXT("无玩家会话的测试角色可击败野兽但不能获得收益"), !Killer.Recipient());
             });
             const FGHArrowEffect Poison{FGHArrowEffect::EKind::Poison, 3, 3000, 1000, 2};
             int32 Shot = 0;
@@ -411,7 +413,7 @@ bool FGHWildFightTest::RunTest(const FString&)
                 Poisoned->HealAfter.Reset();
                 Poisoned->SetPhase(P::Roam);
                 DirectHits = Defeats = 0;
-                Winner = nullptr;
+                Winner = {};
             };
             const auto Idle = [&]
             {
@@ -459,7 +461,7 @@ bool FGHWildFightTest::RunTest(const FString&)
             At(2002);
             Shoot(*Second, Full);
             Poisoned->AdvancePoison();
-            TestTrue(TEXT("毒跳先于下一支致命箭结算，不补记贡献或重复击败"), DirectHits == 2 && Defeats == 1 && Winner == Player &&
+            TestTrue(TEXT("毒跳先于下一支致命箭结算，不补记贡献或重复击败"), DirectHits == 2 && Defeats == 1 && Winner.Current() == Player &&
                 Poisoned->Phase() == P::Down && !Poisoned->Health() && Idle());
 
             ResetTarget();
@@ -488,7 +490,7 @@ bool FGHWildFightTest::RunTest(const FString&)
                 GH::Archery::Trace(*Second, RayStart, Ray, 800., 40., Distance) == Poisoned && !Defeats);
             auto* FirstAlive = GH::Archery::TraceShot(SecondSource, {}, RayStart, Ray, 800., 40., Distance, Surface);
             TestTrue(TEXT("按实例顺序毒死前排后重查射线，后排才是首个有效目标"),
-                FirstAlive == Other && !Surface.bBlockingHit && Winner == Player && Defeats == 1 && DirectHits == 4 && Idle());
+                FirstAlive == Other && !Surface.bBlockingHit && Winner.Current() == Player && Defeats == 1 && DirectHits == 4 && Idle());
 
             // 单目标、双来源每秒各一跳，仅测专服唤醒、结算和重新排期。
             ResetTarget();
@@ -497,8 +499,8 @@ bool FGHWildFightTest::RunTest(const FString&)
             for (int32 I = 0; I < 100; ++I)
             {
                 At(0);
-                Poisoned->ApplyPoison(*Player, Poison);
-                Poisoned->ApplyPoison(*Second, Poison);
+                Poisoned->ApplyPoison(FGHArrowSource(*Player), Poison);
+                Poisoned->ApplyPoison(FGHArrowSource(*Second), Poison);
                 At(1001);
                 const double Begin = FPlatformTime::Seconds();
                 Poisoned->AdvancePoison();
@@ -520,6 +522,25 @@ bool FGHWildFightTest::RunTest(const FString&)
             TestTrue(TEXT("失控前结清双方旧跳，只撤销离场者同刻及以后的伤害"),
                 Full - Poisoned->Health() == 8 && Poisoned->Poisons.Num() == 1 && DamageAt(2001) == 11 &&
                 DamageAt(3000) == 11 && Idle() && DirectHits == 2);
+
+            // 在致命直击登记后、击败通知前重绑，不能按回调返回时的控制者补全击杀归属。
+            for (auto* NextOwner : {Controller, SecondController})
+            {
+                ResetTarget();
+                const FGHActorIntent Original(*Player);
+                Poisoned->DirectHit.BindLambda([&, NextOwner](AGHWildBeast&, const FGHCombatSource& Source)
+                {
+                    ++DirectHits;
+                    TestTrue(TEXT("直击保留原操作者"), Source.Current() == Player);
+                    Controller->UnPossess();
+                    NextOwner->Possess(Player);
+                });
+                TestTrue(NextOwner == Controller ? TEXT("同人重绑不恢复击杀资格") : TEXT("新接管者不继承击杀资格"),
+                    Hit(*Poisoned, Full, EGHImpactSource::Melee) && FGHActorIntent::From(NextOwner).Current() == Player &&
+                    Player->Actions().Life() == Original.Life && Winner == Original && !Winner.Current() &&
+                    !Poisoned->Health() && Poisoned->Phase() == P::Down && DirectHits == 1 && Defeats == 1);
+            }
+            Controller->Possess(Player);
         }
         UGHWildlife::FWalker Pit;
         Pit.Beast = Other;

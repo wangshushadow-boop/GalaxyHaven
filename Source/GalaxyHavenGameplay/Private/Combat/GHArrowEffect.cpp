@@ -20,13 +20,13 @@ bool FGHArrowEffect::Valid() const
 }
 
 FGHArrowSource::FGHArrowSource(AGHPlanetCharacter& Character)
-    : Actor(Character), Session(Character.ArrowSession)
+    : Shooter(Character), Session(Character.ArrowSession)
 {
 }
 
 AGHPlanetCharacter* FGHArrowSource::Get() const
 {
-    auto* Player = Actor.Current();
+    auto* Player = Shooter.Current();
     return Player && Player->ArrowSession == Session &&
         Player->Health() > 0 && Player->IsPlayerControlled() ? Player : nullptr;
 }

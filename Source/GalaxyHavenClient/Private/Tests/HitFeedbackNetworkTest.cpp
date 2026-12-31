@@ -379,6 +379,8 @@ namespace GH::HitFeedbackTests
                 Event.ServerMs = FMath::FloorToInt64(1000.*World->GetGameState()->GetServerWorldTimeSeconds());
                 Event.Applied = 10;
                 const auto Baseline = Router->Stats();
+                const auto Empty = [](const auto& Hints){ return !Hints.bArrow && !Hints.bFirearm && !Hints.bTooFar; };
+                Router->TakeAimHints(*Local);
                 auto Late = Event;
                 Late.EventSeq = MAX_int64;
                 Late.Control = 0;
@@ -391,18 +393,41 @@ namespace GH::HitFeedbackTests
                 const bool bQueued = Router->Pending.Num() == Waiting + 1;
                 Event.Encounter = ++Probe->Generation;
                 Router->Tick(0.f);
-                const bool bIgnored = bQueued && Router->Pending.Num() == Waiting && !Reactions &&
+                const bool bIgnored = bQueued && Router->Pending.Num() == Waiting && !Reactions && Empty(Router->TakeAimHints(*Local)) &&
                     Counts.Stale == Baseline.Stale + 3 && Counts.LocalHits == Baseline.LocalHits &&
                     Counts.Numbers == Baseline.Numbers && Counts.AttackShakes == Baseline.AttackShakes;
 
-                UGHImpactRouter::FSource Source;
-                Router->Present(*Local,Event,Source);
+                Event.EventSeq = MAX_int64 - 3;
+                Router->Receive(*Local,Event);
                 ++Probe->Generation;
-                Router->Present(*Local,Event,Source);
+                ++Event.EventSeq;
+                Router->Receive(*Local,Event);
                 Router->OnTargetReaction.Remove(Handle);
+                Event.Encounter = Probe->Generation;
+                Event.Source = EGHImpactSource::Firearm;
+                ++Event.EventSeq;
+                Router->Receive(*Local,Event);
+                Event.Source = EGHImpactSource::Melee;
+                Event.Outcome = EGHImpactOutcome::Miss;
+                Event.Reason = EGHMissReason::Range;
+                ++Event.EventSeq;
+                Router->Receive(*Local,Event);
                 Probe->Destroy();
                 if (!bIgnored) return Fail(TEXT("公开、错控或等待目标复制的旧命中触发个人反馈"));
                 if (Reactions!=1) return Fail(TEXT("非兽目标未响应命中或重播了旧代反馈"));
+                if (!Empty(Router->TakeAimHints(*Peer.Get()))) return Fail(TEXT("旁观角色取走本人提示"));
+                const auto Hints = Router->TakeAimHints(*Local);
+                if (!Hints.bArrow || !Hints.bFirearm || !Hints.bTooFar || !Empty(Router->TakeAimHints(*Local)))
+                    return Fail(TEXT("本人弓枪与过远提示未合并或重复消费"));
+                // 模拟在轨道视角收到提示，回到地表取出前已经重控或复活。
+                auto& Source = Router->Sources.FindChecked(Local);
+                for (const auto Old : {FGHActionEpoch(Event.Control+1,Event.Life), FGHActionEpoch(Event.Control,Event.Life-1)})
+                {
+                    TGuardValue<FGHActionEpoch> Restore(Source.Epoch, Old);
+                    Source.Hints = Hints;
+                    if (!Empty(Router->TakeAimHints(*Local))) return Fail(TEXT("重控或复活后误播旧提示"));
+                }
+                if (!Empty(Router->TakeAimHints(*Local))) return Fail(TEXT("失效提示未清理"));
                 return true;
             }
             Step = EStep::Soak;

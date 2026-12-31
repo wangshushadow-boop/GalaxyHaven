@@ -732,7 +732,11 @@ bool FGHTraversalTest::RunTest(const FString&)
             View->Tick(Geo,Now,.1f);
             const bool bAutoManage = View->Camera.bAutoManage;
             const bool bClientView = View->Camera.bClientView;
+            View->RangedFlash = View->RangedFlashDuration = .5f;
+            View->NotifyMelee(INVTEXT("靠近后出招"));
             View->LeaveHome();
+            if (View->RangedFlash || View->RangedFlashDuration || View->MeleeNoticeUntil)
+                return Fail(TEXT("解绑后残留命中准星或距离提示"));
             if (PC->GetViewTarget() != Other || PC->bAutoManageActiveCameraTarget != bAutoManage ||
                 PC->PlayerCameraManager->bClientSimulatingViewTarget != bClientView)
                 return Fail(TEXT("退出时覆盖了外部镜头或未恢复 UE 视角设置"));

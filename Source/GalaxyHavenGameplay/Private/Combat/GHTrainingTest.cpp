@@ -435,22 +435,28 @@ bool FGHTrainingTest::RunTest(const FString&)
             Beast->Focus.Get() == Walker && Beast->Participants.IsEmpty() && Beast->Counterattacks() == 0);
         TestTrue(TEXT("无按压编号或旧编号不能凭空起招"), !Release(19) && !Release(61) &&
             !Release(60) && Walker->Actions().Current() == EGHMotion::Idle && Beast->Health() == 120);
+        TestTrue(TEXT("未知编号不授予也不回退到默认技能"), !Walker->GrantSkill(0) && !Walker->TryDash(0) &&
+            !Walker->KnowsDash(0) && Walker->Stamina() == 100);
+        TestTrue(TEXT("未学拒绝，学习只授予一次"), !Walker->TryDash(DefaultDash) && Walker->GrantSkill(DefaultDash) &&
+            !Walker->GrantSkill(DefaultDash) && Walker->KnowsDash(DefaultDash));
+        const AGHTrainingBeast::FParticipant Prior{FGHCombatSource(*Walker), true};
+        FGHSessionSnapshot Saved;
+        Session->ReleasePlayer(Saved);
+        Saved.Journal.Skills.RecordLearning(DefaultDash);
+        Session->RestorePlayer(MoveTemp(Saved));
+        TestTrue(TEXT("同一角色换绑会话后旧预警失效，新命中仍能成为反击目标"),
+            Prior.Credit.Actor.Current() == Walker && !Prior.Resolve(World->GetTimeSeconds()).Character &&
+            AGHTrainingBeast::FParticipant{FGHCombatSource(*Walker), true}.Resolve(World->GetTimeSeconds()).Character == Walker);
+        Player->UnPossess();
+        Player->Possess(Walker);
+        Walker->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+        // 只对本次接管后的实际命中发出预警，旧控制期的反击不能用于验证疾步闪避。
         TestTrue(TEXT("一次命中，重复请求不得再次扣血"), Tap(14) && !Release(14) &&
             Beast->Health() == 100 && Beast->Encounter() == 1);
         TestTrue(TEXT("受击后进入预警"), Until(Phase::Windup));
         Advance(7);
         TestTrue(TEXT("预警阶段不提前结算"), Beast->Phase() == Phase::Windup && Walker->Health() == 100);
-        TestTrue(TEXT("未知编号不授予也不回退到默认技能"), !Walker->GrantSkill(0) && !Walker->TryDash(0) &&
-            !Walker->KnowsDash(0) && Walker->Stamina() == 100);
-        TestTrue(TEXT("未学拒绝，学习只授予一次"), !Walker->TryDash(DefaultDash) && Walker->GrantSkill(DefaultDash) &&
-            !Walker->GrantSkill(DefaultDash) && Walker->KnowsDash(DefaultDash));
-        Player->UnPossess();
-        FGHSessionSnapshot Saved;
-        Session->ReleasePlayer(Saved);
-        Saved.Journal.Skills.RecordLearning(DefaultDash);
-        Session->RestorePlayer(MoveTemp(Saved));
-        Player->Possess(Walker);
-        Walker->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+        Moves.Clear();
         TestTrue(TEXT("重绑使用技能簿内的疾步"), Session->State().Skills.Knows(DefaultDash) &&
             Walker->KnowsDash(DefaultDash) && Walker->TryDash(DefaultDash) &&
             Frame.SkillId == DefaultDash && Frame.DurationMs == 250 && Walker->DashCooldownMs(DefaultDash) > 0 &&
@@ -578,7 +584,7 @@ bool FGHTrainingTest::RunTest(const FString&)
             TGuardValue<TObjectPtr<AGHTrainingBeast>> SwapTarget(Camp->Beast, Distant);
             int32 Defeats = 0, Awards = 0;
             const auto Handle = AGHTrainingBeast::Defeated.AddLambda([&](AGHTrainingBeast& Target,
-                const TArray<FGHActorIntent>& Members)
+                const TArray<FGHCombatSource>& Members)
             {
                 if (&Target == Distant)
                 {
@@ -720,7 +726,7 @@ bool FGHTrainingTest::RunTest(const FString&)
         };
         const auto Counter = [&]
         {
-            Beast->Warned.Emplace(*Walker, true);
+            Beast->Warned.Add({FGHCombatSource(*Walker), true});
             const int32 Volley = Beast->Counterattacks() + 1;
             Beast->Retaliate();
             Beast->Retaliate();
@@ -790,7 +796,7 @@ bool FGHTrainingTest::RunTest(const FString&)
         TestTrue(TEXT("破防致命优先倒地，清除反击且实际只扣一血"), !Walker->RiposteReady() && Moves.LastCounter().bDowned &&
             !Moves.LastCounter().bStaggered && Moves.LastCounter().Applied == 1 && Walker->Stamina() == 0 &&
             Moves.Current() == M::Idle && !Moves.StartTraining(M::Guard, *Beast));
-        Beast->Warned.Emplace(*Walker, true);
+        Beast->Warned.Add({FGHCombatSource(*Walker), true});
         Walker->ReturnToLanding();
         Walker->ReturnToLanding();
         Beast->Retaliate();
@@ -826,7 +832,7 @@ bool FGHTrainingTest::RunTest(const FString&)
                 return Store->Apply(Batch,false).Ok();
             };
             Beast->Participants.Reset();
-            Beast->Participants.Emplace(*Walker, true);
+            Beast->Participants.Add({FGHCombatSource(*Walker), true});
             Beast->SensePlayers();
             Beast->StartWarning();
             TestTrue(TEXT("预警中修改护甲"),Set(EGHParam::ArmorDefense,5));
@@ -1010,7 +1016,7 @@ bool FGHTrainingTest::RunTest(const FString&)
             const auto& Roots = Movement->CurrentRootMotion.PendingAddRootMotionSources;
             const int32 RootCount = Roots.Num();
             const auto Hook = AGHTrainingBeast::Defeated.AddLambda([&](AGHTrainingBeast& Target,
-                const TArray<FGHActorIntent>& Members)
+                const TArray<FGHCombatSource>& Members)
             {
                 if (&Target != Beast) return;
                 TestTrue(TEXT("击败资格属于出手时的控制者"), Members.Num() == 1 && Members[0].Current() == Walker);
@@ -1049,19 +1055,19 @@ bool FGHTrainingTest::RunTest(const FString&)
             Frame.Serial == MAX_int32 && !Moves.Swing.Serial);
         auto* Replacement = World->SpawnActor<APlayerController>();
         if (!TestNotNull(TEXT("接管同一角色的控制器"), Replacement)) return false;
-        const AGHTrainingBeast::FParticipant Original(*Walker, true);
+        const AGHTrainingBeast::FParticipant Original{FGHCombatSource(*Walker), true};
         Player->UnPossess();
         Replacement->Possess(Walker);
         TestTrue(TEXT("无会话的控制器不能继承技能和冷却"), !Walker->HasSkill(DefaultDash) &&
             !Walker->DashCooldownMs(DefaultDash) && !Walker->RollCooldown());
         TestTrue(TEXT("新控制器不继承原玩家的命中贡献和预警"),
             Walker->GetController() == Replacement && !Original.Resolve(World->GetTimeSeconds()).Character &&
-            !(Original == AGHTrainingBeast::FParticipant(*Walker, true)));
+            !(Original == AGHTrainingBeast::FParticipant{FGHCombatSource(*Walker), true}));
         Replacement->UnPossess();
         Replacement->Destroy();
         Player->Possess(Walker);
         TestTrue(TEXT("原玩家重新接管也不恢复旧贡献"), !Original.Resolve(World->GetTimeSeconds()).Character &&
-            AGHTrainingBeast::FParticipant(*Walker, true).Resolve(World->GetTimeSeconds()).Character == Walker);
+            AGHTrainingBeast::FParticipant{FGHCombatSource(*Walker), true}.Resolve(World->GetTimeSeconds()).Character == Walker);
 
         const int32 LastEncounter = Beast->Encounter();
         {

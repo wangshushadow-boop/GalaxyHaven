@@ -2,7 +2,6 @@
 
 #include "Combat/GHImpactEvent.h"
 #include "Subsystems/WorldSubsystem.h"
-#include <utility>
 #include "GHImpactRouter.generated.h"
 
 namespace GH::HitFeedbackTests { struct FRun; }
@@ -66,9 +65,11 @@ public:
     FOnTargetReaction OnTargetReaction;
     float ComfortScale() const;
     FText CycleComfort();
-    bool TakeArrow() { return std::exchange(bArrow,false); }
-    bool TakeFirearm() { return std::exchange(bFirearm,false); }
-    bool TakeTooFar() { return std::exchange(bTooFar,false); }
+    struct FAimHints
+    {
+        bool bArrow = false, bFirearm = false, bTooFar = false;
+    };
+    FAimHints TakeAimHints(AGHPlanetCharacter& Pawn);
     FString Summary() const;
     const FGHImpactStats& Stats() const { return Counts; }
 
@@ -161,6 +162,7 @@ private:
     struct FSource
     {
         FGHActionEpoch Epoch;
+        FAimHints Hints;
         int64 Last = 0;
         uint64 Mask[2]{};
         bool Accept(int64 Sequence);
@@ -191,7 +193,6 @@ private:
     const FSample* SelectedSample() const;
     float ClosestGap(const FSample& Sample, int32& Offset) const;
     FGHImpactStats Counts;
-    bool bArrow = false, bFirearm = false, bTooFar = false;
     int32 Comfort = 0;
     int64 LastSeq = 0, LastAge = 0;
     int32 LastDamage = 0;

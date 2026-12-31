@@ -56,16 +56,16 @@ namespace GH::Coop
         return Snapshot;
     }
 
-    static const AGHInventoryPlayerController* RescueController(const AActor* Player)
+    static const AGHInventoryPlayerController* RescueController(const FGHCombatSource& Player)
     {
-        const auto* Pawn = Cast<AGHPlanetCharacter>(Player);
+        const auto* Pawn = Player.Recipient();
         const auto* PC = Pawn ? Cast<AGHInventoryPlayerController>(Pawn->GetController()) : nullptr;
         return PC && PC->GetPawn() == Pawn && PC->GetNetMode() == NM_DedicatedServer ? PC : nullptr;
     }
 
-    int64 ActiveEvent(const AActor& Player)
+    int64 ActiveEvent(const FGHCombatSource& Player)
     {
-        const auto* PC = RescueController(&Player);
+        const auto* PC = RescueController(Player);
         if (!PC) return 0;
         auto* Host = FGHGalaxyHost::For(*PC->GetWorld());
         FContext C;

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Action/GHActorIntent.h"
+#include "Combat/GHCombatSource.h"
 
 class AGHPlanetCharacter;
 
@@ -15,7 +15,7 @@ struct FGHArrowEffect
 };
 
 // 失控后即使同一控制器重新接管同一生命，旧箭和旧状态仍然失效。
-struct FGHArrowSource
+struct GALAXYHAVENGAMEPLAY_API FGHArrowSource
 {
     FGHArrowSource() = default;
     explicit FGHArrowSource(AGHPlanetCharacter& Character);
@@ -23,7 +23,7 @@ struct FGHArrowSource
     AGHPlanetCharacter* Get() const;
 
 private:
-    FGHActorIntent Actor;
+    FGHCombatSource Shooter;
     uint32 Session = 0; // 同一控制期也可单独取消飞行中的箭和持续伤害。
 };
 

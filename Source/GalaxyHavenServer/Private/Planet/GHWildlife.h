@@ -103,8 +103,8 @@ private:
     void Advance();
     TArray<AGHPlanetCharacter*, TInlineAllocator<8>> LivingPlayers() const;
     FWalker* FindWalker(const AGHWildBeast& Beast);
-    void OnDirectHit(AGHWildBeast& Beast, AGHPlanetCharacter& Player);
-    void OnDefeated(AGHWildBeast& Beast, AGHPlanetCharacter& Killer, double DefeatTime);
+    void OnDirectHit(AGHWildBeast& Beast, const FGHCombatSource& Player);
+    void OnDefeated(AGHWildBeast& Beast, const FGHCombatSource& Killer, double DefeatTime);
     void CoordinatePack(double Now);
     void OnWindupEnded(AGHWildBeast& Beast);
     enum class ESpawnSite : uint8 { Natural, Fixture, Target };

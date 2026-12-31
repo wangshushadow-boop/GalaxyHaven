@@ -48,12 +48,12 @@ private:
     friend class FGHPackCoordinatorTest;
     friend class FGHArcheryTest;
     virtual void BeginPlay() override;
-    virtual void RecordHit(AGHPlanetCharacter& Character, int32 Applied, bool bRanged) override;
-    virtual void NotifyDefeat(AGHPlanetCharacter& Killer, double DefeatTime) override;
+    virtual void RecordHit(const FGHCombatSource& Source, int32 Applied, bool bRanged) override;
+    virtual void NotifyDefeat(const FGHCombatSource& Killer, double DefeatTime) override;
     virtual void ApplyControl(FVector Direction, const FGHMeleeControl& Rules) override;
-    DECLARE_DELEGATE_TwoParams(FOnDirectHit, AGHWildBeast&, AGHPlanetCharacter&);
+    DECLARE_DELEGATE_TwoParams(FOnDirectHit, AGHWildBeast&, const FGHCombatSource&);
     FOnDirectHit DirectHit;
-    DECLARE_DELEGATE_ThreeParams(FOnDefeated, AGHWildBeast&, AGHPlanetCharacter&, double);
+    DECLARE_DELEGATE_ThreeParams(FOnDefeated, AGHWildBeast&, const FGHCombatSource&, double);
     FOnDefeated Defeated;
     DECLARE_DELEGATE_OneParam(FOnWindupEnded, AGHWildBeast&);
     FOnWindupEnded WindupEnded;
