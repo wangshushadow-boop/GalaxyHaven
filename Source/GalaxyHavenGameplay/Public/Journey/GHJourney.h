@@ -71,7 +71,7 @@ public:
     virtual void InitializeComponent() override;
     const FGHJournal& State() const { return Session->State(); }
     const FGHReceipt& Last() const { return Reply; }
-    bool AwaitingReceipt() const { return Sent.Id > Highest; }
+    bool AwaitingReceipt() const { return Sent.Id > Reply.Id; }
     int32 Send(EGHAction Action, int32 PressId = 0, AActor* Target = nullptr);
     int32 SendDefinition(EGHAction Action, int32 DefinitionId);
     int32 SendWork(int32 PlaceId, int32 RecipeId);
@@ -95,8 +95,9 @@ private:
     void Respond(const FGHJourneyRequest& Request, TOptional<EGHResult> Result);
     FGHMotionInput Input;
     friend class FGHFieldHuntTest;
+    friend class FGHWorkOrderNetworkTest;
     struct FCached { FGHJourneyRequest Request; FGHReceipt Receipt; };
     TArray<FCached> Receipts;
-    int32 Highest = 0; // 专服记录已接收的请求，客户端记录已确认的请求。
+    int32 Highest = 0; // 专服已接收的最大请求号，包含尚未完成的代工。
     UFUNCTION(Client, Reliable) void ClientReceipt(FGHReceipt Receipt);
 };

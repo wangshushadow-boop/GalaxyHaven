@@ -20,7 +20,7 @@ bool UGHWorkApproach::Start(const FWorkTicket& Work, UGHJourney& Journey, const 
 {
     auto* Worker = Work.Worker.Get();
     auto* Owner = Cast<AController>(Journey.GetOwner());
-    if (!Worker || !Work.bDispatched || !Owner || Owner->GetPawn() != Work.Employer.Get()) return false;
+    if (!Worker || !Work.bDispatched || !Work.Employer.Resolve(Owner)) return false;
     auto* Walk = NewObject<UGHWorkApproach>(Worker);
     Walk->Ticket = Work;
     Walk->Recipient = &Journey;
@@ -35,7 +35,7 @@ bool UGHWorkApproach::Start(const FWorkTicket& Work, UGHJourney& Journey, const 
 
 void UGHWorkApproach::OnEmployerChanged(APawn* OldPawn, APawn* NewPawn)
 {
-    if (!RequestId || OldPawn != Ticket.Employer.Get() || OldPawn == NewPawn) return;
+    if (!RequestId || OldPawn != Ticket.Employer.Source.Get() || OldPawn == NewPawn) return;
     if (auto* Worker = Ticket.Worker.Get(); Worker && !Worker->GetController()) Worker->Destroy();
 }
 
@@ -58,7 +58,7 @@ void UGHWorkApproach::TickComponent(float Delta, ELevelTick Type, FActorComponen
     auto* Site = Ticket.Station.Get();
     auto* System = World->GetSubsystem<UGHWorkSubsystem>();
     Elapsed += Delta;
-    if (Elapsed >= 4.f || Worker->Health() <= 0 || Worker->Actions().Life() != Ticket.WorkerLife || (RequestId &&
+    if (Elapsed >= 4.f || Worker->Health() <= 0 || FGHActionEpoch(*Worker) != Ticket.WorkerEpoch || (RequestId &&
         (!Site || !Recipient.IsValid() || !System || !System->Board().IsApproaching(Ticket))))
     {
         Worker->Destroy();

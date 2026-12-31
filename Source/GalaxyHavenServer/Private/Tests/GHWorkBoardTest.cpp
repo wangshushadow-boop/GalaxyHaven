@@ -262,6 +262,19 @@ bool FGHWorkBoardTest::RunTest(const FString&)
                 J.Revision == Run->Journal && Bag.Revision == Run->Inventory && !Workplace.Order.Id)) return true;
             First.SetActorLocation(Here);
 
+            const auto TempJob = Board.Authorize(Session, First, Camp, A::StartRecipe, SawPlank);
+            if (!TestTrue(TEXT("临时接管前授权"), TempJob.IsSet())) return true;
+            const auto TempWork = Board.TryClaim(TempJob->JobId, First);
+            if (!TestTrue(TEXT("工人占位后换控"), TempWork && Board.TryOccupy(TempWork->Claim))) return true;
+            auto* Temporary = World->SpawnActor<APlayerController>();
+            if (!TestNotNull(TEXT("临时控制器"), Temporary)) return true;
+            Temporary->Possess(&First);
+            Temporary->UnPossess();
+            Temporary->Destroy();
+            if (!TestTrue(TEXT("工人被短暂接管后释放，旧授权不能恢复"),
+                !First.GetController() && First.ControlId() != TempJob->WorkerEpoch.Control &&
+                Execute(*TempWork) == R::Stale && Bag.Revision == Run->Inventory && !Workplace.Order.Id)) return true;
+
             const auto BeforeControl = Owner.Request(A::StartRecipe);
             const auto BeforeTicket = Board.Authorize(Session, First, Camp, A::StartRecipe, SawPlank);
             if (!TestTrue(TEXT("换控前可认领"), BeforeTicket.IsSet())) return true;

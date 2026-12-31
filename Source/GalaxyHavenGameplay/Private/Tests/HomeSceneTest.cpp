@@ -106,39 +106,54 @@ namespace GH::Building
         const int32 First = Layout.FreeSlot();
         if (!Test.TestTrue(TEXT("准备一堆满额原石"), First != INDEX_NONE && !Stock.Quantity(Stone) && AddStone(Limit))) return false;
         const int32 Middle = Layout.FreeSlot();
-        Bag.ServerMove(First,Middle,2,Layout.Version);
+        Bag.ServerMove({}, First,Middle,2,Layout.Version);
         const int32 Last = Layout.FreeSlot();
-        Bag.ServerMove(First,Last,1,Layout.Version);
+        Bag.ServerMove({}, First,Last,1,Layout.Version);
         if (!Test.TestTrue(TEXT("拆成三堆"), Middle > First && Last > Middle &&
             Layout.Slots[Middle].Count == 2 && Layout.Slots[Last].Count == 1)) return false;
-        // 生成钩子内移动一份原石，让丢包请求过期。新布局不能被旧试算覆盖。
         auto* World = Bag.GetWorld();
         const int32 Before = Layout.Version;
         const uint64 StackId = Layout.Slots[Middle].InstanceId;
-        TWeakObjectPtr<AActor> Pending;
-        const auto Hook = World->AddOnActorPreSpawnInitialization(FOnActorSpawned::FDelegate::CreateLambda(
-            [&](AActor* Actor)
-            {
-                if (!Actor->IsA<AGHGroundItem>()) return;
-                Pending = Actor;
-                Bag.ServerMove(Middle, Last, 1, Before);
-            }));
-        Bag.ServerDrop(Middle, 2, Before, false);
-        World->RemoveOnActorPreSpawnInitialization(Hook);
+        auto* Controller = CastChecked<APlayerController>(Bag.GetOwner());
+        auto* Pawn = Controller->GetPawn<AGHPlanetCharacter>();
+        const auto Rebind = [&] { Controller->UnPossess(); Controller->Possess(Pawn); };
+        const auto InterruptDrop = [&](TFunctionRef<void()> Interrupt)
+        {
+            TWeakObjectPtr<AActor> Pending;
+            const auto Hook = World->AddOnActorPreSpawnInitialization(FOnActorSpawned::FDelegate::CreateLambda(
+                [&](AActor* Actor)
+                {
+                    if (!Actor->IsA<AGHGroundItem>()) return;
+                    Pending = Actor;
+                    Interrupt();
+                }));
+            Bag.ServerDrop(FGHActorIntent(*Pawn), Middle, 2, Before, false);
+            World->RemoveOnActorPreSpawnInitialization(Hook);
+            return !Pending.IsExplicitlyNull() && !Pending.IsValid() && Stock.Quantity(Stone) == Limit;
+        };
+        const FGHActorIntent Original(*Pawn);
+        if (!Test.TestTrue(TEXT("丢包生成中重控同一角色，撤销实体"), InterruptDrop(Rebind) && !Original.Matches(*Pawn))) return false;
+        Bag.ServerDrop(Original, Middle, 2, Before, true);
+        if (!Test.TestTrue(TEXT("旧丢弃请求不能扣料"), Layout.Version == Before && Stock.Quantity(Stone) == Limit)) return false;
         if (!Test.TestTrue(TEXT("延迟生成时布局改变，撤销包裹且保留移堆结果"),
-            !Pending.IsExplicitlyNull() && !Pending.IsValid() && Stock.Quantity(Stone) == Limit &&
-            Layout.Version == Before + 1 && Layout.Slots[Middle].Count == 1 && Layout.Slots[Last].Count == 2))
-            return false;
-        Bag.ServerMove(Last, Middle, 1, Layout.Version);
+            InterruptDrop([&] { Bag.ServerMove({}, Middle, Last, 1, Before); }) && Layout.Version == Before + 1 &&
+            Layout.Slots[Middle].Count == 1 && Layout.Slots[Last].Count == 2)) return false;
+        Bag.ServerMove({}, Last, Middle, 1, Layout.Version);
         auto Expected = Layout.Slots;
         Expected[Middle] = {};
         const int32 Revision = Stock.Revision, Version = Layout.Version;
-        Bag.ServerDrop(Middle,2,Version,false);
+        Bag.ServerDrop(FGHActorIntent::From(Bag.GetOwner()), Middle,2,Version,false);
         const auto Option = Bag.PickupOption();
         auto* Parcel = Option.Selected<AGHGroundItem>();
         if (!Test.TestTrue(TEXT("只丢中间堆，两侧数量和实例不变"), Layout.Slots == Expected &&
             Stock.Quantity(Stone) == Limit-2 && Stock.Revision == Revision+1 && Layout.Version == Version+1 &&
             Parcel && Parcel->Contents.Count == 2 && Parcel->Contents.InstanceId == StackId)) return false;
+        const auto Reservations = Bag.Reservations;
+        Bag.Reservations.BindLambda([&] { Rebind(); return FGHInventoryReservation{}; });
+        const auto Interrupted = Bag.PickUp(Parcel);
+        Bag.Reservations = Reservations;
+        if (!Test.TestTrue(TEXT("拾取结算前换控，库存和包裹均不变"), Interrupted == EGHResult::Stale &&
+            Stock.Revision == Revision + 1 && IsValid(Parcel) && Parcel->Contents.Count == 2)) return false;
         if (!VerifyReservedDelivery(Test, Bag, *Parcel)) return false;
         const FVector Origin = Parcel->GetActorLocation();
         Parcel->SetActorLocation(Origin + FVector(0.,0.,100000.));
@@ -203,7 +218,7 @@ namespace GH::Building
             !Remove(Target,[&]{ ++Attempts; return false; }) &&
             !Attempts && State.Planet().Structures().Revision() == Revision+1 && First.GetSnapshot().Revision == A.Revision+1 &&
             FGHInventorySnapshot::StaticStruct()->CompareScriptStruct(&Second->GetSnapshot(),&B,0))) return false;
-        Second->ServerMove(GH::Pack::FirstBuildSlot,GH::Pack::FirstBuildSlot+1,1,B.Layout.Version);
+        Second->ServerMove({}, GH::Pack::FirstBuildSlot,GH::Pack::FirstBuildSlot+1,1,B.Layout.Version);
         const auto Original = B.Layout.Materials();
         if (!Test.TestTrue(TEXT("仅改格位也使旧返料候选失效"),
             Second->GetSnapshot().Layout.Version == B.Layout.Version+1 &&
@@ -794,30 +809,45 @@ bool FGHHomeSceneTest::RunTest(const FString&)
                 // 用被拒的真实请求占用序号，无需修改起始场景。重绑前后的首号相同。
                 auto& Build = Walker->Construction();
                 auto& Tool = Walker->TerrainTool();
-                const auto Submit = [&](uint32 Control)
+                const auto Submit = [&](const FGHActionEpoch& Epoch)
                 {
-                    Build.ServerBuild_Implementation(Control, {}, 1);
-                    Tool.ServerEditTerrain_Implementation(Control, {}, 1);
+                    Build.ServerBuild_Implementation(Epoch, {}, 1);
+                    Tool.ServerEditTerrain_Implementation(Epoch, {}, 1);
                 };
-                const uint32 Previous = Walker->ControlId();
+                const FGHActionEpoch Previous(*Walker);
                 Submit(Previous);
                 if (!TestTrue(TEXT("建造与地形各自记录首次请求"), Build.BuildReceipts.Contains(1) &&
                     Build.LastOperation == 1 && Tool.LastOperation == 1)) return true;
                 Tool.LastCut.Id = 7;
+                const double Until = VisitWorld.GetTimeSeconds() + 5.;
+                Build.NextBlockShot = Tool.NextEditTime = Until;
                 Player->UnPossess();
                 Player->Possess(Walker);
                 Submit(Previous);
+                const FGHActionEpoch Rebound(*Walker);
+                Submit({Rebound.Control, Rebound.Life - 1});
                 Walker->ShowToolFeedback(true, FText::GetEmpty(), 0.);
                 Tool.ClientBrushResult_Implementation(Previous, false, INVTEXT("旧笔刷回执"));
                 Build.ServerQueryBuild_Implementation(Previous, 1);
                 Build.ClientBuildResult_Implementation(Previous, 1, 7, 1, uint8(GH::Building::EPlacement::Ready),
                     true, EGHBuildAction::Place, 1);
-                if (!TestTrue(TEXT("旧施工与迟到回执不能占号或恢复钻切笔画"), Previous != Walker->ControlId() &&
+                if (!TestTrue(TEXT("旧施工与迟到回执不能占号或恢复钻切笔画"), Previous.Control != Rebound.Control &&
                     !Build.LastOperation && Build.BuildReceipts.IsEmpty() && !Build.GetBuildReply().Operation &&
                     !Tool.LastOperation && !Tool.LastCut.Id && !Walker->WasToolRejected())) return true;
-                Submit(Walker->ControlId());
-                if (!TestTrue(TEXT("角色重绑后可重新使用两个首号"), Build.BuildReceipts.Contains(1) &&
-                    Build.LastOperation == 1 && Tool.LastOperation == 1)) return true;
+                Submit(Rebound);
+                if (!TestTrue(TEXT("同人重绑重置首号但保留施工冷却"), Build.BuildReceipts.Contains(1) &&
+                    Build.LastOperation == 1 && Tool.LastOperation == 1 &&
+                    Build.NextBlockShot == Until && Tool.NextEditTime == Until)) return true;
+                auto* Next = VisitWorld.SpawnActor<AGHInventoryPlayerController>();
+                if (!TestNotNull(TEXT("新施工者"), Next)) return true;
+                Player->UnPossess();
+                Next->Possess(Walker);
+                Submit(Rebound);
+                TestTrue(TEXT("新施工者不继承前任的冷却和请求"), Walker->GetController() == Next &&
+                    !Build.NextBlockShot && !Tool.NextEditTime && !Build.LastOperation && !Tool.LastOperation);
+                Next->UnPossess();
+                Player->Possess(Walker);
+                Next->Destroy();
                 Visit->FailedPlayer = Player;
                 auto* Component = Player->FindComponentByClass<UGHInventoryComponent>();
                 if (!TestNotNull(TEXT("注入前存在库存"), Component)) return true;
@@ -839,6 +869,12 @@ bool FGHHomeSceneTest::RunTest(const FString&)
             const int32 Initial = Supply.StockCount(1,EGHShape::Cube);
             if (!TestTrue(TEXT("用开局木材加工两块方材"), Supply.PlanStockCraft(1,EGHShape::Cube,2) == GH::Inventory::EChange::Success &&
                 Bag->CommitSnapshot(MoveTemp(Supply),Bag->GetSnapshot().Revision,Bag->GetSnapshot().Layout.Version, [] {}) == EGHResult::Success)) return true;
+            FGHActorIntent StaleStock(*Walker);
+            --StaleStock.Life;
+            const auto StockRevision = Bag->GetSnapshot().Revision;
+            Bag->ServerDropStock(StaleStock, 1, EGHShape::Cube, 1, StockRevision);
+            if (!TestTrue(TEXT("前一生命不能投放当前方材"), Bag->GetSnapshot().Revision == StockRevision &&
+                Bag->GetSnapshot().StockCount(1, EGHShape::Cube) == Initial + 2)) return true;
             FHitResult Before, After;
             TestTrue(TEXT("远端伪造视点无效"), Walker->TerrainTool().EditTerrain(ETool::Dig, Eye + Up * 3000, Aim).IsEmpty());
             if (TestTrue(TEXT("服务端独立命中地表"), Walker->TerrainTool().TraceBrush(ETool::Dig, Eye, Aim, Before) == GH::Interaction::ESiteResult::Ready))

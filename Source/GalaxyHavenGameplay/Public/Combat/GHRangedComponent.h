@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Combat/GHArrowEffect.h"
+#include "Action/GHActorIntent.h"
 #include "Components/ActorComponent.h"
 #include "Engine/NetSerialization.h"
 #include "Engine/TimerHandle.h"
@@ -62,6 +63,7 @@ public:
     bool GetUse(float& Phase, FVector& Target) const;
 
     void ResetControl(bool bSameOwner);
+    void LoseControl();
     void Reload();
     void UseFirearm(FVector TargetPoint, bool bReload = false);
     DECLARE_MULTICAST_DELEGATE_ThreeParams(FOnSurfaceHit, AGHPlanetCharacter&, FVector, FVector);
@@ -105,9 +107,9 @@ public:
     FVector ShotDirection(FVector TargetPoint) const;
     // 释放与取消共用同一可靠通道，重复或过期编号不再生效。
     UFUNCTION(Server, Reliable)
-    void ServerEndBow(uint32 Control, int32 Request, bool bShoot, FVector_NetQuantize10 TargetPoint);
+    void ServerEndBow(const FGHActionEpoch& Epoch, int32 Request, bool bShoot, FVector_NetQuantize10 TargetPoint);
     UFUNCTION(Server, Reliable)
-    void ServerMakeArrows(uint32 Control, int32 ExpectedRevision);
+    void ServerMakeArrows(const FGHActionEpoch& Epoch, int32 ExpectedRevision);
 
 private:
     virtual void InitializeComponent() override;
@@ -115,7 +117,7 @@ private:
     void StopUse();
     AGHPlanetCharacter& Character() const;
     UFUNCTION(Client, Reliable)
-    void ClientRefill(uint32 Control, const FText& Message);
+    void ClientRefill(const FGHActionEpoch& Epoch, const FText& Message);
 
     friend class FGHArcheryTest;
     friend class FGHDebugCombatTest;
@@ -123,11 +125,11 @@ private:
     FText Notice;
     double NoticeUntil = 0.;
     UFUNCTION(Server, Reliable)
-    void ServerBeginBow(uint32 Control, int32 Request, int32 Life, int32 Seat, FVector_NetQuantizeNormal Direction);
+    void ServerBeginBow(const FGHActionEpoch& Epoch, int32 Request, int32 Seat, FVector_NetQuantizeNormal Direction);
     UFUNCTION(Server, Unreliable)
-    void ServerAimBow(uint32 Control, int32 Request, uint16 Sample, FVector_NetQuantizeNormal Direction);
+    void ServerAimBow(const FGHActionEpoch& Epoch, int32 Request, uint16 Sample, FVector_NetQuantizeNormal Direction);
     UFUNCTION(Client, Reliable)
-    void ClientRejectBow(uint32 Control, int32 Request, EGHBowBlock Block);
+    void ClientRejectBow(const FGHActionEpoch& Epoch, int32 Request, EGHBowBlock Block);
     UPROPERTY(ReplicatedUsing=OnRep_Bow) FGHBowPose Bow;
     UFUNCTION() void OnRep_Bow(const FGHBowPose& Previous);
     UPROPERTY(Replicated) int32 Shots = 0;
@@ -141,7 +143,8 @@ private:
         float StaySeconds = 0;
     };
     FBowRules BowRules;
-    int32 LastRequest = 0, DrawLife = 0, DrawSeat = 0;
+    FGHActionEpoch DrawEpoch;
+    int32 LastRequest = 0, DrawSeat = 0;
     uint16 AimSample = 0;
     double NextAim = 0, NextShot = 0, ReleasedAt = -1.;
     FVector SentDirection = FVector::ZeroVector;
@@ -149,7 +152,7 @@ private:
     float SightWeight = 0.f;
     FTimerHandle DrawWatch;
     TOptional<FVector> PendingBowTarget;
-    void FinishBowShot(uint32 Control, int32 Request);
+    void FinishBowShot(FGHActionEpoch Epoch, int32 Request);
     void CheckDraw();
     EGHBowBlock DrawBlock(FVector Direction) const;
     void StartDraw(int32 Request, FVector Direction);
@@ -168,23 +171,24 @@ private:
     FTimerHandle ReloadTimer;
     double NextFire = 0., NextSight = 0.;
     uint32 GunRequest = 0;
+    bool bPredictingGun = false;
     int32 GunShots = 0;
     float GunDuration() const { return Firearm.Duration; }
     gametools::combat::Magazine ReadMagazine(const GH::Pack::FRangedProfile* Gun, const FGHAmmunition& Ammo) const;
-    UGHInventoryComponent* ValidateFirearm(uint8 Entry, int32 Life) const;
+    UGHInventoryComponent* ValidateFirearm(uint8 Entry) const;
     void StartFirearm(const GH::Pack::FRangedProfile& Gun, FVector TargetPoint, bool bReload);
     void QueueAutoReload(const gametools::combat::Magazine& Magazine);
-    void AutoReload(uint32 Control, uint8 Entry, int32 Life);
-    void StartReload(uint32 Control, const GH::Pack::FRangedProfile& Gun, uint8 Entry, int32 Life);
-    void FinishReload(uint32 Control, uint8 Entry, int32 Life);
+    void AutoReload(FGHActionEpoch Epoch, uint8 Entry);
+    void StartReload(const FGHActionEpoch& Epoch, const GH::Pack::FRangedProfile& Gun, uint8 Entry);
+    void FinishReload(FGHActionEpoch Epoch, uint8 Entry);
     UFUNCTION(Client, Reliable)
-    void ClientAutoReload(uint32 Control, uint8 Entry, int32 Life, float Started, float Duration);
+    void ClientAutoReload(const FGHActionEpoch& Epoch, uint8 Entry, float Started, float Duration);
     UFUNCTION(Server, Reliable)
-    void ServerFirearm(uint32 Control, uint8 Entry, int32 Life, uint32 Request, bool bReload, FVector_NetQuantize10 TargetPoint);
+    void ServerFirearm(const FGHActionEpoch& Epoch, uint8 Entry, uint32 Request, bool bReload, FVector_NetQuantize10 TargetPoint);
     UFUNCTION(NetMulticast, Unreliable)
     void MulticastSurfaceHit(AActor* Moving, FVector_NetQuantize10 Point, FVector_NetQuantizeNormal Normal);
     UFUNCTION(Client, Reliable)
-    void ClientRejectFirearm(uint32 Control, uint32 Request);
+    void ClientRejectFirearm(const FGHActionEpoch& Epoch, uint32 Request);
     UFUNCTION(Server, Unreliable)
-    void ServerGunSight(uint32 Control, uint8 Entry, FVector_NetQuantizeNormal Direction);
+    void ServerGunSight(const FGHActionEpoch& Epoch, uint8 Entry, FVector_NetQuantizeNormal Direction);
 };

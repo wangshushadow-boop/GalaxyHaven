@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "Action/GHActorIntent.h"
 #include "Inventory/GHBagSlots.h"
 #include "Inventory/GHStock.h"
 #include "Inventory/GHStorageChest.h"
@@ -21,6 +22,7 @@ enum class EGHDropSource : uint8 { Bag, Stock };
 // 按钮显示的数量和库存版本一起提交，专服复核原库存与生产结算后的可转移量。
 struct FGHChestPreview
 {
+    FGHActorIntent Actor;
     int32 Revision = 0;
     GH::Inventory::FAmounts Held{}, Stored{}, Deposit{}, Withdraw{};
     EGHResult Blocked[2][GH::Inventory::ResourceCount]{};
@@ -222,9 +224,9 @@ public:
     FArrowAvailabilityChanged ArrowAvailabilityChanged;
 
     UFUNCTION(Server, Reliable)
-    void ServerDrop(int32 Index, int32 Count, int32 LayoutVersion, bool bDiscard);
+    void ServerDrop(const FGHActorIntent& Intent, int32 Index, int32 Count, int32 LayoutVersion, bool bDiscard);
     UFUNCTION(Server, Reliable)
-    void ServerDropStock(uint8 Material, EGHShape Shape, int32 Count, int32 ExpectedRevision);
+    void ServerDropStock(const FGHActorIntent& Intent, uint8 Material, EGHShape Shape, int32 Count, int32 ExpectedRevision);
     EGHResult ConsumeMoveFailure()
     {
         const auto Failure = MoveFailure;
@@ -245,13 +247,13 @@ public:
     GH::Interaction::FOption ChestOption(FGHChestPreview* Out = nullptr) const;
     int32 ChestCost() const;
     UFUNCTION(Server, Reliable)
-    void ServerBuildChest(int32 ExpectedRevision, int32 ExpectedWoodCost);
+    void ServerBuildChest(const FGHActorIntent& Intent, int32 ExpectedRevision, int32 ExpectedWoodCost);
     UFUNCTION(Server, Reliable)
-    void ServerMove(int32 From, int32 To, int32 Amount, int32 LayoutVersion);
+    void ServerMove(const FGHActorIntent& Intent, int32 From, int32 To, int32 Amount, int32 LayoutVersion);
     UFUNCTION(Server, Reliable)
     void ServerSort(int32 LayoutVersion);
     void RequestTransfer(uint8 Item, bool bToChest, const FGHChestPreview& View);
-    bool IsPending() const { return bPending || Snapshot.Revision < ConfirmedRevision; }
+    bool IsPending() const { return PendingTransfer.Resolve(GetOwner()) || Snapshot.Revision < ConfirmedRevision; }
     // 回执只在到达时通知界面，不随库存保存或在下次开箱时重放。
     DECLARE_EVENT_OneParam(UGHInventoryComponent, FChestResult, EGHResult);
     DECLARE_EVENT_ThreeParams(UGHInventoryComponent, FTransferResult, uint8, int32, EGHResult);
@@ -267,7 +269,7 @@ protected:
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 private:
-    AGHPlanetCharacter* InteractionPawn(EGHHomeRight Right) const;
+    AGHPlanetCharacter* InteractionPawn(const FGHActorIntent& Intent, EGHHomeRight Right) const;
     FGHInventoryReservation PendingGrants() const
     {
         return Reservations.IsBound() ? Reservations.Execute() : FGHInventoryReservation{};
@@ -276,7 +278,7 @@ private:
     void PublishLayout();
     friend struct FGHInventoryPlacement;
     friend class FGHFlightRecoveryTest;
-    EGHResult BuildChest(int32 ExpectedRevision, int32 ExpectedWoodCost);
+    EGHResult BuildChest(const FGHActorIntent& Intent, int32 ExpectedRevision, int32 ExpectedWoodCost);
 
     UPROPERTY(Replicated) FGHAmmunition Ammo;
     void RefreshLimits(EGHParam Id);
@@ -286,25 +288,25 @@ private:
     TObjectPtr<AGHStorageChest> Storage;
 
     UFUNCTION(Client, Reliable)
-    void ClientChestResult(EGHResult Result);
+    void ClientChestResult(const FGHActorIntent& Intent, EGHResult Result);
     UFUNCTION(Client, Reliable)
-    void ClientMoveRejected(EGHResult Reason);
+    void ClientMoveRejected(const FGHActorIntent& Intent, EGHResult Reason);
     EGHResult MoveFailure = EGHResult::Success;
 
-    bool TryDrop(int32 Index, int32 Count, int32 LayoutVersion, bool bDiscard);
-    bool TryDropStock(uint8 Material, EGHShape Shape, int32 Count, int32 ExpectedRevision);
+    bool TryDrop(const FGHActorIntent& Intent, int32 Index, int32 Count, int32 LayoutVersion, bool bDiscard);
+    bool TryDropStock(const FGHActorIntent& Intent, uint8 Material, EGHShape Shape, int32 Count, int32 ExpectedRevision);
     UFUNCTION(Client, Reliable)
-    void ClientDropResult(EGHDropSource Source, bool bSuccess);
+    void ClientDropResult(const FGHActorIntent& Intent, EGHDropSource Source, bool bSuccess);
 
     // 可靠回执按来源保留最近一次未读失败，切页或库存同步不影响消费。
     TSet<EGHDropSource> DropFailures;
 
     UFUNCTION(Server, Reliable)
-    void ServerTransfer(uint8 Item, bool bToChest, int32 Amount, int32 ExpectedRevision);
+    void ServerTransfer(const FGHActorIntent& Intent, uint8 Item, bool bToChest, int32 Amount, int32 ExpectedRevision);
 
     UFUNCTION(Client, Reliable)
-    void ClientTransferResult(uint8 Item, int32 Moved, int32 ServerRevision, EGHResult Result);
+    void ClientTransferResult(const FGHActorIntent& Intent, uint8 Item, int32 Moved, int32 ServerRevision, EGHResult Result);
 
-    bool bPending = false;
+    FGHActorIntent PendingTransfer;
     int32 ConfirmedRevision = 0;
 };

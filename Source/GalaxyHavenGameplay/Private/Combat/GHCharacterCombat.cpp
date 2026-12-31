@@ -155,6 +155,7 @@ void AGHPlanetCharacter::ReturnToLanding()
     GetWorldTimerManager().ClearTimer(ReturnTimer);
     if (DebugSprint() != 0.f) SetDebugSprint(0.f);
     ++Actions().LifeId;
+    ResetLife();
     Actions().NextSwordParryMs = 0;
     Actions().Poise = INDEX_NONE;
     Actions().Counter = {};

@@ -309,7 +309,8 @@ void AGHPlanetCharacter::PossessedBy(AController* NewController)
     Super::PossessedBy(NewController);
     const bool bSameOwner = SkillOwner.Get() == NewController;
     Ranged().ResetControl(bSameOwner);
-    ResetTools();
+    ResetTools(bSameOwner);
+    Hands().ReleaseEquipment();
     if (!bSameOwner) Actions().NextSwordParryMs = 0;
     Abilities->InitAbilityActorInfo(this, this);
     TConstArrayView<int32> Learned;
@@ -324,11 +325,17 @@ void AGHPlanetCharacter::PossessedBy(AController* NewController)
             *NewController->GetName(), *GetName());
 }
 
-void AGHPlanetCharacter::ResetTools()
+void AGHPlanetCharacter::ResetLife()
 {
-    Construction().ResetSession();
-    TerrainTool().ResetSession();
-    Hands().ReleaseEquipment();
+    ResetTools(true);
+    Ranged().ResetControl(true);
+    Hands().ResetLife();
+}
+
+void AGHPlanetCharacter::ResetTools(bool bSameOwner)
+{
+    Construction().ResetSession(bSameOwner);
+    TerrainTool().ResetSession(bSameOwner);
     FeedbackUntil = 0.;
     bRejected = false;
 }
@@ -338,7 +345,8 @@ void AGHPlanetCharacter::OnRep_ControlEpoch()
 {
     Actions().ResetPrediction();
     Ranged().ResetControl(false);
-    ResetTools();
+    ResetTools(false);
+    Hands().ReleaseEquipment();
 }
 
 void AGHPlanetCharacter::OnRep_Controller()
@@ -346,30 +354,35 @@ void AGHPlanetCharacter::OnRep_Controller()
     Super::OnRep_Controller();
     if (!IsLocallyControlled())
     {
-        if (GetLocalRole() == ROLE_SimulatedProxy) ControlEpoch = 0;
+        if (ControlEpoch && GetLocalRole() == ROLE_SimulatedProxy)
+        {
+            ControlEpoch = 0;
+            Ranged().LoseControl();
+            Hands().LoseControl();
+            ResetTools(false);
+        }
         Actions().ResetPrediction();
-        Construction().ResetSession();
     }
     Abilities->InitAbilityActorInfo(this, this);
 }
 
-void AGHPlanetCharacter::ServerPickUp_Implementation(uint32 Control, int32 Life, AGHGroundItem* Item, int32 DrawRequest)
+void AGHPlanetCharacter::ServerPickUp_Implementation(const FGHActionEpoch& Epoch, AGHGroundItem* Item, int32 DrawRequest)
 {
-    if (!MatchesControl(Control) || Life != Actions().Life()) return;
+    if (!Epoch.Matches(*this)) return;
     // 旧拾取请求不能取消之后才开始的拉弓。
-    if (Ranged().DrawingBow() && Ranged().BowRequest() != DrawRequest) return ClientPickupFailed(Control, EGHResult::Stale);
+    if (Ranged().DrawingBow() && Ranged().BowRequest() != DrawRequest) return ClientPickupFailed(Epoch, EGHResult::Stale);
     auto* Bag = UGHInventoryComponent::ForPlayer(*this);
-    if (!Bag) return ClientPickupFailed(Control, EGHResult::Stale);
+    if (!Bag) return ClientPickupFailed(Epoch, EGHResult::Stale);
     const auto Result = Bag->PickUp(Item);
-    if (Result != EGHResult::Success) return ClientPickupFailed(Control, Result);
-    if (!MatchesControl(Control) || Life != Actions().Life()) return;
+    if (Result != EGHResult::Success) return ClientPickupFailed(Epoch, Result);
+    if (!Epoch.Matches(*this)) return;
     Ranged().CancelBow();
     Hands().ShowGesture(EGHWorkGesture::Pickup);
 }
 
-void AGHPlanetCharacter::ClientPickupFailed_Implementation(uint32 Control, EGHResult Result)
+void AGHPlanetCharacter::ClientPickupFailed_Implementation(const FGHActionEpoch& Epoch, EGHResult Result)
 {
-    if (!MatchesControl(Control)) return;
+    if (!Epoch.Matches(*this)) return;
     ShowToolFeedback(false, GH::Interaction::Failure(GH::Interaction::EVerb::PickUp, Result), 2.);
 }
 
@@ -383,7 +396,8 @@ void AGHPlanetCharacter::UnPossessed()
     }
     SetDebugSprint(0.f);
     CancelActions();
-    ResetTools();
+    ResetTools(true);
+    Hands().ReleaseEquipment();
     Ranged().SetArrowAvailability(false);
     WinchTool().Release(TEXT("unpossessed"));
     Super::UnPossessed();

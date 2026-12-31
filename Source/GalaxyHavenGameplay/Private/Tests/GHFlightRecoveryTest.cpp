@@ -28,7 +28,7 @@ bool FGHFlightRecoveryTest::RunTest(const FString&)
     {
         EStep Step = EStep::Before;
         double Start = FPlatformTime::Seconds();
-        int32 Life = 0;
+        FGHActorIntent BeforeRespawn;
         TWeakObjectPtr<AGHPlanetCharacter> Blocker;
     };
     const auto Run = MakeShared<FRun>();
@@ -128,7 +128,7 @@ bool FGHFlightRecoveryTest::RunTest(const FString&)
             if (!TestTrue(TEXT("入场写入可辨认的库存"), Bag->ApplyMaterials(Delta, Stock.Revision, Error))) return true;
             FGHFlightPlan Remote;
             Remote.Quantity = GH::Transit::Payload(Stock, Session->State());
-            Travel->Depart(TEXT("A1"), Remote, false);
+            Travel->Depart(FGHActorIntent(*Pawn), TEXT("A1"), Remote, false);
             if (!TestTrue(TEXT("远程登船不创建目标世界"), !Host->Worlds.Contains(TEXT("A1")) &&
                 !Slot->Flight.Id.IsValid() && PC->GetPawn() == Pawn)) return true;
             Step = EStep::Depart;
@@ -155,7 +155,7 @@ bool FGHFlightRecoveryTest::RunTest(const FString&)
             if (!TestNotNull(TEXT("占用首选复活点"), Other)) return true;
             Other->GetCharacterMovement()->DisableMovement();
             Run->Blocker = Other;
-            Run->Life = Pawn->Actions().Life();
+            Run->BeforeRespawn.Capture(*Pawn);
             Pawn->GetAbilitySystemComponent()->SetNumericAttributeBase(UGHVitals::GetHealthAttribute(), 0.f);
             Pawn->GetCharacterMovement()->DisableMovement();
             Pawn->ReturnToLanding();
@@ -166,7 +166,7 @@ bool FGHFlightRecoveryTest::RunTest(const FString&)
         {
             if (!Pawn->Health() || !Pawn->Actions().Allows(EGHMotion::Interact)) return false;
             if (!TestTrue(TEXT("拥堵时在保护区换位复活"), Run->Blocker.IsValid() &&
-                Pawn->Actions().Life() == Run->Life + 1 && GH::Planet::Protected(*World, Pawn->GetActorLocation()) &&
+                Pawn->Actions().Life() == Run->BeforeRespawn.Life + 1 && GH::Planet::Protected(*World, Pawn->GetActorLocation()) &&
                 FVector::Dist(Pawn->GetActorLocation(), Run->Blocker->GetActorLocation()) > 100.)) return true;
             Run->Blocker->Destroy();
             Step = EStep::Reboard;
@@ -200,12 +200,24 @@ bool FGHFlightRecoveryTest::RunTest(const FString&)
             Materials[GH::Inventory::Stone] = 1;
             FText Error;
             if (!TestTrue(TEXT("准备建箱材料"), Bag->ApplyMaterials(Materials, Stock.Revision, Error))) return true;
-            Bag->ServerBuildChest(Stock.Revision, Bag->ChestCost());
+            const FGHActorIntent Builder(*Pawn);
+            auto Expired = Builder;
+            --Expired.Life;
+            const auto BeforeChest = Stock.Revision;
+            Bag->ServerBuildChest(Expired, BeforeChest, Bag->ChestCost());
+            if (!TestTrue(TEXT("前一生命建箱不得生成实体或扣料"), !Bag->HasChest() && Stock.Revision == BeforeChest)) return true;
+            Bag->ServerBuildChest(Builder, BeforeChest, Bag->ChestCost());
             const int32 Revision = Stock.Revision;
-            Bag->ServerTransfer(GH::Inventory::Stone, true, 2, Revision);
+            Bag->ServerTransfer(Expired, GH::Inventory::Stone, true, 1, Revision);
+            if (!TestTrue(TEXT("旧请求不能操作当前私人箱"), Stock.Revision == Revision && !Stock.Chest[GH::Inventory::Stone])) return true;
+            Bag->PendingTransfer = Builder;
+            Bag->ClientTransferResult_Implementation(Expired, GH::Inventory::Stone, 0, Revision, EGHResult::Stale);
+            if (!TestTrue(TEXT("迟到回执不能结束新角色的存取等待"), Bag->IsPending())) return true;
+            Bag->PendingTransfer = {};
+            Bag->ServerTransfer(Builder, GH::Inventory::Stone, true, 2, Revision);
             if (!TestTrue(TEXT("拒绝与预览不符的数量，库存版本不变"),
                 Stock.Revision == Revision && !Stock.Chest[GH::Inventory::Stone])) return true;
-            Bag->ServerTransfer(GH::Inventory::Stone, true, 1, Revision);
+            Bag->ServerTransfer(Builder, GH::Inventory::Stone, true, 1, Revision);
             if (!TestTrue(TEXT("测试家园存入一份石材"), Bag->HasChest() && Stock.Chest[GH::Inventory::Stone] == 1)) return true;
             Session->EnterCamp(*AGHFieldStation::StationAt(*World, EGHStationSite::Service));
             FGHProductionOrder Order;
@@ -236,7 +248,7 @@ bool FGHFlightRecoveryTest::RunTest(const FString&)
             TGuardValue<int32> NoPort(Host->BasePort, 0);
             FGHFlightPlan Unavailable;
             Unavailable.Quantity = GH::Transit::Payload(Stock, Session->State());
-            Travel->Depart(TEXT("A2"), Unavailable, true);
+            Travel->Depart(FGHActorIntent(*Pawn), TEXT("A2"), Unavailable, true);
             if (!TestTrue(TEXT("开星失败不会释放角色或遗留许可"), PC->GetPawn() == Pawn &&
                 Session->IsBound() && !Slot->Flight.Id.IsValid() && !Host->Worlds.Contains(TEXT("A2")))) return true;
         }
@@ -258,8 +270,18 @@ bool FGHFlightRecoveryTest::RunTest(const FString&)
             }
         }
         Plan.Quantity = GH::Transit::Payload(Stock, Session->State());
-        Travel->ServerVisit(Target, Plan);
-        Travel->ServerVisit(Target, Plan);
+        const FGHActorIntent Intent(*Pawn);
+        Travel->ServerVisit(Intent, Target, Plan);
+        Travel->ServerVisit(Intent, Target, Plan);
+        if (Step == EStep::Reboard)
+        {
+            Travel->Depart(Run->BeforeRespawn, Target, Plan, true);
+            Travel->ClientBoarding_Implementation(Run->BeforeRespawn, 5);
+            Travel->ClientResult_Implementation(Run->BeforeRespawn, INVTEXT("旧航班回执"));
+            if (!TestTrue(TEXT("前一生命的候船回调不能抢先交接或解除新航班等待"),
+                Travel->IsBoarding() && !Travel->ReadyAt && !Slot->Flight.Id.IsValid() && PC->GetPawn() == Pawn && Session->IsBound()))
+                return true;
+        }
         Step = bOutbound ? EStep::AfterCommit : Step == EStep::Reboard ? EStep::BeforeCommit : EStep::Done;
         return false;
     }));

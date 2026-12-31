@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Action/GHActorIntent.h"
 #include "Components/ActorComponent.h"
 #include "Engine/TimerHandle.h"
 #include "GHAntiGravity.generated.h"
@@ -54,8 +55,8 @@ public:
 private:
     UPROPERTY(ReplicatedUsing=OnRep_Cell) FGHGravityCell Cell;
     UFUNCTION() void OnRep_Cell(const FGHGravityCell& Previous);
-    UFUNCTION(Server, Reliable) void ServerSwitch(uint32 Control, bool bEnable, int32 Life, uint32 Flight, uint64 Pack);
-    UFUNCTION(Client, Reliable) void ClientNotice(uint32 Control, const FText& Reason);
+    UFUNCTION(Server, Reliable) void ServerSwitch(const FGHActionEpoch& Epoch, bool bEnable, uint32 Flight, uint64 Pack);
+    UFUNCTION(Client, Reliable) void ClientNotice(const FGHActionEpoch& Epoch, const FText& Reason);
     void UpdatePower();
     FTimerHandle PowerTimer;
 };

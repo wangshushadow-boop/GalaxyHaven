@@ -205,7 +205,6 @@ void UGHJourney::Respond(const FGHJourneyRequest& Request, TOptional<EGHResult> 
 void UGHJourney::ClientReceipt_Implementation(FGHReceipt Receipt)
 {
     Input.Resolve(Receipt, GetOwner());
-    // 较早的代工结果可以晚于其他回执抵达，不能把最新按钮重新锁成等待状态。
-    Highest = FMath::Max(Highest, Receipt.Id);
-    Reply = Receipt;
+    // 预测按请求号独立收尾。代工可以晚到，但不能覆盖更新的提示。同号允许重放。
+    if (Receipt.Id >= Reply.Id) Reply = Receipt;
 }

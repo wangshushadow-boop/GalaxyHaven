@@ -17,21 +17,24 @@ UGHPlanetTravel::UGHPlanetTravel()
 
 void UGHPlanetTravel::Visit(const FString& Planet, EGHRoute Route)
 {
-    if (bWaiting || GetNetMode() != NM_Client || !GetDefault<UGHPlanetCatalog>()->Find(Planet)) return;
+    if (IsBoarding() || GetNetMode() != NM_Client || !GetDefault<UGHPlanetCatalog>()->Find(Planet)) return;
     const auto* PC = Cast<AGHInventoryPlayerController>(GetOwner());
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    if (!PC || !PC->GetPawn() || !State) return;
+    auto* Pawn = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
+    if (!Pawn || !Pawn->CanSendInput() || !State) return;
+    Pending = {};
+    ReadyAt = 0.;
     const auto& Chart = State->GetChart();
     if (Route == EGHRoute::Shuttle && !GetDefault<UGHPlanetCatalog>()->CanFly(Chart.Generation.PlanetId, Planet, Chart.HasTestHome()))
     {
         Feedback = INVTEXT("没有直达航班，请经中央主星中转。");
         return;
     }
-    if (!AGHFieldStation::AtPort(*PC->GetPawn()))
+    if (!AGHFieldStation::AtPort(*Pawn))
     {
         const auto& Local = State->Planet();
         const auto Terrain = Local.Terrain();
-        const double Meters = Terrain ? FVector::Distance(PC->GetPawn()->GetActorLocation(),
+        const double Meters = Terrain ? FVector::Distance(Pawn->GetActorLocation(),
             Local.Frame().ToWorld(Terrain->Landmarks().Port)) * .01 : 0.;
         Feedback = FText::FromString(FString::Printf(TEXT("请靠近星港登船区，距星港 %.1f 米。"), Meters));
         return;
@@ -44,76 +47,81 @@ void UGHPlanetTravel::Visit(const FString& Planet, EGHRoute Route)
     Plan.Material = PC->Session->State().Ship.Material;
     if (const auto* Site = Homes->Find(Chart.Generation.PlanetId)) Plan.FromRevision = Site->Revision;
     if (const auto* Site = Homes->Find(Planet)) Plan.ToRevision = Site->Revision;
-    bWaiting = true;
+    Pending = FGHActorIntent(*Pawn);
     Feedback = INVTEXT("正在准备目标星球…");
-    ServerVisit(Planet, Plan);
+    ServerVisit(Pending, Planet, Plan);
 }
 
 FText UGHPlanetTravel::Status() const
 {
+    if (Pending.Control && !IsBoarding()) return {};
     if (ReadyAt <= 0.) return Feedback;
     const int32 Remaining = FMath::CeilToInt(ReadyAt - FPlatformTime::Seconds());
     return Remaining > 0 ? FText::Format(INVTEXT("请留在星港，{0} 秒后交接。"), Remaining) : INVTEXT("正在交接…");
 }
 
-void UGHPlanetTravel::ClientBoarding_Implementation(int32 Seconds)
+void UGHPlanetTravel::ClientBoarding_Implementation(const FGHActorIntent& Intent, int32 Seconds)
 {
+    if (Intent != Pending || !IsBoarding()) return;
     ReadyAt = FPlatformTime::Seconds() + Seconds;
 }
 
-void UGHPlanetTravel::ClientResult_Implementation(const FText& Message)
+void UGHPlanetTravel::ClientResult_Implementation(const FGHActorIntent& Intent, const FText& Message)
 {
-    bWaiting = false;
+    if (Intent != Pending || !IsBoarding()) return;
+    Pending = {};
     ReadyAt = 0.;
     Feedback = Message;
 }
 
-void UGHPlanetTravel::ServerVisit_Implementation(const FString& Planet, const FGHFlightPlan& Plan)
+void UGHPlanetTravel::ServerVisit_Implementation(const FGHActorIntent& Intent, const FString& Planet, const FGHFlightPlan& Plan)
 {
-    if (bLaunching) return;
+    if (IsBoarding() || !Intent.Resolve(GetOwner())) return;
     if (GetNetMode() != NM_DedicatedServer || !GetDefault<UGHPlanetCatalog>()->Find(Planet))
-        return ClientResult(INVTEXT("目的地不可用"));
-    ScheduleDeparture(Planet, Plan, 0);
+        return ClientResult(Intent, INVTEXT("目的地不可用"));
+    ScheduleDeparture(Intent, Planet, Plan, 0);
 }
 
 // 开星必须离开网络分发和世界遍历，候船结束后仍走相同的权威复核。
-void UGHPlanetTravel::ScheduleDeparture(const FString& Planet, const FGHFlightPlan& Plan, int32 Seconds)
+void UGHPlanetTravel::ScheduleDeparture(const FGHActorIntent& Intent, const FString& Planet, const FGHFlightPlan& Plan, int32 Seconds)
 {
-    bLaunching = true;
-    if (Seconds) ClientBoarding(Seconds);
-    FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateWeakLambda(this, [this, Planet, Plan, Seconds](float)
+    Pending = Intent;
+    if (Seconds) ClientBoarding(Intent, Seconds);
+    FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateWeakLambda(this, [this, Intent, Planet, Plan, Seconds](float)
     {
-        Depart(Planet, Plan, Seconds > 0);
+        if (Pending == Intent) Depart(Intent, Planet, Plan, Seconds > 0);
         return false;
     }), float(Seconds));
 }
 
-bool UGHPlanetTravel::AtPort(bool bRequireGround) const
+bool UGHPlanetTravel::AtPort(const FGHActorIntent& Intent, bool bRequireGround) const
 {
     const auto* PC = Cast<AGHInventoryPlayerController>(GetOwner());
-    const auto* Pawn = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
-    return Pawn && Pawn->GetController() == PC && PC->Session->IsBound() && !PC->bWriteFailed &&
+    const auto* Pawn = Intent.Resolve(PC);
+    return Pawn && PC->Session->IsBound() && !PC->bWriteFailed &&
         Pawn->Health() > 0 && !Pawn->IsPiloting() && !Pawn->AntiGravity().Active() &&
         (!bRequireGround || Pawn->GetCharacterMovement()->IsMovingOnGround()) &&
         Pawn->Actions().Allows(EGHMotion::Interact) && AGHFieldStation::AtPort(*Pawn);
 }
 
-void UGHPlanetTravel::Depart(const FString& Planet, const FGHFlightPlan& Plan, bool bReady)
+void UGHPlanetTravel::Depart(const FGHActorIntent& Intent, const FString& Planet, const FGHFlightPlan& Plan, bool bReady)
 {
-    bLaunching = false;
+    if (!Intent.Resolve(GetOwner())) return;
+    Pending = {};
     auto* PC = Cast<AGHInventoryPlayerController>(GetOwner());
     auto* Host = PC ? FGHGalaxyHost::For(*PC->GetWorld()) : nullptr;
     auto* Slot = Host ? Host->Players.Find(PC->AuthenticatedSlot()) : nullptr;
     if (!Slot || Slot->Online.Get() != PC || Slot->Flight.Id.IsValid() || !GH::Players::IsLoopback(PC->GetNetConnection()) ||
-        Host->Worlds.FindRef(Slot->Current).Get() != GetWorld() || !AtPort(Plan.Route != EGHRoute::Shuttle))
-        return ClientResult(INVTEXT("请先降落并在星港登船区出发。"));
+        Host->Worlds.FindRef(Slot->Current).Get() != GetWorld() || !AtPort(Intent, Plan.Route != EGHRoute::Shuttle))
+        return ClientResult(Intent, INVTEXT("请先降落并在星港登船区出发。"));
     const auto Fare = Host->CheckFlight(PC->AuthenticatedSlot(), Slot->Current, Planet, Plan,
         PC->Inventory->GetSnapshot(), PC->Session->State());
-    if (!Fare.Valid()) return ClientResult(INVTEXT("航线不可用，请检查通行权、货量、燃料和余额。"));
-    if (!bReady && Fare.Seconds > 0) return ScheduleDeparture(Planet, Plan, Fare.Seconds);
+    if (!Fare.Valid()) return ClientResult(Intent, INVTEXT("航线不可用，请检查通行权、货量、燃料和余额。"));
+    if (!bReady && Fare.Seconds > 0) return ScheduleDeparture(Intent, Planet, Plan, Fare.Seconds);
     const auto* Target = Host->Open(Planet);
-    if (!Target) return ClientResult(INVTEXT("目标星球未就绪，请稍后重试。"));
+    if (!Intent.Resolve(PC)) return;
+    if (!Target) return ClientResult(Intent, INVTEXT("目标星球未就绪，请稍后重试。"));
     if (const auto Error = Slot->CheckArrival(*Target, Planet, PC->Inventory->GetSnapshot(), PC->Session->State());
-        !Error.IsEmpty()) return ClientResult(FText::FromString(Error));
-    PC->Handoff.Transfer(Planet, FGHGalaxyHost::ListeningPort(*Target), Plan);
+        !Error.IsEmpty()) return ClientResult(Intent, FText::FromString(Error));
+    if (Intent.Resolve(PC)) PC->Handoff.Transfer(Planet, FGHGalaxyHost::ListeningPort(*Target), Plan);
 }

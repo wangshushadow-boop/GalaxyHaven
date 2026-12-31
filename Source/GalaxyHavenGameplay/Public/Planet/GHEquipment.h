@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Action/GHActorIntent.h"
 #include "Components/ActorComponent.h"
 #include "Engine/NetSerialization.h"
 #include "Inventory/GHItemTypes.h"
@@ -54,6 +55,7 @@ struct FGHHandState
     FVector_NetQuantize Target = FVector::ZeroVector;
     UPROPERTY()
     float Started = -1.f;
+    UPROPERTY() bool bCarrying = false;
     // 最新一次换装、用工具或打断时，已经失效的手势序号上界。
     UPROPERTY()
     int32 GestureBarrier = 0;
@@ -67,11 +69,13 @@ public:
     UGHEquipmentComponent();
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     EGHHeldItem HeldItem() const { return CachedHand; }
-    uint8 HeldEntry() const { return State.Entry; }
+    uint8 HeldEntry() const { return Pose().Entry; }
     void EquipEntry(GH::Pack::EEntry Entry);
     // 守卫的近战武器来自专服配置，不生成可转让物品。
     bool EquipMelee(GH::Pack::EEntry Entry);
     void ReleaseEquipment();
+    void LoseControl();
+    void ResetLife();
     bool CanEquip(EGHHeldItem Item) const;
     bool CanChangeWearables() const;
 
@@ -96,7 +100,7 @@ public:
 
     // 仅同步外观。搬运表示建造预览，不占用物品，不参与服务端判定。
     void PreviewCarry(bool bEnable);
-    bool IsCarrying() const { return bCarrying; }
+    bool IsCarrying() const { return Pose().bCarrying; }
     void ShowGesture(EGHWorkGesture Gesture, FVector Target = FVector::ZeroVector);
     EGHWorkGesture GetGesture(float& Age) const;
     int32 GestureId() const { return ActiveCue.Id; }
@@ -112,14 +116,14 @@ private:
     bool ApplyHeldEntry(GH::Pack::EEntry Entry, const UGHInventoryComponent* Bag);
     uint16 EquipRequest = 0;
     UFUNCTION(Server, Reliable)
-    void ServerEquip(uint32 Control, uint8 Entry, int32 CatalogVersion, uint16 Request);
+    void ServerEquip(const FGHActionEpoch& Epoch, uint8 Entry, int32 CatalogVersion, uint16 Request);
     UFUNCTION(Client, Reliable)
-    void ClientRestoreHands(uint32 Control, uint8 Entry, uint16 Request);
+    void ClientRestoreHands(const FGHActionEpoch& Epoch, uint8 Entry, uint16 Request);
 
-    UPROPERTY(Replicated)
-    bool bCarrying = false;
     UFUNCTION(Server, Reliable)
-    void ServerCarry(uint32 Control, bool bEnable);
+    void ServerSyncHands(const FGHActionEpoch& Epoch);
+    UFUNCTION(Server, Reliable)
+    void ServerCarry(const FGHActionEpoch& Epoch, bool bEnable);
     UFUNCTION(NetMulticast, Unreliable)
     void ReceiveGesture(FGHWorkCue Cue);
     int32 GestureSerial = 0;
@@ -134,6 +138,10 @@ private:
 
     UPROPERTY(ReplicatedUsing=OnRep_State)
     FGHHandState State;
+    // 本地预览不覆盖模拟代理的复制值。换回旁观视角时即可恢复当前公开姿态。
+    TOptional<FGHHandState> Prediction;
+    FGHHandState& Pose() { return Prediction ? *Prediction : State; }
+    const FGHHandState& Pose() const { return Prediction ? *Prediction : State; }
     // 只在本地换装或收到新编号时查目录，动画每帧直接读取。
     EGHHeldItem CachedHand = EGHHeldItem::Empty;
     UFUNCTION()

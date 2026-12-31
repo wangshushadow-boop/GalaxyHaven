@@ -31,7 +31,6 @@ void UGHEquipmentComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME_CONDITION(UGHEquipmentComponent, State, COND_SimulatedOnly);
     DOREPLIFETIME(UGHEquipmentComponent, WearMask);
-    DOREPLIFETIME_CONDITION(UGHEquipmentComponent, bCarrying, COND_SimulatedOnly);
 }
 
 void UGHEquipmentComponent::SetWorn(uint8 Mask, bool bExpanded)
@@ -77,22 +76,23 @@ void UGHEquipmentComponent::EquipEntry(GH::Pack::EEntry Entry)
         const auto* Game = GetWorld()->GetGameState<AGHGalaxyGameState>();
         if (!Version || !Game || Game->Catalogs().ItemVersion() != Version) return;
     }
-    if (!CanEquip(HandItem(Entry)) || !SetHeldEntry(Entry)) return;
+    const FGHActionEpoch Epoch(Pawn);
+    if (!CanEquip(HandItem(Entry)) || !SetHeldEntry(Entry) || !Epoch.Matches(Pawn)) return;
     Pawn.ShowToolFeedback(true, FText::GetEmpty(), 0.);
     // 换装与使用请求保持在同一角色的可靠通道上。
-    ServerEquip(Pawn.ControlId(), uint8(Entry), Version, ++EquipRequest);
+    ServerEquip(Epoch, uint8(Entry), Version, ++EquipRequest);
 }
 
-void UGHEquipmentComponent::ServerEquip_Implementation(uint32 Control, uint8 Entry, int32 CatalogVersion, uint16 Request)
+void UGHEquipmentComponent::ServerEquip_Implementation(const FGHActionEpoch& Epoch, uint8 Entry, int32 CatalogVersion, uint16 Request)
 {
     using namespace GH::Pack;
     const int32 Version = ItemCatalogVersion();
-    if (!CastChecked<AGHPlanetCharacter>(GetOwner())->MatchesControl(Control)) return;
+    if (!Epoch.Matches(*CastChecked<AGHPlanetCharacter>(GetOwner()))) return;
     const bool bMatch = Entry == uint8(EEntry::Empty) || (Version && Version == CatalogVersion);
     const EEntry Item = EEntry(Entry);
     const bool bAccepted = bMatch && CanEquip(HandItem(Item)) &&
         (Entry == HeldEntry() || SetHeldEntry(Item));
-    if (!bAccepted) ClientRestoreHands(Control, HeldEntry(), Request);
+    if (!bAccepted) ClientRestoreHands(Epoch, HeldEntry(), Request);
 #if WITH_DEV_AUTOMATION_TESTS
     if (FParse::Param(FCommandLine::Get(), TEXT("GHItemVariantTest")))
         UE_LOG(LogTemp, Display, TEXT("Equipment authority entry=%u version=%d accepted=%d"),
@@ -100,10 +100,10 @@ void UGHEquipmentComponent::ServerEquip_Implementation(uint32 Control, uint8 Ent
 #endif
 }
 
-void UGHEquipmentComponent::ClientRestoreHands_Implementation(uint32 Control, uint8 Entry, uint16 Request)
+void UGHEquipmentComponent::ClientRestoreHands_Implementation(const FGHActionEpoch& Epoch, uint8 Entry, uint16 Request)
 {
     // 上一次被拒的纠正不能覆盖随后已经预测的换装。
-    if (Request == EquipRequest && CastChecked<AGHPlanetCharacter>(GetOwner())->MatchesControl(Control))
+    if (Request == EquipRequest && Epoch.Matches(*CastChecked<AGHPlanetCharacter>(GetOwner())))
         SetHeldEntry(GH::Pack::EEntry(Entry));
 }
 
@@ -125,31 +125,56 @@ bool UGHEquipmentComponent::EquipMelee(GH::Pack::EEntry Entry)
 
 void UGHEquipmentComponent::ReleaseEquipment()
 {
-    bCarrying = false;
     EquipRequest = 0;
     // 接管者不再接收模拟代理的手持复制。直接清除旁观姿态，不能触发旧按压或拉弓的取消 RPC。
     if (!GetOwner()->HasAuthority())
     {
-        const auto Previous = State;
-        State = {};
+        const auto Previous = Pose();
+        Prediction.Emplace();
         InterruptGesture();
         return OnRep_State(Previous);
     }
+    State.bCarrying = false;
     ApplyHeldEntry(GH::Pack::EEntry::Empty, nullptr);
     // 清除原背包提供的穿戴与扩容外观，恢复角色初生时的基础装束。
     SetWorn(GetDefault<UGHEquipmentComponent>()->Worn(), false);
 }
 
+void UGHEquipmentComponent::LoseControl()
+{
+    if (!Prediction) return;
+    const auto Previous = *Prediction;
+    Prediction.Reset();
+    OnRep_State(Previous);
+}
+
+void UGHEquipmentComponent::ResetLife()
+{
+    auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
+    Pose().bCarrying = false;
+    if (Pawn.HasAuthority()) return;
+    StopUse();
+    // 倒地时换装可能还在途中。新生命到达后对齐专服手持物，后续预测优先于这次纠正。
+    EquipRequest = 0;
+    if (Pawn.CanSendInput()) ServerSyncHands(FGHActionEpoch(Pawn));
+}
+
+void UGHEquipmentComponent::ServerSyncHands_Implementation(const FGHActionEpoch& Epoch)
+{
+    if (Epoch.Matches(*CastChecked<AGHPlanetCharacter>(GetOwner())))
+        ClientRestoreHands(Epoch, HeldEntry(), 0);
+}
+
 bool UGHEquipmentComponent::ApplyHeldEntry(GH::Pack::EEntry Entry, const UGHInventoryComponent* Bag)
 {
-    if (uint8(Entry) == State.Entry) return false;
+    if (uint8(Entry) == HeldEntry()) return false;
     const auto Item = GH::Pack::HandItem(Entry);
     if (Entry != GH::Pack::EEntry::Empty && Item == EGHHeldItem::Empty) return false;
     auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
     // 角色换装和控制器的按压分属两个通道，不能依赖取消请求先到。
     Pawn.Actions().OnHeldChange();
     StopUse();
-    State.Entry = uint8(Entry);
+    Pose().Entry = uint8(Entry);
     CachedHand = Item;
     if (Pawn.HasAuthority())
     {
@@ -172,24 +197,24 @@ void UGHEquipmentComponent::StartUse(FVector Target)
     const bool bGun = HeldItem() == EGHHeldItem::BlockGun;
     if (Phase < (bGun ? .49 : .90)) return;
     InterruptGesture();
-    State.Target = Target;
+    Pose().Target = Target;
     LocalStart = bGun && Phase < .75 ? Now-.21*Duration : Now;
-    State.Started = float(LocalStart);
+    Pose().Started = float(LocalStart);
     if (GetOwner()->HasAuthority()) GetOwner()->ForceNetUpdate();
 }
 
 void UGHEquipmentComponent::PreviewCarry(bool bEnable)
 {
     const auto* Pawn = CastChecked<AGHPlanetCharacter>(GetOwner());
-    if (!Pawn->CanSendInput() || bCarrying == bEnable) return;
-    bCarrying = bEnable;
-    ServerCarry(Pawn->ControlId(), bEnable);
+    if (!Pawn->CanSendInput() || IsCarrying() == bEnable) return;
+    Pose().bCarrying = bEnable;
+    ServerCarry(FGHActionEpoch(*Pawn), bEnable);
 }
 
-void UGHEquipmentComponent::ServerCarry_Implementation(uint32 Control, bool bEnable)
+void UGHEquipmentComponent::ServerCarry_Implementation(const FGHActionEpoch& Epoch, bool bEnable)
 {
     const auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
-    if (Pawn.MatchesControl(Control)) bCarrying = bEnable && Pawn.Actions().Allows(EGHMotion::Tool);
+    if (Epoch.Matches(Pawn)) State.bCarrying = bEnable && Pawn.Actions().Allows(EGHMotion::Tool);
 }
 
 void UGHEquipmentComponent::ShowGesture(EGHWorkGesture Gesture, FVector Target)
@@ -246,24 +271,25 @@ void UGHEquipmentComponent::StopUse()
     UseStopped.ExecuteIfBound();
     InterruptGesture();
     LocalStart = -1.;
-    State.Started = -1.f;
+    Pose().Started = -1.f;
 }
 
 void UGHEquipmentComponent::OnRep_State(const FGHHandState& Previous)
 {
-    if (State.Entry != Previous.Entry)
+    const auto& Active = Pose();
+    if (Active.Entry != Previous.Entry)
     {
-        CachedHand = GH::Pack::HandItem(GH::Pack::EEntry(State.Entry));
+        CachedHand = GH::Pack::HandItem(GH::Pack::EEntry(Active.Entry));
         if (Changed.IsBound()) Changed.Execute(*CastChecked<AGHPlanetCharacter>(GetOwner()));
     }
     // RPC 与属性可乱序。旧状态不得清掉之后才开始的手势，迟到的旧手势也不能复活。
-    GestureSerial = FMath::Max(GestureSerial,State.GestureBarrier);
-    if (ActiveCue.Id <= State.GestureBarrier) ActiveCue.Gesture = EGHWorkGesture::None;
-    if (State.Started == Previous.Started && State.Entry == Previous.Entry) return;
+    GestureSerial = FMath::Max(GestureSerial,Active.GestureBarrier);
+    if (ActiveCue.Id <= Active.GestureBarrier) ActiveCue.Gesture = EGHWorkGesture::None;
+    if (Active.Started == Previous.Started && Active.Entry == Previous.Entry) return;
     // 只在收到动作时校时。随后使用客户端单调时间，避免时钟修正导致骨骼倒放。
     const auto* Game = GetWorld()->GetGameState();
-    const double Age = Game ? FMath::Max(0.,Game->GetServerWorldTimeSeconds() - double(State.Started)) : 0.;
-    LocalStart = State.Started < 0.f ? -1. : GetWorld()->GetTimeSeconds() - Age;
+    const double Age = Game ? FMath::Max(0.,Game->GetServerWorldTimeSeconds() - double(Active.Started)) : 0.;
+    LocalStart = Active.Started < 0.f ? -1. : GetWorld()->GetTimeSeconds() - Age;
 }
 
 bool UGHEquipmentComponent::GetUse(float& Phase, FVector& Target) const
@@ -273,6 +299,6 @@ bool UGHEquipmentComponent::GetUse(float& Phase, FVector& Target) const
     const float Duration = UseDuration(HeldItem());
     if (Elapsed < 0. || Elapsed >= Duration) return false;
     Phase = float(Elapsed / Duration);
-    Target = State.Target;
+    Target = Pose().Target;
     return true;
 }

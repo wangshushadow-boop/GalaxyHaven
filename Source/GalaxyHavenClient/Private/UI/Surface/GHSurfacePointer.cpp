@@ -177,7 +177,7 @@ FReply SGHPlanetView::PointerUp(const FPointerEvent& Mouse)
         return FReply::Handled().ReleaseMouseCapture();
     }
     if (BlueprintControlsInput()) return FReply::Handled();
-    if (bRight && GuardLife)
+    if (bRight && GuardActor.Control)
     {
         SetSwordGuard(false);
         return FReply::Handled();

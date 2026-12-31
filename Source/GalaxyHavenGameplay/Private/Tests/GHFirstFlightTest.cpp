@@ -209,7 +209,7 @@ bool FGHFirstFlightTest::RunTest(const FString&)
                 Request.CoverageGeneration = Sync->Generation();
                 Request.InventoryRevision = Stock.Revision;
                 Request.TreeId = Site.Tree;
-                Tool.ServerEditTerrain_Implementation(Pawn->ControlId(), Request, ++Run->Operation);
+                Tool.ServerEditTerrain_Implementation(FGHActionEpoch(*Pawn), Request, ++Run->Operation);
                 if (Stock.Revision == Request.InventoryRevision) return false;
                 const int32 Ore = Stock.Quantity(GH::Inventory::CopperOre);
                 const auto& After = Session->State().Quest.Get(GH::Quests::FirstVoyage);

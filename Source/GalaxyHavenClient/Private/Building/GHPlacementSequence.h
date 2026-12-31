@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Action/GHActorIntent.h"
 #include "Building/GHBuildRequest.h"
 #include "UObject/ObjectKey.h"
 
@@ -93,7 +94,7 @@ namespace GH::Building
 
     private:
         FObjectKey SubmittedBy;
-        uint32 SubmittedControl = 0;
+        FGHActionEpoch SubmittedEpoch;
         int32 Id = 0;
         EStatus Phase = EStatus::Waiting;
         EPlacement Outcome = EPlacement::Invalid;

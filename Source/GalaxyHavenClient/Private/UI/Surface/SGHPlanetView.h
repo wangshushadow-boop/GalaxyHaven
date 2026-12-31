@@ -1,4 +1,5 @@
 #pragma once
+#include "Action/GHActorIntent.h"
 #include "Building/GHBuildFocus.h"
 #include "Framework/SlateDelegates.h"
 
@@ -212,7 +213,7 @@ private:
     void RefreshAlignment();
     TWeakObjectPtr<AActor> LockedTarget;
     int32 LockedEncounter = 0;
-    int32 GuardLife = 0;
+    FGHActorIntent GuardActor;
     uint8 GuardEntry = 0;
     int32 GuardPress = 0;
     bool bGuardConfirmed = false;
@@ -318,7 +319,7 @@ private:
     TWeakObjectPtr<UGHDistantPlanet> DistantPlanet;
     TStrongObjectPtr<UMaterialInterface> TerrainMaterial;
     TWeakObjectPtr<AGHPlanetCharacter> Walker;
-    uint32 WalkerControl = 0;
+    FGHActionEpoch WalkerEpoch;
     GH::Planet::FExplorerSuit Suit;
     GH::Planet::FWalkInput Walk;
     bool bCharacterFailed = false;

@@ -48,7 +48,7 @@ namespace GH::Pack
         bool DismissSplit();
         bool IsChestOpen() const { return bChest; }
         bool BlocksHotbar() const { return bChest || bMenu || Drag.Active(); }
-        bool DragValid() const { return Version != INDEX_NONE && Version == LayoutVersion(Layout()); }
+        bool DragValid() const { return Version != INDEX_NONE && CurrentGrid(); }
         bool CanBind(EEntry Item) const;
         void DropOnHotbar();
         void Notify(FText Text);
@@ -93,6 +93,10 @@ namespace GH::Pack
         TSharedRef<SWidget> BuildIcon(EEntry Item);
         TSharedRef<SWidget> MakeTile(int32 Index, int32 Position = INDEX_NONE);
         TSharedRef<SWidget> MakeBlank(int32 Position);
+        bool CurrentGrid() const
+        {
+            return Version == LayoutVersion(Layout()) && (!Bag.IsValid() || Viewer == FGHActorIntent::From(Bag->GetOwner()));
+        }
         void FillGrid();
         void SelectSlot(int32 Index, EEntry Template = EEntry::Empty);
         bool IsTileVisible(int32 Index) const;
@@ -123,6 +127,7 @@ namespace GH::Pack
         TArray<TSharedPtr<SBorder>> Blanks;
         EPage Tab = EPage::All;
         TSharedPtr<FPackMemory> Memory;
+        FGHActorIntent Viewer;
         int32 Version = INDEX_NONE;
         int32 Selected = INDEX_NONE;
         FText Message;

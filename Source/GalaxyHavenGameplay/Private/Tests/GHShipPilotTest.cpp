@@ -31,6 +31,7 @@ bool FGHShipPilotTest::RunTest(const FString&)
         double Start = FPlatformTime::Seconds();
         double Launched = -1.;
         int32 FirstLaunch = 0;
+        FGHActorIntent Previous;
         bool bManualLanding = false;
         bool bRenewed = false;
         bool bAutoLanding = false;
@@ -59,7 +60,7 @@ bool FGHShipPilotTest::RunTest(const FString&)
                 Ship && Session && Session->IsBound())) return true;
             const auto& Log = Session->State();
             auto& Move = *Pawn->GetCharacterMovement();
-            const int32 Life = Pawn->Actions().Life();
+            const FGHActorIntent Intent(*Pawn);
             if (Pawn->IsShipLanding())
             {
                 if (!TestTrue(TEXT("着陆时保留驾驶、禁用动作并限速"), Pawn->IsPiloting() &&
@@ -100,10 +101,10 @@ bool FGHShipPilotTest::RunTest(const FString&)
             {
                 if (Pawn->HasGroundSupport(6.f)) return false;
                 // 一期续航已推进日志，仍可按本次起飞的版本降落。
-                Ship->ContinueFlight();
-                Ship->ServerPilot(Pawn, Life, false, Run->FirstLaunch);
-                Ship->ServerPilot(Pawn, Life, false, Run->FirstLaunch);
-                Ship->ServerPilot(Pawn, Life, true, Log.Revision);
+                Ship->ContinueFlight(Intent);
+                Ship->ServerPilot(Intent, false, Run->FirstLaunch);
+                Ship->ServerPilot(Intent, false, Run->FirstLaunch);
+                Ship->ServerPilot(Intent, true, Log.Revision);
                 if (!TestTrue(TEXT("重复起降请求不打断着陆且不再扣油"), Pawn->IsShipLanding() &&
                     Move.IsFalling() && Log.Ship.Fuel == 2)) return true;
                 Run->bManualLanding = true;
@@ -121,9 +122,26 @@ bool FGHShipPilotTest::RunTest(const FString&)
                 return false;
             }
             if (!Pawn->CanTakeOff()) return false;
+            if (!Run->Previous.Control)
+            {
+                // 登船期间同一控制器接回同一角色，不改变生命、日志或星港位置。
+                Run->Previous = Intent;
+                FGHFlightPlan Plan;
+                Plan.Quantity = GH::Transit::Payload(Bag->GetSnapshot(), Log);
+                PortControl->ScheduleDeparture(Intent, TEXT("A1"), Plan, 1);
+                if (!TestTrue(TEXT("候船期间锁定当前角色"), PortControl->IsBoarding())) return true;
+                PC->UnPossess();
+                PC->Possess(Pawn);
+                PortControl->Depart(Intent, TEXT("A1"), Plan, true);
+                Ship->ClientNotice_Implementation(Intent, INVTEXT("旧驾驶回执"));
+                if (!TestTrue(TEXT("重新接管取消旧航班和提示"), !PortControl->IsBoarding() && !Pawn->WasToolRejected() &&
+                    Intent.Life == Pawn->Actions().Life() && Intent.Control != Pawn->ControlId() &&
+                    PC->GetPawn() == Pawn && Session->IsBound())) return true;
+                return false;
+            }
             if (!Run->FirstLaunch)
             {
-                Ship->ServerPilot(Pawn, Life, true, Log.Revision);
+                Ship->ServerPilot(Intent, true, Log.Revision);
                 if (!TestFalse(TEXT("未购船不能起飞"), Pawn->IsPiloting())) return true;
                 using A = EGHPortAction;
                 using namespace GH::Transit;
@@ -137,11 +155,14 @@ bool FGHShipPilotTest::RunTest(const FString&)
                 if (!TestTrue(TEXT("准备木材"), Bag->ApplyMaterials(Delta, Stock.Revision, Error))) return true;
                 const int32 Wood = Stock.Quantity(GH::Inventory::Wood);
                 const FGHAssetVersion Preview(Log, Stock);
+                PortControl->ServerPort(Run->Previous, A::BuyShip, {}, INDEX_NONE, 0, Preview, 0);
+                if (!TestTrue(TEXT("控制权已变更，旧购船请求不能扣款"),
+                    !Log.Ship.bOwned && Log.Revision == Preview.Journal && Log.Wallet.Balance == Wallet.Balance)) return true;
                 for (auto Field : {&FGHAssetVersion::Journal, &FGHAssetVersion::Inventory, &FGHAssetVersion::Layout})
                 {
                     auto Stale = Preview;
                     --(Stale.*Field);
-                    PortControl->ServerPort(A::BuyShip, {}, INDEX_NONE, 0, Stale, 0);
+                    PortControl->ServerPort(Intent, A::BuyShip, {}, INDEX_NONE, 0, Stale, 0);
                     if (!TestTrue(TEXT("任一资产版本过期时都不能购船"),
                         !Log.Ship.bOwned && Log.Revision == Preview.Journal && Log.Wallet.Balance == Wallet.Balance)) return true;
                 }
@@ -150,7 +171,7 @@ bool FGHShipPilotTest::RunTest(const FString&)
                 {
                     const FGHAssetVersion Before(Log, Stock);
                     for (int32 I = 0; I < 2; ++I)
-                        PortControl->ServerPort(Action, FString(), Item, Count, Before, 0);
+                        PortControl->ServerPort(Intent, Action, FString(), Item, Count, Before, 0);
                     return Log.Revision == Before.Journal + 1;
                 };
                 if (!TestTrue(TEXT("购船与加油各付款一次"),
@@ -176,20 +197,27 @@ bool FGHShipPilotTest::RunTest(const FString&)
                 Equipped.Ship.Fuel = 4;
                 ++Equipped.Revision;
                 Session->PublishSettlement(Equipped);
-                Ship->ServerPilot(Pawn, Life - 1, true, Log.Revision);
-                Ship->ServerPilot(Pawn, Life, true, Log.Revision - 1);
+                auto PreviousLife = Intent;
+                --PreviousLife.Life;
+                Ship->ServerPilot(Run->Previous, true, Log.Revision);
+                Ship->ServerPilot(PreviousLife, true, Log.Revision);
+                Ship->ServerPilot(Intent, true, Log.Revision - 1);
                 if (!TestTrue(TEXT("过期请求不扣油"), !Pawn->IsPiloting() && Log.Ship.Fuel == 4)) return true;
                 const int32 Revision = Log.Revision;
-                Ship->ServerPilot(Pawn, Life, true, Revision);
-                Ship->ServerPilot(Pawn, Life, true, Log.Revision);
+                Ship->ServerPilot(Intent, true, Revision);
+                Ship->ServerPilot(Intent, true, Log.Revision);
                 if (!TestTrue(TEXT("起飞只扣一份油并禁止其他动作"), Pawn->IsPiloting() && Move.IsFlying() &&
                     Log.Ship.Fuel == 3 && !Pawn->Actions().Allows(EGHMotion::Strike) &&
                     !Pawn->Actions().Allows(EGHMotion::Interact) && !Pawn->Actions().Allows(EGHMotion::Equip))) return true;
+                Ship->ContinueFlight(Run->Previous);
+                Ship->ServerPilot(Run->Previous, false, Log.Revision);
+                if (!TestTrue(TEXT("旧续航和降落不能影响当前航段"), Move.IsFlying() &&
+                    !Pawn->IsShipLanding() && Log.Ship.Fuel == 3)) return true;
                 Run->FirstLaunch = Log.Revision;
                 return false;
             }
-            Ship->ServerPilot(Pawn, Life, true, Log.Revision);
-            Ship->ServerPilot(Pawn, Life, false, Run->FirstLaunch);
+            Ship->ServerPilot(Intent, true, Log.Revision);
+            Ship->ServerPilot(Intent, false, Run->FirstLaunch);
             if (!TestTrue(TEXT("旧降落请求不影响再次起飞"), Pawn->IsPiloting() &&
                 !Pawn->IsShipLanding() && Move.IsFlying() && Log.Ship.Fuel == 1)) return true;
             Run->Launched = World->GetTimeSeconds();

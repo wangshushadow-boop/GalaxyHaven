@@ -107,7 +107,11 @@ void UGHRangedComponent::ResetControl(bool bSameOwner)
     PendingBowTarget.Reset();
     LastRequest = 0;
     GunRequest = 0;
+    DrawEpoch = {};
+    bPredictingGun = false;
+    const bool bHasArrow = bSameOwner && Bow.bHasArrow;
     Bow = {};
+    Bow.bHasArrow = bHasArrow;
     Firearm = {};
     PreviewBow({}, 0.f);
     ReleasedAt = LocalStart = -1.;
@@ -116,13 +120,30 @@ void UGHRangedComponent::ResetControl(bool bSameOwner)
     Bow.ReadyAt = NextShot;
 }
 
+void UGHRangedComponent::LoseControl()
+{
+    // 同帧到达的模拟姿态由 OnRep 接管，只清除仍在本地预测的武器。
+    PreviewBow({}, 0.f);
+    NoticeUntil = 0.;
+    if (DrawEpoch.Control)
+    {
+        Bow = {};
+        ReleasedAt = -1.;
+    }
+    if (bPredictingGun)
+    {
+        Firearm = {};
+        LocalStart = -1.;
+    }
+}
+
 void UGHRangedComponent::Reload()
 {
     const auto Item = Character().HeldItem();
     if (Item == EGHHeldItem::Firearm) return UseFirearm(FVector::ZeroVector, true);
     if (Item != EGHHeldItem::Bow || !Character().CanSendInput()) return;
     if (DrawingBow()) return NotifyBow(INVTEXT("拉弓时无法制箭"));
-    if (const auto* Bag = Inventory()) ServerMakeArrows(Character().ControlId(), Bag->GetSnapshot().Revision);
+    if (const auto* Bag = Inventory()) ServerMakeArrows(FGHActionEpoch(Character()), Bag->GetSnapshot().Revision);
 }
 
 void UGHRangedComponent::Equipped(const UGHInventoryComponent& Bag)

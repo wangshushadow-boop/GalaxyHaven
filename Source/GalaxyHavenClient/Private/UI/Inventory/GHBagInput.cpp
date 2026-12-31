@@ -117,7 +117,7 @@ namespace GH::Pack
             if (HasMouseCapture())
                 FSlateApplication::Get().GetCursorUser()->ReleaseCapture(FSlateApplication::CursorPointerIndex);
         }
-        if (Version != LayoutVersion(Layout()))
+        if (!CurrentGrid())
         {
             // 地表拥有鼠标捕获和场景预览，等它先取消本次拖拽，再更新格位。
             if (Surface.IsValid() && Drag.Pressed()) return;
@@ -283,7 +283,7 @@ namespace GH::Pack
             if (!Request.Message.IsEmpty()) Notify(MoveTemp(Request.Message));
             break;
         case FSlotMove::EResult::Reordered: FillGrid(); break;
-        case FSlotMove::EResult::Submit: Bag->ServerMove(From,Request.To,Count,Expected); break;
+        case FSlotMove::EResult::Submit: Bag->ServerMove(Viewer, From, Request.To, Count, Expected); break;
         }
         return Release;
     }
@@ -358,7 +358,7 @@ namespace GH::Pack
                 SelectSlot(From);
                 const int32 Cost = Bag->ChestCost();
                 if (Bag->GetSnapshot().Quantity(Inventory::Wood) >= Cost)
-                    Bag->ServerBuildChest(Bag->GetSnapshot().Revision,Cost);
+                    Bag->ServerBuildChest(Viewer, Bag->GetSnapshot().Revision, Cost);
                 else Notify(FText::Format(INVTEXT("建造箱子需要 {0} 份木材"),Cost));
             }
             return Release;

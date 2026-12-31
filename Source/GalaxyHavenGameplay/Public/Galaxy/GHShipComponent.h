@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Components/ActorComponent.h"
+#include "Action/GHActorIntent.h"
 #include "GHShipComponent.generated.h"
 
 class AGHPlanetCharacter;
@@ -20,9 +21,9 @@ public:
 private:
     friend class FGHShipPilotTest;
     UFUNCTION(Server, Reliable)
-    void ServerPilot(AGHPlanetCharacter* Pilot, int32 Life, bool bLaunch, int32 Revision);
+    void ServerPilot(const FGHActorIntent& Intent, bool bLaunch, int32 Revision);
     UFUNCTION(Client, Reliable)
-    void ClientNotice(const FText& Reason);
-    void ContinueFlight();
+    void ClientNotice(const FGHActorIntent& Intent, const FText& Reason);
+    void ContinueFlight(FGHActorIntent Intent);
     int32 LaunchRevision = 0;
 };

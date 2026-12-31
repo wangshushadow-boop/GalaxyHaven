@@ -190,13 +190,10 @@ void UGHInventoryComponent::UnbindEquipment(AGHPlanetCharacter& Pawn)
     if (ArrowAvailabilityChanged.IsBoundToObject(&Pawn.Ranged())) ArrowAvailabilityChanged.Unbind();
 }
 
-AGHPlanetCharacter* UGHInventoryComponent::InteractionPawn(EGHHomeRight Right) const
+AGHPlanetCharacter* UGHInventoryComponent::InteractionPawn(const FGHActorIntent& Intent, EGHHomeRight Right) const
 {
-    auto* PC = Cast<APlayerController>(GetOwner());
-    auto* Pawn = Snapshot.Revision && IsValid(PC) ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
-    // 失权后立即停止拾取、投放和箱子交互，不能依赖稍后才执行的返航。延迟放置提交前也经过这里。
-    return IsValid(Pawn) && !Pawn->IsActorBeingDestroyed() && Pawn->GetController() == PC &&
-        GH::Home::Allowed(*Pawn, Right) ? Pawn : nullptr;
+    auto* Pawn = Snapshot.Revision ? Intent.Resolve(GetOwner()) : nullptr;
+    return Pawn && GH::Home::Allowed(*Pawn, Right) ? Pawn : nullptr;
 }
 
 void UGHInventoryComponent::PublishLayout()
@@ -365,7 +362,12 @@ int32 UGHInventoryComponent::MakeArrows(int32 ExpectedRevision, int32 WoodCost, 
     if (Plan.status != TransferStatus::Success) return 0;
     GH::Inventory::FAmounts Cost{};
     Cost[GH::Inventory::Wood] = -WoodCost;
-    if (ChangeInventory([&] { return Snapshot.PlanMaterials(Cost); }) != GH::Inventory::EChange::Success) return 0;
+    const auto Intent = FGHActorIntent::From(GetOwner());
+    if (ChangeInventory([&]
+    {
+        if (!Intent.Resolve(GetOwner()) || Snapshot.Revision != ExpectedRevision) return GH::Inventory::EChange::Stale;
+        return Snapshot.PlanMaterials(Cost);
+    }) != GH::Inventory::EChange::Success) return 0;
     const bool bEmpty = Ammo.Arrows == 0;
     Ammo.Arrows += Plan.quantity;
     if (bEmpty) ArrowAvailabilityChanged.ExecuteIfBound(true);
@@ -380,25 +382,28 @@ void UGHInventoryComponent::EndPlay(const EEndPlayReason::Type Reason)
     Super::EndPlay(Reason);
 }
 
-void UGHInventoryComponent::ServerMove_Implementation(int32 From, int32 To, int32 Amount, int32 LayoutVersion)
+void UGHInventoryComponent::ServerMove_Implementation(const FGHActorIntent& Intent, int32 From, int32 To, int32 Amount, int32 LayoutVersion)
 {
-    if (GH::Pack::IsWearSlot(From) || GH::Pack::IsWearSlot(To))
+    // 普通移堆只依赖背包。触及穿戴槽的操作还须属于发起时的角色。
+    const bool bWear = GH::Pack::IsWearSlot(From) || GH::Pack::IsWearSlot(To);
+    if (bWear)
     {
-        const auto* Pawn = InteractionPawn(EGHHomeRight::Visit);
+        const auto* Pawn = InteractionPawn(Intent, EGHHomeRight::Visit);
         if (!Pawn || !Pawn->Hands().CanChangeWearables())
-            return ClientMoveRejected(EGHResult::Blocked);
+            return ClientMoveRejected(Intent, EGHResult::Blocked);
     }
     const auto Result = GH::Inventory::InventoryResult(ChangeInventory([&]
     {
+        if (bWear && !Intent.Resolve(GetOwner())) return GH::Inventory::EChange::Stale;
         return Snapshot.MoveSlot(From, To, Amount, LayoutVersion);
     }));
     if (Result == EGHResult::Success) PublishLayout();
-    else ClientMoveRejected(Result);
+    else ClientMoveRejected(bWear ? Intent : FGHActorIntent{}, Result);
 }
 
-void UGHInventoryComponent::ClientMoveRejected_Implementation(EGHResult Reason)
+void UGHInventoryComponent::ClientMoveRejected_Implementation(const FGHActorIntent& Intent, EGHResult Reason)
 {
-    MoveFailure = Reason;
+    if (!Intent.Control || Intent.Resolve(GetOwner())) MoveFailure = Reason;
 }
 
 void UGHInventoryComponent::ServerSort_Implementation(int32 LayoutVersion)
@@ -407,7 +412,7 @@ void UGHInventoryComponent::ServerSort_Implementation(int32 LayoutVersion)
     if (!Snapshot.Revision) return;
     const auto Result = InventoryResult(ChangeInventory([&] { return Snapshot.Layout.Sort(LayoutVersion); }));
     if (Result == EGHResult::Success) GetOwner()->ForceNetUpdate();
-    else ClientMoveRejected(Result);
+    else ClientMoveRejected({}, Result);
 }
 
 // 同一份移堆结果用于临界版本的预览和专服实际提交。调用前已核对箱子归属和材料下标。
@@ -430,7 +435,8 @@ GH::Interaction::FOption UGHInventoryComponent::ChestOption(FGHChestPreview* Out
 {
     using namespace GH::Inventory;
     GH::Interaction::FOption Option(GH::Interaction::EVerb::OpenChest);
-    if (const auto* Pawn = InteractionPawn(EGHHomeRight::Manage); Pawn && GH::Planet::CanBuild(*GetWorld()))
+    const auto Intent = FGHActorIntent::From(GetOwner());
+    if (const auto* Pawn = InteractionPawn(Intent, EGHHomeRight::Manage); Pawn && GH::Planet::CanBuild(*GetWorld()))
         Option.Consider(*Pawn, Storage.Get(), {EGHParam::ChestReach}, [&]
         {
             if (Storage->GetOwner() != GetOwner()) return EGHResult::Stale;
@@ -441,6 +447,7 @@ GH::Interaction::FOption UGHInventoryComponent::ChestOption(FGHChestPreview* Out
     if (!Option.Available()) return Option;
     const auto Totals = Snapshot.Layout.Materials();
     if (!Totals || Snapshot.Chest.Num() != MaterialCount()) return Option;
+    Out->Actor = Intent;
     Out->Revision = Snapshot.Revision;
     Out->Held = *Totals;
     const auto Pending = PendingGrants();
@@ -485,11 +492,11 @@ int32 UGHInventoryComponent::ChestCost() const
     return int32(GH::Debug::Read(GetWorld(),EGHParam::ChestCost));
 }
 
-EGHResult UGHInventoryComponent::BuildChest(int32 ExpectedRevision, int32 ExpectedWoodCost)
+EGHResult UGHInventoryComponent::BuildChest(const FGHActorIntent& Intent, int32 ExpectedRevision, int32 ExpectedWoodCost)
 {
     using namespace GH::Inventory;
     using R = EGHResult;
-    auto* Pawn = InteractionPawn(EGHHomeRight::Manage);
+    auto* Pawn = InteractionPawn(Intent, EGHHomeRight::Manage);
     if (!Pawn || !GH::Planet::CanBuild(*GetWorld())) return R::Blocked;
     if (ExpectedRevision != Snapshot.Revision || ExpectedWoodCost != ChestCost()) return R::Stale;
     if (HasChest()) return R::Already;
@@ -509,17 +516,17 @@ EGHResult UGHInventoryComponent::BuildChest(int32 ExpectedRevision, int32 Expect
         });
 }
 
-void UGHInventoryComponent::ServerBuildChest_Implementation(int32 ExpectedRevision, int32 ExpectedWoodCost)
+void UGHInventoryComponent::ServerBuildChest_Implementation(const FGHActorIntent& Intent, int32 ExpectedRevision, int32 ExpectedWoodCost)
 {
-    const auto Result = BuildChest(ExpectedRevision, ExpectedWoodCost);
+    const auto Result = BuildChest(Intent, ExpectedRevision, ExpectedWoodCost);
     UE_LOG(LogTemp,Display,TEXT("GalaxyHaven chest built=%d accessible=%d wood=%d"),
         Result == EGHResult::Success,ChestOption().Available(),Snapshot.Quantity(GH::Inventory::Wood));
-    ClientChestResult(Result);
+    ClientChestResult(Intent, Result);
 }
 
-void UGHInventoryComponent::ClientChestResult_Implementation(EGHResult Result)
+void UGHInventoryComponent::ClientChestResult_Implementation(const FGHActorIntent& Intent, EGHResult Result)
 {
-    ChestResult.Broadcast(Result);
+    if (Intent.Resolve(GetOwner())) ChestResult.Broadcast(Result);
 }
 
 void UGHInventoryComponent::RequestTransfer(uint8 Item, bool bToChest, const FGHChestPreview& View)
@@ -527,19 +534,19 @@ void UGHInventoryComponent::RequestTransfer(uint8 Item, bool bToChest, const FGH
     const auto* Player = Cast<APlayerController>(GetOwner());
     const int32 Amount = View.Amount(Item, bToChest);
     if (!Player || !Player->IsLocalController() || IsPending() || Amount <= 0 ||
-        View.Revision != Snapshot.Revision || !ChestOption().Available()) return;
-    bPending = true;
-    ServerTransfer(Item, bToChest, Amount, View.Revision);
+        View.Revision != Snapshot.Revision || !View.Actor.Resolve(Player) || !ChestOption().Available()) return;
+    PendingTransfer = View.Actor;
+    ServerTransfer(View.Actor, Item, bToChest, Amount, View.Revision);
 }
 
-void UGHInventoryComponent::ServerTransfer_Implementation(uint8 Item, bool bToChest, int32 Amount, int32 ExpectedRevision)
+void UGHInventoryComponent::ServerTransfer_Implementation(const FGHActorIntent& Intent, uint8 Item, bool bToChest, int32 Amount, int32 ExpectedRevision)
 {
     using namespace GH::Inventory;
-    if (!Snapshot.Revision) return;
     const auto Reply = [&](EGHResult Result)
     {
-        ClientTransferResult(Item, Result == EGHResult::Success ? Amount : 0, Snapshot.Revision, Result);
+        ClientTransferResult(Intent, Item, Result == EGHResult::Success ? Amount : 0, Snapshot.Revision, Result);
     };
+    if (!Snapshot.Revision || !Intent.Resolve(GetOwner())) return Reply(EGHResult::Stale);
     if (const auto Status = ChestOption().Status(); Status != EGHResult::Success) return Reply(Status);
     const auto Totals = Snapshot.Layout.Materials();
     if (!Totals || !GetOwner()->HasAuthority() || Item >= MaterialCount() || !Snapshot.CanTransfer() ||
@@ -551,16 +558,19 @@ void UGHInventoryComponent::ServerTransfer_Implementation(uint8 Item, bool bToCh
         Snapshot.Limit(Item), TransferLimit(GetWorld(), Item))) return Reply(EGHResult::Stale);
     const auto Result = CommitTransfer.Execute(*this, [&](FGHInventorySnapshot& Next)
     {
+        if (!Intent.Resolve(GetOwner())) return EGHResult::Stale;
         return InventoryResult(ApplyTransfer(Next, *Totals, Item, bToChest, Amount, ExpectedRevision));
     });
     if (Result == EGHResult::Success && !GH::Players::CommitCharacter(GetOwner())) return;
     Reply(Result);
 }
 
-void UGHInventoryComponent::ClientTransferResult_Implementation(uint8 Item, int32 Moved, int32 ServerRevision, EGHResult Result)
+void UGHInventoryComponent::ClientTransferResult_Implementation(const FGHActorIntent& Intent, uint8 Item, int32 Moved, int32 ServerRevision, EGHResult Result)
 {
+    if (PendingTransfer != Intent) return;
+    PendingTransfer = {};
+    if (!Intent.Resolve(GetOwner())) return;
     ConfirmedRevision = ServerRevision;
-    bPending = false;
     TransferResult.Broadcast(Item, Moved, Result);
 }
 

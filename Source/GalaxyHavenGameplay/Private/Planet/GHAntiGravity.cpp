@@ -47,28 +47,28 @@ void UGHAntiGravity::Toggle()
 {
     auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
     if (!Pawn.CanSendInput()) return;
-    ServerSwitch(Pawn.ControlId(), !Active(), Pawn.Actions().Life(), Cell.Flight, EquippedPack());
+    ServerSwitch(FGHActionEpoch(Pawn), !Active(), Cell.Flight, EquippedPack());
 }
 
-void UGHAntiGravity::ClientNotice_Implementation(uint32 Control, const FText& Reason)
+void UGHAntiGravity::ClientNotice_Implementation(const FGHActionEpoch& Epoch, const FText& Reason)
 {
     auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
-    if (Pawn.MatchesControl(Control)) Pawn.ShowToolFeedback(false, Reason, 2.);
+    if (Epoch.Matches(Pawn)) Pawn.ShowToolFeedback(false, Reason, 2.);
 }
 
-void UGHAntiGravity::ServerSwitch_Implementation(uint32 Control, bool bEnable, int32 Life, uint32 Flight, uint64 Pack)
+void UGHAntiGravity::ServerSwitch_Implementation(const FGHActionEpoch& Epoch, bool bEnable, uint32 Flight, uint64 Pack)
 {
     auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
     if (Pawn.GetNetMode() != NM_DedicatedServer || !Pawn.IsPlayerControlled() ||
-        !Pawn.MatchesControl(Control) || Life != Pawn.Actions().Life() || Flight != Cell.Flight ||
+        !Epoch.Matches(Pawn) || Flight != Cell.Flight ||
         bEnable == Active()) return;
     if (!bEnable) return Stop();
-    if (!Pack || Pack != EquippedPack()) return ClientNotice(Control, INVTEXT("请先穿戴远航背包"));
-    if (!Pawn.CanFlyHere()) return ClientNotice(Control, INVTEXT("反重力仅在资源星和获准访问的家园保护区外可用"));
-    if (SecondsLeft() < 1.) return ClientNotice(Control, INVTEXT("电量不足，请在地面充电"));
+    if (!Pack || Pack != EquippedPack()) return ClientNotice(Epoch, INVTEXT("请先穿戴远航背包"));
+    if (!Pawn.CanFlyHere()) return ClientNotice(Epoch, INVTEXT("反重力仅在资源星和获准访问的家园保护区外可用"));
+    if (SecondsLeft() < 1.) return ClientNotice(Epoch, INVTEXT("电量不足，请在地面充电"));
     const auto* Travel = Pawn.GetController()->FindComponentByClass<UGHPlanetTravel>();
     if (!Travel || Travel->IsBoarding() || !Pawn.CanTakeOff())
-        return ClientNotice(Control, INVTEXT("请结束当前动作，在稳固地面站立后起飞"));
+        return ClientNotice(Epoch, INVTEXT("请结束当前动作，在稳固地面站立后起飞"));
 
     Pawn.Hands().StopUse();
     Pawn.StopJumping();
@@ -116,7 +116,7 @@ void UGHAntiGravity::UpdatePower()
         if (Cell.Seconds(Now) <= 0.)
         {
             Stop();
-            ClientNotice(Pawn.ControlId(), INVTEXT("反重力电量耗尽，落地后自动充电"));
+            ClientNotice(FGHActionEpoch(Pawn), INVTEXT("反重力电量耗尽，落地后自动充电"));
         }
         return;
     }

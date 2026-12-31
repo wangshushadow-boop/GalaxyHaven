@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Action/GHActorIntent.h"
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
 #include "AbilitySystemInterface.h"
@@ -90,9 +91,9 @@ public:
     UGHTerrainToolComponent& TerrainTool() const { return *Terrain; }
     void CancelActions();
     UFUNCTION(Server, Reliable)
-    void ServerPickUp(uint32 Control, int32 Life, AGHGroundItem* Item, int32 DrawRequest = 0);
+    void ServerPickUp(const FGHActionEpoch& Epoch, AGHGroundItem* Item, int32 DrawRequest = 0);
     UFUNCTION(Client, Reliable)
-    void ClientPickupFailed(uint32 Control, EGHResult Result);
+    void ClientPickupFailed(const FGHActionEpoch& Epoch, EGHResult Result);
     EGHHeldItem HeldItem() const { return Equipment->HeldItem(); }
     UGHEquipmentComponent& Hands() const { return *Equipment; }
     UGHRangedComponent& Ranged() const { return *RangedWeapons; }
@@ -121,7 +122,8 @@ public:
 private:
     UPROPERTY(ReplicatedUsing=OnRep_ControlEpoch) uint32 ControlEpoch = 0;
     UFUNCTION() void OnRep_ControlEpoch();
-    void ResetTools();
+    void ResetTools(bool bSameOwner);
+    void ResetLife();
     int32 AIDashSkill = 0;
     bool CanUseSkill(int32 SkillId) const;
     bool InstallSkill(int32 SkillId);

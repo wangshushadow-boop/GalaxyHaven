@@ -2100,8 +2100,8 @@ bool FGHPackActionsTest::RunTest(const FString&)
             // 关闭面板后，连续提交两种过期请求。后发的可靠回执到达时，前一条仍应可读。
             Run->OriginalVersion = Layout.Version;
             Run->OriginalRevision = Stock.Revision;
-            Bag->ServerDropStock(1,EGHShape::Rod1,1,Stock.Revision-1);
-            Bag->ServerDrop(0,1,Layout.Version-1,false);
+            Bag->ServerDropStock(FGHActorIntent::From(Bag->GetOwner()), 1,EGHShape::Rod1,1,Stock.Revision-1);
+            Bag->ServerDrop(FGHActorIntent::From(Bag->GetOwner()), 0,1,Layout.Version-1,false);
             break;
         case 35:
             if (!Bag->ConsumeDropFailure(EGHDropSource::Bag)) return false;
@@ -2539,7 +2539,7 @@ bool FGHWorkPoseTest::RunTest(const FString&)
             for (int32 I = 0; I < GH::Pack::Cells; ++I)
                 if (Stock.Layout.Slots[I].Item() == GH::Pack::EEntry::Wood)
                 {
-                    Bag->ServerDrop(I,1,Stock.Layout.Version,false);
+                    Bag->ServerDrop(FGHActorIntent::From(Bag->GetOwner()), I,1,Stock.Layout.Version,false);
                     Run->Next = Now + 1.;
                     ++Run->Step;
                     break;
@@ -2550,7 +2550,7 @@ bool FGHWorkPoseTest::RunTest(const FString&)
             {
                 TestEqual(TEXT("新掉落的包裹只有一套外观"),TInlineComponentArray<UStaticMeshComponent*>(Item).Num(),3);
                 TestEqual(TEXT("扔出一份木材"),Stock.Quantity(GH::Inventory::Wood),Run->Wood-1);
-                Local->ServerPickUp(Local->ControlId(), Local->Actions().Life(), Item);
+                Local->ServerPickUp(FGHActionEpoch(*Local), Item);
                 ++Run->Step;
             }
             break;

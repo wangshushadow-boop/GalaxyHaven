@@ -139,14 +139,12 @@ struct FGHDashCast
 {
     FGameplayAbilitySpecHandle Handle;
     FGHSkillDefinition Skill;
-    uint32 Control;
-    int32 Life;
+    FGHActionEpoch Epoch;
     bool bCommitted = false;
 
     bool Current(const AGHPlanetCharacter& Pawn) const
     {
-        return IsValid(&Pawn) && Pawn.IsCombatant() && Pawn.MatchesControl(Control) &&
-            Life == Pawn.Actions().Life() && Pawn.Health() > 0;
+        return IsValid(&Pawn) && Pawn.IsCombatant() && Epoch.Matches(Pawn) && Pawn.Health() > 0;
     }
 };
 
@@ -414,7 +412,7 @@ bool AGHPlanetCharacter::TryDash(int32 SkillId, bool* bInsufficientStamina)
     const auto* Definition = GH::Skills::Resolve(GetWorld(),SkillId);
     if (!Definition || !Definition->Supports(EGHAction::Dash)) return false;
     FGHDashCast Attempt{FindSkill(*Abilities, SkillId, GetDefault<UGHDashAbility>()), *Definition,
-        ControlId(), Actions().Life()};
+        FGHActionEpoch(*this)};
     if (const auto* Session = IsPlayerControlled() ? GetController()->FindComponentByClass<UGHPlayerSession>() : nullptr)
     {
         const auto& Log = Session->State().Quest;

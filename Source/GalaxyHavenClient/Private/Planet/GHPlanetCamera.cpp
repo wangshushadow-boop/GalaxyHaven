@@ -29,7 +29,7 @@ void SGHPlanetView::UpdateSceneCamera(const FGeometry& Geometry)
     }
     // 同一帧内重新接管原角色也必须丢弃旧输入和施工回执等待。
     const bool bChanged = bNetworkPlayer && (Walker.IsStale() ||
-        (Walker.IsValid() && (!Player.IsValid() || Player->GetPawn() != Walker.Get() || !Walker->MatchesControl(WalkerControl))));
+        (Walker.IsValid() && (!Player.IsValid() || Player->GetPawn() != Walker.Get() || !WalkerEpoch.Matches(*Walker.Get()))));
     if (bChanged || (Camera.OnSurface() && !Camera.Actor()))
     {
         if (bChanged) Placements = {};
@@ -117,7 +117,7 @@ FReply SGHPlanetView::ToggleLanding()
         Walker = bNetworkPlayer ? Cast<AGHPlanetCharacter>(Player->GetPawn()) : Scene->Land(*Player.Get());
         bLandingFailed = !Walker.IsValid();
         if (bLandingFailed) return FReply::Handled();
-        WalkerControl = Walker->ControlId();
+        WalkerEpoch = FGHActionEpoch(*Walker.Get());
         bCharacterFailed = !Suit.Attach(*Walker.Get());
         if (bCharacterFailed)
         {

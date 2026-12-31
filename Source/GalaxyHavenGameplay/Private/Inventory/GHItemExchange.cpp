@@ -97,7 +97,7 @@ namespace
 GH::Interaction::FOption UGHInventoryComponent::PickupOption() const
 {
     GH::Interaction::FOption Option(GH::Interaction::EVerb::PickUp);
-    const auto* Pawn = InteractionPawn(EGHHomeRight::Visit);
+    const auto* Pawn = InteractionPawn(FGHActorIntent::From(GetOwner()), EGHHomeRight::Visit);
     if (!Pawn) return Option;
     const auto Pending = PendingGrants();
     for (auto* Item : TActorRange<AGHGroundItem>(GetWorld()))
@@ -120,15 +120,15 @@ static bool PlaceParcel(FGHInventoryPlacement& Plan, AGHPlanetCharacter& Pawn, c
         }) == EGHResult::Success;
 }
 
-void UGHInventoryComponent::ServerDrop_Implementation(int32 Index, int32 Count, int32 LayoutVersion, bool bDiscard)
+void UGHInventoryComponent::ServerDrop_Implementation(const FGHActorIntent& Intent, int32 Index, int32 Count, int32 LayoutVersion, bool bDiscard)
 {
-    if (Snapshot.Revision) ClientDropResult(EGHDropSource::Bag, TryDrop(Index, Count, LayoutVersion, bDiscard));
+    if (Snapshot.Revision) ClientDropResult(Intent, EGHDropSource::Bag, TryDrop(Intent, Index, Count, LayoutVersion, bDiscard));
 }
 
-bool UGHInventoryComponent::TryDrop(int32 Index, int32 Count, int32 LayoutVersion, bool bDiscard)
+bool UGHInventoryComponent::TryDrop(const FGHActorIntent& Intent, int32 Index, int32 Count, int32 LayoutVersion, bool bDiscard)
 {
     using namespace GH::Pack;
-    auto* Pawn = InteractionPawn(EGHHomeRight::Visit);
+    auto* Pawn = InteractionPawn(Intent, EGHHomeRight::Visit);
     auto& Layout = Snapshot.Layout;
     if (!Pawn || !Pawn->Actions().Allows(EGHMotion::Interact) ||
         Layout.Version != LayoutVersion || Layout.Version >= GH::Inventory::LastRegularVersion ||
@@ -146,7 +146,8 @@ bool UGHInventoryComponent::TryDrop(int32 Index, int32 Count, int32 LayoutVersio
     };
     if (bDiscard)
     {
-        if (ChangeInventory([&]{ return Take(Snapshot, nullptr); }) != EChange::Success) return false;
+        if (ChangeInventory([&]{ return Intent.Resolve(GetOwner()) ? Take(Snapshot, nullptr) : EChange::Stale; })
+            != EChange::Success) return false;
         if (!GH::Players::CommitCharacter(GetOwner())) return false;
         GetOwner()->ForceNetUpdate();
         return true;
@@ -157,14 +158,14 @@ bool UGHInventoryComponent::TryDrop(int32 Index, int32 Count, int32 LayoutVersio
     return Take(Plan.Next, &Parcel) == EChange::Success && PlaceParcel(Plan, *Pawn, Parcel);
 }
 
-void UGHInventoryComponent::ServerDropStock_Implementation(uint8 Material, EGHShape Shape, int32 Count, int32 ExpectedRevision)
+void UGHInventoryComponent::ServerDropStock_Implementation(const FGHActorIntent& Intent, uint8 Material, EGHShape Shape, int32 Count, int32 ExpectedRevision)
 {
-    if (Snapshot.Revision) ClientDropResult(EGHDropSource::Stock, TryDropStock(Material, Shape, Count, ExpectedRevision));
+    if (Snapshot.Revision) ClientDropResult(Intent, EGHDropSource::Stock, TryDropStock(Intent, Material, Shape, Count, ExpectedRevision));
 }
 
-bool UGHInventoryComponent::TryDropStock(uint8 Material, EGHShape Shape, int32 Count, int32 ExpectedRevision)
+bool UGHInventoryComponent::TryDropStock(const FGHActorIntent& Intent, uint8 Material, EGHShape Shape, int32 Count, int32 ExpectedRevision)
 {
-    auto* Pawn = InteractionPawn(EGHHomeRight::Visit);
+    auto* Pawn = InteractionPawn(Intent, EGHHomeRight::Visit);
     const int32 Index = GH::Stock::Index(Material,Shape);
     if (!Pawn || !Pawn->Actions().Allows(EGHMotion::Interact) || Snapshot.Revision != ExpectedRevision ||
         Index == INDEX_NONE || Count <= 0 || Count > GH::Stock::Capacity) return false;
@@ -177,27 +178,31 @@ bool UGHInventoryComponent::TryDropStock(uint8 Material, EGHShape Shape, int32 C
     return PlaceParcel(Plan, *Pawn, FGHBagSlot(GH::Pack::EEntry::Stock, Count), Material, Shape);
 }
 
-void UGHInventoryComponent::ClientDropResult_Implementation(EGHDropSource Source, bool bSuccess)
+void UGHInventoryComponent::ClientDropResult_Implementation(const FGHActorIntent& Intent, EGHDropSource Source, bool bSuccess)
 {
+    if (!Intent.Resolve(GetOwner())) return;
     if (bSuccess) DropFailures.Remove(Source);
     else DropFailures.Add(Source);
 }
 
 EGHResult UGHInventoryComponent::PickUp(AGHGroundItem* Item)
 {
-    auto* Pawn = InteractionPawn(EGHHomeRight::Visit);
+    const auto Intent = FGHActorIntent::From(GetOwner());
+    auto* Pawn = InteractionPawn(Intent, EGHHomeRight::Visit);
     if (!GetOwner()->HasAuthority() || !Pawn || !IsValid(Item)) return EGHResult::Stale;
     // 只复核请求指定的包裹。若它已被拿走，不能改捡附近的另一个包裹。
     FPickupPlan Plan;
     GH::Interaction::FOption Option(GH::Interaction::EVerb::PickUp);
-    const int32 Life = Pawn->Actions().Life();
     Plan.Consider(Option, *Pawn, *Item, Snapshot);
     if (!Option.Available()) return Option.Status();
-    if (InteractionPawn(EGHHomeRight::Visit) != Pawn || Pawn->Actions().Life() != Life) return EGHResult::Stale;
-    auto& Stack = Item->Contents;
-    const auto Changed = ChangeInventory([&]{ return Plan.Apply(Snapshot, Stack); });
+    const auto Changed = ChangeInventory([&]
+    {
+        if (InteractionPawn(Intent, EGHHomeRight::Visit) != Pawn || !IsValid(Item)) return GH::Inventory::EChange::Stale;
+        return Plan.Apply(Snapshot, Item->Contents);
+    });
     if (Changed != GH::Inventory::EChange::Success) return GH::Inventory::InventoryResult(Changed);
     if (!GH::Players::CommitCharacter(GetOwner())) return EGHResult::Blocked;
+    auto& Stack = Item->Contents;
     Stack.Count -= Plan.Count;
     GetOwner()->ForceNetUpdate();
     if (!Stack.Count) Item->Destroy();

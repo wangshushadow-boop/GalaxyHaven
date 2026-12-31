@@ -54,7 +54,7 @@ void SGHPlanetView::BeginAttack()
         Bow.Press();
         return;
     }
-    if (Melee.IsHeld() || GuardLife || !Walker->IsLocallyControlled() || Walker->Mount().IsMounted())
+    if (Melee.IsHeld() || GuardActor.Control || !Walker->IsLocallyControlled() || Walker->Mount().IsMounted())
         return;
     // 右键已松开就能立刻按剑击，不能等松防回包才开始计时。练习格挡仍需走完。
     const auto Frame = Walker->Actions().View().Frame;

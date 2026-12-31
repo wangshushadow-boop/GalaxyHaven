@@ -22,38 +22,38 @@ void UGHShipComponent::Toggle()
 {
     auto* Pilot = CastChecked<APlayerController>(GetOwner())->GetPawn<AGHPlanetCharacter>();
     const auto* Session = GetOwner()->FindComponentByClass<UGHPlayerSession>();
-    if (Pilot && !Pilot->IsShipLanding() && Pilot->IsLocallyControlled() && Session)
-        ServerPilot(Pilot, Pilot->Actions().Life(), !Pilot->IsPiloting(), Session->State().Revision);
+    if (Pilot && !Pilot->IsShipLanding() && Pilot->CanSendInput() && Session)
+        ServerPilot(FGHActorIntent(*Pilot), !Pilot->IsPiloting(), Session->State().Revision);
 }
 
-void UGHShipComponent::ClientNotice_Implementation(const FText& Reason)
+void UGHShipComponent::ClientNotice_Implementation(const FGHActorIntent& Intent, const FText& Reason)
 {
-    if (auto* Pilot = CastChecked<APlayerController>(GetOwner())->GetPawn<AGHPlanetCharacter>())
+    if (auto* Pilot = Intent.Resolve(GetOwner()))
         Pilot->ShowToolFeedback(false, Reason, 2.);
 }
 
-void UGHShipComponent::ServerPilot_Implementation(AGHPlanetCharacter* Pilot, int32 Life, bool bLaunch, int32 Revision)
+void UGHShipComponent::ServerPilot_Implementation(const FGHActorIntent& Intent, bool bLaunch, int32 Revision)
 {
-    auto* PC = CastChecked<APlayerController>(GetOwner());
-    if (GetNetMode() != NM_DedicatedServer || !IsValid(Pilot) || PC->GetPawn() != Pilot ||
-        Pilot->GetController() != PC || Life != Pilot->Actions().Life() || Pilot->IsPiloting() == bLaunch) return;
-    auto* Session = PC->FindComponentByClass<UGHPlayerSession>();
+    auto* Pilot = Intent.Resolve(GetOwner());
+    if (GetNetMode() != NM_DedicatedServer || !Pilot || Pilot->IsPiloting() == bLaunch) return;
+    auto* Session = GetOwner()->FindComponentByClass<UGHPlayerSession>();
+    if (!Session || !Session->IsBound()) return;
     if (!bLaunch)
     {
         // 允许本次航程中因扣油过期的日志，拒绝上一次起飞的迟到请求。
-        if (Session && Revision >= LaunchRevision && Revision <= Session->State().Revision)
+        if (Revision >= LaunchRevision && Revision <= Session->State().Revision)
             Pilot->SetShipPhase(EGHShipPhase::Landing);
         return;
     }
-    const auto* Travel = PC->FindComponentByClass<UGHPlanetTravel>();
-    if (!Session || !Session->IsBound() || !Travel || Travel->IsBoarding() || Revision != Session->State().Revision)
-        return ClientNotice(INVTEXT("会话变更或正在登船，请稍后重试"));
-    if (!Session->State().Ship.bOwned) return ClientNotice(INVTEXT("请先在主星星港购买飞船"));
-    if (!Session->State().Ship.Fuel) return ClientNotice(INVTEXT("燃油不足，请在星港补给"));
+    const auto* Travel = GetOwner()->FindComponentByClass<UGHPlanetTravel>();
+    if (!Travel || Travel->IsBoarding() || Revision != Session->State().Revision)
+        return ClientNotice(Intent, INVTEXT("会话变更或正在登船，请稍后重试"));
+    if (!Session->State().Ship.bOwned) return ClientNotice(Intent, INVTEXT("请先在主星星港购买飞船"));
+    if (!Session->State().Ship.Fuel) return ClientNotice(Intent, INVTEXT("燃油不足，请在星港补给"));
     if (!Pilot->CanFlyHere() && !(AGHFieldStation::AtPort(*Pilot) && GH::Home::Allowed(*Pilot, EGHHomeRight::Visit)))
-        return ClientNotice(INVTEXT("请到星港或资源星、家园的保护区外起飞"));
+        return ClientNotice(Intent, INVTEXT("请到星港或资源星、家园的保护区外起飞"));
     if (!Pilot->CanTakeOff() || Pilot->HeldItem() != EGHHeldItem::Empty)
-        return ClientNotice(INVTEXT("请收起装备并在稳固地面站好后起飞"));
+        return ClientNotice(Intent, INVTEXT("请收起装备并在稳固地面站好后起飞"));
 
     const auto* Capsule = Pilot->GetCapsuleComponent();
     const FVector Start = Capsule->GetComponentLocation();
@@ -61,24 +61,28 @@ void UGHShipComponent::ServerPilot_Implementation(AGHPlanetCharacter* Pilot, int
     if (GetWorld()->SweepTestByChannel(Start, End, Capsule->GetComponentQuat(), Capsule->GetCollisionObjectType(),
         Capsule->GetCollisionShape(), FCollisionQueryParams(SCENE_QUERY_STAT(ShipLaunch), false, Pilot),
         FCollisionResponseParams(Capsule->GetCollisionResponseToChannels())))
-        return ClientNotice(INVTEXT("上方空间不足，无法起飞"));
+        return ClientNotice(Intent, INVTEXT("上方空间不足，无法起飞"));
 
     // 先持久化下一段航程的燃油。悬停、没有移动包也按同一专服时钟计费。
-    if (!Session->BurnFuel(1)) return ClientNotice(INVTEXT("燃油结算失败，未起飞"));
+    if (!Intent.Resolve(GetOwner()) || Revision != Session->State().Revision) return;
+    if (!Session->BurnFuel(1)) return ClientNotice(Intent, INVTEXT("燃油结算失败，未起飞"));
+    if (!Intent.Resolve(GetOwner())) return;
     LaunchRevision = Session->State().Revision;
     Pilot->SetShipPhase(EGHShipPhase::Flying);
-    GetWorld()->GetTimerManager().SetTimer(Pilot->ShipTimer, this, &ThisClass::ContinueFlight, 10.f, true);
+    const auto Renew = FTimerDelegate::CreateUObject(this, &ThisClass::ContinueFlight, Intent);
+    GetWorld()->GetTimerManager().SetTimer(Pilot->ShipTimer, Renew, 10.f, true);
 }
 
-void UGHShipComponent::ContinueFlight()
+void UGHShipComponent::ContinueFlight(FGHActorIntent Intent)
 {
-    auto* Pilot = CastChecked<APlayerController>(GetOwner())->GetPawn<AGHPlanetCharacter>();
+    auto* Pilot = Intent.Resolve(GetOwner());
     if (!Pilot || Pilot->ShipPhase != EGHShipPhase::Flying) return;
     auto* Session = GetOwner()->FindComponentByClass<UGHPlayerSession>();
     if (Pilot->Health() > 0 && Pilot->GetCharacterMovement()->IsFlying() &&
-        GH::Home::Allowed(*Pilot, EGHHomeRight::Visit) && Session && Session->BurnFuel(1)) return;
+        GH::Home::Allowed(*Pilot, EGHHomeRight::Visit) && Session && Intent.Resolve(GetOwner()) && Session->BurnFuel(1)) return;
+    if (!Intent.Resolve(GetOwner())) return;
     Pilot->SetShipPhase(EGHShipPhase::Landing);
-    ClientNotice(INVTEXT("燃油不足或无法续航，正在自动降落"));
+    ClientNotice(Intent, INVTEXT("燃油不足或无法续航，正在自动降落"));
 }
 
 void AGHPlanetCharacter::SetShipPhase(EGHShipPhase Next)

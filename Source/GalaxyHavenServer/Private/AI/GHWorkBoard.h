@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AI/GHWorkSlots.h"
+#include "Action/GHActorIntent.h"
 #include "Engine/TimerHandle.h"
 #include "Production/GHProductionService.h"
 #include "Subsystems/WorldSubsystem.h"
@@ -17,7 +18,7 @@ struct FWorkTicket
     uint64 JobId = 0;
     TWeakObjectPtr<UGHPlayerSession> Session;
     TWeakObjectPtr<AGHPlanetCharacter> Worker;
-    int32 WorkerLife = 0;
+    FGHActionEpoch WorkerEpoch;
     TWeakObjectPtr<AGHFieldStation> Station;
     TWeakObjectPtr<AGHHomeScene> Scene;
     EGHAction Action = EGHAction::StartRecipe;
@@ -25,9 +26,7 @@ struct FWorkTicket
     int32 OrderId = 0;
     double ExpiresAt = 0.;
     int32 PlaceId = 0;
-    TWeakObjectPtr<AGHPlanetCharacter> Employer;
-    int32 EmployerLife = 0;
-    uint32 EmployerControl = 0;
+    FGHActorIntent Employer;
     uint32 Binding = 0;
     bool bDispatched = false;
     bool operator==(const FWorkTicket& Other) const;

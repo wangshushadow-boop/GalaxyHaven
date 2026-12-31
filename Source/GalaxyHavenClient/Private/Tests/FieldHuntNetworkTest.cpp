@@ -152,7 +152,7 @@ namespace GH::FieldHuntTests
                     {
                         if (Pack::MaterialIndex(Stock.Layout.Slots[I].Item()) != Material) continue;
                         Step = EStep::FreeSpace;
-                        Bag->ServerDrop(I, 1, Stock.Layout.Version, true);
+                        Bag->ServerDrop(FGHActorIntent::From(Bag->GetOwner()), I, 1, Stock.Layout.Version, true);
                         return false;
                     }
                     return Fail(TEXT("未找到待腾空的材料"));

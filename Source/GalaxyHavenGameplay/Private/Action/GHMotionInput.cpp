@@ -1,20 +1,7 @@
 #include "Action/GHMotionInput.h"
 #include "Journey/GHJourney.h"
-#include "GameFramework/Controller.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Combat/GHCombatTarget.h"
-
-void FGHMotionIntent::Capture(AGHPlanetCharacter& Actor)
-{
-    Fighter = &Actor;
-    Life = Actor.Actions().Life();
-    Control = Actor.ControlId();
-}
-
-bool FGHMotionIntent::Matches(const AGHPlanetCharacter& Actor) const
-{
-    return Fighter == &Actor && Life == Actor.Actions().Life() && Actor.MatchesControl(Control);
-}
 
 void FGHMotionInput::Capture(FGHJourneyRequest& Request, AGHPlanetCharacter& Pawn,
     int32 PressId, AActor* Target)
@@ -24,12 +11,10 @@ void FGHMotionInput::Capture(FGHJourneyRequest& Request, AGHPlanetCharacter& Paw
     Motion.Capture(Pawn);
     const FGHTargetScope Scope(Pawn);
     Motion.Encounter = Scope.Generation;
-    if (PredictingPawn.Get() != &Pawn || PredictingLife != Motion.Life || PredictingControl != Motion.Control)
+    if (Predicting != Motion)
     {
         *this = {};
-        PredictingPawn = &Pawn;
-        PredictingLife = Motion.Life;
-        PredictingControl = Motion.Control;
+        Predicting = Motion;
         FirstPawnRequest = Request.Id;
     }
     const bool bTraining = Action == EGHAction::Guard || Action == EGHAction::MultiHit;
@@ -54,8 +39,6 @@ void FGHMotionInput::Capture(FGHJourneyRequest& Request, AGHPlanetCharacter& Paw
 
 void FGHMotionInput::Resolve(const FGHReceipt& Receipt, AActor* Owner) const
 {
-    if (Receipt.Id >= FirstPawnRequest && PredictingPawn.IsValid() &&
-        PredictingPawn->GetController() == Owner && PredictingPawn->MatchesControl(PredictingControl) &&
-        PredictingPawn->Actions().Life() == PredictingLife)
-        PredictingPawn->Actions().Resolve(Receipt.Id, Receipt.Motion);
+    if (Receipt.Id < FirstPawnRequest) return;
+    if (auto* Pawn = Predicting.Resolve(Owner)) Pawn->Actions().Resolve(Receipt.Id, Receipt.Motion);
 }

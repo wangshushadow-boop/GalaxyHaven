@@ -23,6 +23,7 @@ bool FGHWorkOrderNetworkTest::RunTest(const FString&)
         double Start = FPlatformTime::Seconds();
         int32 Request = 0;
         int32 Dispatch = 0;
+        FGHReceipt Canceled;
         int32 Owner = INDEX_NONE;
         int32 Wood = 0;
         int32 Inventory = 0;
@@ -80,6 +81,7 @@ bool FGHWorkOrderNetworkTest::RunTest(const FString&)
             {
                 if (!TestTrue(TEXT("途中销毁拒绝旧请求，取消不扣款"), Reply.Result == EGHResult::Stale &&
                     Workplace.Order.Id == 1 && Bag.Revision == Run->Inventory + 4)) return true;
+                Run->Canceled = Reply;
                 Run->Request = Session->SendWork(0, 2001);
                 ++Run->Dispatch;
                 if (!Run->Request) AddError(TEXT("不能重新派工"));
@@ -94,7 +96,12 @@ bool FGHWorkOrderNetworkTest::RunTest(const FString&)
                 Session->ServerAct(Session->LastRequest());
                 return false;
             }
-            return Reply.bReplay;
+            if (!Reply.bReplay) return false;
+            // 让上次被撤销的工单回执最后抵达，不得覆盖同号重放或恢复等待。
+            Session->ClientReceipt_Implementation(Run->Canceled);
+            TestTrue(TEXT("晚到旧回执不覆盖已确认的新工单"), !Session->AwaitingReceipt() &&
+                Session->Last().Id == Run->Request && Session->Last().Result == EGHResult::Success && Session->Last().bReplay);
+            return true;
         }
         if (!TestTrue(TEXT("玩家只连接营地，不替工人发出生产请求"),
             Reply.Action == EGHAction::Open && Reply.Result == EGHResult::Success &&

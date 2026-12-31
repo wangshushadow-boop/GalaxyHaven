@@ -96,7 +96,7 @@ EGHResult FGHProductionService::ProcessWork(FGHWorkBoard& Board, const FWorkTick
     const auto& J = Session.State();
     auto* World = Session.GetWorld();
     const auto* State = World->GetGameState<AGHGalaxyGameState>();
-    auto* Inventory = UGHInventoryComponent::ForPlayer(*Ticket.Employer.Get());
+    auto* Inventory = UGHInventoryComponent::ForPlayer(*Ticket.Employer.Source.Get());
     if (!State || !Inventory) return R::Stale;
     const auto& Current = Inventory->GetSnapshot();
     if (!GH::Players::TransactionMatches({Ticket.Action, Snapshot.Journal, Snapshot.Inventory, Snapshot.Layout}, J, &Current))
@@ -113,14 +113,12 @@ EGHResult FGHProductionService::ProcessWork(FGHWorkBoard& Board, const FWorkTick
     if (Result == R::Success && Ticket.Session.IsValid() && Session.BindingId() == Ticket.Binding)
     {
         // 库存提交可能触发同步回调，手势不能落到重生后的工人身上。
-        if (Ticket.Worker.IsValid() && Worker.Actions().Life() == Ticket.WorkerLife && Ticket.Station.IsValid())
+        if (Ticket.Worker.IsValid() && !Worker.GetController() && FGHActionEpoch(Worker) == Ticket.WorkerEpoch && Ticket.Station.IsValid())
             GH::Action::ShowWorkGesture(Worker, Station, Ticket.Action);
         if (auto* Owner = Session.GetOwner(); IsValid(Owner))
         {
-            auto* Employer = Ticket.Employer.Get();
-            if (Ticket.bDispatched && Employer && Employer->MatchesControl(Ticket.EmployerControl) &&
-                Employer->Actions().Life() == Ticket.EmployerLife &&
-                Employer->GetController() == Owner && Ticket.Station.IsValid())
+            auto* Employer = Ticket.Employer.Resolve(Owner);
+            if (Ticket.bDispatched && Employer && Ticket.Station.IsValid())
                 GH::Action::ShowWorkGesture(*Employer, Station, Ticket.Action);
             Owner->ForceNetUpdate();
         }

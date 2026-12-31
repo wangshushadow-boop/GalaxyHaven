@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Action/GHActorIntent.h"
 #include "Components/ActorComponent.h"
 #include "Engine/NetSerialization.h"
 #include "Interaction/GHSite.h"
@@ -74,7 +75,12 @@ public:
         const FVector* ExpectedHit = nullptr, FText* Feedback = nullptr);
 
     int32 SubmitTerrain(const FGHTerrainRequest& Request);
-    void ResetSession() { LastOperation = 0; LastCut = {}; }
+    void ResetSession(bool bSameOwner)
+    {
+        if (!bSameOwner) NextEditTime = 0.;
+        LastOperation = 0;
+        LastCut = {};
+    }
 
 private:
     friend class FGHHomeSceneTest;
@@ -82,10 +88,10 @@ private:
     AGHPlanetCharacter& Character() const;
 
     UFUNCTION(Server, Reliable)
-    void ServerEditTerrain(uint32 Control, const FGHTerrainRequest& Request, int32 Operation);
+    void ServerEditTerrain(const FGHActionEpoch& Epoch, const FGHTerrainRequest& Request, int32 Operation);
 
     UFUNCTION(Client, Reliable)
-    void ClientBrushResult(uint32 Control, bool bSuccess, const FText& Message);
+    void ClientBrushResult(const FGHActionEpoch& Epoch, bool bSuccess, const FText& Message);
 
     bool DrillObject(const FHitResult& Hit, const FGHTerrainRequest& Request,
         const GH::Planet::FTerrainBrush& Brush, FText& Feedback);

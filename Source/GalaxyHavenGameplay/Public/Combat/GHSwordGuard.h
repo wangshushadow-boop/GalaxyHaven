@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Action/GHActorIntent.h"
 #include "Components/ActorComponent.h"
 #include "GHSwordGuard.generated.h"
 
@@ -23,11 +24,11 @@ public:
     UGHSwordGuard();
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     int32 BeginSwordGuard(AGHPlanetCharacter& Fighter);
-    void EndSwordGuard(AGHPlanetCharacter& Fighter, int32 Press, int32 Life, uint8 Entry, uint32 Control);
+    void EndSwordGuard(const FGHActorIntent& Intent, int32 Press, uint8 Entry);
     const FGHGuardReceipt& LastGuard() const { return GuardReceipt; }
 
 private:
-    UFUNCTION(Server, Reliable) void ServerSwordGuard(AGHPlanetCharacter* Fighter, bool bRaised, int32 Press, int32 ExpectedLife, uint8 Entry, uint32 Control);
+    UFUNCTION(Server, Reliable) void ServerSwordGuard(const FGHActorIntent& Intent, bool bRaised, int32 Press, uint8 Entry);
     UPROPERTY(Replicated) FGHGuardReceipt GuardReceipt;
     int32 GuardSequence = 0;
 };

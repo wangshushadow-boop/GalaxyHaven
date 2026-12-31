@@ -121,6 +121,7 @@ namespace GH::Building
         FVector2D Start = FVector2D::ZeroVector;
         uint8 Dragging = 0, Dropping = 0;
         EGHShape Shape = EGHShape::None;
+        FGHActorIntent Viewer;
         int32 Revision = INDEX_NONE, Amount = 1;
 
         bool Current() const { return Bag.IsValid() && Revision == Bag->GetSnapshot().Revision; }
@@ -131,7 +132,9 @@ namespace GH::Building
                 Bag = Panel->Player->FindComponentByClass<UGHInventoryComponent>();
             const auto* Snapshot = Bag.IsValid() ? &Bag->GetSnapshot() : nullptr;
             const int32 Next = Snapshot ? Snapshot->Revision : 0;
-            if (Next == Revision) return;
+            const auto Actor = FGHActorIntent::From(Panel->Player.Get());
+            if (Next == Revision && Viewer == Actor) return;
+            Viewer = Actor;
             if (Dropping)
             {
                 const bool bRestoreFocus = HasAnyUserFocusOrFocusedDescendants();
@@ -269,7 +272,7 @@ namespace GH::Building
             if (bConfirm && !Current())
                 Panel->Report(BuildText::Label(TEXT("库存已更新，请重新选择"),TEXT("Inventory changed. Select again.")));
             else if (bConfirm && Dropping && Amount > 0 && Amount <= Bag->GetSnapshot().StockCount(Dropping,Shape))
-                Bag->ServerDropStock(Dropping,Shape,Amount,Revision);
+                Bag->ServerDropStock(Viewer, Dropping, Shape, Amount, Revision);
             Dropping = 0;
             Panel->CancelStockDrop.Unbind();
             Prompt->SetVisibility(EVisibility::Collapsed);

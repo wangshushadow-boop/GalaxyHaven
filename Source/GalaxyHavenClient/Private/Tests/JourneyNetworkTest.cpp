@@ -148,7 +148,7 @@ namespace GH::JourneyTests
                 { return Cell.Item() == Item::Soil && Cell.Count > 1; });
             if (From == INDEX_NONE) return Fail(TEXT("拆分需要 -GHJourneyTest 的 40 份泥土"));
             PendingLayout = Layout.Version + 1;
-            PackComponent.ServerMove(From, Layout.FreeSlot(), 1, Layout.Version);
+            PackComponent.ServerMove(FGHActorIntent::From(PackComponent.GetOwner()), From, Layout.FreeSlot(), 1, Layout.Version);
             return false;
         }
 
@@ -841,7 +841,7 @@ namespace GH::JourneyTests
             case 11:
                 if (Metal != 1 || State.Wallet.Balance != 20 || Wood != InitialWood || Wood < PackComponent.ChestCost())
                     return Fail(TEXT("关闭委托后出售金属或初始木材异常"));
-                PackComponent.ServerBuildChest(Bag.Revision, PackComponent.ChestCost());
+                PackComponent.ServerBuildChest(FGHActorIntent::From(PackComponent.GetOwner()), Bag.Revision, PackComponent.ChestCost());
                 Step = 12;
                 return false;
             case 12:
@@ -966,7 +966,9 @@ namespace GH::JourneyTests
                     Workplace.Order.Id != 1 || Bag.Quantity(Inventory::Plank) != 1 ||
                     Bag.Quantity(Inventory::Wood) != InitialWood - 2 || State.Wallet.Balance)
                     return Fail(TEXT("重复打开改变了日志、工单或库存"));
-                return Resend(Journey, Collected, 10, EExpect::Stale);
+                // 窗口外旧号由专服日志核对。重放最后一次 Open，等两份回执按序到齐。
+                Journey.ServerAct(Collected);
+                return Resend(Journey, Request, 10, EExpect::Replay);
             case 10:
                 if (Workplace.Order.Stage != EGHOrder::Collected || Bag.Quantity(Inventory::Plank) != 1 ||
                     Bag.Revision != Collected.Inventory + 1 || State.Revision != Collected.Journal + 1)

@@ -9,7 +9,8 @@
 struct FGHInventoryPlacement
 {
     explicit FGHInventoryPlacement(UGHInventoryComponent& Source)
-        : Next(Source.GetSnapshot()), Bag(Source), Revision(Next.Revision), Layout(Next.Layout.Version) {}
+        : Next(Source.GetSnapshot()), Bag(Source), Intent(FGHActorIntent::From(Source.GetOwner())),
+          Revision(Next.Revision), Layout(Next.Layout.Version) {}
 
     FGHInventorySnapshot Next;
 
@@ -21,7 +22,7 @@ struct FGHInventoryPlacement
         const auto Current = [&]
         {
             return IsValid(Bag.GetOwner()) && Bag.GetOwner()->HasAuthority() &&
-                Bag.InteractionPawn(Right) == &Pawn && Bag.Snapshot.Revision == Revision &&
+                Bag.InteractionPawn(Intent, Right) == &Pawn && Bag.Snapshot.Revision == Revision &&
                 Bag.Snapshot.Layout.Version == Layout && Pawn.Actions().Allows(EGHMotion::Interact) && ValidTarget();
         };
         if (!Current()) return R::Stale;
@@ -34,7 +35,8 @@ struct FGHInventoryPlacement
             ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
         if (!IsValid(Pending)) return R::Blocked;
         // 生成钩子可能更新库存或切换角色。过期时取消预留，不进入 BeginPlay。
-        const auto Status = Current() ? InventoryResult(Bag.PendingGrants().Check(Next)) : R::Stale;
+        const auto Grants = Bag.PendingGrants();
+        const auto Status = Current() ? InventoryResult(Grants.Check(Next)) : R::Stale;
         if (Status != R::Success)
         {
             Pending->Destroy();
@@ -54,5 +56,6 @@ struct FGHInventoryPlacement
     }
 private:
     UGHInventoryComponent& Bag;
+    const FGHActorIntent Intent;
     const int32 Revision, Layout;
 };

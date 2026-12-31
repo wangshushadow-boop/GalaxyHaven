@@ -91,7 +91,7 @@ bool FGHAntiGravityTest::RunTest(const FString&)
             const auto* Item = GH::Pack::FindItem(TEXT("VoyagePack"));
             const int32 Source = Item ? Layout.EquipmentSource(Item->Entry) : INDEX_NONE;
             if (!TestTrue(TEXT("背包中持有但未穿戴不能起飞"), Source != INDEX_NONE && !Pack.Active())) return true;
-            Bag->ServerMove(Source, GH::Pack::BackSlot, 1, Layout.Version);
+            Bag->ServerMove(FGHActorIntent::From(Bag->GetOwner()), Source, GH::Pack::BackSlot, 1, Layout.Version);
             ++Run->Step;
             break;
         }

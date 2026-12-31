@@ -199,8 +199,8 @@ namespace GH::ItemVariantTest
                 if (!Layout.IsBagSlot(HelmetIndex)) return Fail(TEXT("头盔不在普通背包"));
                 HelmetInstance = Layout.Slots[HelmetIndex].InstanceId;
                 // 同一版本先投错槽再投正确槽，只有拒绝未改变状态时第二个请求才能成功。
-                Bag->ServerMove(HelmetIndex, Pack::WearSlot(Pack::EWearSlot::Armor), 1, BagVersion);
-                Bag->ServerMove(HelmetIndex, Head, 1, BagVersion);
+                Bag->ServerMove(FGHActorIntent::From(Bag->GetOwner()), HelmetIndex, Pack::WearSlot(Pack::EWearSlot::Armor), 1, BagVersion);
+                Bag->ServerMove(FGHActorIntent::From(Bag->GetOwner()), HelmetIndex, Head, 1, BagVersion);
                 Step = EStep::Wear;
                 return false;
             }
@@ -315,17 +315,17 @@ namespace GH::ItemVariantTest
                     if (Beast->Counterattacks() != 2) return false;
                     // 同帧松开再按下，旧按压的迟到松键不能解除新防御。
                     const int32 Previous = GuardPress;
-                    Guard->EndSwordGuard(*Local, Previous, Moves.Life(), Local->Hands().HeldEntry(), Local->ControlId());
+                    Guard->EndSwordGuard(FGHActorIntent(*Local), Previous, Local->Hands().HeldEntry());
                     GuardPress = Guard->BeginSwordGuard(*Local);
                     if (GuardPress <= Previous) return Fail(TEXT("二次举剑复用了旧按压号"));
-                    Guard->EndSwordGuard(*Local, Previous, Moves.Life(), Local->Hands().HeldEntry(), Local->ControlId());
+                    Guard->EndSwordGuard(FGHActorIntent(*Local), Previous, Local->Hands().HeldEntry());
                     Step = EStep::RaiseAgain;
                     break;
                 }
                 if (Local->Health() != Wounded + 4 || Beast->Health() != HealthLimit() - 40)
                     return Fail(TEXT("重放或持剑招架改变生命"));
                 // 不等空闲帧复制，专服必须先松防再接受攻击。
-                Guard->EndSwordGuard(*Local, GuardPress, Moves.Life(), Local->Hands().HeldEntry(), Local->ControlId());
+                Guard->EndSwordGuard(FGHActorIntent(*Local), GuardPress, Local->Hands().HeldEntry());
                 return Strike(*Journey, EStep::Riposte);
             }
             case EStep::Riposte:

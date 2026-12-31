@@ -59,7 +59,7 @@ bool FGHPlanetProtectionTest::RunTest(const FString&)
         PC->Possess(Pawn);
 
         const int32 Stock = Bag->GetSnapshot().Revision;
-        Bag->ServerBuildChest(Stock, Bag->ChestCost());
+        Bag->ServerBuildChest(FGHActorIntent::From(Bag->GetOwner()), Stock, Bag->ChestCost());
         TestTrue(TEXT("直接申请私人箱子不生效"), !Bag->HasChest() && !Bag->ChestOption().Available());
         FGHBuildRequest Build;
         Build.Aim = FVector::ForwardVector;

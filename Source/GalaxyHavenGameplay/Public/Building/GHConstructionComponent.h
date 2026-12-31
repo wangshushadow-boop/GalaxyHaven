@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Action/GHActorIntent.h"
 #include "Interaction/GHSite.h"
 #include "Components/ActorComponent.h"
 #include "Building/GHBlockTypes.h"
@@ -20,7 +21,7 @@ public:
     UGHConstructionComponent();
 
     void SetBuildMode(bool bActive);
-    void ResetSession();
+    void ResetSession(bool bSameOwner);
     GH::Interaction::FSiteArea GetBuildArea() const;
     GH::Building::EPlacement TracePlacement(FVector Eye, FVector Aim, FHitResult& Hit, int32* SnapTarget = nullptr) const;
     GH::Building::EPlacement PreviewSpanPoint(FVector Eye, FVector Aim, FGHBuildRequest& Anchor,
@@ -42,10 +43,10 @@ public:
     const FGHBuildReply& GetBuildReply() const { return LastBuildReply; }
 
     UFUNCTION(Server, Reliable)
-    void ServerBuild(uint32 Control, const FGHBuildRequest& Request, int32 Operation);
+    void ServerBuild(const FGHActionEpoch& Epoch, const FGHBuildRequest& Request, int32 Operation);
 
     UFUNCTION(Server, Reliable)
-    void ServerQueryBuild(uint32 Control, int32 Operation);
+    void ServerQueryBuild(const FGHActionEpoch& Epoch, int32 Operation);
 
     // 由服务端模块注册。共享模块不依赖专属模块。
     DECLARE_DELEGATE_RetVal_ThreeParams(GH::Building::EPlacement, FBuildDecision,
@@ -57,9 +58,9 @@ private:
     TOptional<FVector> BuildCenter;
     uint32 BuildSession = 0;
     UFUNCTION(Server, Reliable)
-    void ServerSetBuildMode(uint32 Control, bool bActive, uint32 Session);
+    void ServerSetBuildMode(const FGHActionEpoch& Epoch, bool bActive, uint32 Session);
     UFUNCTION(Client, Reliable)
-    void ClientBuildCenter(uint32 Control, uint32 Session, FVector Center);
+    void ClientBuildCenter(const FGHActionEpoch& Epoch, uint32 Session, FVector Center);
 
     friend class FGHHomeSceneTest;
     friend class FGHBuildAuthority;
@@ -75,7 +76,7 @@ private:
         GH::Building::FPiece& Preview, FGHBuildRequest& Actual, GH::Building::FBlockPlan* Out) const;
 
     UFUNCTION(Client, Reliable)
-    void ClientBuildResult(uint32 Control, int32 Operation, int32 PieceId, int32 Revision, uint8 Result,
+    void ClientBuildResult(const FGHActionEpoch& Epoch, int32 Operation, int32 PieceId, int32 Revision, uint8 Result,
         bool bReplay, EGHBuildAction Action, int32 InventoryRevision);
 
     int32 LastOperation = 0;

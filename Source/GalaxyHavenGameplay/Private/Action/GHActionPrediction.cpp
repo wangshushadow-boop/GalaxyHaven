@@ -77,6 +77,13 @@ void UGHActions::Predict(EGHAction Command, int32 Request, int32 PressId, int32 
     PredictionId = Request;
 }
 
+void UGHActions::OnRep_Life()
+{
+    ResetPrediction();
+    auto* Pawn = CastChecked<AGHPlanetCharacter>(GetOwner());
+    if (Pawn->GetLocalRole() == ROLE_AutonomousProxy) Pawn->ResetLife();
+}
+
 void UGHActions::ResetPrediction()
 {
     // 旧控制期或旧生命的回执会被丢弃，切换时主动清空本地预测。

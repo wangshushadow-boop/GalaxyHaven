@@ -566,17 +566,26 @@ def verify_pack_orders(log):
 def verify_replay(log):
     # 每端首次连接后，必须是 32 次成功且不改变资产的重新打开，不能拿无效请求填满窗口。
     authority = read_log(log)
-    records = re.findall(r"Journey id=(\d+) action=0 owner=(\S+) result=0 replay=0 "
-                         r"revision=(\d+) inventory=(\d+) layout=(\d+) order=1 ", authority)
-    owners = {row[1] for row in records}
+    records = list(re.finditer(r"Journey id=(\d+) action=0 owner=(\S+) result=0 replay=0 "
+                               r"revision=(\d+) inventory=(\d+) layout=(\d+) order=1 ", authority))
+    owners = {row[2] for row in records}
     if len(owners) != 2:
         print("重复打开缺少玩家", owners)
         return False
     for owner in owners:
-        repeated = [row for row in records if row[1] == owner]
-        ids = [int(row[0]) for row in repeated]
-        if ids != list(range(ids[0], ids[0] + 32)) or len({row[2:] for row in repeated}) != 1:
+        repeated = [row for row in records if row[2] == owner]
+        ids = [int(row[1]) for row in repeated]
+        if ids != list(range(ids[0], ids[0] + 32)) or len({row.groups()[2:] for row in repeated}) != 1:
             print("重复打开回执或版本不符", owner, ids)
+            return False
+        # 重放已被挤出缓存的领取请求，不能重新结算或命中缓存。
+        name = re.escape(owner)
+        collected = re.search(rf"Journey id=(\d+) action=4 owner={name} result=0 replay=0 ",
+                              authority[:repeated[0].start()])
+        if not collected or int(collected[1]) >= ids[0] or not re.search(
+                rf"Journey id={collected[1]} action=4 owner={name} result=2 replay=0 ",
+                authority[repeated[-1].end():]):
+            print("未拒绝窗口外领取请求", owner)
             return False
     return True
 

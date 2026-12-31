@@ -79,7 +79,7 @@ FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
         {
             const int32 DrawRequest = Walker->Ranged().BowRequest();
             CancelBowInput();
-            Walker->ServerPickUp(Walker->ControlId(), Walker->Actions().Life(), Item, DrawRequest);
+            Walker->ServerPickUp(FGHActionEpoch(*Walker.Get()), Item, DrawRequest);
         }
         else if (Walker.IsValid()) Walker->ShowToolFeedback(false, GH::Interaction::Failure(Pickup.Verb, Pickup.Status()), 2.);
         return FReply::Handled();

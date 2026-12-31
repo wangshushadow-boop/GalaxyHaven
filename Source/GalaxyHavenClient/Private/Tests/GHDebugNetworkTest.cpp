@@ -521,7 +521,7 @@ namespace GH::DebugTests
                             if (!SlateTests::PlanetView()) return false;
                             SlateTests::SendWalkKey(EKeys::I,true);
                             SlateTests::SendWalkKey(EKeys::I,false);
-                            Bag->ServerBuildChest(Stock.Revision,3);
+                            Bag->ServerBuildChest(FGHActorIntent::From(Bag->GetOwner()), Stock.Revision,3);
                             ++Phase;
                             return false;
                         }
@@ -537,7 +537,7 @@ namespace GH::DebugTests
                         {
                             // 提示消失后再收到相同拒绝，也必须在背包页重新显示。
                             if (!SlateTests::BagNotice().IsEmpty()) return false;
-                            Bag->ServerBuildChest(Stock.Revision,3);
+                            Bag->ServerBuildChest(FGHActorIntent::From(Bag->GetOwner()), Stock.Revision,3);
                             ++Phase;
                             return false;
                         }
@@ -551,7 +551,7 @@ namespace GH::DebugTests
                         {
                             if (!Bag->HasChest() || Wood ||
                                 !SlateTests::BagNotice().EqualTo(INVTEXT("箱子已建好，靠近后按 E 打开"))) return false;
-                            Bag->ServerBuildChest(Stock.Revision, Bag->ChestCost());
+                            Bag->ServerBuildChest(FGHActorIntent::From(Bag->GetOwner()), Stock.Revision, Bag->ChestCost());
                             ++Phase;
                             return false;
                         }

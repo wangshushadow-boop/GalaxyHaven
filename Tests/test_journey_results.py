@@ -369,11 +369,20 @@ class JourneyResultsTest(unittest.TestCase):
         self.assertFalse(self.check("ItemVariant"))
 
     def test_replay_checks_every_receipt(self):
-        records = "".join(f"Journey id={i} action=0 owner={player} result=0 replay=0 "
-                          "revision=2 inventory=3 layout=4 order=1 \n"
-                          for player in ("a", "b") for i in range(1, 33))
+        collected = "".join(f"Journey id=1 action=4 owner={player} result=0 replay=0 \n" for player in ("a", "b"))
+        stale = collected.replace("result=0", "result=2")
+        opens = "".join(f"Journey id={i} action=0 owner={player} result=0 replay=0 "
+                        "revision=2 inventory=3 layout=4 order=1 \n"
+                        for player in ("a", "b") for i in range(4, 36))
+        self.write("Server", collected + opens)
+        self.assertFalse(self.check("TransactionReplay"))
+        self.write("Server", collected + stale + opens)
+        self.assertFalse(self.check("TransactionReplay"))
+        records = collected + opens + stale
         self.write("Server", records)
         self.assertTrue(self.check("TransactionReplay"))
+        self.write("Server", records.replace("result=2 replay=0", "result=2 replay=1", 1))
+        self.assertFalse(self.check("TransactionReplay"))
         self.write("Server", records.replace("inventory=3", "inventory=4", 1))
         self.assertFalse(self.check("TransactionReplay"))
 

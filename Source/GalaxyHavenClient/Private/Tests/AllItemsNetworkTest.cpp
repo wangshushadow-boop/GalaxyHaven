@@ -63,7 +63,7 @@ bool FGHAllItemsNetworkTest::RunTest(const FString&)
             if (!TestTrue(TEXT("装备页卸装预览保留实例与显示位置"), Blank != INDEX_NONE &&
                 Remove.Prepare(Layout, EPage::Equipment, Memory) == FSlotMove::EResult::Submit &&
                 Page.Positions[Blank].Instance == Expected.InstanceId)) return true;
-            Bag->ServerMove(Remove.From, Remove.To, Remove.Count, Remove.Version);
+            Bag->ServerMove(FGHActorIntent::From(Bag->GetOwner()), Remove.From, Remove.To, Remove.Count, Remove.Version);
             return false;
         }
         TestFalse(TEXT("沿用正常采集上限"), Stock.bFreeTerrain);
@@ -102,7 +102,7 @@ bool FGHAllItemsNetworkTest::RunTest(const FString&)
         Expected = Layout.Slots[From];
         Revision = Stock.Revision;
         Version = Layout.Version;
-        Bag->ServerMove(Equip.From, Equip.To, Equip.Count, Equip.Version);
+        Bag->ServerMove(FGHActorIntent::From(Bag->GetOwner()), Equip.From, Equip.To, Equip.Count, Equip.Version);
         return false;
     }));
     return true;

@@ -222,7 +222,7 @@ bool FGHUnifiedRaceTest::RunTest(const FString&)
             if (Reply.bReplay || Reply.Result != EPlacement::Stale || Reply.PieceId)
                 return Fail(TEXT("新号旧版未明确拒绝"));
             Run->Operation = Run->FirstOperation;
-            Pawn->Construction().ServerBuild(Pawn->ControlId(), Run->Race,Run->Operation);
+            Pawn->Construction().ServerBuild(FGHActionEpoch(*Pawn), Run->Race,Run->Operation);
             Run->Stage = EStage::Repeat;
             return false;
         }
@@ -232,7 +232,7 @@ bool FGHUnifiedRaceTest::RunTest(const FString&)
             if (Reply.Result != Result || Reply.PieceId != Id) return Fail(TEXT("原号重放丢失首次裁决"));
             auto Forged = Run->Race;
             Forged.Grip.bManual = true;
-            Pawn->Construction().ServerBuild(Pawn->ControlId(), Forged,Run->Operation);
+            Pawn->Construction().ServerBuild(FGHActionEpoch(*Pawn), Forged,Run->Operation);
             Run->Stage = EStage::Tamper;
             return false;
         }
@@ -241,7 +241,7 @@ bool FGHUnifiedRaceTest::RunTest(const FString&)
             if (Reply.Result == Result) return false;
             if (!Reply.bReplay || Reply.Result != EPlacement::Invalid || Reply.PieceId)
                 return Fail(TEXT("同号改内容未明确拒绝"));
-            Pawn->Construction().ServerQueryBuild(Pawn->ControlId(), Run->Operation);
+            Pawn->Construction().ServerQueryBuild(FGHActionEpoch(*Pawn), Run->Operation);
             Run->Stage = EStage::Query;
             return false;
         }
@@ -349,13 +349,13 @@ bool FGHUnifiedRaceTest::RunTest(const FString&)
             Run->Operation = Run->FirstOperation;
             if (Distance == 63)
             {
-                Pawn->Construction().ServerQueryBuild(Pawn->ControlId(), Run->Operation);
+                Pawn->Construction().ServerQueryBuild(FGHActionEpoch(*Pawn), Run->Operation);
                 Run->Stage = EStage::Boundary;
             }
             else
             {
                 if (Distance != 64) return Fail(TEXT("未命中回执过期边界"),Distance);
-                Pawn->Construction().ServerBuild(Pawn->ControlId(), Run->NextPlacement,Run->Operation);
+                Pawn->Construction().ServerBuild(FGHActionEpoch(*Pawn), Run->NextPlacement,Run->Operation);
                 Run->Stage = EStage::Expired;
             }
             return false;

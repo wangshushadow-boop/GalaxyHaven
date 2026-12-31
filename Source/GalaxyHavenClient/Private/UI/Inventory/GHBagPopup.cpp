@@ -307,7 +307,7 @@ namespace GH::Pack
             ShowPopup(ItemMenu(true),true);
             return FReply::Handled();
         }
-        Bag->ServerDrop(Selected,MenuAmount,Version,bDiscard);
+        Bag->ServerDrop(Viewer, Selected, MenuAmount, Version, bDiscard);
         // 等服务端快照刷新时再复核选中项，部分丢弃或请求失败仍保留原选择。
         return ClosePopup();
     }

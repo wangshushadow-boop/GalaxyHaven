@@ -53,7 +53,7 @@ FText SGHPlanetView::HeldItemHint() const
         const auto View = Character->Actions().View();
         const auto& Move = View.Frame;
         if (Held == EGHHeldItem::Sword && Character->RiposteReady())
-            return GuardLife ? INVTEXT("招架成功    松开右键，左键反击") :
+            return GuardActor.Control ? INVTEXT("招架成功    松开右键，左键反击") :
                 INVTEXT("反击就绪    左键出剑，下一刀强化");
         if (bGuardConfirmed && Move.Motion == EGHMotion::Guard && Move.bSword)
             return INVTEXT("正面防御中    松开右键收剑    Ctrl 翻滚");

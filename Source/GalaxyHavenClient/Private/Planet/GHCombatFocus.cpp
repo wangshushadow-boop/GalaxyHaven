@@ -30,12 +30,12 @@ namespace
 
 void SGHPlanetView::SetSwordGuard(bool bRaised)
 {
-    if (bRaised == (GuardLife != 0)) return;
+    if (bRaised == (GuardActor.Control != 0)) return;
     if (bRaised)
     {
         if (!Walker.IsValid() || !CanLockOn(*Walker.Get()) || Walker->HeldItem() != EGHHeldItem::Sword ||
             Walker->GetTraversal() != EGHTraversal::None) return;
-        GuardLife = Walker->Actions().Life();
+        GuardActor.Capture(*Walker.Get());
         GuardEntry = Walker->Hands().HeldEntry();
         UpdateSwordGuard();
         return;
@@ -43,7 +43,7 @@ void SGHPlanetView::SetSwordGuard(bool bRaised)
     if (Walker.IsValid() && GuardPress)
     {
         if (auto* Guard = Player.IsValid() ? Player->FindComponentByClass<UGHSwordGuard>() : nullptr)
-            Guard->EndSwordGuard(*Walker.Get(), GuardPress, GuardLife, GuardEntry, WalkerControl);
+            Guard->EndSwordGuard(GuardActor, GuardPress, GuardEntry);
     }
     ClearSwordGuard();
 }
@@ -51,7 +51,8 @@ void SGHPlanetView::SetSwordGuard(bool bRaised)
 void SGHPlanetView::ClearSwordGuard()
 {
     if (GuardPress && Walker.IsValid()) Walker->SetAiming(bAiming || LockedTarget.IsValid());
-    GuardLife = GuardPress = 0;
+    GuardActor = {};
+    GuardPress = 0;
     bGuardConfirmed = false;
 }
 
@@ -147,13 +148,13 @@ bool SGHPlanetView::CycleCombatTarget()
 
 void SGHPlanetView::UpdateCombatFocus()
 {
-    if (!GuardLife && !LockedEncounter) return;
+    if (!GuardActor.Control && !LockedEncounter) return;
     const bool bCombat = Walker.IsValid() && UsesLookCamera() && !Modes.Building() && !BlueprintControlsInput() &&
         CanLockOn(*Walker.Get());
-    if (GuardLife)
+    if (GuardActor.Control)
     {
         if (!bCombat || Walker->Hands().HeldEntry() != GuardEntry ||
-            !Walker->MatchesControl(WalkerControl) || GuardLife != Walker->Actions().Life() || Walker->GetTraversal() != EGHTraversal::None ||
+            !GuardActor.Matches(*Walker.Get()) || Walker->GetTraversal() != EGHTraversal::None ||
             (Walker->Actions().IsPredicting() && Walker->Actions().Current() == EGHMotion::Dash))
             SetSwordGuard(false);
         else UpdateSwordGuard();

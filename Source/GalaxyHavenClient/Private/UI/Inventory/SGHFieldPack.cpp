@@ -284,6 +284,7 @@ namespace GH::Pack
     void SFieldPack::FillGrid()
     {
         TRACE_CPUPROFILER_EVENT_SCOPE(GHUI_PackGrid);
+        Viewer = Bag.IsValid() ? FGHActorIntent::From(Bag->GetOwner()) : FGHActorIntent{};
         Version = LayoutVersion(Layout());
         HidePopup();
         Grid->ClearChildren();
