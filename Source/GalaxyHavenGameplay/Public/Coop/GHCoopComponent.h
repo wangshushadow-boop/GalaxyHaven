@@ -31,8 +31,13 @@ struct GALAXYHAVENGAMEPLAY_API FGHCoopState
 {
     GENERATED_BODY()
     UPROPERTY() int64 Revision = 0;
-    int64 Updated = 0; // 专服存档时间不随快照发送，避免暴露对手何时下令。
+    // 以下时间只在专服使用。主题独立对时一次，运行中只累计单调时钟的增量。
+    int64 Updated = 0;
+    double ClockOffset = 0.;
+    void StartClock(int64 Utc, double Tick) { ClockOffset = double(FMath::Max(Updated, Utc)) - Tick; }
+    int64 TimeAt(double Tick) const { return FMath::Max(Updated, int64(ClockOffset + Tick)); }
     UPROPERTY() FGHExpedition Expedition;
+    GH::Coop::FRescueCredit PendingRescue;
     UPROPERTY() FGHGuild Guild;
     UPROPERTY() FGHFrontier Frontier;
     int64 PublicRevision(EGHCoopTopic Topic) const
@@ -50,8 +55,13 @@ namespace GH::Coop
     extern GALAXYHAVENGAMEPLAY_API FWrite Write;
 
     // 击败凭据只从权威战斗结算产生，客户端没有对应 RPC。
+    struct FRescueHit
+    {
+        const AActor* Player;
+        int64 EventId;
+    };
     GALAXYHAVENGAMEPLAY_API int64 ActiveEvent(const AActor& Player);
-    GALAXYHAVENGAMEPLAY_API void CreditDefeat(const AActor& Player, int64 EventId);
+    GALAXYHAVENGAMEPLAY_API void CreditDefeat(const UWorld& World, TConstArrayView<FRescueHit> Hits);
 }
 
 UCLASS()

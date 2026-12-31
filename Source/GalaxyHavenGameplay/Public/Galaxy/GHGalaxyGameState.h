@@ -40,6 +40,7 @@ public:
 private:
     TArray<FBlastCue> Blasts;
     friend class UGHGalaxySubsystem;
+    friend void GH::Coop::PublishFrontier(const FGHGalaxyHost&, const FGHFrontier*);
     void PublishChart();
     void ConfigureRules(UGHDebugTuning& Store);
     void OnTuned(EGHParam Id, UGHDebugTuning* Store);

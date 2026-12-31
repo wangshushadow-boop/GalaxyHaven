@@ -12,18 +12,18 @@ static bool CheckMap(std::uint32_t Seed)
 {
     auto Map = Generate(Seed);
     CHECK(Map && Map == Generate(Seed));
-    CHECK(Map->Planets.size() == 25 && Map->Routes.size() == 24);
+    CHECK(Map->Planets.size() == 26 && Map->Routes.size() == 25);
     const auto& Center = Map->Planets.front();
     CHECK(Center.Kind == EKind::Central && Center.Id == "C" && Center.X == 0 && Center.Y == 0);
     CHECK(Center.DiameterM >= 800 && Center.DiameterM <= 1200);
-    for (auto Id : {"", "a1", "A0", "A9", "E1", "D07", "H1", "c"}) CHECK(!IsPublicSite(Id));
+    for (auto Id : {"", "a1", "A0", "A9", "E1", "D07", "H1", "F1", "c"}) CHECK(!IsPublicSite(Id));
     const auto Public = *Map;
     // 正式目录跳过测试星 H1，星位和地表种子仍按各自编号决定。
     auto Live = Public;
     CHECK(TryAddHome(Live, 2) && TryAddHome(Live, 3));
-    CHECK(Live.Planets[25].Id == "H2" && Live.Planets[26].Id == "H3");
-    CHECK(Live.Planets[25].TerrainSeed == Sample(Seed, "H2/surface"));
-    CHECK(Live.Planets[26].TerrainSeed == Sample(Seed, "H3/surface"));
+    CHECK(Live.Planets[26].Id == "H2" && Live.Planets[27].Id == "H3");
+    CHECK(Live.Planets[26].TerrainSeed == Sample(Seed, "H2/surface"));
+    CHECK(Live.Planets[27].TerrainSeed == Sample(Seed, "H3/surface"));
     CHECK(TryAddHome(*Map, 1));
     CHECK(TryAddHome(*Map, 2));
     CHECK(TryAddHome(*Map, 3));
@@ -35,7 +35,7 @@ static bool CheckMap(std::uint32_t Seed)
     for (std::size_t I = 0; I < Map->Planets.size(); ++I)
     {
         const auto& P = Map->Planets[I];
-        CHECK(IsPublicSite(P.Id) == (P.Kind != EKind::Home));
+        CHECK(IsPublicSite(P.Id) == (P.Kind == EKind::Central || P.Kind == EKind::Resource));
         const auto Square = [](std::int64_t V) { return V * V; };
         CHECK(Square(P.X) + Square(P.Y) <= Square(DiskRadius));
         for (std::size_t J = 0; J < I; ++J)
@@ -57,13 +57,19 @@ static bool CheckMap(std::uint32_t Seed)
             CHECK(Link.Access == (First ? EAccess::Free : EAccess::Normal));
             CHECK(Link.From == (First ? "C" : Map->Planets[I - 1].Id));
         }
+        else if (I == 25)
+        {
+            CHECK(P.Kind == EKind::Frontier && P.Id == FrontierId && P.Id == "F1");
+            CHECK(Link.From == CentralId && Link.Access == EAccess::Contest);
+            CHECK(P.TerrainSeed == Sample(Seed, "F1/surface") && P.DiameterM >= 400 && P.DiameterM <= 600);
+        }
         else
         {
             CHECK(P.Kind == EKind::Home && P.DiameterM >= 160 && P.DiameterM <= 240);
             CHECK(Link.From == "C" && Link.Access == EAccess::Authorized);
         }
     }
-    CHECK(Reached.size() == 29 && Map->Routes.size() == 28);
+    CHECK(Reached.size() == 30 && Map->Routes.size() == 29);
     return true;
 }
 

@@ -61,6 +61,7 @@ TSharedPtr<GH::Planet::FHomeTerrain> FGHGalaxyChart::Generate(const UWorld& Worl
         FGHChartPlanet& Planet = Planets.AddDefaulted_GetRef();
         Planet.Id = ToString(Source.Id);
         Planet.Name = ToString(Source.Name);
+        Planet.bFrontier = Source.Kind == GH::Galaxy::EKind::Frontier;
         Planet.Arm = ToString(Source.Arm);
         Planet.Resources = ToString(Source.Resources);
         const auto* Site = Catalog->Find(Planet.Id);
@@ -153,6 +154,30 @@ TSharedPtr<GH::Planet::FHomeTerrain> FGHGalaxyChart::Generate(const UWorld& Worl
     return Field;
 }
 
+static bool IsFrontierNode(const FGHChartPlanet& Node)
+{
+    return Node.bFrontier && !Node.bHome && !Node.bFree && Node.Previous == 0 &&
+        Node.Id.Equals(UTF8_TO_TCHAR(GH::Galaxy::FrontierId), ESearchCase::CaseSensitive);
+}
+
+bool FGHGalaxyChart::HasFrontier() const
+{
+    return Planets.ContainsByPredicate(IsFrontierNode);
+}
+
+bool FGHGalaxyChart::UpdateFrontier(const FGHFrontier* Zone)
+{
+    auto* Node = Planets.FindByPredicate(IsFrontierNode);
+    if (!Node || (Zone && !Zone->Valid())) return false;
+    // 到期结算写库失败时，先撤下旧控制人，也不能提前开放下一局。
+    const auto Phase = Zone ? Zone->Phase : EGHFrontierPhase::Offline;
+    const FString Occupier = Phase == EGHFrontierPhase::Occupied ? Zone->Winner : FString();
+    if (Node->FrontierPhase == Phase && Node->Occupier == Occupier) return false;
+    Node->FrontierPhase = Phase;
+    Node->Occupier = Occupier;
+    return true;
+}
+
 void FGHGalaxyChart::DescribeSites(const UGHWorldCatalogs& Catalogs)
 {
     // 只在发布时汇总已登记星球，未开放的星位保留旋臂概况。实时价格由当地营地报价。
@@ -221,13 +246,19 @@ TOptional<FGHChartPlanet> FGHGalaxyChart::LandingNode(const FGHPlanetDefinition&
         const auto& Node = Planets[I];
         if (Node.bHome || Node.Id.IsEmpty() || Ids.Contains(Node.Id) || Node.Position.ContainsNaN() || Node.DiameterM <= 0) return {};
         Ids.Add(Node.Id);
-        if (I && (Node.Previous < 0 || Node.Previous >= I || Node.bFree != (Node.Previous == 0))) return {};
+        if (Node.bFrontier)
+        {
+            if (!IsFrontierNode(Node) || Node.Id == Definition.Id) return {};
+            continue;
+        }
+        if (I && (Node.Previous < 0 || Node.Previous >= I || Planets[Node.Previous].bFrontier ||
+            Node.bFree != (Node.Previous == 0))) return {};
         if (Node.Id.Equals(Definition.Id, ESearchCase::CaseSensitive)) Selected = &Node;
     }
 
     for (const auto& Home : Homes)
     {
-        if (!Home.bHome || Home.DiameterM <= 0 || Home.Position.ContainsNaN() || Home.Previous != 0 ||
+        if (!Home.bHome || Home.bFrontier || Home.DiameterM <= 0 || Home.Position.ContainsNaN() || Home.Previous != 0 ||
             Home.Id.IsEmpty() || Ids.Contains(Home.Id)) return {};
         Ids.Add(Home.Id);
         if (Home.Id.Equals(Definition.Id, ESearchCase::CaseSensitive)) Selected = &Home;

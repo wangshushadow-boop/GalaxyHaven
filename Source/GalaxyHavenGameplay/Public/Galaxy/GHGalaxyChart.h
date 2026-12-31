@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Coop/GHFrontier.h"
 #include "Planet/GHPlanetGeneration.h"
 #include "Planet/GHPlanetCatalog.h"
 #include "GHGalaxyChart.generated.h"
@@ -40,6 +41,11 @@ struct FGHChartPlanet
 
     UPROPERTY()
     bool bHome = false;
+
+    // 战区星只公开争夺阶段和当前控制人。读档前包括测试会话均不可报名。
+    UPROPERTY() bool bFrontier = false;
+    UPROPERTY() EGHFrontierPhase FrontierPhase = EGHFrontierPhase::Offline;
+    UPROPERTY() FString Occupier;
 };
 
 USTRUCT()
@@ -53,6 +59,8 @@ struct FGHGalaxyChart
     // 获选地形直接移交专服，星图仅复制生成描述。
     TSharedPtr<GH::Planet::FHomeTerrain> Generate(const UWorld& World, TArray<uint8>& SavedWorld);
     void DescribeSites(const UGHWorldCatalogs& Catalogs);
+    GALAXYHAVENGAMEPLAY_API bool HasFrontier() const;
+    bool UpdateFrontier(const FGHFrontier* Zone);
 
     TOptional<FGHChartPlanet> LandingNode(const FGHPlanetDefinition& Definition) const;
 

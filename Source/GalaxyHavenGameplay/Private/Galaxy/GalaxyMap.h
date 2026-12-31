@@ -9,14 +9,15 @@
 namespace GH::Galaxy
 {
     constexpr std::uint32_t DefaultSeed = 2026;
-    constexpr int GeneratorVersion = 1;
+    constexpr int GeneratorVersion = 2;
     inline constexpr char CentralId[] = "C";
+    inline constexpr char FrontierId[] = "F1";
     // 整数星图坐标，+Y 向上。与地表米数无关。
     constexpr int DiskRadius = 100000;
     constexpr int MinSeparation = 14000;
 
-    enum class EKind { Central, Resource, Home };
-    enum class EAccess { Free, Normal, Authorized };
+    enum class EKind { Central, Resource, Frontier, Home };
+    enum class EAccess { Free, Normal, Contest, Authorized };
 
     struct FPlanet
     {
@@ -56,6 +57,7 @@ namespace GH::Galaxy
     [[nodiscard]] std::uint32_t Sample(std::uint32_t Seed, std::string_view Key);
     [[nodiscard]] std::optional<int> SampleDiameter(std::uint32_t Seed, const std::string& Id, int Low, int High);
     [[nodiscard]] std::optional<std::uint32_t> ParseSeed(std::string_view Text);
+    // 仅普通公共登陆点。边境星只能报名进入轨道战，不能配置为资源星、家园或货运站。
     [[nodiscard]] bool IsPublicSite(std::string_view Id);
     [[nodiscard]] std::optional<FMap> Generate(std::uint32_t Seed);
 

@@ -12,12 +12,20 @@ namespace
             { return Name == G.Leader || Name == G.Member; });
     }
 
-    void LogGoods(FGHCharter& Guild, FGHGuildEntry Entry)
+    void LogGoods(FGHGuild& State, FGHCharter& Guild, FGHGuildEntry Entry)
     {
         Entry.Balance = Guild.Stock[Entry.Material];
-        if (Guild.Ledger.Num() == GH::Coop::RecentEntries) Guild.Ledger.RemoveAt(0);
-        Guild.Ledger.Add(MoveTemp(Entry));
+        State.Pending.Add({Guild.Id, ++Guild.EntryCount, MoveTemp(Entry)});
     }
+}
+
+bool FGHGuildEntry::Valid() const
+{
+    using namespace GH::Coop;
+    return At > 0 && !Actor.IsEmpty() && !Planet.IsEmpty() && Material >= 0 && Material < GH::Inventory::MaterialCount() &&
+        Quantity > 0 && Quantity <= GuildLimit && Balance >= 0 && Balance <= GuildLimit &&
+        (Action == uint8(EGuild::Ship) ? Fee > 0 : Fee == 0) &&
+        Action >= uint8(EGuild::Build) && Action <= uint8(EGuild::Arrive);
 }
 
 const FGHCharter* FGHGuild::Find(const FString& Who) const
@@ -34,11 +42,15 @@ const FGHCharter* FGHGuild::Ally(const FGHCharter& Guild) const
 bool FGHGuild::Valid() const
 {
     using namespace GH::Coop;
+    if (LastId < 0) return false;
     TSet<FString> Members;
+    TSet<int64> Ids;
     for (const auto& G : Charters)
     {
         if (G.Leader.IsEmpty() || Members.Contains(G.Leader) || (G.bDepot && G.Builder.IsEmpty()) ||
-            G.Stock.Num() != GH::Inventory::MaterialCount() || G.Ledger.Num() > RecentEntries) return false;
+            G.Stock.Num() != GH::Inventory::MaterialCount() || G.Id <= 0 || G.Id > LastId || Ids.Contains(G.Id) ||
+            G.EntryCount < 0 || G.EntryCount >= MAX_int64) return false;
+        Ids.Add(G.Id);
         Members.Add(G.Leader);
         if (!G.Member.IsEmpty())
         {
@@ -51,18 +63,11 @@ bool FGHGuild::Valid() const
             const auto* Partner = Find(G.Pact);
             if (!Partner || Partner == &G || Partner->Leader != G.Pact) return false;
         }
-        const auto ValidEntry = [&](const FGHGuildEntry& E)
-        {
-            return E.At > 0 && !E.Actor.IsEmpty() && !E.Planet.IsEmpty() && G.Stock.IsValidIndex(E.Material) &&
-                E.Quantity > 0 && E.Quantity <= GuildLimit && E.Balance >= 0 && E.Balance <= GuildLimit &&
-                E.Fee >= 0 && E.Action >= uint8(EGuild::Build) && E.Action <= uint8(EGuild::Arrive);
-        };
         for (int32 Count : G.Stock) if (Count < 0 || Count > GuildLimit) return false;
-        for (const auto& Entry : G.Ledger) if (!ValidEntry(Entry)) return false;
         const auto& F = G.Shipment;
         if (F.At)
         {
-            if (!ValidEntry(F) || F.Action != uint8(EGuild::Ship) || !F.Fee || G.Space(F.Material) < 0) return false;
+            if (!F.Valid() || F.Action != uint8(EGuild::Ship) || G.Space(F.Material) < 0) return false;
         }
         else if (F.Quantity || F.Material != INDEX_NONE) return false;
     }
@@ -71,9 +76,11 @@ bool FGHGuild::Valid() const
 
 namespace GH::Coop
 {
+    FReadGuildLedger ReadGuildLedger;
+
     bool AdvanceGuild(FGHGuild& State, int64 Now)
     {
-        bool bArrived = false;
+        State.Pending.Reset();
         for (auto& Guild : State.Charters)
         {
             auto& Freight = Guild.Shipment;
@@ -81,11 +88,10 @@ namespace GH::Coop
             Guild.Stock[Freight.Material] += Freight.Quantity;
             Freight.Action = uint8(EGuild::Arrive);
             Freight.Fee = 0;
-            LogGoods(Guild, MoveTemp(Freight));
+            LogGoods(State, Guild, MoveTemp(Freight));
             Freight = {};
-            bArrived = true;
         }
-        return bArrived;
+        return !State.Pending.IsEmpty();
     }
 
     void FilterGuild(FGHGuild& State, const FString& Me, const FString& Peer)
@@ -112,11 +118,13 @@ namespace GH::Coop
                 }
             }
         }
+        State = {};
         State.Charters = MoveTemp(Visible);
     }
 
     FString ApplyGuild(FGHGuild& State, const FContext& C, FEffect& Effect)
     {
+        State.Pending.Reset();
         using A = EGuild;
         const auto Action = A(C.Action);
         if (C.Me.IsEmpty() || C.Now <= 0 || (Action == A::Ship ? !C.bResource : !C.bHub))
@@ -135,7 +143,9 @@ namespace GH::Coop
             }
             else
             {
+                if (State.LastId == MAX_int64) return TEXT("公会编号已用尽。");
                 auto& New = State.Charters.AddDefaulted_GetRef();
+                New.Id = ++State.LastId;
                 New.Leader = C.Me;
                 New.Stock.Init(0, Inventory::MaterialCount());
             }
@@ -163,7 +173,7 @@ namespace GH::Coop
             G->bDepot = !G->Builder.IsEmpty();
             if (!G->bDepot) G->Builder = C.Me;
             Effect.Materials[Inventory::Plank] = -GuildPlanks;
-            LogGoods(*G, {C.Me, C.Planet, C.Now, C.Action, Inventory::Plank, GuildPlanks});
+            LogGoods(State, *G, {C.Me, C.Planet, C.Now, C.Action, Inventory::Plank, GuildPlanks});
             return {};
         }
         if (Action == A::Deposit || Action == A::Withdraw || Action == A::Ship)
@@ -193,7 +203,7 @@ namespace GH::Coop
             }
             else G->Stock[C.Material] = Next;
             Effect.Materials[C.Material] = -Delta;
-            LogGoods(*G, MoveTemp(Entry));
+            LogGoods(State, *G, MoveTemp(Entry));
             return {};
         }
 

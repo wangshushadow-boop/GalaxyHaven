@@ -147,6 +147,11 @@ namespace GH::Galaxy
                 Previous = Id;
             }
         }
+        // 在两条旋臂之间布置独立战区。复用星位间距、种子与航线规则，不改变已有星位。
+        auto Border = MakePlanet(Seed, FrontierId, "烽火边境", EKind::Frontier, 500, 0, 0);
+        Border.Resources = "双人轨道争夺";
+        if (!Place(Map, std::move(Border), {CentralId, FrontierId, EAccess::Contest}, FrontierId,
+                   0.92, 0.42 + QuarterTurn * 0.5, 0.04, 0.16)) return std::nullopt;
         return Map;
     }
 

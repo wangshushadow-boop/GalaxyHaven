@@ -65,8 +65,10 @@ bool FGHGuildTest::RunTest(const FString&)
     C.Now += Price.Seconds;
     TestTrue(TEXT("重连、到期、回拨、重复刷新仅入账一次"),
         !AdvanceGuild(Reloaded, C.Now - 1) && AdvanceGuild(Reloaded, C.Now) &&
+        Reloaded.Pending.Num() == 1 && Reloaded.Pending[0].Entry.Action == uint8(A::Arrive) &&
+        Reloaded.Pending[0].Entry.Actor == Max && Reloaded.Pending[0].Entry.Balance == GuildLimit &&
         !AdvanceGuild(Reloaded, C.Now - 5) && !AdvanceGuild(Reloaded, C.Now + 1) &&
-        Reloaded.Find(Eve)->Stock[Wood] == GuildLimit && Reloaded.Valid());
+        Reloaded.Pending.IsEmpty() && Reloaded.Find(Eve)->Stock[Wood] == GuildLimit && Reloaded.Valid());
     State = MoveTemp(Reloaded);
     if (!TestTrue(TEXT("两会共同签约才生效"), Run(Max, A::Create) && !Run(Max, A::Accept) &&
         Run(Eve, A::Propose) && !Run(Max, A::Propose) && !State.Ally(*State.Find(Max)) && Run(Max, A::Accept) &&
@@ -75,7 +77,7 @@ bool FGHGuildTest::RunTest(const FString&)
     FilterGuild(View, Max, Eve);
     const auto* Shared = View.Ally(*View.Find(Max));
     TestTrue(TEXT("只共享货站，不向盟友下发仓库和账本"), Shared && Shared->bDepot &&
-        Shared->Stock.IsEmpty() && Shared->Ledger.IsEmpty() && !Shared->Shipment.At);
+        Shared->Stock.IsEmpty() && !Shared->Id && !Shared->EntryCount && !Shared->Shipment.At);
     C.bHub = false;
     C.bResource = true;
     C.Planet = TEXT("A1");
@@ -83,7 +85,13 @@ bool FGHGuildTest::RunTest(const FString&)
         State.Find(Max)->Shipment.At == C.Now + Price.Seconds && !State.Find(Eve)->Shipment.At)) return false;
     View = State;
     FilterGuild(View, Eve, Max);
-    TestTrue(TEXT("盟友看不到货单"), View.Find(Max) && !View.Find(Max)->Shipment.At);
+    TestTrue(TEXT("盟友看不到货单和待写流水"), View.Find(Max) &&
+        !View.Find(Max)->Shipment.At && View.Pending.IsEmpty() && View.Ledger.IsEmpty());
+    auto Single = State;
+    TestTrue(TEXT("同批到站按不同公会分开记账"), Run(Eve, A::Ship, 2, GH::Inventory::Plank) &&
+        AdvanceGuild(State, C.Now + Price.Seconds) && State.Pending.Num() == 2 &&
+        State.Pending[0].GuildId != State.Pending[1].GuildId && State.Valid());
+    State = MoveTemp(Single);
     C.bHub = true;
     C.bResource = false;
     C.Planet = GetDefault<UGHPlanetCatalog>()->DefaultId;
@@ -92,6 +100,7 @@ bool FGHGuildTest::RunTest(const FString&)
         !Run(Max, A::Disband) && AdvanceGuild(State, C.Now) && State.Find(Max)->Stock[Wood] == 8 &&
         Run(Max, A::Withdraw, 8) && Run(Max, A::Propose) && Run(Eve, A::Accept))) return false;
     TestTrue(TEXT("盟友可以协作建设，解盟保留双方资产"), Run(Max, A::Build) && Run(Eve, A::Assist) &&
+        State.Pending.Num() == 1 && State.Pending[0].GuildId == State.Find(Max)->Id &&
         Run(Max, A::Break) && !Run(Eve, A::Assist) && State.Find(Max)->bDepot &&
         State.Find(Eve)->Stock[Wood] == GuildLimit && !State.Ally(*State.Find(Eve)));
     if (!TestTrue(TEXT("解散空会后允许重新入会"), Run(Max, A::Disband) && Run(Eve, A::Invite) && Run(Max, A::Join))) return false;
@@ -101,11 +110,14 @@ bool FGHGuildTest::RunTest(const FString&)
     TestTrue(TEXT("更换名单不转移旧成员的权限"), !ApplyGuild(State, C, Effect).IsEmpty());
     View = State;
     View.Charters[0].Stock[Wood] = GuildLimit + 1;
-    TestTrue(TEXT("拒绝超限存档，流水保留最近八条"), !View.Valid() && Run(Eve, A::Withdraw, 1) &&
-        Run(Eve, A::Deposit, 1) && State.Find(Eve)->Ledger.Num() == RecentEntries);
-    TestTrue(TEXT("移交后按新角色权限管理"),
-        Run(Eve, A::Transfer) && !Run(Eve, A::Withdraw, 1) && Run(Max, A::Remove) &&
-        !Run(Max, A::Disband) && Run(Max, A::Withdraw, GuildLimit) && Run(Max, A::Disband) && State.Charters.IsEmpty());
+    const int64 Id = State.Find(Eve)->Id;
+    TestTrue(TEXT("拒绝超限存档，超过一页后仍连续记账"), !View.Valid() && Run(Eve, A::Withdraw, 1) &&
+        Run(Eve, A::Deposit, 1) && State.Find(Eve)->EntryCount > LedgerPageSize && State.Pending.Num() == 1 &&
+        State.Pending[0].Seq == State.Find(Eve)->EntryCount && State.Ledger.IsEmpty());
+    TestTrue(TEXT("移交保留公会编号，同名会长解散重建后另立新账"),
+        Run(Eve, A::Transfer) && State.Find(Max)->Id == Id && !Run(Eve, A::Withdraw, 1) && Run(Max, A::Remove) &&
+        !Run(Max, A::Disband) && Run(Max, A::Withdraw, GuildLimit) && Run(Max, A::Disband) && State.Charters.IsEmpty() &&
+        Run(Max, A::Create) && State.Find(Max)->Id > Id && !State.Find(Max)->EntryCount);
     return true;
 }
 #endif

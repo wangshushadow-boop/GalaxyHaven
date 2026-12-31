@@ -28,6 +28,8 @@ bool FGHPlanetCatalogTest::RunTest(const FString&)
         Published->CanFly(Site->Id, Hub->Id) && !Published->CanFly(Site->Id, Hill->Id) &&
         !Published->CanFly(Hub->Id, TEXT("H1")) && !Published->CanFly(Hub->Id, Hub->Id) &&
         !Published->CanFly(Hub->Id, TEXT("C1")));
+    TestTrue(TEXT("边境星争夺不开放普通降落和跨星航班"), !Published->Find(TEXT("F1")) &&
+        !Published->StartSite(TEXT("F1"), false) && !Published->CanFly(TEXT("C"), TEXT("F1")));
     TestTrue(TEXT("测试家园仅在开发配置启用时可访问"), Home ?
         Home->Role == EGHPlanetRole::TestHome && Published->CanFly(Hub->Id, Home->Id, true) :
         !Published->StartSite(TEXT("H1"), false) && !Published->CanFly(Hub->Id, TEXT("H1"), true));
@@ -165,6 +167,40 @@ bool FGHPlanetSamplingTest::RunTest(const FString&)
     HomeNode.Previous = 0;
     Chart.Generation = *Extra;
     TestTrue(TEXT("公共星与家园目录可共存"), Chart.LandingNode(*SecondSite).IsSet());
+    auto& Border = Chart.Planets.AddDefaulted_GetRef();
+    Border.bFrontier = true;
+    Border.Id = TEXT("F1");
+    Border.Previous = 0;
+    Border.DiameterM = 500;
+    TestTrue(TEXT("战区独立于普通航线且未读档前不开放"), Chart.HasFrontier() &&
+        Border.FrontierPhase == EGHFrontierPhase::Offline && Chart.LandingNode(*SecondSite).IsSet());
+    FGHFrontier Zone;
+    TestTrue(TEXT("读档后开放"), Chart.UpdateFrontier(&Zone) && Border.FrontierPhase == EGHFrontierPhase::Open);
+    Zone.Target = TEXT("F1");
+    Zone.North.Pilot = TEXT("pilot");
+    Zone.South.Pilot = TEXT("guest");
+    Zone.Winner = Zone.North.Pilot;
+    Zone.Round = 1;
+    Zone.Phase = EGHFrontierPhase::Occupied;
+    Zone.Result = EGHFrontierResult::Surrender;
+    Zone.Until = 200;
+    TestTrue(TEXT("仅战区显示占领，重复发布不会更新星图"), Chart.UpdateFrontier(&Zone) &&
+        Border.Occupier == Zone.Winner && !Chart.UpdateFrontier(&Zone) && Chart.Planets[0].Occupier.IsEmpty() &&
+        HomeNode.Occupier.IsEmpty());
+    auto InvalidTarget = Zone;
+    InvalidTarget.Target = TEXT("H2");
+    InvalidTarget.Winner = InvalidTarget.South.Pilot;
+    TestTrue(TEXT("拒绝切换到家园目标"), !Chart.UpdateFrontier(&InvalidTarget) && Border.Occupier == Zone.Winner);
+    TestTrue(TEXT("到期落库失败时撤下控制人并暂停报名"), Chart.UpdateFrontier(nullptr) &&
+        Border.Occupier.IsEmpty() && Border.FrontierPhase == EGHFrontierPhase::Offline &&
+        !Chart.UpdateFrontier(nullptr));
+    TestTrue(TEXT("恢复时撤销占领权，再开放时仍然中立"), GH::Coop::AdvanceFrontier(Zone, 200) &&
+        Chart.UpdateFrontier(&Zone) && Border.Occupier.IsEmpty() && Border.FrontierPhase == EGHFrontierPhase::Recovery &&
+        GH::Coop::AdvanceFrontier(Zone, 230) && Chart.UpdateFrontier(&Zone) && Border.Occupier.IsEmpty() &&
+        Border.FrontierPhase == EGHFrontierPhase::Open);
+    Border.bFree = true;
+    TestFalse(TEXT("拒绝免费航线冒用轨道战区"), Chart.LandingNode(*SecondSite).IsSet());
+    Chart.Planets.Pop();
     Chart.Planets[0].Id = TEXT("X");
     TestFalse(TEXT("位于原点的其他节点不能代替中央主星"), Chart.LandingNode(*SecondSite).IsSet());
     Chart.Planets[0].Id = TEXT("c");

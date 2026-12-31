@@ -1265,7 +1265,7 @@ bool FGHChartMouseTest::RunTest(const FString&)
             return true;
         }
         auto* State = GEngine->GameViewport->GetWorld()->GetGameState<AGHGalaxyGameState>();
-        if (!State || State->GetChart().Planets.Num() != 25)
+        if (!State || State->GetChart().Planets.Num() != 26 || !State->GetChart().HasFrontier())
         {
             AddError(TEXT("公共星图尚未就绪"));
             return true;

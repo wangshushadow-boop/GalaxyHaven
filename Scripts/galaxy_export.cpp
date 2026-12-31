@@ -39,7 +39,8 @@ int main(int argc, char** argv)
               << std::fixed << std::setprecision(5);
     for (const auto& P : Map->Planets)
     {
-        const auto* Type = P.Kind == EKind::Central ? "中央主星" : P.Kind == EKind::Home ? "私人星球" : "资源星球";
+        const auto* Type = P.Kind == EKind::Central ? "中央主星" : P.Kind == EKind::Home ? "私人星球" :
+            P.Kind == EKind::Frontier ? "边境星球" : "资源星球";
         std::cout << (&P == &Map->Planets.front() ? "\n" : ",\n")
                   << R"({"id":)" << std::quoted(P.Id) << R"(,"name":)" << std::quoted(P.Name)
                   << R"(,"type":)" << std::quoted(Type) << R"(,"arm":)" << std::quoted(P.Arm)
@@ -50,7 +51,8 @@ int main(int argc, char** argv)
     std::cout << "\n],\"links\":[";
     for (const auto& Link : Map->Routes)
     {
-        const auto* Access = Link.Access == EAccess::Free ? "免费" : Link.Access == EAccess::Authorized ? "仅授权" : "普通";
+        const auto* Access = Link.Access == EAccess::Free ? "免费" : Link.Access == EAccess::Authorized ? "仅授权" :
+            Link.Access == EAccess::Contest ? "报名参战" : "普通";
         std::cout << (&Link == &Map->Routes.front() ? "\n" : ",\n")
                   << R"({"from":)" << std::quoted(Link.From) << R"(,"to":)" << std::quoted(Link.To)
                   << R"(,"bidirectional":true,"access":)" << std::quoted(Access) << '}';

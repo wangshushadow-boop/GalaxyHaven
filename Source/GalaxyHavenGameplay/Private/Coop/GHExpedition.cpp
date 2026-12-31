@@ -54,6 +54,22 @@ namespace GH::Coop
             S.Planet == C.Planet && C.Now < S.Deadline ? S.EventId : 0;
     }
 
+    void FRescueCredit::Add(const FGHExpedition& S, const FContext& C, int64 HitEvent)
+    {
+        if (!HitEvent || HitEvent != ActiveExpedition(S, C)) return;
+        if (EventId != HitEvent) *this = {HitEvent, 0};
+        Seats |= S.Seat(C.Me);
+    }
+
+    bool FRescueCredit::Apply(FGHExpedition& S, int64 Now) const
+    {
+        if (!EventId || S.EventId != EventId || !S.bAccepted || S.Planet.IsEmpty() || Now >= S.Deadline ||
+            Seats > BothRescuers || !(Seats & ~S.Credit)) return false;
+        S.Credit |= Seats;
+        if (S.Credit == BothRescuers) S.Lights = Ruin(S.EventId);
+        return true;
+    }
+
     FString ApplyExpedition(FGHExpedition& S, const FContext& C, FEffect& Effect)
     {
         using A = EExpedition;
@@ -108,12 +124,6 @@ namespace GH::Coop
             return {};
         }
         if (S.Planet != C.Planet) return TEXT("请到本次救援所在的资源星。");
-        if (Action == A::Defeat && C.EventId && C.EventId == ActiveExpedition(S, C))
-        {
-            S.Credit |= Seat;
-            if (S.Credit == BothRescuers) S.Lights = Ruin(S.EventId);
-            return {};
-        }
         if (Action != A::Switch || S.Credit != BothRescuers || S.bPartnerTurn != (Seat == 2) ||
             C.Quantity < 1 || C.Quantity > LampCount) return TEXT("当前不能操作该机关。");
         S.Lights ^= Toggle(C.Quantity - 1);

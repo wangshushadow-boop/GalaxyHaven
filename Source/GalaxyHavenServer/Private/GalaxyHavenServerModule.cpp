@@ -29,6 +29,7 @@ public:
             GH::Commerce::Trade.BindRaw(Store.Get(), &FGHCharacterStore::TradeMarket);
             GH::Coop::Read.BindRaw(Store.Get(), &FGHCharacterStore::ReadCoop);
             GH::Coop::Write.BindRaw(Store.Get(), &FGHCharacterStore::WriteCoop);
+            GH::Coop::ReadGuildLedger.BindRaw(Store.Get(), &FGHCharacterStore::ReadGuildLedger);
             GH::Home::Save.BindRaw(Store.Get(), &FGHCharacterStore::CommitHome);
             FGHCharacterRecord::Read.BindRaw(Store.Get(), &FGHCharacterStore::Read);
             FGHCharacterRecord::Write.BindRaw(Store.Get(), &FGHCharacterStore::Write);
@@ -51,6 +52,7 @@ public:
         GH::Commerce::Trade.Unbind();
         GH::Coop::Read.Unbind();
         GH::Coop::Write.Unbind();
+        GH::Coop::ReadGuildLedger.Unbind();
         FGHCharacterRecord::Read.Unbind();
         FGHCharacterRecord::Write.Unbind();
         Store.Reset();

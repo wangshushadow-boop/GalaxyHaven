@@ -29,7 +29,7 @@ RECOVERY = ("FlightRecovery", "HomeTransfer")
 PUBLIC_CASES = ("AntiGravity", "ShipPilot", "Freight", "CharacterStore", "PlanetTravel", "FlightRecovery", "HubProtection", "FieldProtection", "Plaza", "A2Restore")
 NETWORK_CASES = ("AntiGravity", "Freight", "PlanetTravel", *RECOVERY, "PlayerSettings", "PoseFallback", "WorkPose", "ToolPose", "Traversal", "Gait", "Climb", "PackActions", "Terrain", "HomeReopen", "FieldPack", "Hotbar", "Wildlife")
 ITEM_RULES = ("Inventory.ItemCatalog", "Inventory.ItemReferences", "Inventory.EquipmentCraft")
-SERVER = (*ITEM_RULES, "Server.Expedition", "Server.Guild", "Server.Frontier", "Planet.GravityCell", "Server.SaveIsolation", "Server.HomeRights", "Server.Farm", "Server.MarketTrade", "Inventory.Layout", "Inventory.EquipmentSlots", "Server.Philox", "Server.PlanetTravel", "Server.TrainingFight", "Server.OrderLoss",
+SERVER = (*ITEM_RULES, "Server.Expedition", "Server.Guild", "Server.Frontier", "Server.CoopRecovery", "Planet.GravityCell", "Server.SaveIsolation", "Server.HomeRights", "Server.Farm", "Server.MarketTrade", "Inventory.Layout", "Inventory.EquipmentSlots", "Server.Philox", "Server.PlanetTravel", "Server.TrainingFight", "Server.OrderLoss",
           "Server.ProductionPose", "Server.JourneyRoutes", "Journey.CatalogRules")
 
 

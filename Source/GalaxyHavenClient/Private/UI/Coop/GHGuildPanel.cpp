@@ -61,17 +61,28 @@ namespace GH::Coop
             }
             P.Body->AddSlot().AutoHeight().Padding(0,2)[Row];
         }
-        if (!G.Ledger.IsEmpty()) P.Line(TEXT("最近物资流水    ·    最新在前"), Cyan);
-        for (int32 I = G.Ledger.Num() - 1; I >= 0; --I)
+    }
+
+    static void GuildLedger(FPanel& P, const FGHGuild& State, int64 Count)
+    {
+        using A = EGuild;
+        if (State.Ledger.IsEmpty()) return;
+        const int64 Pages = 1 + (Count - 1) / LedgerPageSize;
+        P.Line(FString::Printf(TEXT("公会物资流水    ·    最新在前    ·    第 %lld / %lld 页"),
+            int64(State.Page) + 1, Pages), UIStyle::Cyan);
+        for (const auto& E : State.Ledger)
         {
-            const auto& E = G.Ledger[I];
             const auto Action = A(E.Action);
             const TCHAR* Kind = Action == A::Deposit ? TEXT("存入") : Action == A::Withdraw ? TEXT("取出") :
-                Action == A::Ship ? TEXT("发货") : Action == A::Arrive ? TEXT("到仓") : TEXT("共建");
+                Action == A::Ship ? TEXT("发货") : Action == A::Arrive ? TEXT("到仓") :
+                Action == A::Assist ? TEXT("盟会协建") : TEXT("共建");
             P.Line(FString::Printf(TEXT("%s UTC   %s · %s   %s %s ×%d    运费 %d    结存 %d"),
                 *FDateTime::FromUnixTimestamp(E.At).ToString(TEXT("%m-%d %H:%M")), *E.Actor, *E.Planet,
-                Kind, Inventory::MaterialName(E.Material), E.Quantity, E.Fee, E.Balance), Muted);
+                Kind, Inventory::MaterialName(E.Material), E.Quantity, E.Fee, E.Balance), UIStyle::Muted);
         }
+        if (State.Page > 0) P.Button(TEXT("上一页"), A::Refresh, INDEX_NONE, State.Page - 1);
+        if (State.Page < MAX_int32 && State.Page + 1 < Pages)
+            P.Button(TEXT("下一页"), A::Refresh, INDEX_NONE, State.Page + 1);
     }
 
     void GuildPanel(FPanel& P, const FGHGuild& State)
@@ -127,5 +138,6 @@ namespace GH::Coop
             !Ally->Builder.IsEmpty() && Ally->Builder != C.Me)
             P.Button(FString::Printf(TEXT("协助盟会 · 投入 %d 木板"), GuildPlanks), A::Assist);
         GuildStore(P, *G, G->bDepot || (Ally && Ally->bDepot));
+        GuildLedger(P, State, G->EntryCount);
     }
 }

@@ -40,6 +40,8 @@ bool FGHFrontierTest::RunTest(const FString&)
     C.bHub = true;
     TestFalse(TEXT("无船不能登记"), Send(One, A::Join));
     C.bShip = true;
+    TestFalse(TEXT("战区必须存在于本次星图"), Send(One, A::Join));
+    C.bFrontier = true;
     if (!TestTrue(TEXT("候战只冻结一笔押金，可撤销且不可重复领回"),
         Send(One, A::Join) && !Send(Other, A::Join) && !Send(One, A::Join) && Balance == -Zone.Stake &&
         Send(One, A::Withdraw) && !Send(Two, A::Claim) && !Send(One, A::Join) &&
@@ -58,6 +60,13 @@ bool FGHFrontierTest::RunTest(const FString&)
         Pair() && !Send(Other, A::Withdraw) && !Send(Other, A::Fire) &&
         Send(One, A::Right) && !Send(One, A::Shield))) return false;
     TestTrue(TEXT("首道密令写库不作废对手同时发出的指令"), Zone.RoundRevision(17) == 16);
+    if (!TestTrue(TEXT("专服报名固定绑定 F1"), Zone.Target == TEXT("F1"))) return false;
+    for (const auto* OtherTarget : {TEXT("C"), TEXT("H2"), TEXT("A1"), TEXT("f1")})
+    {
+        auto Changed = Zone;
+        Changed.Target = OtherTarget;
+        TestFalse(TEXT("公共星和家园不能替换战区"), Changed.Valid());
+    }
     auto Viewer = Zone;
     FilterFrontier(Viewer, Two);
     TestTrue(TEXT("对方下令前不泄露密令"), !Viewer.North.Order && Zone.North.Order == uint8(A::Right));
@@ -85,7 +94,7 @@ bool FGHFrontierTest::RunTest(const FString&)
     const int64 End = Zone.Until;
     if (!TestTrue(TEXT("复原不回滚占领结果，未领取的奖金按身份保留"),
         Advance(End) && Zone.Phase == P::Recovery && !AdvanceFrontier(Zone, End - 1) &&
-        Advance(End + Zone.RecoverySeconds) && Zone.Phase == P::Open && Send(One, A::Claim) && !Balance)) return false;
+        Advance(End + Zone.RecoverySeconds) && Zone.Phase == P::Open && Zone.Target.IsEmpty() && Send(One, A::Claim) && !Balance)) return false;
     if (!TestTrue(TEXT("退出只结算一次，战区跨服重启补算后开放"),
         Pair() && Send(One, A::Withdraw) && !Send(One, A::Withdraw) && Zone.Winner == Two &&
         Advance(Zone.Until + Zone.RecoverySeconds) && Send(Two, A::Claim) && !Balance)) return false;

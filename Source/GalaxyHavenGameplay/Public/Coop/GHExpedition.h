@@ -41,6 +41,16 @@ namespace GH::Coop
     inline constexpr uint8 BothRescuers = 3;
     inline constexpr int32 LampCount = 5;
 
+    // 同一救援只需保留两个席位。重试时不再依赖玩家仍在线或野兽尚未刷新。
+    struct FRescueCredit
+    {
+        int64 EventId = 0;
+        uint8 Seats = 0;
+
+        void Add(const FGHExpedition& State, const FContext& C, int64 HitEvent);
+        bool Apply(FGHExpedition& State, int64 Now) const;
+    };
+
     GALAXYHAVENGAMEPLAY_API FString ApplyExpedition(FGHExpedition& State, const FContext& C, FEffect& Effect);
     GALAXYHAVENGAMEPLAY_API bool AdvanceExpedition(FGHExpedition& State, int64 Now);
     GALAXYHAVENGAMEPLAY_API void FilterExpedition(FGHExpedition& State, const FString& Me);

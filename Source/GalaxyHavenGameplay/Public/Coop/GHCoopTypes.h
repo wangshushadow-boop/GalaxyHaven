@@ -9,10 +9,9 @@ namespace GH::Coop
     {
         FString Me, Peer, Planet;
         int64 Now = 0;
-        bool bHub = false, bResource = false, bShip = false;
+        bool bHub = false, bResource = false, bShip = false, bFrontier = false;
         uint8 Action = 0;
         int32 Material = INDEX_NONE, Quantity = 0;
-        int64 EventId = 0;
     };
 
     // 只表达当事人的资产增减，队伍、仓库及战区不直接修改角色。

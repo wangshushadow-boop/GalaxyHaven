@@ -657,7 +657,7 @@ bool FGHHomeSceneTest::RunTest(const FString&)
         !TestNull(TEXT("不占用已有家园"), State->Planet().Scene())) return false;
     const auto& Generation = State->GetChart().Generation;
     TestTrue(TEXT("提供共享星球参数"), Generation.PlanetId == TEXT("H1") && Generation.DiameterM == 200);
-    TestEqual(TEXT("仅有公共星球"), State->GetChart().Planets.Num(), 25);
+    TestEqual(TEXT("公共星图含独立轨道战区"), State->GetChart().Planets.Num(), 26);
 
     if (!TestTrue(TEXT("服务端有地形数据"), State->Planet().HomeTerrain.IsValid())) return false;
     const auto FreshTerrain = FHomeTerrain::Create(Generation);

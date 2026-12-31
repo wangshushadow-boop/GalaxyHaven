@@ -20,7 +20,7 @@ void SGHGalaxyCanvas::Construct(const FArguments& Args, const FGHGalaxyChart& In
     }
 }
 
-// 首次开星只更新节点描述和实测直径。保留选中项、相机和已生成的星球贴图。
+// 开星和战区变更只更新对应节点。保留选中项、相机和已生成的星球贴图。
 void SGHGalaxyCanvas::RefreshSites(const FGHGalaxyChart& Latest)
 {
     const int32 Count = Latest.Planets.Num();
@@ -30,10 +30,10 @@ void SGHGalaxyCanvas::RefreshSites(const FGHGalaxyChart& Latest)
     {
         auto& Current = Chart.Planets[I];
         const auto& Node = I < Count ? Latest.Planets[I] : Latest.Homes[I - Count];
-        if (Current.Id != Node.Id || (Current.DiameterM == Node.DiameterM && Current.Resources == Node.Resources)) continue;
-        if (Current.DiameterM != Node.DiameterM) Invalidate(EInvalidateWidgetReason::Paint);
-        Current.DiameterM = Node.DiameterM;
-        Current.Resources = Node.Resources;
+        if (Current.Id != Node.Id || (Current.DiameterM == Node.DiameterM && Current.Resources == Node.Resources &&
+            Current.FrontierPhase == Node.FrontierPhase && Current.Occupier == Node.Occupier)) continue;
+        Current = Node;
+        Invalidate(EInvalidateWidgetReason::Paint);
         bSelected |= I == View.Selected;
     }
     if (bSelected) SelectionChanged.ExecuteIfBound();
@@ -125,6 +125,12 @@ int32 SGHGalaxyCanvas::OnPaint(const FPaintArgs&, const FGeometry& Geometry, con
         const float Half = Radius(I);
         if (P.X < -60 || P.Y < -55 || P.X > Size.X + 60 || P.Y > Size.Y + 55) continue;
         Box(3, P, FVector2f(Half * 2), &Sprites[I].Brush, FLinearColor::White);
+        if (Planet.bFrontier)
+        {
+            const FLinearColor Beacon = !Planet.Occupier.IsEmpty() ? FLinearColor(FColor(255, 196, 62)) :
+                Planet.FrontierPhase == EGHFrontierPhase::Duel ? FLinearColor(FColor(255, 76, 66)) : Ink;
+            Ring(4, P, Half + 3.f, Beacon, 48);
+        }
         if (bHot || I == ActiveIndex)
         {
             Ring(4, P, Half + 2, Ink, 48);

@@ -81,6 +81,10 @@ void FGHFieldHunt::Defeated(FEncounter& Encounter, const AGHWildBeast& Beast, AG
     Prune(Encounter, &Beast, DefeatTime, Beast.GetActorLocation());
     auto Hits = MoveTemp(Encounter.Contributions);
     Encounter.Generation = 0;
+    TArray<GH::Coop::FRescueHit, TInlineAllocator<2>> Rescuers;
+    for (const auto& Hit : Hits)
+        if (Hit.Rescue) Rescuers.Add({Hit.Pawn.Get(), Hit.Rescue});
+    if (!Rescuers.IsEmpty()) GH::Coop::CreditDefeat(*Beast.GetWorld(), Rescuers);
     if (DefeatSerial == MAX_int32) return;
     const FDefeatEvent Event{EGHMonsterSite::Field, Beast.MonsterId(), Beast.Encounter(), ++DefeatSerial};
 
@@ -95,9 +99,8 @@ void FGHFieldHunt::Defeated(FEncounter& Encounter, const AGHWildBeast& Beast, AG
         Recipients.Add({Session, Killer.GetPlayerState()->GetPlayerId(), {true, 0}});
     for (const auto& Hit : Hits)
     {
-        const auto* Pawn = Hit.Pawn.Get();
-        if (Hit.Rescue) GH::Coop::CreditDefeat(*Pawn, Hit.Rescue);
         if (!Hit.Accepted) continue;
+        const auto* Pawn = Hit.Pawn.Get();
         auto* Match = Recipients.FindByPredicate([&](const FBeneficiary& Entry)
         {
             return Entry.Session == Hit.Session.Get();

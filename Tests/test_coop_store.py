@@ -65,3 +65,40 @@ class CoopStoreTest(SQLiteStoreCase):
             self.assertEqual(sum(pool.map(claim, range(16))), 1)
         self.assertEqual(self.db.execute("SELECT COUNT(*), SUM(coins) FROM CoopLedger").fetchone(), (3, 0))
         self.assertEqual(self.db.execute(self.read, (2,)).fetchone()[0], 4)
+
+    def test_expiry_outlives_interrupted_main_transaction(self):
+        """强制中断主库事务，重开两个文件，只有尚未兑现的原版本能使用到期记录。"""
+        import subprocess
+        import sys
+
+        expiry = str(self.path) + ".expiry"
+        checkpoint = sql("INSERT INTO CoopRecovery(")
+        lookup = sql("SELECT revision,observed,seats FROM CoopRecovery")
+        with closing(sqlite3.connect(expiry, isolation_level=None)) as log:
+            log.execute(sql("CREATE TABLE IF NOT EXISTS CoopRecovery("))
+        self.commit(self.db, 2, 1)
+        cmd = """
+import os, sqlite3, sys
+path, expiry, checkpoint, update = sys.argv[1:]
+log = sqlite3.connect(expiry, isolation_level=None)
+log.execute("PRAGMA synchronous=FULL")
+log.execute(checkpoint, (2, 1, 1045, 0))
+db = sqlite3.connect(path, isolation_level=None)
+db.execute("BEGIN IMMEDIATE")
+db.execute(update, (2, 2, 0, b'end'))
+os._exit(9)
+"""
+        child = subprocess.run([sys.executable, "-c", cmd, str(self.path), expiry, checkpoint, self.update])
+        self.assertEqual(child.returncode, 9)
+        with closing(sqlite3.connect(expiry, isolation_level=None)) as log:
+            self.assertEqual(self.db.execute(self.read, (2,)).fetchone()[0], 1)
+            self.assertEqual(log.execute(lookup, (2,)).fetchone(), (1, 1045, 0))
+            self.assertTrue(self.commit(self.db, 2, 2))
+            self.assertFalse(self.commit(self.db, 2, 2))
+            log.execute(checkpoint, (2, 3, 1260, 0))
+            log.execute(checkpoint, (2, 3, 1100, 0))
+            log.execute(checkpoint, (2, 1, 1400, 0))
+            self.assertEqual(log.execute(lookup, (2,)).fetchone(), (3, 1260, 0))
+            log.execute(checkpoint, (0, 1, 700, 3))
+            self.assertEqual(log.execute(lookup, (0,)).fetchone(), (1, 700, 3))
+            self.assertIsNone(log.execute(lookup, (1,)).fetchone())

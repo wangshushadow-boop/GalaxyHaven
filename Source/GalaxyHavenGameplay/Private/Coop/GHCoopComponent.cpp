@@ -1,4 +1,5 @@
 #include "Coop/GHCoopComponent.h"
+#include "Coop/GHCoopRuntime.h"
 #include "Economy/GHTradePlans.h"
 #include "Engine/World.h"
 #include "Facility/GHFieldStation.h"
@@ -11,9 +12,6 @@
 
 namespace GH::Coop
 {
-    FRead Read;
-    FWrite Write;
-
     static FGHPlayerSlot* Identify(FGHGalaxyHost& Host, const AGHInventoryPlayerController& PC, FContext& C)
     {
         const auto* World = PC.GetWorld();
@@ -29,54 +27,9 @@ namespace GH::Coop
         if (Names.Num() == 2) C.Peer = Names[1 - Id];
         C.Planet = Slot->Current;
         C.bHub = Game->Planet().Role() == EGHPlanetRole::Hub;
+        C.bFrontier = C.bHub && Game->GetChart().HasFrontier();
         C.bResource = Game->Planet().Role() == EGHPlanetRole::Resource;
         return C.bHub || C.bResource ? Slot : nullptr;
-    }
-
-    static FGHCoopState* Load(FGHGalaxyHost& Host, EGHCoopTopic Topic, FContext& C)
-    {
-        if (!Read.IsBound() || !Write.IsBound() || Topic > EGHCoopTopic::Frontier) return nullptr;
-        auto* State = Host.Coop.Find(Topic);
-        if (!State)
-        {
-            FGHCoopState Saved;
-            if (!Read.Execute(Host.Seed, Topic, Saved)) return nullptr;
-            State = &Host.Coop.Add(Topic, MoveTemp(Saved));
-        }
-        // 正常运行按单调时钟推进，重启补算离线时间，不能退到最近提交之前。
-        const double Tick = FPlatformTime::Seconds();
-        const int64 Floor = FMath::Max(State->Updated, FDateTime::UtcNow().ToUnixTimestamp());
-        Host.CoopClockOffset = FMath::Max(Host.CoopClockOffset, double(Floor) - Tick);
-        C.Now = FMath::Max(Floor, int64(Tick + Host.CoopClockOffset));
-        return State;
-    }
-
-    static bool Commit(FGHGalaxyHost& Host, EGHCoopTopic Topic, FGHCoopState& Live, FGHCoopState& Next,
-        int32 Id, const FContext& C, const FEffect& Effect = {}, FGHCharacterRecord* Record = nullptr)
-    {
-        if (Live.Revision == MAX_int64 || Next.Revision != Live.Revision) return false;
-        ++Next.Revision;
-        Next.Updated = C.Now;
-        if (!Write.Execute(Host.Seed, Topic, Next, Id, C, Effect, Record)) return false;
-        Live = MoveTemp(Next);
-        // 密令只回给提交者，直至本轮结束。其他操作只通知版本变化。
-        if (Live.PublicRevision(Topic) != Live.Revision) return true;
-        for (const auto& Pair : Host.Players)
-            if (auto* Other = Pair.Value.Online.Get())
-                if (auto* Panel = Other->FindComponentByClass<UGHCoopComponent>())
-                    Panel->ClientChanged(Topic, Live.Revision);
-        return true;
-    }
-
-    static bool Advance(EGHCoopTopic Topic, FGHCoopState& S, int64 Now)
-    {
-        switch (Topic)
-        {
-        case EGHCoopTopic::Expedition: return AdvanceExpedition(S.Expedition, Now);
-        case EGHCoopTopic::Guild: return AdvanceGuild(S.Guild, Now);
-        case EGHCoopTopic::Frontier: return AdvanceFrontier(S.Frontier, Now);
-        default: return false;
-        }
     }
 
     static FString Apply(EGHCoopTopic Topic, FGHCoopState& S, const FContext& C, FEffect& Effect)
@@ -100,31 +53,40 @@ namespace GH::Coop
         }
     }
 
-    // 贡献只能来自击中时登记过的当前事件。一次击败可以让两名合格队员分别取得凭据。
-    static int64 Encounter(const AActor& Player, int64 EventId)
+    static const AGHInventoryPlayerController* RescueController(const AActor* Player)
     {
-        const auto* Pawn = Cast<AGHPlanetCharacter>(&Player);
+        const auto* Pawn = Cast<AGHPlanetCharacter>(Player);
         const auto* PC = Pawn ? Cast<AGHInventoryPlayerController>(Pawn->GetController()) : nullptr;
-        if (!PC || PC->GetPawn() != Pawn || PC->GetNetMode() != NM_DedicatedServer) return 0;
+        return PC && PC->GetPawn() == Pawn && PC->GetNetMode() == NM_DedicatedServer ? PC : nullptr;
+    }
+
+    int64 ActiveEvent(const AActor& Player)
+    {
+        const auto* PC = RescueController(&Player);
+        if (!PC) return 0;
         auto* Host = FGHGalaxyHost::For(*PC->GetWorld());
         FContext C;
         if (!Host || !Identify(*Host, *PC, C) || !C.bResource) return 0;
-        constexpr auto Topic = EGHCoopTopic::Expedition;
-        auto* Live = Load(*Host, Topic, C);
-        const int64 Active = Live ? ActiveExpedition(Live->Expedition, C) : 0;
-        if (!Active || !EventId || Active != EventId) return Active;
-        auto Next = *Live;
-        C.Action = uint8(EExpedition::Defeat);
-        C.EventId = EventId;
-        FEffect Effect;
-        if (!ApplyExpedition(Next.Expedition, C, Effect).IsEmpty()) return 0;
-        if (!Commit(*Host, Topic, *Live, Next, PC->AuthenticatedSlot(), C))
-            UE_LOG(LogTemp, Warning, TEXT("救援贡献未保存，仍可重新讨伐 event=%lld"), EventId);
-        return Active;
+        const auto* Live = Load(*Host, EGHCoopTopic::Expedition, C);
+        return Live ? ActiveExpedition(Live->Expedition, C) : 0;
     }
 
-    int64 ActiveEvent(const AActor& Player) { return Encounter(Player, 0); }
-    void CreditDefeat(const AActor& Player, int64 EventId) { Encounter(Player, EventId); }
+    void CreditDefeat(const UWorld& World, TConstArrayView<FRescueHit> Hits)
+    {
+        // 同一次击败只取一次结算时间，所有合格席位一起提交。失败时保留待补写的席位。
+        auto* Host = FGHGalaxyHost::For(World);
+        FContext C;
+        auto* Live = Host ? Load(*Host, EGHCoopTopic::Expedition, C) : nullptr;
+        if (!Live) return;
+        for (const auto& Hit : Hits)
+        {
+            const auto* PC = RescueController(Hit.Player);
+            if (PC && PC->GetWorld() == &World && Identify(*Host, *PC, C))
+                Live->PendingRescue.Add(Live->Expedition, C, Hit.EventId);
+        }
+        if (!FlushRescue(*Host, *Live, C.Now))
+            UE_LOG(LogTemp, Warning, TEXT("救援贡献等待补写 event=%lld"), Live->Expedition.EventId);
+    }
 }
 
 UGHCoopComponent::UGHCoopComponent()
@@ -194,31 +156,31 @@ void UGHCoopComponent::ServerRequest_Implementation(const FGHCoopIntent& Intent)
         return ClientResult(Topic, {}, {}, {}, 0, INVTEXT("请在主星或资源星服务站重新连接。"));
 
     C.bShip = Log.Ship.bOwned;
-    auto* Live = Load(*Host, Topic, C);
+    auto* Live = Synchronize(*Host, Topic, C);
     const int32 Id = PC->AuthenticatedSlot();
-    if (!Live) return ClientResult(Topic, {}, {}, {}, 0, INVTEXT("无法读取协作记录。"));
+    if (!Live) return ClientResult(Topic, {}, {}, {}, 0, INVTEXT("协作进度暂时无法读取或保存，请稍后刷新。"));
     auto Reply = [&](const FText& Message)
     {
         auto Snapshot = *Live;
         Snapshot.Revision = Live->PublicRevision(Topic);
         Filter(Topic, Snapshot, C);
+        if (Topic == EGHCoopTopic::Guild && Snapshot.Guild.Find(C.Me))
+        {
+            const int32 Page = !Intent.Action && Intent.Revision == Live->Revision ? Intent.Quantity : 0;
+            if (!ReadGuildLedger.IsBound() || !ReadGuildLedger.Execute(Host->Seed, Id, Page, Snapshot.Guild))
+                return ClientResult(Topic, Snapshot, C.Me, C.Peer, C.Now,
+                    FText::Format(INVTEXT("{0} 公会账目读取失败，请刷新。"), Message));
+        }
         ClientResult(Topic, Snapshot, C.Me, C.Peer, C.Now, Message);
     };
 
-    // 先提交已到期的转移，旧面板操作不能追溯到前一回合。
-    auto Next = *Live;
-    if (Advance(Topic, Next, C.Now))
-    {
-        if (!Commit(*Host, Topic, *Live, Next, Id, C))
-            return ClientResult(Topic, {}, {}, {}, 0, INVTEXT("到期结算失败，请刷新重试。"));
-        return Reply(Intent.Action ? INVTEXT("状态已更新，请重新选择。") : FText::GetEmpty());
-    }
     if (!Intent.Action) return Reply(FText::GetEmpty());
     if (Intent.Action == uint8(EExpedition::Defeat) || Intent.Revision != Live->PublicRevision(Topic) ||
         Intent.Journal != Log.Revision || Intent.Inventory != Bag.Revision || Intent.Layout != Bag.Layout.Version ||
         Pawn->Ranged().DrawingBow() || !Pawn->Actions().Allows(EGHMotion::Interact))
         return Reply(INVTEXT("状态已变化或当前无法交互，请核对后重试。"));
 
+    auto Next = *Live;
     C.Action = Intent.Action;
     C.Material = Intent.Material;
     C.Quantity = Intent.Quantity;

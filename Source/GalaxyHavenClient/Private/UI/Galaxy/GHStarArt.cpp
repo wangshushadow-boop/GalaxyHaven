@@ -6,6 +6,7 @@ namespace GH::StarArt
     FLinearColor Tint(const FGHChartPlanet& Planet)
     {
         if (Planet.bHome) return FColor(112, 255, 200);
+        if (Planet.bFrontier) return FColor(242, 104, 166);
         if (Planet.Arm.IsEmpty()) return FColor(255, 198, 103);
         if (Planet.Id.StartsWith(TEXT("A"))) return FColor(90, 237, 196);
         if (Planet.Id.StartsWith(TEXT("B"))) return FColor(255, 139, 110);

@@ -10,6 +10,8 @@ def render(atlas):
     coords = {key: (center + p["x"] * 410, center - p["y"] * 410) for key, p in nodes.items()}
     colors = {"青森": "#65e4c9", "赤岩": "#ff947c", "霜海": "#78bfff", "金砂": "#ffd489"}
     homes = [p for p in nodes.values() if p["type"] == "私人星球"]
+    border = next(p for p in nodes.values() if p["type"] == "边境星球")
+    border_color = "#f268a6"
     svg = ['<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="900" viewBox="0 0 1240 900">',
            '<title>GalaxyHaven 跃迁星图</title>',
            '<style>text{font-family:"Segoe UI","Microsoft YaHei",sans-serif}</style>',
@@ -37,7 +39,7 @@ def render(atlas):
         x, y = coords[link["from"]]
         u, v = coords[link["to"]]
         target = nodes[link["to"]]
-        color = colors.get(target["arm"], "#dfadff")
+        color = border_color if target is border else colors.get(target["arm"], "#dfadff")
         bend = 0 if link["from"] == atlas["origin"] else -.16
         a, b = (x+u)/2 + (v-y)*bend, (y+v)/2 - (u-x)*bend
         private = target["type"] == "私人星球"
@@ -59,7 +61,7 @@ def render(atlas):
             circle(x, y, 28, "#ffd284", 'opacity=".15"')
             circle(x, y, 18, "url(#star)")
         else:
-            color = colors.get(p["arm"], "#dfadff")
+            color = border_color if p is border else colors.get(p["arm"], "#dfadff")
             r = 8 * math.sqrt(p["diameterM"]/500)
             circle(x, y, r+5, color, 'opacity=".2"')
             circle(x, y, r, color, 'stroke="#061322" stroke-width="2"')
@@ -84,6 +86,7 @@ def render(atlas):
             circle(946, y-6, 6, color)
             text(966, y, f'{arm}臂    {planets[0]["resources"]}', 18, color)
             text(966, y+28, "  ·  ".join(p["name"] for p in planets), 13, "#b3c5dd")
+    text(940, 694, f'{border["id"]}   {border["name"]}    ·    轨道争夺', 18, border_color)
     text(940, 731, f"私人家园    {len(homes)} 颗", 18, "#dfadff")
     text(940, 765, "虚线为授权航线" if homes else "仅显示公共星图", 14, "#b3c5dd")
     text(940, 836, "星图距离与球体直径使用独立比例", 14, "#8faecf")

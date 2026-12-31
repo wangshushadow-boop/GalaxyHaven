@@ -183,7 +183,10 @@ bool FGHCharacterStoreTest::RunTest(const FString&)
     {
         const auto* Saved = Group.Guild.Find(Registry.Names[0]);
         if (!TestTrue(TEXT("专服重启换槽后，公会仓和流水跟随原角色"), Group.Revision == 2 && Saved &&
-            Saved->Leader == Registry.Names[0] && Saved->Stock[Inventory::Plank] == 1 && Saved->Ledger.Num() == 1))
+            Saved->Leader == Registry.Names[0] && Saved->Stock[Inventory::Plank] == 1 && Saved->EntryCount == 1 &&
+            Coop::ReadGuildLedger.IsBound() && Coop::ReadGuildLedger.Execute(Host->Seed, 0, 0, Group.Guild) &&
+            Group.Guild.Ledger.Num() == 1 && Group.Guild.Ledger[0].Actor == Saved->Leader &&
+            Group.Guild.Ledger[0].Balance == 1))
             return false;
     }
     constexpr int32 Cargo = 5011;

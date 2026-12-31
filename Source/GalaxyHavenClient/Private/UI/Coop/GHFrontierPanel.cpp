@@ -96,7 +96,8 @@ namespace GH::Coop
         using A = EFrontier;
         using Phase = EGHFrontierPhase;
         const auto& Me = P.C.Me;
-        P.Line(TEXT("F1    边境星争夺    /    独立轨道战术区"), Gold);
+        P.Line(TEXT("F1    烽火边境    /    独立轨道战术区"), Gold);
+        P.Line(TEXT("关闭服务站后按 M，选择粉色边境星查看战况。金色轨道表示该星已被占领。"), Muted);
         if (!P.C.bHub)
         {
             P.Line(TEXT("请回中央主星服务站参战、续战或领奖。离开后回合仍计时。"));

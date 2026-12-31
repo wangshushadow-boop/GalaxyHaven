@@ -15,7 +15,7 @@ GalaxyHaven planet id=H1 version=12 seed=70435876 diameter=200 template=Home con
 GalaxyHaven home ready: radius=100m chunks=364 crc=2d8891fe mesh=2d8891fe
 """
 PARAMS = "mode=Blocked count=10 seed=2026 warmup=30 samples=2"
-SERVER = SCENE + f"""GalaxyHaven GalaxySeed=2026 Planets=25 Routes=24
+SERVER = SCENE + f"""GalaxyHaven GalaxySeed=2026 Planets=26 Routes=25
 WildCostRun {PARAMS} build=Development-Editor platform=Win64
 WildCostAI catalog=17 params=Wildlife.DetectionCm:1000,Wildlife.LeashCm:2600 species=6101:2,6102:2
 WildCostScene route=ring32-v1 crc=123 count=10 near=9 walls=12 herd=441

@@ -17,6 +17,6 @@ public:
     const GH::Galaxy::FMap* GetPublicMap() const { return PublicMap ? &*PublicMap : nullptr; }
 
 private:
-    void AdvanceHomes();
+    void AdvanceGalaxy();
     std::optional<GH::Galaxy::FMap> PublicMap;
 };

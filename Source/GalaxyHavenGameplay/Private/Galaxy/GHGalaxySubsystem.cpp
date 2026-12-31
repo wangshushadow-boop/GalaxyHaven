@@ -31,17 +31,16 @@ void UGHGalaxySubsystem::OnWorldBeginPlay(UWorld& InWorld)
                 Host->Seed = *Seed;
                 Host->Entry = Id;
                 Host->BasePort = FGHGalaxyHost::ListeningPort(InWorld);
-                // 一份银河登记表只由主星定时推进，无人在线时租约也会到期。
-                if (GH::Home::LoadRegistry.IsBound())
-                {
-                    AdvanceHomes();
-                    FTimerHandle Timer;
-                    InWorld.GetTimerManager().SetTimer(Timer, this, &UGHGalaxySubsystem::AdvanceHomes, 1.f, true);
-                }
             }
             if (Host->Seed == *Seed && (!Child || Child->Planet == Id))
             {
                 Host->Worlds.Add(Id, &InWorld);
+                if (!Child && (GH::Home::LoadRegistry.IsBound() || GH::Coop::Read.IsBound()))
+                {
+                    AdvanceGalaxy();
+                    FTimerHandle Timer;
+                    InWorld.GetTimerManager().SetTimer(Timer, this, &UGHGalaxySubsystem::AdvanceGalaxy, 1.f, true);
+                }
                 // 开星时刷新已发布的预览，所选模板与直径始终取自真实世界。
                 for (const auto& Pair : Host->Worlds)
                     if (const auto* World = Pair.Value.Get())
@@ -62,10 +61,10 @@ void UGHGalaxySubsystem::OnWorldBeginPlay(UWorld& InWorld)
            *Seed, int32(PublicMap->Planets.size()), int32(PublicMap->Routes.size()));
 }
 
-void UGHGalaxySubsystem::AdvanceHomes()
+void UGHGalaxySubsystem::AdvanceGalaxy()
 {
     auto& Homes = Host->Homes;
-    if (Homes.Names.IsEmpty() && (!GH::Home::LoadRegistry.IsBound() ||
-        !GH::Home::LoadRegistry.Execute(Host->Seed, Homes))) return;
-    Homes.Advance(FDateTime::UtcNow().ToUnixTimestamp());
+    if (!Homes.Names.IsEmpty() || (GH::Home::LoadRegistry.IsBound() && GH::Home::LoadRegistry.Execute(Host->Seed, Homes)))
+        Homes.Advance(FDateTime::UtcNow().ToUnixTimestamp());
+    if (GH::Coop::Read.IsBound()) Host->AdvanceCoop();
 }

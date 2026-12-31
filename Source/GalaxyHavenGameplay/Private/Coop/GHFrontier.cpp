@@ -1,4 +1,5 @@
 #include "Coop/GHFrontier.h"
+#include "Galaxy/GalaxyMap.h"
 #include <gametools/combat/strike.hpp>
 
 bool FGHOrbitalShip::CanOrder(GH::Coop::EFrontier Action) const
@@ -15,11 +16,18 @@ bool FGHOrbitalShip::CanOrder(GH::Coop::EFrontier Action) const
     }
 }
 
+bool FGHFrontier::HasValidTarget() const
+{
+    return Phase == EGHFrontierPhase::Open ? Target.IsEmpty() :
+        Target.Equals(UTF8_TO_TCHAR(GH::Galaxy::FrontierId), ESearchCase::CaseSensitive);
+}
+
 bool FGHFrontier::Valid() const
 {
     using A = GH::Coop::EFrontier;
     using P = EGHFrontierPhase;
     using R = EGHFrontierResult;
+    if (!HasValidTarget()) return false;
     if (Prizes.Num() > PrizeLimit - ((Phase == P::Matching || Phase == P::Duel) ? 2 : 0)) return false;
     TSet<FString> Unpaid;
     for (const auto& Prize : Prizes)
@@ -153,7 +161,7 @@ namespace GH::Coop
     {
         using P = EGHFrontierPhase;
         using R = EGHFrontierResult;
-        if (!Zone.Until || Now < Zone.Until) return false;
+        if (!Zone.Until || Now < Zone.Until || !Zone.HasValidTarget()) return false;
         // 使用原截止时间补算，长时间离线可以一次跨过占领和复原两个阶段。
         if (Zone.Phase == P::Matching) CancelMatch(Zone);
         if (Zone.Phase == P::Duel)
@@ -175,6 +183,7 @@ namespace GH::Coop
         using A = EFrontier;
         using P = EGHFrontierPhase;
         if (!C.bHub || C.Me.IsEmpty()) return TEXT("边境战术区仅在主星服务站开放。");
+        if (!C.bFrontier || !Zone.HasValidTarget()) return TEXT("当前星图无可用的边境争夺目标。");
         if (C.Now <= 0 || C.Now > MAX_int64 - 3 * Zone.MatchSeconds || (Zone.Until && C.Now >= Zone.Until))
             return TEXT("战区状态已变化，请刷新。");
         const A Action = A(C.Action);
@@ -197,6 +206,7 @@ namespace GH::Coop
             {
                 if (Zone.Prizes.Num() > Zone.PrizeLimit - 2) return TEXT("未结奖池已满，请先结清往期押金。");
                 // 候战也锁定双方角色。换名单重启后，新角色不能替原对手接受邀战。
+                Zone.Target = UTF8_TO_TCHAR(Galaxy::FrontierId);
                 N.Pilot = C.Me;
                 N.Sector = 1;
                 S.Pilot = C.Peer;

@@ -137,7 +137,7 @@ bool FGHCharacterStore::ChangedOne()
 // 每次条件写入必须恰好改变一行。纯协作进度没有人物快照，也遵守同一事务边界。
 bool FGHCharacterStore::CommitChange(uint32 Seed, int32 Slot, FGHCharacterRecord* Record, TFunction<bool()> Change)
 {
-    if (!Galaxy || *Galaxy != Seed || !Players.IsValidIndex(Slot) || (Record ? !Record->Valid() : !Change) ||
+    if (!Galaxy || *Galaxy != Seed || (Record ? !Players.IsValidIndex(Slot) || !Record->Valid() : !Change) ||
         !Database.Execute(TEXT("BEGIN IMMEDIATE"))) return false;
     bool bCommitted = false;
     ON_SCOPE_EXIT { if (!bCommitted) Database.Execute(TEXT("ROLLBACK")); };

@@ -1,5 +1,6 @@
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Engine/World.h"
+#include "Galaxy/GHGalaxyHost.h"
 #include "Home/GHHomeWorld.h"
 #include "Net/UnrealNetwork.h"
 #include "Planet/GHPlanetCatalog.h"
@@ -32,6 +33,17 @@ void AGHGalaxyGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
     DOREPLIFETIME(AGHGalaxyGameState, Chart);
 }
 
+void GH::Coop::PublishFrontier(const FGHGalaxyHost& Host, const FGHFrontier* Zone)
+{
+    for (const auto& Pair : Host.Worlds)
+    {
+        const auto* World = Pair.Value.Get();
+        auto* Game = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
+        if (Game && Game->HasAuthority() && Game->Chart.UpdateFrontier(Zone))
+            Game->ForceNetUpdate();
+    }
+}
+
 void AGHGalaxyGameState::PublishChart()
 {
     if (!HasAuthority() || !Chart.Planets.IsEmpty()) return;
@@ -44,6 +56,10 @@ void AGHGalaxyGameState::PublishChart()
         return;
     }
     Chart = MoveTemp(Next);
+    if (const auto* Host = FGHGalaxyHost::For(*GetWorld()))
+        if (const auto* State = Host->Coop.Find(EGHCoopTopic::Frontier);
+            State && (!State->Frontier.Until || State->TimeAt(FPlatformTime::Seconds()) < State->Frontier.Until))
+            Chart.UpdateFrontier(&State->Frontier);
     WorldCatalogs->Publish(Chart.Generation.PlanetId);
     if (auto* Store = GetWorld()->GetSubsystem<UGHDebugTuning>())
     {

@@ -220,7 +220,8 @@ void SGHGalaxyMap::UpdateDetails()
         ]
     ];
     Stack->AddSlot().AutoHeight()[MakeCaption(FText::FromString(P.Id + TEXT("   /   ") +
-        (P.bHome ? FString(TEXT("测试家园")) : bCenter ? FString(TEXT("中央主星")) : P.Arm + TEXT("臂 · 资源星球"))), 11, Accent)];
+        (P.bFrontier ? FString(TEXT("边境星 · 轨道争夺")) : P.bHome ? FString(TEXT("测试家园")) :
+            bCenter ? FString(TEXT("中央主星")) : P.Arm + TEXT("臂 · 资源星球"))), 11, Accent)];
     Stack->AddSlot().AutoHeight().Padding(0, 5, 0, 2)[MakeCaption(FText::FromString(P.Name), 22, FLinearColor::White)];
     const auto AddInfo = [&](const TCHAR* Key, const FString& Value)
     {
@@ -230,6 +231,26 @@ void SGHGalaxyMap::UpdateDetails()
         Stack->AddSlot().AutoHeight()[Content];
     };
     AddInfo(TEXT("星球直径"), FString::Printf(TEXT("%d m"), P.DiameterM));
+    if (P.bFrontier)
+    {
+        using Phase = EGHFrontierPhase;
+        FString Status;
+        switch (P.FrontierPhase)
+        {
+        case Phase::Open: Status = TEXT("中立 · 可报名"); break;
+        case Phase::Matching: Status = TEXT("邀战中 · 等待应战"); break;
+        case Phase::Duel: Status = TEXT("交战中 · 暂停报名"); break;
+        case Phase::Occupied: Status = TEXT("当前控制人 · ") + P.Occupier; break;
+        case Phase::Recovery: Status = TEXT("中立 · 战区复原中"); break;
+        case Phase::Offline: Status = TEXT("战区尚未就绪"); break;
+        }
+        AddInfo(TEXT("轨道控制权"), Status);
+        AddInfo(TEXT("参战入口"), TEXT("仅开放轨道战。带上飞船，在 C 主星服务站按 J，选择「银河协作」中的「F1 边境争夺」。"));
+        AddInfo(TEXT("结算范围"), TEXT("双方自愿报名，胜负只影响本星控制权和参战押金。"));
+        AddInfo(TEXT("星图位置"), Canvas->Route());
+        Details->SetContent(Stack);
+        return;
+    }
     if (Canvas->IsActiveSelected() && State)
     {
         if (const auto Terrain = State->Planet().Terrain())
@@ -244,16 +265,22 @@ void SGHGalaxyMap::UpdateDetails()
     if (!P.Resources.IsEmpty()) AddInfo(bCenter ? TEXT("公共设施") : TEXT("物产与营地"), P.Resources);
     if (bCenter && State && !State->GetChart().HasTestHome())
     {
-        for (const auto& Home : State->GetChart().Homes)
+        const auto AddDestination = [&](const FGHChartPlanet& Node, const FString& Label)
+        {
             Stack->AddSlot().AutoHeight().Padding(0, 6, 0, 0)
             [
-                ActionButton(FName(*(TEXT("Select") + Home.Id)), FText::FromString(Home.Name + TEXT("    ·    租购与访问")),
-                    [Weak = Canvas.ToWeakPtr(), Id = Home.Id]
+                ActionButton(FName(*(TEXT("Select") + Node.Id)), FText::FromString(Label),
+                    [Weak = Canvas.ToWeakPtr(), Id = Node.Id]
                     {
                         const auto Map = Weak.Pin();
                         return Map ? Map->SelectPlanet(Id) : FReply::Handled();
                     })
             ];
+        };
+        if (const auto* Border = State->GetChart().Planets.FindByPredicate([](const auto& Node){ return Node.bFrontier; }))
+            AddDestination(*Border, Border->Id + TEXT("    ·    边境争夺"));
+        for (const auto& Home : State->GetChart().Homes)
+            AddDestination(Home, Home.Name + TEXT("    ·    租购与访问"));
     }
     if (!Site) AddInfo(TEXT("通行规则"), TEXT("尚未开放"));
     else if (Canvas->IsActiveSelected()) AddInfo(TEXT("公共航班"), TEXT("在星港登船区选择目的地，往返免费。"));
