@@ -260,7 +260,7 @@ public:
     FChestResult ChestResult;
     FTransferResult TransferResult;
     GH::Inventory::EChange PrepareConstruction(const GH::Stock::FDelta& Cost, FGHStockPayment* Payment = nullptr) const;
-    bool CommitConstruction(FGHStockPayment&& Payment, int32 ExpectedRevision);
+    bool CommitConstruction(FGHStockPayment&& Payment, const FGHActorIntent& Builder);
     bool ApplyMaterials(const GH::Inventory::FAmounts& Amounts, int32 ExpectedRevision, FText& Error,
         GH::Inventory::EGrant Grant = GH::Inventory::EGrant::Materials);
 

@@ -99,13 +99,15 @@ UGHCoopComponent::UGHCoopComponent()
 
 void UGHCoopComponent::Request(const FGHCoopIntent& Intent)
 {
-    if (GetNetMode() != NM_Client || bWaiting) return;
+    if (GetNetMode() != NM_Client || IsWaiting()) return;
     const auto* PC = Cast<AGHInventoryPlayerController>(GetOwner());
-    // 写请求沿用按钮显示时的版本。切页和刷新只读，不受资产变化影响。
+    // 写请求保留原操作者和按钮版本。切页和刷新只读，不受资产变化影响。
     if (!PC || (Intent.Action && (bStale || Current != Intent.Topic || View.Revision != Intent.Revision ||
         PC->AssetVersion() != Intent.Assets))) return;
+    if (!Intent.Action) Viewer = FGHActorIntent::From(PC);
+    if (!Viewer.Resolve(PC)) return;
     bWaiting = true;
-    ServerRequest(Intent);
+    ServerRequest(Viewer, Intent);
 }
 
 int64 UGHCoopComponent::Now() const
@@ -118,9 +120,10 @@ void UGHCoopComponent::ClientChanged_Implementation(EGHCoopTopic Topic, int64 Re
     if (Topic == Current && Revision > View.Revision) bStale = true;
 }
 
-void UGHCoopComponent::ClientResult_Implementation(EGHCoopTopic Topic, const FGHCoopState& Snapshot,
+void UGHCoopComponent::ClientResult_Implementation(const FGHActorIntent& Actor, EGHCoopTopic Topic, const FGHCoopState& Snapshot,
     const FString& Name, const FString& Partner, int64 ServerTime, const FText& Message)
 {
+    if (Actor != Viewer || !IsWaiting()) return;
     Current = Topic;
     View = Snapshot;
     Me = Name;
@@ -131,7 +134,7 @@ void UGHCoopComponent::ClientResult_Implementation(EGHCoopTopic Topic, const FGH
     ++Serial;
 }
 
-void UGHCoopComponent::ServerRequest_Implementation(const FGHCoopIntent& Intent)
+void UGHCoopComponent::ServerRequest_Implementation(const FGHActorIntent& Actor, const FGHCoopIntent& Intent)
 {
     using namespace GH::Coop;
     auto* PC = Cast<AGHInventoryPlayerController>(GetOwner());
@@ -140,14 +143,14 @@ void UGHCoopComponent::ServerRequest_Implementation(const FGHCoopIntent& Intent)
     FContext C;
     auto* Host = FGHGalaxyHost::For(*GetWorld());
     const auto* Slot = Host ? Identify(*Host, *PC, C) : nullptr;
-    if (!Slot || !PC->AtService())
-        return ClientResult(Topic, {}, {}, {}, 0, INVTEXT("请在主星或资源星服务站重新连接。"));
+    if (!Slot || !PC->AtService(Actor))
+        return ClientResult(Actor, Topic, {}, {}, {}, 0, INVTEXT("请在主星或资源星服务站重新连接。"));
 
     const auto& Log = PC->Session->State();
     C.bShip = Log.Ship.bOwned;
     auto* Live = Synchronize(*Host, Topic, C);
     const int32 Id = PC->AuthenticatedSlot();
-    if (!Live) return ClientResult(Topic, {}, {}, {}, 0, INVTEXT("协作进度暂时无法读取或保存，请稍后刷新。"));
+    if (!Live) return ClientResult(Actor, Topic, {}, {}, {}, 0, INVTEXT("协作进度暂时无法读取或保存，请稍后刷新。"));
     auto Reply = [&](const FText& Message)
     {
         auto Snapshot = SnapshotFor(Topic, *Live, C);
@@ -155,15 +158,15 @@ void UGHCoopComponent::ServerRequest_Implementation(const FGHCoopIntent& Intent)
         {
             const int32 Page = !Intent.Action && Intent.Revision == Live->Revision ? Intent.Quantity : 0;
             if (!ReadGuildLedger.IsBound() || !ReadGuildLedger.Execute(Host->Seed, Id, Page, Snapshot.Guild))
-                return ClientResult(Topic, Snapshot, C.Me, C.Peer, C.Now,
+                return ClientResult(Actor, Topic, Snapshot, C.Me, C.Peer, C.Now,
                     FText::Format(INVTEXT("{0} 公会账目读取失败，请刷新。"), Message));
         }
-        ClientResult(Topic, Snapshot, C.Me, C.Peer, C.Now, Message);
+        ClientResult(Actor, Topic, Snapshot, C.Me, C.Peer, C.Now, Message);
     };
 
     if (!Intent.Action) return Reply(FText::GetEmpty());
     if (Intent.Action == uint8(EExpedition::Defeat) || Intent.Revision != Live->PublicRevision(Topic) ||
-        !PC->CanCommitService(Intent.Assets))
+        !PC->CanCommitService(Actor, Intent.Assets))
         return Reply(INVTEXT("状态已变化或当前无法交互，请核对后重试。"));
 
     auto Next = *Live;

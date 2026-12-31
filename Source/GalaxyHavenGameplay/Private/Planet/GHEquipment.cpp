@@ -79,15 +79,16 @@ void UGHEquipmentComponent::EquipEntry(GH::Pack::EEntry Entry)
     const FGHActionEpoch Epoch(Pawn);
     if (!CanEquip(HandItem(Entry)) || !SetHeldEntry(Entry) || !Epoch.Matches(Pawn)) return;
     Pawn.ShowToolFeedback(true, FText::GetEmpty(), 0.);
-    // 换装与使用请求保持在同一角色的可靠通道上。
-    ServerEquip(Epoch, uint8(Entry), Version, ++EquipRequest);
+    // 零号只用于复活纠正，换装序号回绕也不能占用。
+    if (!++EquipRequest) ++EquipRequest;
+    ServerEquip(Epoch, uint8(Entry), Version, EquipRequest);
 }
 
 void UGHEquipmentComponent::ServerEquip_Implementation(const FGHActionEpoch& Epoch, uint8 Entry, int32 CatalogVersion, uint16 Request)
 {
     using namespace GH::Pack;
     const int32 Version = ItemCatalogVersion();
-    if (!Epoch.Matches(*CastChecked<AGHPlanetCharacter>(GetOwner()))) return;
+    if (!Request || !Epoch.Matches(*CastChecked<AGHPlanetCharacter>(GetOwner()))) return;
     const bool bMatch = Entry == uint8(EEntry::Empty) || (Version && Version == CatalogVersion);
     const EEntry Item = EEntry(Entry);
     const bool bAccepted = bMatch && CanEquip(HandItem(Item)) &&

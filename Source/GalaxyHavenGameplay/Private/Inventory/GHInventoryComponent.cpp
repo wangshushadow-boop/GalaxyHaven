@@ -587,8 +587,15 @@ bool UGHInventoryComponent::ApplyMaterials(const GH::Inventory::FAmounts& Amount
     if (Amounts == FAmounts{}) return true;
     auto Next = Snapshot;
     const auto Plan = Next.PlanMaterials(Amounts, Grant);
-    const auto Result = Plan == EChange::Success ?
-        CommitSnapshot(MoveTemp(Next), ExpectedRevision, Snapshot.Layout.Version, []{}, Grant) : InventoryResult(Plan);
+    auto Result = InventoryResult(Plan);
+    if (Plan == EChange::Success)
+    {
+        const auto Actor = FGHActorIntent::From(GetOwner());
+        const int32 LayoutVersion = Snapshot.Layout.Version;
+        const auto Pending = PendingGrants();
+        Result = Actor.Control && !Actor.Resolve(GetOwner()) ? EGHResult::Stale :
+            CommitSnapshot(MoveTemp(Next), ExpectedRevision, LayoutVersion, []{}, Grant, &Pending);
+    }
     if (Result == EGHResult::Success) return true;
     if (Result == EGHResult::Missing)
         Error = NSLOCTEXT("GHInventory", "Short", "材料不足，请先采集或从箱子取出");

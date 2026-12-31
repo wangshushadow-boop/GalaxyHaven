@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Components/ActorComponent.h"
+#include "Action/GHActorIntent.h"
 #include "Coop/GHExpedition.h"
 #include "Galaxy/GHServerTime.h"
 #include "Coop/GHGuild.h"
@@ -81,17 +82,21 @@ public:
     FGHCoopState View;
     FString Me, Peer;
     FText Feedback;
-    bool bWaiting = false, bStale = false;
+    bool IsWaiting() const { return bWaiting && Viewer.Resolve(GetOwner()); }
+    bool bStale = false;
     uint32 Serial = 0;
 
     UFUNCTION(Client, Reliable)
     void ClientChanged(EGHCoopTopic Topic, int64 Revision);
 
 private:
+    friend class FGHShipPilotTest;
+    FGHActorIntent Viewer;
+    bool bWaiting = false;
     double ClockOffset = 0.;
     UFUNCTION(Server, Reliable)
-    void ServerRequest(const FGHCoopIntent& Intent);
+    void ServerRequest(const FGHActorIntent& Actor, const FGHCoopIntent& Intent);
     UFUNCTION(Client, Reliable)
-    void ClientResult(EGHCoopTopic Topic, const FGHCoopState& Snapshot, const FString& Name,
+    void ClientResult(const FGHActorIntent& Actor, EGHCoopTopic Topic, const FGHCoopState& Snapshot, const FString& Name,
         const FString& Partner, int64 ServerTime, const FText& Message);
 };

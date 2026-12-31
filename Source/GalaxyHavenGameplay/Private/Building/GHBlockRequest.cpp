@@ -85,7 +85,7 @@ GH::Building::EPlacement UGHConstructionComponent::PlanBlocks(FVector Eye, FVect
     return Construction::PaymentStatus(Bag->PrepareConstruction(Cost,Out ? &Out->Payment : nullptr));
 }
 
-GH::Building::EPlacement UGHConstructionComponent::DecideBlock(const FGHBuildRequest& Request, int32& PieceId)
+GH::Building::EPlacement UGHConstructionComponent::DecideBlock(const FGHActorIntent& Builder, const FGHBuildRequest& Request, int32& PieceId)
 {
     using namespace GH::Building;
     using namespace GH::Building::Block;
@@ -112,7 +112,7 @@ GH::Building::EPlacement UGHConstructionComponent::DecideBlock(const FGHBuildReq
         auto* Bag = UGHInventoryComponent::ForPlayer(Pawn);
         const auto Pay = [&]()
         {
-            return Bag && Bag->CommitConstruction(MoveTemp(Plan.Payment),Request.InventoryRevision);
+            return IsValid(Bag) && Bag->CommitConstruction(MoveTemp(Plan.Payment), Builder);
         };
         const auto Status = State->Planet().Structures().CommitConstruction({.Updated = MakeArrayView(&Plan.Repaired, 1)}, Pay);
         if (Status != EPlacement::Ready) return Status;
@@ -122,9 +122,11 @@ GH::Building::EPlacement UGHConstructionComponent::DecideBlock(const FGHBuildReq
         const bool bShell = Tool == ETool::Shell;
         const double Radius = bShell ? GH::Debug::Read(GetWorld(),EGHParam::ShellRadiusCm) : 0.;
         const int32 Power = int32(GH::Debug::Read(GetWorld(), bShell ? EGHParam::ShellDamage : EGHParam::ShotDamage));
-        const auto Status = State->Planet().Structures().HitModules(Plan.TargetIndex,ImpactPoint,Power,Radius);
+        const auto Current = [&] { return Builder.Matches(Pawn); };
+        const auto Status = State->Planet().Structures().HitModules(Plan.TargetIndex, ImpactPoint, Power, Radius, Current);
         if (Status != EPlacement::Ready) return Status;
-        NextBlockShot = Now + GH::Debug::Read(GetWorld(), bShell ? EGHParam::ShellInterval : EGHParam::ShotInterval);
+        // 结构提交后的通知也可能换人，不能覆盖新操作者的冷却。
+        if (Current()) NextBlockShot = Now + GH::Debug::Read(GetWorld(), bShell ? EGHParam::ShellInterval : EGHParam::ShotInterval);
     }
     PieceId = Request.TargetId;
     return EPlacement::Ready;

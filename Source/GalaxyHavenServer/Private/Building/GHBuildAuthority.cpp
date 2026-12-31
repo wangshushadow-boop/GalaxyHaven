@@ -21,6 +21,7 @@ EPlacement FGHBuildAuthority::Decide(AGHPlanetCharacter& Player, const FGHBuildR
         !Controller || Controller->GetPawn() != &Player || !Scene || !Scene->IsReady() ||
         Request.Eye.ContainsNaN() || Request.Hit.ContainsNaN() || Request.ExpectedFloor.ContainsNaN() ||
         Request.Aim.ContainsNaN() || !Request.Aim.IsNormalized()) return EPlacement::Invalid;
+    const FGHBuildAuthority Operation(Player, *State, Request);
     const bool bBlueprint = Request.Action == EGHBuildAction::Blueprint;
     if (!Request.Grip.Valid() || (Request.Grip != FGHGrip{} && Request.Action != EGHBuildAction::Place && !bBlueprint))
         return EPlacement::Invalid;
@@ -34,9 +35,8 @@ EPlacement FGHBuildAuthority::Decide(AGHPlanetCharacter& Player, const FGHBuildR
     if (Request.Action == EGHBuildAction::Reel || Request.Action == EGHBuildAction::Release)
         return Player.WinchTool().Decide(Request, PieceId);
     // 旧火可能先烧断支撑。沿用下面的版本检查，拒绝基于旧结构的修复或施工。
-    const FGHActionEpoch Epoch(Player);
     State->Planet().Structures().AdvanceBurns();
-    if (!Epoch.Matches(Player)) return EPlacement::Stale;
+    if (!Operation.Builder.Matches(Player)) return EPlacement::Stale;
     if (Request.PlacementRevision != PlacementVersion(*Player.GetWorld())) return EPlacement::Stale;
     if (State->Planet().Structures().Revision() == MAX_int32) return EPlacement::Invalid;
     // 先检查射线和作用半径。各工具仍要复核真实命中，组合和跨距在提交前再检查全部构件。
@@ -47,20 +47,19 @@ EPlacement FGHBuildAuthority::Decide(AGHPlanetCharacter& Player, const FGHBuildR
     if (bBlueprint)
     {
         auto* Blueprints = Controller->FindComponentByClass<UGHBlueprintComponent>();
-        return Blueprints ? Blueprints->Decide(Request, PieceId) : EPlacement::Invalid;
+        return Blueprints ? Blueprints->Decide(Operation.Builder, Request, PieceId) : EPlacement::Invalid;
     }
 
-    const FGHBuildAuthority Build(Player, *State, Request);
     switch (Request.Action)
     {
     case EGHBuildAction::Winch: return Player.WinchTool().Decide(Request, PieceId);
-    case EGHBuildAction::Block: return Player.Construction().DecideBlock(Request, PieceId);
-    case EGHBuildAction::StrikeJoint: return Build.StrikeJoint(PieceId);
-    case EGHBuildAction::Blast: return Build.Blast(PieceId);
+    case EGHBuildAction::Block: return Player.Construction().DecideBlock(Operation.Builder, Request, PieceId);
+    case EGHBuildAction::StrikeJoint: return Operation.StrikeJoint(PieceId);
+    case EGHBuildAction::Blast: return Operation.Blast(PieceId);
     case EGHBuildAction::Dismantle:
     case EGHBuildAction::Clear:
     case EGHBuildAction::Shorten:
-    case EGHBuildAction::Place: return Build.Place(PieceId);
+    case EGHBuildAction::Place: return Operation.Place(PieceId);
     default: return EPlacement::Invalid;
     }
 }
@@ -75,7 +74,8 @@ EPlacement FGHBuildAuthority::StrikeJoint(int32& PieceId) const
     if (Result != EPlacement::Ready) return Result;
     if (!Request.SameHit(Actual) || Actual.LowerId != Request.LowerId ||
         Actual.Kind != Request.Kind || Actual.JointIndex != Request.JointIndex) return EPlacement::Stale;
-    const auto Status = State.Planet().Structures().BreakJoint(Actual.TargetId, Actual.LowerId, Actual.JointIndex);
+    const auto Status = State.Planet().Structures().BreakJoint(Actual.TargetId, Actual.LowerId, Actual.JointIndex,
+        [this] { return Builder.Matches(Player); });
     if (Status != EPlacement::Ready) return Status;
     PieceId = Actual.TargetId;
     return EPlacement::Ready;
@@ -89,7 +89,7 @@ EPlacement FGHBuildAuthority::Blast(int32& PieceId) const
     const auto Result = Player.Construction().PreviewBlast(Request.Eye, Request.Aim, Plan, Actual);
     if (Result != EPlacement::Ready) return Result;
     if (!Request.SameHit(Actual) || Actual.Kind != Request.Kind) return EPlacement::Stale;
-    const auto Status = State.Planet().Structures().Blast(Actual.Hit);
+    const auto Status = State.Planet().Structures().Blast(Actual.Hit, [this] { return Builder.Matches(Player); });
     if (Status != EPlacement::Ready) return Status;
     PieceId = Actual.TargetId;
     return EPlacement::Ready;
@@ -106,5 +106,5 @@ EPlacement FGHBuildAuthority::Place(int32& PieceId) const
     if (Actual.SupportDigest != Request.SupportDigest || Actual.GroupId != Request.GroupId) return EPlacement::Stale;
     const auto Intent = Request.CheckIntent(MoveTemp(Actual));
     if (Intent != EPlacement::Ready) return Intent;
-    return Player.Construction().CommitPlacement(Request,Plan,MoveTemp(Payment),PieceId);
+    return Player.Construction().CommitPlacement(Builder, Request, Plan, MoveTemp(Payment), PieceId);
 }

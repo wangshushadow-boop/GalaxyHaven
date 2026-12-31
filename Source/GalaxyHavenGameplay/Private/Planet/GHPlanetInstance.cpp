@@ -143,10 +143,7 @@ TArray<FIntVector> UGHPlanetInstance::CommitBrush(const GH::Planet::FBrushPlan& 
             return false;
         }
         Built = GH::Planet::BuildChunks(*HomeTerrain, Edit.Keys, &Edit.Samples);
-        if (!GH::Planet::ChunksComplete(Built) || !HomeScene->SpawnRocks(Edit.Rocks.Num(), Spawned)) return false;
-        if (Charge()) return true;
-        for (auto* Pending : Spawned) Pending->Destroy();
-        return false;
+        return GH::Planet::ChunksComplete(Built) && HomeScene->SpawnRocks(Edit.Rocks.Num(), Spawned, Charge);
     });
     if (Dirty.IsEmpty()) return {};
     ++TerrainRevision;
@@ -206,7 +203,7 @@ bool UGHPlanetInstance::ChopTree(int32 TreeId, TFunctionRef<bool()> Charge)
     return true;
 }
 
-bool UGHPlanetInstance::ChipRock(AGHFallenRock& Rock, FVector Point, double Radius)
+bool UGHPlanetInstance::ChipRock(AGHFallenRock& Rock, FVector Point, double Radius, TFunctionRef<bool()> Authorized)
 {
     auto* Buildings = EditableStructures();
     if (!Buildings || TerrainRevision == MAX_int32 || !Rock.HasAuthority() || Point.ContainsNaN() ||
@@ -223,7 +220,7 @@ bool UGHPlanetInstance::ChipRock(AGHFallenRock& Rock, FVector Point, double Radi
 
     // 先备齐所有刚体。生成失败时原碰撞、持久记录和场景索引均未改变。
     TArray<AGHFallenRock*> Spawned;
-    if (!HomeScene->SpawnRocks(Parts.Num(), Spawned)) return false;
+    if (!HomeScene->SpawnRocks(Parts.Num(), Spawned, Authorized)) return false;
 
     // 先替换两份索引，再启用新碰撞。重开家园沿用分裂结果，不重复结算采矿产出。
     Rock.TransferMotion(Parts);

@@ -51,7 +51,7 @@ namespace GH::Camp
             ChildSlot
             [
                 SNew(SBorder).BorderImage(Frame()).Padding(16,12)
-                .IsEnabled_Lambda([this]{ return Trade.IsValid() && !Trade->bWaiting; })
+                .IsEnabled_Lambda([this]{ return Trade.IsValid() && !Trade->IsWaiting(); })
                 [bHome ? FarmPanel() : MarketPanel()]
             ];
         }
@@ -76,7 +76,7 @@ namespace GH::Camp
                 Orders->SetScrollOffset(Offset);
             }
             // 倒计时只触发刷新。必须等专服持久化到站并回传后，才能显示到站、允许签收。
-            if (NextArrival && !Trade->bWaiting && Trade->Now() >= NextArrival)
+            if (NextArrival && !Trade->IsWaiting() && Trade->Now() >= NextArrival)
             {
                 NextArrival = 0;
                 Trade->Request({});
@@ -168,7 +168,7 @@ namespace GH::Camp
 
         FReply Send(FGHCommerceRequest Intent) const
         {
-            if (Trade.IsValid() && !Trade->bWaiting) Trade->Request(Intent);
+            if (Trade.IsValid()) Trade->Request(Intent);
             return FReply::Handled();
         }
 

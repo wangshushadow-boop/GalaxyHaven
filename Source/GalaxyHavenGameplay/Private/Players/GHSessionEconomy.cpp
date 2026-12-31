@@ -139,13 +139,14 @@ FString UGHPlayerSession::ApplyFarm(UGHInventoryComponent& Inventory, TOptional<
         ++Bag.Revision;
     }
 
+    const auto Pending = Journal.PendingGrants();
     const auto Result = Inventory.CommitSnapshot(MoveTemp(Bag), Current.Revision, Current.Layout.Version, [&]
     {
         Farm = Next;
         PendingFarmEvents.Append(MoveTemp(Events));
         if (Balance != Journal.Wallet.Balance) Journal.SettleBalance(Balance, PlayedMs());
         else InventoryChanged();
-    }, GH::Inventory::EGrant::Chest);
+    }, GH::Inventory::EGrant::Chest, &Pending);
     if (Result != EGHResult::Success) return TEXT("请检查库存版本和交付预留后重试。");
     return {};
 }

@@ -23,7 +23,7 @@ namespace GH::ArcheryTests
 
     enum class EStep
     {
-        Meet, Equip, Mounted, Swap, Interrupted, Down,
+        Meet, Equip, Mounted, Swap, Interrupted, Down, Respawn, Reequip,
         Summon, Walk, Crouch, Draw, Hit, Sit, Reject, Fire, Impact, Turn, Stop, Refill, Roll, Finish
     };
 
@@ -84,6 +84,7 @@ namespace GH::ArcheryTests
         double Started = FPlatformTime::Seconds(), Wait = 0.;
         FVector Facing = FVector::ZeroVector;
         TWeakObjectPtr<AGHPlanetCharacter> Partner, Former;
+        FGHActionEpoch Downed;
 
         bool Fail(const TCHAR* Why)
         {
@@ -102,8 +103,33 @@ namespace GH::ArcheryTests
 
         bool Interrupt(AGHPlanetCharacter& Local, AGHPlanetCharacter& Peer, UGHJourney& Session)
         {
+            using GH::Pack::EEntry;
             auto& Ranged = Local.Ranged();
+            auto& Hands = Local.Hands();
             if (Ranged.BowShots() || Peer.Ranged().BowShots()) return Fail(TEXT("中断后误射"));
+            if (Step == EStep::Respawn)
+            {
+                const FGHActionEpoch Current(Local);
+                if (!Local.Health() || Current.Life == Downed.Life) return false;
+                if (Current.Control != Downed.Control || Current.Life != Downed.Life + 1 || Hands.EquipRequest)
+                    return Fail(TEXT("复活应仅推进一次生命代次并重置换装序号"));
+                // 自主代理不接收手持属性复制，必须等复活触发的专服纠正恢复原弓。
+                if (Local.HeldItem() != EGHHeldItem::Bow || !Hands.CanEquip(EGHHeldItem::Sword)) return false;
+                if (bDriver) Hands.EquipRequest = MAX_uint16;
+                Hands.EquipEntry(EEntry::Sword);
+                if (Hands.EquipRequest != 1 || Local.HeldItem() != EGHHeldItem::Sword)
+                    return Fail(TEXT("复活后首次换装和序号回绕均应跳过零号"));
+                Hands.ClientRestoreHands_Implementation(Current, uint8(EEntry::Bow), 0);
+                Hands.ClientRestoreHands_Implementation(Downed, uint8(EEntry::Empty), Hands.EquipRequest);
+                Step = EStep::Reequip;
+            }
+            if (Step == EStep::Reequip)
+            {
+                if (Local.HeldItem() != EGHHeldItem::Sword) return Fail(TEXT("迟到纠正覆盖新生命换装"));
+                if (!Peer.Health() || Peer.HeldItem() != EGHHeldItem::Sword) return false;
+                UE_LOG(LogTemp,Display,TEXT("NetworkArcheryInterrupt OK driver=%d shots=0"),bDriver);
+                return true;
+            }
             if (Step == EStep::Equip || Step == EStep::Interrupted)
                 return Send(Session,EGHAction::Mount,Step == EStep::Equip ? EStep::Mounted : EStep::Down);
             if (!Request)
@@ -129,8 +155,11 @@ namespace GH::ArcheryTests
                 return false;
             }
             if (Local.Health() || Peer.Health()) return false;
-            UE_LOG(LogTemp,Display,TEXT("NetworkArcheryInterrupt OK driver=%d shots=0"),bDriver);
-            return true;
+            Downed = FGHActionEpoch(Local);
+            // 只在本地收弓，模拟倒地时尚未获专服确认的换装。
+            if (!Hands.SetHeldEntry(EEntry::Empty)) return Fail(TEXT("未能制造倒地时手持预测偏差"));
+            Step = EStep::Respawn;
+            return false;
         }
 
         bool Tick()

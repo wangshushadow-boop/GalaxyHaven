@@ -244,7 +244,7 @@ bool FGHBridgeWorkshopTest::RunTest(const FString&)
             const int32 Power = Block::MaxHP(Material, World) + Block::DamageReduction(Material);
             R.Order = Workplace.Order.Id;
             R.RunningRevision = J.Revision;
-            const auto Result = Buildings.HitModules(I, Parts[I].Pose().GetLocation(), Power, 0.);
+            const auto Result = Buildings.HitModules(I, Parts[I].Pose().GetLocation(), Power, 0., [] { return true; });
             if (Result == EPlacement::Pending) return false;
             if (Result != EPlacement::Ready || Buildings.Revision() != 3 || !R.Builder.ChangeWood(-2) ||
                 !SameBag(R.Builder.Bag, Bag)) return Fail(TEXT("承重件未击毁或开工扣费异常"));

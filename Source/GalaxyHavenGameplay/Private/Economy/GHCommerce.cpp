@@ -23,15 +23,19 @@ int64 UGHCommerceComponent::Now() const
 void UGHCommerceComponent::Request(FGHCommerceRequest Intent)
 {
     const auto* PC = Cast<AGHInventoryPlayerController>(GetOwner());
-    if (!PC || GetNetMode() != NM_Client || bWaiting) return;
+    if (!PC || GetNetMode() != NM_Client || IsWaiting()) return;
+    // 只有刷新可以更换面板的操作者，旧报价不能转给重控或复活后的角色。
+    if (Intent.Action == EGHCommerceAction::Refresh) Viewer = FGHActorIntent::From(PC);
+    if (!Viewer.Resolve(PC)) return;
     Intent.Assets = PC->AssetVersion();
     bWaiting = true;
-    ServerRequest(Intent);
+    ServerRequest(Viewer, Intent);
 }
 
-void UGHCommerceComponent::ClientResult_Implementation(const TArray<FGHMarketEntry>& Rows,
+void UGHCommerceComponent::ClientResult_Implementation(const FGHActorIntent& Actor, const TArray<FGHMarketEntry>& Rows,
     const FGHFarmTerms& Terms, const FText& Message, int64 ServerTime)
 {
+    if (Actor != Viewer || !IsWaiting()) return;
     ClockOffset = double(ServerTime) - FPlatformTime::Seconds();
     Entries = Rows;
     FarmTerms = Terms;
@@ -40,7 +44,7 @@ void UGHCommerceComponent::ClientResult_Implementation(const TArray<FGHMarketEnt
     ++Revision;
 }
 
-void UGHCommerceComponent::ServerRequest_Implementation(const FGHCommerceRequest& Intent)
+void UGHCommerceComponent::ServerRequest_Implementation(const FGHActorIntent& Actor, const FGHCommerceRequest& Intent)
 {
     using A = EGHCommerceAction;
     auto* PC = Cast<AGHInventoryPlayerController>(GetOwner());
@@ -50,15 +54,15 @@ void UGHCommerceComponent::ServerRequest_Implementation(const FGHCommerceRequest
     const auto Terms = State && State->Planet().Role() == EGHPlanetRole::Home ? FGHFarmTerms::Current() : FGHFarmTerms{};
     const auto Reply = [&](const FText& Message)
     {
-        ClientResult(Rows, Terms, Message, GH::Time::Now());
+        ClientResult(Actor, Rows, Terms, Message, GH::Time::Now());
     };
     auto* Host = FGHGalaxyHost::For(*GetWorld());
     const auto* Slot = Host ? Host->ActiveSlot(*PC, State) : nullptr;
-    if (!Slot || !PC->AtService())
+    if (!Slot || !PC->AtService(Actor))
         return Reply(INVTEXT("请靠近公共服务站并重新打开面板。"));
 
     const bool bRefresh = Intent.Action == A::Refresh;
-    if (!bRefresh && !PC->CanCommitService(Intent.Assets))
+    if (!bRefresh && !PC->CanCommitService(Actor, Intent.Assets))
         return Reply(INVTEXT("角色或库存状态已变化，请刷新后重试。"));
 
     auto& Session = *PC->Session;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Components/ActorComponent.h"
+#include "Action/GHActorIntent.h"
 #include "Galaxy/GHPlayerIdentity.h"
 #include "Production/GHFarm.h"
 #include "GHCommerce.generated.h"
@@ -110,12 +111,16 @@ public:
     FGHFarmTerms FarmTerms;
     FText Feedback;
     int32 Revision = 0;
-    bool bWaiting = false;
+    bool IsWaiting() const { return bWaiting && Viewer.Resolve(GetOwner()); }
 
 private:
+    friend class FGHShipPilotTest;
+    FGHActorIntent Viewer;
+    bool bWaiting = false;
     double ClockOffset = 0.;
     UFUNCTION(Server, Reliable)
-    void ServerRequest(const FGHCommerceRequest& Intent);
+    void ServerRequest(const FGHActorIntent& Actor, const FGHCommerceRequest& Intent);
     UFUNCTION(Client, Reliable)
-    void ClientResult(const TArray<FGHMarketEntry>& Rows, const FGHFarmTerms& Terms, const FText& Message, int64 ServerTime);
+    void ClientResult(const FGHActorIntent& Actor, const TArray<FGHMarketEntry>& Rows,
+        const FGHFarmTerms& Terms, const FText& Message, int64 ServerTime);
 };

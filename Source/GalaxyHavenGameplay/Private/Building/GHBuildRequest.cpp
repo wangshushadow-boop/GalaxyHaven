@@ -69,14 +69,14 @@ namespace
 }
 
 // 对已经从当前世界复算出的计划做最后的余额和场景检查。只在专服本地调用。
-GH::Building::EPlacement UGHConstructionComponent::CommitPlacement(const FGHBuildRequest& Request,
+GH::Building::EPlacement UGHConstructionComponent::CommitPlacement(const FGHActorIntent& Builder, const FGHBuildRequest& Request,
     GH::Building::FConstructionPlan& Plan, FGHStockPayment&& Payment, int32& PieceId)
 {
     using namespace GH::Building;
     auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     auto* Controller = Character().GetController();
     if (!GetOwner()->HasAuthority() || GetNetMode() != NM_DedicatedServer || !State ||
-        !Controller || Controller->GetPawn() != GetOwner())
+        !Builder.Matches(Character()))
         return EPlacement::Stale;
     // 用实际占位申请缺失块，远景相机和客户端自报坐标不能扩大订阅范围。
     const auto& Pieces = State->Planet().Structures().Pieces();
@@ -103,7 +103,8 @@ GH::Building::EPlacement UGHConstructionComponent::CommitPlacement(const FGHBuil
     if (!Bag || Bag->GetSnapshot().Revision != Request.InventoryRevision) return EPlacement::Stale;
     const auto Pay = [&]()
     {
-        return !Plan.Cost.HasCharge() || Bag->CommitConstruction(MoveTemp(Payment),Request.InventoryRevision);
+        return Plan.Cost.HasCharge() ? IsValid(Bag) && Bag->CommitConstruction(MoveTemp(Payment), Builder)
+                                     : Builder.Matches(Character());
     };
     if (Request.IsRemoval())
     {
@@ -213,7 +214,7 @@ void UGHConstructionComponent::ServerBuild_Implementation(const FGHActionEpoch& 
     {
         LastOperation = Operation;
         Reply.Action = Request.Action;
-        const auto* Controller = Pawn.GetController();
+        auto* Controller = Pawn.GetController();
 #if WITH_DEV_AUTOMATION_TESTS
         const auto* Inventory = GH::Building::Baseline::Enabled() ? UGHInventoryComponent::ForPlayer(Pawn) : nullptr;
         GH::Building::Baseline::FSample Sample;
@@ -227,9 +228,10 @@ void UGHConstructionComponent::ServerBuild_Implementation(const FGHActionEpoch& 
             (!Request.IsBlueprintAction() && !Sync->Covers(FBox(Request.Hit,Request.Hit), 1.))))
             Reply.Result = GH::Building::EPlacement::Stale;
         else if (BuildAuthority.IsBound()) Reply.Result = BuildAuthority.Execute(Pawn, Request, Reply.PieceId);
-        if (!Epoch.Matches(Pawn)) return;
+        // 提交后的场景通知可能换控。已生效的变更仍归原操作者保存，旧回执不得写入新会话。
         if (Reply.Result == GH::Building::EPlacement::Ready && State && State->Planet().Role() == EGHPlanetRole::Home &&
-            !GH::Players::CommitCharacter(Pawn.GetController())) return;
+            IsValid(Controller) && !GH::Players::CommitCharacter(Controller)) return;
+        if (!Epoch.Matches(Pawn)) return;
 #if WITH_DEV_AUTOMATION_TESTS
         const double Duration = FPlatformTime::Seconds()-Start;
         if (Inventory) Sample.AfterStock = GH::Building::Baseline::InventoryDigest(Inventory->GetSnapshot());

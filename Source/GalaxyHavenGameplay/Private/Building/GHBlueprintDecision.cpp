@@ -309,7 +309,7 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
     return Out.Added.IsEmpty() ? Failure : EPlacement::Ready;
 }
 
-EPlacement UGHBlueprintComponent::Decide(const FGHBuildRequest& Request,int32& PieceId)
+EPlacement UGHBlueprintComponent::Decide(const FGHActorIntent& Builder, const FGHBuildRequest& Request, int32& PieceId)
 {
     auto* Bag=GetOwner()->FindComponentByClass<UGHInventoryComponent>();
     auto* State=GetWorld()->GetGameState<AGHGalaxyGameState>();
@@ -330,7 +330,6 @@ EPlacement UGHBlueprintComponent::Decide(const FGHBuildRequest& Request,int32& P
         const auto CostStatus = Construction::PaymentStatus(Bag->PrepareConstruction(Plan.Cost,&Payment));
         if (CostStatus != EPlacement::Ready) return CostStatus;
     }
-    auto* PC = Cast<APlayerController>(GetOwner());
-    auto* Pawn = PC ? Cast<AGHPlanetCharacter>(PC->GetPawn()) : nullptr;
-    return Pawn ? Pawn->Construction().CommitPlacement(Request,Plan,MoveTemp(Payment),PieceId) : EPlacement::Stale;
+    auto* Pawn = Builder.Resolve(GetOwner());
+    return Pawn ? Pawn->Construction().CommitPlacement(Builder, Request, Plan, MoveTemp(Payment), PieceId) : EPlacement::Stale;
 }

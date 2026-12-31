@@ -43,8 +43,8 @@ private:
     void PublishSettlement(FGHCharacterRecord&& Saved);
     void PublishSettlement(FGHInventorySnapshot&& Bag, const FGHJournal& Journal);
     FGHAssetVersion AssetVersion() const;
-    bool AtService() const;
-    bool CanCommitService(FGHAssetVersion Expected) const;
+    bool AtService(const FGHActorIntent& Actor) const;
+    bool CanCommitService(const FGHActorIntent& Actor, FGHAssetVersion Expected) const;
     FGHAssetVersion SavedAssets;
     FGHAmmunition SavedAmmo;
     double NextClockSave = 0., NextHomeCheck = 0.;

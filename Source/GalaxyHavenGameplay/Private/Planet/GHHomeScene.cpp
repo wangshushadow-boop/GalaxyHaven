@@ -56,7 +56,7 @@ void AGHHomeScene::FinishStart(uint32 MeshCRC, int32 Surfaces, double StartTime,
     if (bReady)
     {
         TArray<AGHFallenRock*> Spawned;
-        if (!SpawnRocks(State->Planet().Terrain()->Rocks().Num(), Spawned))
+        if (!SpawnRocks(State->Planet().Terrain()->Rocks().Num(), Spawned, [] { return true; }))
         {
             bReady = false;
             State->Planet().Fail(INVTEXT("家园落石恢复失败，请重新连接服务器。"));
@@ -215,7 +215,7 @@ bool AGHHomeScene::InstallChunks(TArray<GH::Planet::FChunkMesh>&& Built)
     return true;
 }
 
-bool AGHHomeScene::SpawnRocks(int32 Count, TArray<AGHFallenRock*>& Spawned)
+bool AGHHomeScene::SpawnRocks(int32 Count, TArray<AGHFallenRock*>& Spawned, TFunctionRef<bool()> Commit)
 {
     FActorSpawnParameters Spawn;
     Spawn.ObjectFlags |= RF_Transient;
@@ -223,15 +223,13 @@ bool AGHHomeScene::SpawnRocks(int32 Count, TArray<AGHFallenRock*>& Spawned)
     for (int32 I = 0; I < Count; ++I)
     {
         auto* Actor = GetWorld()->SpawnActor<AGHFallenRock>(Spawn);
-        if (!Actor)
-        {
-            for (auto* Pending : Spawned) Pending->Destroy();
-            Spawned.Reset();
-            return false;
-        }
+        if (!Actor) break;
         Spawned.Add(Actor);
     }
-    return true;
+    if (Spawned.Num() == Count && Commit()) return true;
+    for (auto* Pending : Spawned) Pending->Destroy();
+    Spawned.Reset();
+    return false;
 }
 
 void AGHHomeScene::ReleaseRocks(TConstArrayView<AGHFallenRock*> Spawned)

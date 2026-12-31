@@ -127,7 +127,7 @@ private:
     TOptional<FVector> LandingCenter(const APlayerController& Player) const;
     bool LandingCollision(const TSet<FIntVector>& Keys, const TSet<int32>& Groups, uint32& CRC) const;
     bool InstallChunks(TArray<GH::Planet::FChunkMesh>&& Built);
-    bool SpawnRocks(int32 Count, TArray<AGHFallenRock*>& Spawned);
+    bool SpawnRocks(int32 Count, TArray<AGHFallenRock*>& Spawned, TFunctionRef<bool()> Commit);
     void ReleaseRocks(TConstArrayView<AGHFallenRock*> Spawned);
     void RefreshTerrain(const TArray<FIntVector>& Dirty);
     bool SyncTrees(TConstArrayView<FIntVector> ChangedKeys = {}, TConstArrayView<int32> Restored = {});

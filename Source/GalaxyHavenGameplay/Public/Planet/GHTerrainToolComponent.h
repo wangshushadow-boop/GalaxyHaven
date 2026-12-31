@@ -93,7 +93,7 @@ private:
     UFUNCTION(Client, Reliable)
     void ClientBrushResult(const FGHActionEpoch& Epoch, bool bSuccess, const FText& Message);
 
-    bool DrillObject(const FHitResult& Hit, const FGHTerrainRequest& Request,
+    bool DrillObject(const FGHActionEpoch& Epoch, const FHitResult& Hit, const FGHTerrainRequest& Request,
         const GH::Planet::FTerrainBrush& Brush, FText& Feedback);
     int32 LastOperation = 0;
     GH::Planet::FDrillStroke LastCut;

@@ -1,6 +1,8 @@
 #include "Galaxy/GHShipComponent.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Coop/GHCoopComponent.h"
+#include "Economy/GHCommerce.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "Facility/GHFieldStation.h"
@@ -32,6 +34,7 @@ bool FGHShipPilotTest::RunTest(const FString&)
         double Launched = -1.;
         int32 FirstLaunch = 0;
         FGHActorIntent Previous;
+        bool bServiceChecked = false;
         bool bManualLanding = false;
         bool bRenewed = false;
         bool bAutoLanding = false;
@@ -112,13 +115,71 @@ bool FGHShipPilotTest::RunTest(const FString&)
             }
             if (Run->bManualLanding && !TestTrue(TEXT("手动着陆后恢复地面操作"),
                 !Pawn->IsPiloting() && Pawn->CanTakeOff() && Log.Ship.Fuel == 2)) return true;
-            const auto* Port = AGHFieldStation::StationAt(*World, EGHStationSite::Port);
-            if (!Port) continue;
-            if (!AGHFieldStation::AtPort(*Pawn))
+            const bool bService = Run->Previous.Control && !Run->bServiceChecked;
+            auto* Station = AGHFieldStation::StationAt(*World, bService ? EGHStationSite::Service : EGHStationSite::Port);
+            if (!Station) continue;
+            if (!Station->InReach(*Pawn))
             {
-                auto Anchor = Port->GetActorTransform();
-                Anchor.AddToTranslation(-Port->GetActorRightVector() * 140.);
+                auto Anchor = Station->GetActorTransform();
+                Anchor.AddToTranslation(-Station->GetActorRightVector() * 140.);
                 GH::Planet::TransferToGround(*Pawn, Anchor, true);
+                return false;
+            }
+            if (bService)
+            {
+                if (!Move.IsMovingOnGround()) return false;
+                auto* Market = PC->FindComponentByClass<UGHCommerceComponent>();
+                auto* Coop = PC->FindComponentByClass<UGHCoopComponent>();
+                if (!TestTrue(TEXT("市场和协作入口已注册"), Market && Coop)) return true;
+                Session->EnterCamp(*Station);
+                const auto& Stock = Bag->GetSnapshot();
+                GH::Inventory::FAmounts Extra{};
+                Extra[GH::Inventory::Wood] = 1;
+                FText Error;
+                if (!TestTrue(TEXT("准备一份挂单材料"), Bag->ApplyMaterials(Extra, Stock.Revision, Error))) return true;
+                const auto Wood = Stock.Quantity(GH::Inventory::Wood);
+                FGHCommerceRequest Sale;
+                Sale.Action = EGHCommerceAction::List;
+                Sale.Material = GH::Inventory::Wood;
+                Sale.Quantity = Sale.UnitPrice = 1;
+                Sale.Assets = FGHAssetVersion(Log, Stock);
+                constexpr auto Topic = EGHCoopTopic::Guild;
+                Coop->ServerRequest(Intent, {Topic});
+                const auto* Guild = Host->Coop.Find(Topic);
+                if (!TestNotNull(TEXT("刷新公会不要求资产版本"), Guild)) return true;
+                const FGHCoopIntent Create{Topic, uint8(GH::Coop::EGuild::Create), INDEX_NONE, 0, Guild->Revision, Sale.Assets};
+
+                // 服务站位置与报价完全相同，只有发起角色、控制或生命代次不同。
+                auto NoPawn = Intent, OldLife = Intent;
+                NoPawn.Source.Reset();
+                --OldLife.Life;
+                for (const auto& Stale : {Run->Previous, OldLife, NoPawn})
+                {
+                    Market->ServerRequest(Stale, Sale);
+                    Coop->ServerRequest(Stale, Create);
+                }
+                if (!TestTrue(TEXT("旧授权不能挂单或创建公会"),
+                    Sale.Assets == FGHAssetVersion(Log, Stock) && Guild->Revision == Create.Revision)) return true;
+                Coop->ServerRequest(Intent, Create);
+                if (!TestTrue(TEXT("本次授权创建公会，不改变个人资产"),
+                    Guild->Revision == Create.Revision + 1 && Sale.Assets == FGHAssetVersion(Log, Stock))) return true;
+                Market->ServerRequest(Intent, Sale);
+                if (!TestTrue(TEXT("本次授权可挂单一次"), Stock.Quantity(GH::Inventory::Wood) == Wood - 1)) return true;
+
+                Market->Viewer = Coop->Viewer = Run->Previous;
+                Market->bWaiting = Coop->bWaiting = true;
+                TestFalse(TEXT("换控后旧请求不再阻塞操作"), Market->IsWaiting() || Coop->IsWaiting());
+                Market->Viewer = Coop->Viewer = Intent;
+                Market->ClientResult_Implementation(Run->Previous, {}, {}, INVTEXT("旧市场回执"), 0);
+                Market->ClientResult_Implementation(OldLife, {}, FGHFarmTerms::Current(), INVTEXT("旧农场回执"), 0);
+                Coop->ClientResult_Implementation(OldLife, Topic, {}, {}, {}, 0, INVTEXT("旧协作回执"));
+                TestTrue(TEXT("晚到回执不覆盖当前面板或结束新请求"), Market->IsWaiting() && Coop->IsWaiting() &&
+                    !Market->Revision && !Market->FarmTerms.HirePrice && !Coop->Serial);
+                Market->ClientResult_Implementation(Intent, {}, {}, {}, 1);
+                Coop->ClientResult_Implementation(Intent, Topic, {}, {}, {}, 1, {});
+                TestTrue(TEXT("仅本次回执更新面板并解除等待"), !Market->IsWaiting() && !Coop->IsWaiting() &&
+                    Market->Revision == 1 && Coop->Serial == 1);
+                Run->bServiceChecked = true;
                 return false;
             }
             if (!Pawn->CanTakeOff()) return false;

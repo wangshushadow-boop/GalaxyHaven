@@ -11,7 +11,7 @@
 
 using namespace GH::Building;
 
-EPlacement UGHBuildingState::BreakJoint(int32 UpperId, int32 LowerId, int32 JointIndex)
+EPlacement UGHBuildingState::BreakJoint(int32 UpperId, int32 LowerId, int32 JointIndex, TFunctionRef<bool()> Authorized)
 {
     if (!GetOwner()->HasAuthority() || UpperId <= 0 || LowerId <= 0 || UpperId == LowerId) return EPlacement::Stale;
     const int32 Index = Algo::BinarySearchBy(HomePieces,UpperId,&FPiece::Id);
@@ -30,20 +30,20 @@ EPlacement UGHBuildingState::BreakJoint(int32 UpperId, int32 LowerId, int32 Join
     auto& Next = Edit.Add(Index,HomePieces[Index]);
     if (Cut.IsEmpty()) Next.BrokenSupports.Add(LowerId);
     else Next.BrokenFaces.Append(Cut);
-    return ResolveSupports(MoveTemp(Edit));
+    return ResolveSupports(MoveTemp(Edit), {}, nullptr, Authorized);
 }
 
-EPlacement UGHBuildingState::Blast(FVector Center)
+EPlacement UGHBuildingState::Blast(FVector Center, TFunctionRef<bool()> Authorized)
 {
     if (!GetOwner()->HasAuthority()) return EPlacement::Invalid;
     FStructureEdit Edit;
     const double Radius = BlastRadius();
     const auto Status = PlanBlast(HomePieces, Center, Radius, Edit, Grid());
     if (Status != EPlacement::Ready) return Status;
-    return CommitFracture(MoveTemp(Edit),&Center,Radius);
+    return CommitFracture(MoveTemp(Edit), Authorized, &Center, Radius);
 }
 
-EPlacement UGHBuildingState::CommitFracture(FStructureEdit Edit, const FVector* Center, double Radius)
+EPlacement UGHBuildingState::CommitFracture(FStructureEdit Edit, TFunctionRef<bool()> Authorized, const FVector* Center, double Radius)
 {
     // 新片只在试算表中。按原材减去所有保留片计算粉碎量，脱落的大块不再计入飞屑。
     auto* Scene = ActiveScene();
@@ -62,7 +62,7 @@ EPlacement UGHBuildingState::CommitFracture(FStructureEdit Edit, const FVector* 
         if (Block::IsWood(Next.Spec.Material)) Wood += Delta;
     }
     const int32 Changes = Edit.Changed.Num();
-    const auto Result = ResolveSupports(MoveTemp(Edit), {}, Center);
+    const auto Result = ResolveSupports(MoveTemp(Edit), {}, Center, Authorized);
     if (Result != EPlacement::Ready || !Center) return Result;
     if (auto* State = Cast<AGHGalaxyGameState>(GetOwner()); State && Lost > 0.)
     {
@@ -102,7 +102,7 @@ EPlacement UGHBuildingState::CheckOpening(const FOpening& Cut, int32 GroupId) co
     return PlanOpening(Cut,Members,nullptr);
 }
 
-EPlacement UGHBuildingState::Drill(const UGHBuildingBox* Box, int32 TargetId, const FOpening& Cut)
+EPlacement UGHBuildingState::Drill(const UGHBuildingBox* Box, int32 TargetId, const FOpening& Cut, TFunctionRef<bool()> Authorized)
 {
     if (!GetOwner()->HasAuthority()) return EPlacement::Stale;
     if (Box)
@@ -114,10 +114,10 @@ EPlacement UGHBuildingState::Drill(const UGHBuildingBox* Box, int32 TargetId, co
     FStructureEdit Edit;
     const auto Result = PlanOpening(Cut,{},&Edit);
     if (Result != EPlacement::Ready) return Result;
-    return CommitFracture(MoveTemp(Edit));
+    return CommitFracture(MoveTemp(Edit), Authorized);
 }
 
-EPlacement UGHBuildingState::HitModules(int32 Index, FVector Point, int32 Power, double Radius)
+EPlacement UGHBuildingState::HitModules(int32 Index, FVector Point, int32 Power, double Radius, TFunctionRef<bool()> Authorized)
 {
     if (!GetOwner()->HasAuthority() || !HomePieces.IsValidIndex(Index)) return EPlacement::Stale;
     if (Point.ContainsNaN() || !FMath::IsFinite(Radius) || Radius < 0.) return EPlacement::Invalid;
@@ -151,9 +151,9 @@ EPlacement UGHBuildingState::HitModules(int32 Index, FVector Point, int32 Power,
     {
         const auto Status = Geometry::BlastParts(HomePieces,Fractures,Point,Radius,Edit);
         if (Status != EPlacement::Ready) return Status;
-        return CommitFracture(MoveTemp(Edit),&Point,Radius);
+        return CommitFracture(MoveTemp(Edit), Authorized, &Point, Radius);
     }
-    if (Edit.Pending.IsEmpty()) return EPlacement::Ready;
-    if (Edit.Pending[0].bRemoved) return ResolveSupports(MoveTemp(Edit));
-    return CommitConstruction({.Updated = Edit.Pending}, [] { return true; });
+    if (Edit.Pending.IsEmpty()) return Authorized() ? EPlacement::Ready : EPlacement::Stale;
+    if (Edit.Pending[0].bRemoved) return ResolveSupports(MoveTemp(Edit), {}, nullptr, Authorized);
+    return CommitConstruction({.Updated = Edit.Pending}, Authorized);
 }

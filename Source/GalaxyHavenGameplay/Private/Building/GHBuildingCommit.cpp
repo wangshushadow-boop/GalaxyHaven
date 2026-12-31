@@ -204,7 +204,7 @@ EPlacement UGHBuildingState::Dismantle(const FPiece& Target, TFunctionRef<bool()
     return Commit({Parts, Changed, {}, Group}, CommitCost);
 }
 
-EPlacement UGHBuildingState::CutDebris(AGHBuildingDebris& Group, int32 TargetPiece, const FOpening& Cut)
+EPlacement UGHBuildingState::CutDebris(AGHBuildingDebris& Group, int32 TargetPiece, const FOpening& Cut, TFunctionRef<bool()> Authorized)
 {
     auto* Scene = ActiveScene();
     if (!GetOwner()->HasAuthority() || !Scene || !Group.IsActiveGroup() ||
@@ -233,7 +233,7 @@ EPlacement UGHBuildingState::CutDebris(AGHBuildingDebris& Group, int32 TargetPie
         Edit.Changed.SetNum(Write,EAllowShrinking::No);
         Edit.Pending.SetNum(Write,EAllowShrinking::No);
     }
-    return Commit({Edit.Pending,Edit.Changed,Groups,&Group,{},nullptr,&Edit.FragmentSources});
+    return Commit({Edit.Pending,Edit.Changed,Groups,&Group,{},nullptr,&Edit.FragmentSources}, Authorized);
 }
 
 bool UGHBuildingState::SplitDebris(AGHBuildingDebris& Source, double Speed, FVector LocalPoint)

@@ -21,6 +21,7 @@ namespace GH::Planet
 
 class AGHPlanetCharacter;
 class UGHInventoryComponent;
+namespace GH::ArcheryTests { struct FRun; }
 
 UENUM()
 enum class EGHWorkGesture : uint8 { None, Pickup, Place, Harvest, Mine, Operate };
@@ -112,6 +113,8 @@ private:
     friend class FGHMeleeContactTest;
     friend class FGHTrainingTest;
     friend class FGHArcheryTest;
+    friend class FGHHomeSceneTest;
+    friend struct GH::ArcheryTests::FRun;
     bool SetHeldEntry(GH::Pack::EEntry Entry);
     bool ApplyHeldEntry(GH::Pack::EEntry Entry, const UGHInventoryComponent* Bag);
     uint16 EquipRequest = 0;

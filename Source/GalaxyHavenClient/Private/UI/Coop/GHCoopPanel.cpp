@@ -56,7 +56,7 @@ namespace GH::Coop
             ChildSlot
             [
                 SNew(SBorder).BorderImage(Frame()).Padding(16, 12)
-                .IsEnabled_Lambda([InOwner]{ return InOwner.IsValid() && !InOwner->bWaiting; })
+                .IsEnabled_Lambda([InOwner]{ return InOwner.IsValid() && !InOwner->IsWaiting(); })
                 [
                     SNew(SVerticalBox)
                     + SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 10)
@@ -82,7 +82,7 @@ namespace GH::Coop
 
         virtual void Tick(const FGeometry&, double, float) override
         {
-            if (!Owner.IsValid() || !Inventory.IsValid() || !Session.IsValid() || Owner->bWaiting) return;
+            if (!Owner.IsValid() || !Inventory.IsValid() || !Session.IsValid() || Owner->IsWaiting()) return;
             if (Owner->bStale || (NextRefresh && Serial == Owner->Serial && Owner->Now() >= NextRefresh))
             {
                 NextRefresh = 0;

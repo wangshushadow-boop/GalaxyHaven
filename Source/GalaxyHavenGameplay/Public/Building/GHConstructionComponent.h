@@ -67,10 +67,10 @@ private:
     friend class UGHBlueprintComponent;
     GH::Building::EPlacement PreviewTarget(FVector Eye, FVector Aim, GH::Building::FPiece& Plan,
         FGHBuildRequest& Request, EGHBuildAction Action) const;
-    GH::Building::EPlacement CommitPlacement(const FGHBuildRequest& Request,
+    GH::Building::EPlacement CommitPlacement(const FGHActorIntent& Builder, const FGHBuildRequest& Request,
         GH::Building::FConstructionPlan& Plan, FGHStockPayment&& Payment, int32& PieceId);
 
-    GH::Building::EPlacement DecideBlock(const FGHBuildRequest& Request, int32& PieceId);
+    GH::Building::EPlacement DecideBlock(const FGHActorIntent& Builder, const FGHBuildRequest& Request, int32& PieceId);
     double NextBlockShot = 0;
     GH::Building::EPlacement PlanBlocks(FVector Eye, FVector Aim, GH::Building::Block::ETool Tool,
         GH::Building::FPiece& Preview, FGHBuildRequest& Actual, GH::Building::FBlockPlan* Out) const;

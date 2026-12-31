@@ -296,6 +296,8 @@ bool FGHArcheryTest::RunTest(const FString&)
                 if (!TestTrue(TEXT("同一控制期复活仍持原弓"), Pawn->ControlId() == Downed.Control &&
                     Pawn->Actions().Life() == Downed.Life + 1 && Pawn->HeldItem() == EGHHeldItem::Bow)) return true;
                 auto& Held = Pawn->Hands();
+                Held.ServerEquip_Implementation(FGHActionEpoch(*Pawn), uint8(GH::Pack::EEntry::Empty), 0, 0);
+                if (!TestTrue(TEXT("复活纠正的零号不能作为换装请求"), Held.HeldItem() == EGHHeldItem::Bow)) return true;
                 Gear.ServerMakeArrows_Implementation(Downed, Revision);
                 Gear.ClientRefill_Implementation(Downed, INVTEXT("过期制箭回执"));
                 Held.ServerCarry_Implementation(Downed, true);

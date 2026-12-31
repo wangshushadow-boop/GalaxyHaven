@@ -54,16 +54,16 @@ public:
     void AwaitSnapshot() { BuildRevision = INDEX_NONE; }
     double BlastRadius() const;
     void CloseScene(const AGHHomeScene& Scene);
-    GH::Building::EPlacement CutDebris(AGHBuildingDebris& Group, int32 TargetPiece, const GH::Building::FOpening& Cut);
-    GH::Building::EPlacement BreakJoint(int32 UpperId, int32 LowerId, int32 JointIndex);
-    GH::Building::EPlacement Dismantle(const GH::Building::FPiece& Target, TFunctionRef<bool()> CommitCost = [] { return true; });
+    GH::Building::EPlacement CutDebris(AGHBuildingDebris& Group, int32 TargetPiece, const GH::Building::FOpening& Cut, TFunctionRef<bool()> Authorized);
+    GH::Building::EPlacement BreakJoint(int32 UpperId, int32 LowerId, int32 JointIndex, TFunctionRef<bool()> Authorized);
+    GH::Building::EPlacement Dismantle(const GH::Building::FPiece& Target, TFunctionRef<bool()> CommitCost);
     GH::Building::EPlacement CommitConstruction(GH::Building::FConstructionEdit Edit, TFunctionRef<bool()> Charge);
-    GH::Building::EPlacement Blast(FVector Center);
-    GH::Building::EPlacement HitModules(int32 Index, FVector Point, int32 Power, double Radius);
+    GH::Building::EPlacement Blast(FVector Center, TFunctionRef<bool()> Authorized);
+    GH::Building::EPlacement HitModules(int32 Index, FVector Point, int32 Power, double Radius, TFunctionRef<bool()> Authorized);
     void Ignite(const FHitResult& Hit, const FGHArrowSource& Shooter, const FGHArrowEffect& Effect);
     void AdvanceBurns(const FGHArrowSource* Ending = nullptr);
     GH::Building::EPlacement CheckOpening(const GH::Building::FOpening& Cut, int32 GroupId) const;
-    GH::Building::EPlacement Drill(const UGHBuildingBox* Box, int32 TargetId, const GH::Building::FOpening& Cut);
+    GH::Building::EPlacement Drill(const UGHBuildingBox* Box, int32 TargetId, const GH::Building::FOpening& Cut, TFunctionRef<bool()> Authorized);
     bool SplitDebris(AGHBuildingDebris& Source, double Speed, FVector LocalPoint);
     int32 ApplyImpacts(TArray<GH::Building::FImpact>& Batch);
 
@@ -134,7 +134,8 @@ private:
     bool bCommitting = false;
     GH::Building::EPlacement PlanOpening(const GH::Building::FOpening& Cut, TConstArrayView<int32> Members,
         GH::Building::FStructureEdit* Edit) const;
-    GH::Building::EPlacement CommitFracture(GH::Building::FStructureEdit Edit, const FVector* Center = nullptr, double Radius = 0.);
+    GH::Building::EPlacement CommitFracture(GH::Building::FStructureEdit Edit, TFunctionRef<bool()> Authorized,
+        const FVector* Center = nullptr, double Radius = 0.);
     GH::Building::EPlacement ResolveSupports(GH::Building::FStructureEdit Edit,
         TConstArrayView<GH::Building::FImpact> Impacts = {}, const FVector* BlastCenter = nullptr,
         TFunctionRef<bool()> CommitCost = [] { return true; }, TSet<FIntVector>* DeferredChunks = nullptr);

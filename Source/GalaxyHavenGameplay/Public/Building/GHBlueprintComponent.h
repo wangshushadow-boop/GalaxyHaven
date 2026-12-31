@@ -5,6 +5,7 @@
 #include "Building/GHBlueprintTypes.h"
 #include "GHBlueprintComponent.generated.h"
 
+struct FGHActorIntent;
 struct FGHStockPayment;
 namespace GH::Building::Blueprint { struct FLayout; }
 
@@ -29,7 +30,7 @@ public:
         FQuat Twist = FQuat::Identity,
         EGHBuildPattern Pattern = EGHBuildPattern::Plane, int32 Layers = 1,
         int32 PreviousTarget = 0, FGHStockPayment* Payment = nullptr, const FQuat* Heading = nullptr) const;
-    GH::Building::EPlacement Decide(const FGHBuildRequest& Request, int32& PieceId);
+    GH::Building::EPlacement Decide(const FGHActorIntent& Builder, const FGHBuildRequest& Request, int32& PieceId);
 private:
     UFUNCTION(Server, Reliable)
     void ServerPart(int32 Serial, int32 Total, uint32 Digest, int32 Offset, const TArray<uint8>& Bytes);

@@ -48,7 +48,7 @@ public:
     // 仅允许跳过能证明与本次操作无交集的变更。
     bool IsCurrentSite(int32 Terrain, int32 Building, const FBox& Area) const;
     TArray<FIntVector> CommitBrush(const GH::Planet::FBrushPlan& Plan, TFunctionRef<bool()> Charge, FText* Feedback = nullptr);
-    bool ChipRock(AGHFallenRock& Rock, FVector Point, double Radius);
+    bool ChipRock(AGHFallenRock& Rock, FVector Point, double Radius, TFunctionRef<bool()> Authorized);
     bool ChopTree(int32 TreeId, TFunctionRef<bool()> Charge);
     // 新块自带基线。只有仍在覆盖范围内且发生变化的旧块才需要显式列出。
     void CollectTerrain(const TSet<FIntVector>& Coverage, const TSet<FIntVector>& Previous, int32 Base,
