@@ -50,10 +50,9 @@ namespace GH::Players
             (bQuoted && Intent.PriceVersion != GH::Offers::QuoteVersion(Action, World, Intent.CatalogVersion))) return R::Stale;
         if (Action == A::Wear || Action == A::Remove)
             return C.Player.Hands().CanChangeWearables() ? R::Success : R::Blocked;
-        const auto* Camp = C.Journal.Camp.Get();
-        if (C.Player.Ranged().DrawingBow()) return R::Blocked;
-        if (!IsValid(Camp)) return R::NotReady;
         if (!C.Player.Actions().Allows(EGHMotion::Interact)) return R::Blocked;
+        const auto* Camp = C.Journal.Camp.Get();
+        if (!IsValid(Camp)) return R::NotReady;
         if (bRequireReach && !Camp->InReach(C.Player)) return R::TooFar;
         return R::Success;
     }

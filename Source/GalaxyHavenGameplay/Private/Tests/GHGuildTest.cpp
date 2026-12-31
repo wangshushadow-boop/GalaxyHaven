@@ -88,8 +88,11 @@ bool FGHGuildTest::RunTest(const FString&)
     TestTrue(TEXT("盟友看不到货单和待写流水"), View.Find(Max) &&
         !View.Find(Max)->Shipment.At && View.Pending.IsEmpty() && View.Ledger.IsEmpty());
     auto Single = State;
+    const int64 Arrival = C.Now + Price.Seconds;
+    TestTrue(TEXT("跳过未到期批次，第二个公会到站也能触发结算"),
+        !State.HasArrivals(Arrival - 1) && State.HasArrivals(Arrival));
     TestTrue(TEXT("同批到站按不同公会分开记账"), Run(Eve, A::Ship, 2, GH::Inventory::Plank) &&
-        AdvanceGuild(State, C.Now + Price.Seconds) && State.Pending.Num() == 2 &&
+        AdvanceGuild(State, Arrival) && !State.HasArrivals(Arrival) && State.Pending.Num() == 2 &&
         State.Pending[0].GuildId != State.Pending[1].GuildId && State.Valid());
     State = MoveTemp(Single);
     C.bHub = true;

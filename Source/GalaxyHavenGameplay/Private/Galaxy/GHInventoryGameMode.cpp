@@ -141,20 +141,13 @@ FText AGHInventoryGameMode::FinishJoin(AGHInventoryPlayerController& Player)
     if (!Slot || Slot->Online.Get() != &Player || Player.Session->IsBound())
         return INVTEXT("登录连接已失效，请重新登录。");
     const auto& Planet = GetGameState<AGHGalaxyGameState>()->GetChart().Generation.PlanetId;
-    if (Host->FailedHomes.Contains(Planet) || !Host->Homes.CanEnter(Player.PlayerSlot, Planet)) return INVTEXT("进入权限已变更，请返回主星。");
+    if (Player.FlightPlan && (!Slot->Offline || Host->Worlds.FindRef(Planet).Get() != GetWorld()))
+        return INVTEXT("航班已失效，请重新登录。");
     if (Slot->Offline)
     {
         const auto Error = Slot->CheckArrival(*GetWorld(), Planet, Slot->Offline->Inventory.Snapshot,
             Slot->Offline->Session.Journal);
         if (!Error.IsEmpty()) return FText::FromString(Error);
-    }
-    GH::Transit::FQuote Fare;
-    if (Player.FlightPlan)
-    {
-        if (!Slot->Offline || Host->Worlds.FindRef(Planet).Get() != GetWorld()) return INVTEXT("航班已失效，请重新登录。");
-        Fare = Host->CheckFlight(Player.PlayerSlot, Slot->Current, Planet, *Player.FlightPlan,
-            Slot->Offline->Inventory.Snapshot, Slot->Offline->Session.Journal);
-        if (!Fare.Valid()) return INVTEXT("航线或访问权已变更，未扣费。");
     }
     if (!Slot->RestoreHome(*GetWorld(), Planet))
     {
@@ -162,6 +155,16 @@ FText AGHInventoryGameMode::FinishJoin(AGHInventoryPlayerController& Player)
         Host->FailedHomes.Add(Planet);
         return INVTEXT("家园设施恢复失败，已取消本次交接。");
     }
+    // 恢复设施可能跨过租期。航单复核已包含两端准入，无票登录只查目的地。
+    GH::Transit::FQuote Fare;
+    if (Player.FlightPlan)
+    {
+        Fare = Host->CheckFlight(Player.PlayerSlot, Slot->Current, Planet, *Player.FlightPlan,
+            Slot->Offline->Inventory.Snapshot, Slot->Offline->Session.Journal);
+        if (!Fare.Valid()) return INVTEXT("航线或访问权已变更，未扣费。");
+    }
+    else if (Host->FailedHomes.Contains(Planet) || !Host->Homes.CanEnter(Player.PlayerSlot, Planet))
+        return INVTEXT("进入权限已变更，请返回主星。");
     if (!Player.Landing->CanCommit()) return INVTEXT("星球交接已超时，请从主星重新登录。");
     auto Data = Slot->Offline ? MoveTemp(*Slot->Offline) : FGHOfflinePlayer{};
     Slot->Offline.Reset();

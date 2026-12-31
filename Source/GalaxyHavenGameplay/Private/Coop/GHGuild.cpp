@@ -83,8 +83,8 @@ namespace GH::Coop
         State.Pending.Reset();
         for (auto& Guild : State.Charters)
         {
+            if (!Guild.ShipmentDue(Now)) continue;
             auto& Freight = Guild.Shipment;
-            if (!Freight.At || Now < Freight.At) continue;
             Guild.Stock[Freight.Material] += Freight.Quantity;
             Freight.Action = uint8(EGuild::Arrive);
             Freight.Fee = 0;

@@ -18,16 +18,14 @@ namespace GH::Transit
             Until = Now + TransferSeconds;
         }
 
-        constexpr bool TimedOut(double Now, unsigned InitialPage, bool bSceneReady)
+        constexpr bool TimedOut(double Now) const { return Now >= Until; }
+
+        constexpr void Progress(double Now, unsigned InitialPage, bool bSceneReady)
         {
-            if (Now >= Until) return true;
-            if (bCommitted && !bConfirmed && (InitialPage > Page || bSceneReady))
-            {
-                Page = InitialPage;
-                bConfirmed = bSceneReady;
-                Until = Now + TransferSeconds;
-            }
-            return false;
+            if (!bCommitted || bConfirmed || TimedOut(Now) || (!bSceneReady && InitialPage <= Page)) return;
+            Page = InitialPage;
+            bConfirmed = bSceneReady;
+            Until = Now + TransferSeconds;
         }
     };
 }

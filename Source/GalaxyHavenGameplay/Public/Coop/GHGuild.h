@@ -48,6 +48,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHCharter
     UPROPERTY() TArray<int32> Stock;
     UPROPERTY() FGHGuildEntry Shipment;
 
+    bool ShipmentDue(int64 Now) const { return Shipment.At && Now >= Shipment.At; }
     bool CanTake(const FString& Who) const { return Who == Leader || (bKeeper && Who == Member); }
     int32 Space(int32 Item) const
     {
@@ -74,6 +75,10 @@ struct GALAXYHAVENGAMEPLAY_API FGHGuild
 
     const FGHCharter* Find(const FString& Who) const;
     const FGHCharter* Ally(const FGHCharter& Guild) const;
+    bool HasArrivals(int64 Now) const
+    {
+        return Charters.ContainsByPredicate([Now](const auto& G){ return G.ShipmentDue(Now); });
+    }
     bool Valid() const;
 };
 

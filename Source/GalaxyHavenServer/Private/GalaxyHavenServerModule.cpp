@@ -1,4 +1,7 @@
 #include "Modules/ModuleManager.h"
+#include "Containers/Ticker.h"
+#include "HAL/FileManager.h"
+#include "HAL/PlatformMisc.h"
 #include "Rewards/GHQuestRewards.h"
 #include "Building/GHBuildAuthority.h"
 #include "Debug/GHDebugAuthority.h"
@@ -19,6 +22,17 @@ class FGalaxyHavenServerModule final : public IModuleInterface
 public:
     virtual void StartupModule() override
     {
+        if (IsRunningDedicatedServer())
+        {
+            const FString StopFile = FPlatformMisc::GetEnvironmentVariable(TEXT("GH_SERVER_STOP_FILE"));
+            if (!StopFile.IsEmpty())
+                StopTicker = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([StopFile](float)
+                {
+                    if (!IFileManager::Get().FileExists(*StopFile)) return true;
+                    FPlatformMisc::RequestExit(false, TEXT("GalaxyHaven launcher"));
+                    return false;
+                }), .25f);
+        }
         FString Characters;
         if (IsRunningDedicatedServer() && FParse::Value(FCommandLine::Get(), TEXT("GHCharacters="), Characters))
         {
@@ -47,6 +61,7 @@ public:
 
     virtual void ShutdownModule() override
     {
+        FTSTicker::GetCoreTicker().RemoveTicker(StopTicker);
         GH::Home::Seal.Unbind();
         GH::Home::LoadRegistry.Unbind();
         GH::Home::LoadWorld.Unbind();
@@ -69,6 +84,7 @@ public:
         FGHRewardQueue::Resume.Unbind();
     }
 private:
+    FTSTicker::FDelegateHandle StopTicker;
     TUniquePtr<FGHCharacterStore> Store;
     FDelegateHandle DefeatHandle;
 };

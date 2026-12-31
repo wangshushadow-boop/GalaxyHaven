@@ -31,7 +31,7 @@ namespace GH::Journey::Server
 
     R CampAction(const FContext& C, AGHFieldStation*& Opened)
     {
-        if (C.Player.Ranged().DrawingBow() || !C.Player.Actions().Allows(EGHMotion::Interact)) return R::Blocked;
+        if (!C.Player.Actions().Allows(EGHMotion::Interact)) return R::Blocked;
         Opened = AGHFieldStation::Nearby(C.Player);
         if (!Opened) return R::TooFar;
         return C.Journal.Camp == Opened || C.Journal.CanAdvance(A::Open) ? R::Success : R::Stale;

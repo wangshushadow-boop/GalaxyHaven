@@ -18,17 +18,28 @@ static_assert(ShipQuote(8, 1).Fuel < ShipQuote(9, 1).Fuel && ShipQuote(Hold, 2).
 static_assert([] {
     FLandingDeadline landing{100.};
     // 航票到期前的客户端上报不能延长交接。交接后另起计时，过期回执不能复活连接。
-    if (landing.TimedOut(99., 1, true) || !landing.TimedOut(100., 1, true)) return false;
+    landing.Progress(99., 1, true);
+    if (landing.TimedOut(99.) || !landing.TimedOut(100.)) return false;
     FLandingDeadline paid{100.};
     paid.Commit(99.);
-    if (paid.TimedOut(100., 0, false) || !paid.TimedOut(159., 1, true)) return false;
-    // 大快照只按首批新页续时。重复回执和落点占用不能无限占用玩家槽。
+    if (paid.TimedOut(100.)) return false;
+    paid.Progress(159., 1, false);
+    paid.Progress(160., 0, true);
+    if (!paid.TimedOut(159.)) return false;
+    // 回执先于截止时间，轮询稍晚。只按收件时刻续时，重复页和后续施工不续时。
     FLandingDeadline slow{};
     slow.Commit(0.);
-    if (slow.TimedOut(59., 1, false) || slow.TimedOut(118., 2, false)) return false;
+    slow.Progress(59.99, 1, false);
+    if (slow.TimedOut(60.01) || !slow.TimedOut(59.99 + TransferSeconds)) return false;
+    slow.Progress(118., 2, false);
     auto stalled = slow;
-    return !stalled.TimedOut(177., 2, false) && stalled.TimedOut(178., 2, false) &&
-        !slow.TimedOut(177., 2, true) && !slow.TimedOut(236., 3, true) && slow.TimedOut(237., 4, true);
+    stalled.Progress(177., 2, false);
+    if (!stalled.TimedOut(178.)) return false;
+    slow.Progress(177., 0, true);
+    if (slow.TimedOut(178.01)) return false;
+    slow.Progress(235., 3, false);
+    slow.Progress(236., 0, true);
+    return slow.TimedOut(237.);
 }());
 
 int main()

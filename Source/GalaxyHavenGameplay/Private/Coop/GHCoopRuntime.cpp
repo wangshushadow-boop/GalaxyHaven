@@ -95,32 +95,30 @@ namespace GH::Coop
         return Commit(Host, EGHCoopTopic::Expedition, Live, Next, INDEX_NONE, C);
     }
 
+    static bool NeedsAdvance(const FGHCoopState& State, EGHCoopTopic Topic, int64 Now)
+    {
+        if (Topic == EGHCoopTopic::Guild) return State.Guild.HasArrivals(Now);
+        const int64 Deadline = Topic == EGHCoopTopic::Expedition ? State.Expedition.Deadline : State.Frontier.Until;
+        return State.bInterrupted || (Deadline && Now >= Deadline);
+    }
+
     FGHCoopState* ReadCurrent(FGHGalaxyHost& Host, EGHCoopTopic Topic, FContext& C)
     {
         auto* Live = Load(Host, Topic, C);
-        if (!Live)
+        // 空服定时器和操作前补算共用预检，只在到期或中断时复制状态。
+        if (Live && NeedsAdvance(*Live, Topic, C.Now))
         {
-            if (Topic == EGHCoopTopic::Frontier) PublishFrontier(Host, nullptr);
-            return nullptr;
-        }
-        // 高频命中只在到期时复制状态。首次发现到期就提交，不等下一次主星定时器。
-        if (Topic == EGHCoopTopic::Expedition && !Live->bInterrupted &&
-            (!Live->Expedition.Deadline || C.Now < Live->Expedition.Deadline)) return Live;
-
-        // 同一条路径处理空服到期和操作前补算。系统结算没有角色，不借用发起查询的玩家身份。
-        auto Next = *Live;
-        if (Next.Advance(Topic, C.Now))
-        {
-            Next.PendingRescue = {};
-            FContext System;
-            System.Now = C.Now;
-            if (!Commit(Host, Topic, *Live, Next, INDEX_NONE, System))
+            auto Next = *Live;
+            if (Next.Advance(Topic, C.Now))
             {
-                if (Topic == EGHCoopTopic::Frontier) PublishFrontier(Host, nullptr);
-                return nullptr;
+                Next.PendingRescue = {};
+                FContext System;
+                System.Now = C.Now;
+                if (Commit(Host, Topic, *Live, Next, INDEX_NONE, System)) return Live;
+                Live = nullptr;
             }
         }
-        else if (Topic == EGHCoopTopic::Frontier) PublishFrontier(Host, &Live->Frontier);
+        if (Topic == EGHCoopTopic::Frontier) PublishFrontier(Host, Live ? &Live->Frontier : nullptr);
         return Live;
     }
 

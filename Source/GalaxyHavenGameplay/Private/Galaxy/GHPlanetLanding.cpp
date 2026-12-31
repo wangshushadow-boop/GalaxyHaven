@@ -29,7 +29,7 @@ void UGHPlanetLanding::MeasureJoin()
 
 bool UGHPlanetLanding::CanCommit() const
 {
-    return LandingRegion && NaturalCRC && !Deadline.bCommitted && FPlatformTime::Seconds() < Deadline.Until;
+    return LandingRegion && NaturalCRC && !Deadline.bCommitted && !Deadline.TimedOut(FPlatformTime::Seconds());
 }
 
 void UGHPlanetLanding::Start(double FlightDeadline)
@@ -94,7 +94,7 @@ void UGHPlanetLanding::PollLanding()
         ReleaseRegion();
         return;
     }
-    if (Player.HasAuthority() && Deadline.TimedOut(FPlatformTime::Seconds(), BuildingSync->InitialPage(), ConfirmedBatch != 0))
+    if (Player.HasAuthority() && Deadline.TimedOut(FPlatformTime::Seconds()))
         return Player.RejectLanding(Deadline.bCommitted ?
             INVTEXT("落地同步超时，已保存目的地。请重新登录，无需再次支付航费。") :
             INVTEXT("星球交接已超时，请从主星重新登录。"));
@@ -153,6 +153,11 @@ void UGHPlanetLanding::PollLanding()
         UE_LOG(LogTemp, Display, TEXT("GalaxyHaven landing region player=%s region=%d natural=%08x"),
             *Player.GetName(), LandingRegion, CRC);
         if (const auto* Connection = Player.GetNetConnection()) CatchUpOutBytes = uint32(Connection->OutTotalBytes);
+        // 收到有效回执时立即续时，避免下一次轮询跨过旧截止时间。
+        BuildingSync->OnInitialPage.BindWeakLambda(this, [this](uint32 Page)
+        {
+            Deadline.Progress(FPlatformTime::Seconds(), Page, false);
+        });
         BuildingSync->BeginSync();
     }
 
@@ -187,6 +192,7 @@ void UGHPlanetLanding::ServerSceneReady_Implementation(int32 InRegion, uint32 Ba
     auto* BuildingSync = GetOwner()->FindComponentByClass<UGHBuildingSync>();
     if (!LandingRegion || InRegion != LandingRegion || !Deadline.bCommitted || !Batch ||
         Batch == ConfirmedBatch || Batch != BuildingSync->ReadyBatch()) return;
+    Deadline.Progress(FPlatformTime::Seconds(), 0, true);
     // 版本对来自专服冻结的批次。同修订换区时，上一批的落点确认不能复用。
     ConfirmedBatch = Batch;
     ConfirmedBuild = BuildingSync->BuildingRevision();

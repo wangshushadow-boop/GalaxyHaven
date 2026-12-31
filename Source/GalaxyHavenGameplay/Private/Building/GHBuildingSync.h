@@ -86,12 +86,13 @@ class UGHBuildingSync : public UActorComponent
     GENERATED_BODY()
 public:
     UGHBuildingSync();
+    DECLARE_DELEGATE_OneParam(FOnInitialPage, uint32);
+    FOnInitialPage OnInitialPage;
     void BeginSync();
     void StopSync();
     virtual void TickComponent(float DeltaTime, ELevelTick Type, FActorComponentTickFunction* Tick) override;
 
     bool Ready() const { return bReady && !bStopped; }
-    uint32 InitialPage() const { return InitialAck; }
     uint32 ReadyBatch() const { return Ready() ? Installed : 0; }
     int32 BuildingRevision() const { return AcceptedBuilding; }
     int32 TerrainRevision() const { return AcceptedTerrain; }
@@ -132,7 +133,6 @@ private:
     bool bReady = false;
     uint32 Sequence = 0;
     uint32 Installed = 0;
-    uint32 InitialAck = 0;
     TWeakObjectPtr<AGHHomeScene> BoundScene;
     GH::Planet::FCoverage Active;
     double NextAim = 0.;

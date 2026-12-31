@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -421,6 +422,42 @@ class WorkspaceTest(unittest.TestCase):
                         if arg.startswith("-GameUserSettingsIni=")}
             self.assertEqual(len(settings), 2)
             server.terminate.assert_not_called()
+            server.wait.assert_not_called()
+
+    @patch.object(workspace, "wait_for_server", return_value="127.0.0.1:7779")
+    @patch("subprocess.Popen")
+    def test_last_window_stops_server(self, popen, ready):
+        server, first, last = Mock(), Mock(), Mock()
+        server.poll.return_value = None
+        popen.side_effect = [server, first, last]
+
+        def request():
+            return Path(popen.call_args_list[0].kwargs["env"]["GH_SERVER_STOP_FILE"])
+
+        def close_window():
+            self.assertFalse(request().exists())
+            return 0
+
+        first.wait.side_effect = last.wait.side_effect = close_window
+        server.wait.side_effect = lambda timeout: 0 if request().is_file() else 1
+        with tempfile.TemporaryDirectory() as directory, patch.object(workspace, "ROOT", Path(directory)), \
+             patch.dict(os.environ, {"GH_SERVER_STOP_FILE": "stale"}):
+            workspace.run_multiplayer("UE", ["-server", "-GHCharacters=a+b"], play_clients=2)
+            self.assertTrue(request().is_relative_to(directory))
+        for call in popen.call_args_list[1:]:
+            self.assertNotIn("GH_SERVER_STOP_FILE", call.kwargs["env"])
+        first.wait.assert_called_once()
+        last.wait.assert_called_once()
+        server.kill.assert_not_called()
+
+    def test_server_stop_timeout(self):
+        server = Mock()
+        server.poll.return_value = None
+        server.wait.side_effect = [subprocess.TimeoutExpired("UE", 30), 1]
+        with tempfile.TemporaryDirectory() as directory, self.assertRaisesRegex(ValueError, "未能正常关闭"):
+            workspace.stop_server(server, Path(directory) / "stop")
+        server.kill.assert_called_once()
+        self.assertEqual(server.wait.call_count, 2)
 
     @patch("subprocess.Popen")
     @patch.object(workspace, "wait_for_server", return_value="127.0.0.1:7779")
@@ -439,6 +476,7 @@ class WorkspaceTest(unittest.TestCase):
     def check_single_client(self, mode, popen, auto_open, all_items=False):
         server, client = Mock(), Mock()
         server.poll.return_value = None
+        server.wait.return_value = 0
         client.wait.return_value = 0
         popen.side_effect = [server, client]
         options = ["--debug-window", "--training"] if auto_open else []
@@ -472,7 +510,9 @@ class WorkspaceTest(unittest.TestCase):
         self.assertNotIn("-GHFullBag", player)
         self.assertEqual(player[2:4], ["127.0.0.1:7779", "-game"])
         client.wait.assert_called_once()
-        server.terminate.assert_called_once()
+        server.wait.assert_called_once_with(timeout=30)
+        server.terminate.assert_not_called()
+        server.kill.assert_not_called()
 
     @patch.object(workspace, "run")
     def test_planet_maps(self, run):

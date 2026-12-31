@@ -27,6 +27,5 @@ bool AGHInventoryPlayerController::AtService() const
 bool AGHInventoryPlayerController::CanCommitService(FGHAssetVersion Expected) const
 {
     const auto* Walker = GetPawn<AGHPlanetCharacter>();
-    return Expected == AssetVersion() && IsValid(Walker) && !Walker->Ranged().DrawingBow() &&
-        Walker->Actions().Allows(EGHMotion::Interact);
+    return Expected == AssetVersion() && IsValid(Walker) && Walker->Actions().Allows(EGHMotion::Interact);
 }

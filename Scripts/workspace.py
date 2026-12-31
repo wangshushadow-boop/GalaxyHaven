@@ -399,7 +399,7 @@ def player_tickets(count=2):
 def player_env(name, players):
     # 专服拿本局名单，每个客户端只能继承自己的凭据。调试授权单独分配。
     env = os.environ.copy()
-    for key in ("GH_PLAYER_TICKETS", "GH_PLAYER_TICKET", "GH_DEBUG_TICKET", "GH_DEBUG_TICKET_2"):
+    for key in ("GH_PLAYER_TICKETS", "GH_PLAYER_TICKET", "GH_DEBUG_TICKET", "GH_DEBUG_TICKET_2", "GH_SERVER_STOP_FILE"):
         env.pop(key, None)
     if name == "Server":
         env["GH_PLAYER_TICKETS"] = ",".join(players.values())
@@ -462,10 +462,25 @@ def choose_clients():
         print("请输入 1 或 2。")
 
 
+def stop_server(server, request):
+    # Windows 的 terminate 会跳过 UE 模块析构，必须让专服自己完成存档和关服。
+    try:
+        if server.poll() is None:
+            request.touch()
+        if server.wait(timeout=30) != 0:
+            raise ValueError(f"专服异常退出，请检查 {request.parent / 'Server.log'}")
+    except (OSError, subprocess.TimeoutExpired) as error:
+        if server.poll() is None:
+            server.kill()
+            server.wait()
+        raise ValueError(f"专服未能正常关闭，请检查 {request.parent / 'Server.log'}") from error
+
+
 def run_multiplayer(editor, server_args, *, play_clients=None, debug_window=False, debug_web=False, replay=None, record=False):
     session = Path(tempfile.mkdtemp(prefix="NetDebug-", dir=log_directory()))
     print("本次联调日志", session, flush=True)
-    processes = []
+    stop_file = session / "stop"
+    clients = []
 
     players = player_tickets(play_clients or 2)
     persistent = any(arg.startswith("-GHCharacters=") for arg in server_args)
@@ -484,7 +499,9 @@ def run_multiplayer(editor, server_args, *, play_clients=None, debug_window=Fals
             flags, env = debug_launch(name, players, ticket if name != "Client2" else None,
                                       auto_open=debug_window and name == "Client1")
             args = (*args, *flags)
-        if name != "Server" and "-GHTestHome" in server_args:
+        if name == "Server":
+            env["GH_SERVER_STOP_FILE"] = str(stop_file)
+        elif "-GHTestHome" in server_args:
             args = (*args, "-GHTestHome")
         if name == "Client2":
             args = (*args, "-GHSecondPlayer")
@@ -493,17 +510,15 @@ def run_multiplayer(editor, server_args, *, play_clients=None, debug_window=Fals
         if bridge and name == "Client1":
             args = (*args, f"-GHDebugBridge={bridge}")
         process = subprocess.Popen([editor, PROJECT, *args, no_mcp, f"-abslog={log}"], cwd=ROOT, env=env)
-        processes.append(process)
         return process, log
 
+    server, log = start("Server", *server_args, "-MULTIHOME=127.0.0.1")
     try:
-        server, log = start("Server", *server_args, "-MULTIHOME=127.0.0.1")
         address = wait_for_server(server, log)
         windows = [("-ResX=1280", "-ResY=720")] if play_clients == 1 else [
             ("-ResX=900", "-ResY=600", f"-WinX={x}", "-WinY=60") for x in (20, 960)
         ]
         print(f"本机专服 {address} 已就绪，正在启动 {len(windows)} 个客户端。", flush=True)
-        clients = []
         for index, window in enumerate(windows, 1):
             name = f"Client{index}"
             clients.append(start(name, address, "-game", "-d3d11", "-windowed", *window,
@@ -511,25 +526,26 @@ def run_multiplayer(editor, server_args, *, play_clients=None, debug_window=Fals
         if play_clients is not None:
             # 启动所有窗口后再等待。关闭其中一个窗口时，另一个仍可继续游戏。
             failed = [log for client, log in clients if client.wait() != 0]
-            if server.poll() is None:
-                server.terminate()
-            server.wait()
             if failed:
                 raise ValueError(f"游戏客户端异常退出，请检查 {failed[0]}")
-            return
-        if bridge:
+        elif bridge:
             import debug_tools
+            first, _ = clients[0]
             connection = debug_tools.Bridge(ROOT / "Saved/DebugTools/Bridge" / bridge)
             if replay:
                 from debug_replay import replay as run_replay
-                run_replay(connection, replay, processes[1])
+                run_replay(connection, replay, first)
             if debug_web:
-                debug_tools.serve(connection, processes[1])
+                debug_tools.serve(connection, first)
     except (OSError, ValueError, KeyboardInterrupt):
-        for process in reversed(processes):
+        for process, _ in reversed(clients):
             if process.poll() is None:
                 process.terminate()
+        if server.poll() is None:
+            stop_server(server, stop_file)
         raise
+    if play_clients is not None:
+        stop_server(server, stop_file)
 
 
 def check_data_sources():
