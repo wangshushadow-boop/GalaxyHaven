@@ -361,6 +361,7 @@ bool FGHCharacterStoreTest::RunTest(const FString&)
         Deed.Access = EGHHomeAccess::Visitor;
         Deed.TemplateId = TEXT("Arid");
         Deed.Revision = 1;
+        Deed.Until = FDateTime::UtcNow().ToUnixTimestamp() + 86400;
         // 使用正式开星流程，避免把伪造的空世界当成有效存档。
         if (!TestFalse(TEXT("空星位缺少初始世界时拒绝扣款"),
             GH::Home::Save.Execute(Host->Seed, 1, Record, GH::Home::FCommit{Deed}))) return false;
@@ -424,18 +425,27 @@ bool FGHCharacterStoreTest::RunTest(const FString&)
     }
 
     const auto* Deed = Registry.Find(TEXT("H3"));
-    TArray<uint8> LoadedWorld;
-    FGHPlanetGeneration Generation;
-    if (!TestTrue(TEXT("换槽后从签约存档重建原星球"), Deed && GH::Home::LoadWorld.IsBound() &&
-        GH::Home::LoadWorld.Execute(Host->Seed, *Deed, LoadedWorld) &&
-        GH::Home::ReadGeneration(LoadedWorld, Host->Seed, Generation) && Generation.PlanetId == Deed->Id &&
-        Generation.TemplateId == Deed->TemplateId && GH::Planet::FHomeTerrain::Create(Generation).IsValid())) return false;
-    TestFalse(TEXT("错误的银河或截断快照不能用于重建"),
-        GH::Home::ReadGeneration(LoadedWorld, Host->Seed ^ 1u, Generation) ||
-        GH::Home::ReadGeneration({}, Host->Seed, Generation));
-    if (!TestTrue(TEXT("重启换槽后产权与访客权限跟随角色"), Deed && Deed->Owner == Registry.Names[0] &&
-        Deed->Guest == Registry.Names[1] && Deed->TemplateId == TEXT("Arid") &&
-        Registry.CanEnter(1, Deed->Id) && !Deed->Allows(Deed->Guest, EGHHomeRight::Manage, 1))) return false;
+    if (Step == 1)
+    {
+        TArray<uint8> LoadedWorld;
+        FGHPlanetGeneration Generation;
+        if (!TestTrue(TEXT("换槽后从签约存档重建原星球"), Deed && GH::Home::LoadWorld.IsBound() &&
+            GH::Home::LoadWorld.Execute(Host->Seed, *Deed, LoadedWorld) &&
+            GH::Home::ReadGeneration(LoadedWorld, Host->Seed, Generation) && Generation.PlanetId == Deed->Id &&
+            Generation.TemplateId == Deed->TemplateId && GH::Planet::FHomeTerrain::Create(Generation).IsValid())) return false;
+        TestFalse(TEXT("错误的银河或截断快照不能用于重建"),
+            GH::Home::ReadGeneration(LoadedWorld, Host->Seed ^ 1u, Generation) ||
+            GH::Home::ReadGeneration({}, Host->Seed, Generation));
+        if (!TestTrue(TEXT("重启换槽后产权与访客权限跟随角色"), Deed && Deed->Owner == Registry.Names[0] &&
+            Deed->Guest == Registry.Names[1] && Deed->TemplateId == TEXT("Arid") &&
+            Registry.CanEnter(1, Deed->Id) && !Deed->Allows(Deed->Guest, EGHHomeRight::Manage, 1))) return false;
+        // 只推进租约到截止秒，下一次专服重启将重新读取早于截止时间的真实时钟。
+        Host->Homes.Advance(Deed->Until);
+    }
+    else if (!TestTrue(TEXT("到期落库后重启回拨，主人和访客均不能重入"),
+        Deed && Deed->bSealed && Deed->Revision == 2 && Deed->Owner == Registry.Names[0] &&
+        Deed->Guest.IsEmpty() && Deed->Until > FDateTime::UtcNow().ToUnixTimestamp() &&
+        !Registry.CanEnter(0, Deed->Id) && !Registry.CanEnter(1, Deed->Id))) return false;
 
     const double Start = FPlatformTime::Seconds();
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Host, Step, Start]

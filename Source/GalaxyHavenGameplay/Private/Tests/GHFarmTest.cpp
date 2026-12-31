@@ -57,8 +57,13 @@ bool FGHFarmTest::RunTest(const FString&)
     auto Returned = Bag.Chest;
     TArray<FGHFarmEvent> Refund;
     const int64 Pickup = Farm.Pen.Due;
-    TestTrue(TEXT("未到截止时间不能提前结算"), !Farm.Recover(Returned, Pickup, Pickup - 1, &Refund) &&
+    TestTrue(TEXT("回收流水必须有实际时间"), !Farm.Recover(Returned, Pickup, 0, &Refund) &&
         Returned == Bag.Chest && Refund.IsEmpty());
+    TestTrue(TEXT("封存后回拨不改变截止时间，按实际领取时间退料"),
+        Farm.Recover(Returned, Pickup, Pickup - 1, &Refund) && Returned[Grain] == 4 && !Returned[Egg] &&
+        Refund.Num() == 1 && Refund[0].Action == A::ReturnFeed && Refund[0].At == Pickup - 1);
+    Returned = Bag.Chest;
+    Refund.Reset();
     TestTrue(TEXT("截止时未完批次仅退投入，按实际回收时刻记账"), Farm.Recover(Returned, Pickup, Pickup + 60, &Refund) &&
         Returned[Grain] == 4 && !Returned[Egg] && Refund.Num() == 1 && Refund[0].Action == A::ReturnFeed &&
         Refund[0].Batch == 1 && Refund[0].Output == 2 && Refund[0].At == Pickup + 60);

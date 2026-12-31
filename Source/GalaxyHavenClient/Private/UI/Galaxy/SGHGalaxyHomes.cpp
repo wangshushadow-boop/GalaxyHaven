@@ -47,9 +47,14 @@ TSharedRef<SWidget> SGHGalaxyMap::HomeOptions(const FString& Id)
         View->Access == EGHHomeAccess::Visitor ? TEXT("访客") : TEXT("无权限");
     if (!View->bFree)
     {
+        if (View->bSealPending)
+        {
+            Note(TEXT("租约已结束，专服正在保存封存状态，暂不可进入或回收。"), Alert);
+            return Stack;
+        }
         if (!View->bOwner && !View->bCanVisit)
         {
-            Note(TEXT("已签约，须获主人邀请才能前往。"));
+            Note(View->bExpired ? TEXT("家园已封存，暂不可进入。") : TEXT("已签约，须获主人邀请才能前往。"));
             return Stack;
         }
         Note(Climate(View->TemplateId) + TEXT("    ·    ") + (View->bOwner ? TEXT("我的家园") : Access), Cyan);

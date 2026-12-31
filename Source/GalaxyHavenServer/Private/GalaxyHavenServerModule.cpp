@@ -21,6 +21,7 @@ public:
         if (IsRunningDedicatedServer() && FParse::Value(FCommandLine::Get(), TEXT("GHCharacters="), Characters))
         {
             Store = MakeUnique<FGHCharacterStore>(Characters);
+            GH::Home::Seal.BindRaw(Store.Get(), &FGHCharacterStore::SealHome);
             GH::Home::LoadRegistry.BindRaw(Store.Get(), &FGHCharacterStore::LoadHomes);
             GH::Home::LoadWorld.BindRaw(Store.Get(), &FGHCharacterStore::ReadWorld);
             GH::Commerce::Read.BindRaw(Store.Get(), &FGHCharacterStore::ReadMarket);
@@ -39,6 +40,7 @@ public:
 
     virtual void ShutdownModule() override
     {
+        GH::Home::Seal.Unbind();
         GH::Home::LoadRegistry.Unbind();
         GH::Home::LoadWorld.Unbind();
         GH::Home::Save.Unbind();

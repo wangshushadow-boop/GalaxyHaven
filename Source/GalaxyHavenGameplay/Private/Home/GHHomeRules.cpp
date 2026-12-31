@@ -12,6 +12,15 @@ namespace GH::Home
             (Right == EGHHomeRight::Build || Right == EGHHomeRight::Dismantle);
     }
 
+    void FDeed::Seal()
+    {
+        bSealed = true;
+        bSealPending = false;
+        Guest.Reset();
+        Access = EGHHomeAccess::None;
+        ++Revision;
+    }
+
     bool FDeed::Allows(const FString& Name, EGHHomeRight Right, int64 Now) const
     {
         return !Name.IsEmpty() && !Owner.IsEmpty() && !Expired(Now) &&
@@ -32,7 +41,7 @@ namespace GH::Home
                 !Definition.Templates.ContainsByPredicate([&](const FString& Key)
                 { return Key.Equals(TemplateId, ESearchCase::CaseSensitive); })) return false;
         }
-        else if (Name != Site.Owner || Site.Expired(Now) != (Action == A::Recover)) return false;
+        else if (Name != Site.Owner || (Action == A::Recover ? !Site.bSealed : Site.Expired(Now))) return false;
 
         switch (Action)
         {
@@ -56,7 +65,8 @@ namespace GH::Home
         case A::Release:
             if (!Site.Until) return false;
             Site.Until = Now;
-            break;
+            Site.Seal();
+            return true;
         case A::Invite:
         case A::Collaborate:
             if (Peer.IsEmpty() || Peer == Name) return false;
@@ -70,9 +80,8 @@ namespace GH::Home
             break;
         case A::Recover:
             Site.Owner.Reset();
-            Site.Guest.Reset();
-            Site.Access = EGHHomeAccess::None;
             Site.TemplateId.Reset();
+            Site.bSealed = false;
             Site.Until = 0;
             break;
         default: return false;

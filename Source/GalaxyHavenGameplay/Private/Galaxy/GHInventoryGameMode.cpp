@@ -73,8 +73,7 @@ FText AGHInventoryGameMode::Join(AGHInventoryPlayerController& Player, const FSt
     if (!Host || !State || !State->Planet().Terrain()) return INVTEXT("目标星球未就绪，请重新连接。");
     const auto& Planet = State->GetChart().Generation.PlanetId;
     if (Host->Worlds.FindRef(Planet).Get() != GetWorld()) return INVTEXT("目标星球已关闭，请重新连接。");
-    if (FGHCharacterRecord::Read.IsBound() && Host->Homes.Names.IsEmpty() &&
-        (!GH::Home::LoadRegistry.IsBound() || !GH::Home::LoadRegistry.Execute(Host->Seed, Host->Homes)))
+    if (FGHCharacterRecord::Read.IsBound() && Host->Homes.Names.IsEmpty())
         return INVTEXT("无法读取家园产权，请检查存档。");
     auto& Slot = Host->Players.FindOrAdd(Id);
     if (Slot.Current.IsEmpty() && Slot.Online.IsExplicitlyNull() && FGHCharacterRecord::Read.IsBound())

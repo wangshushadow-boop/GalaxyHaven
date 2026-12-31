@@ -131,7 +131,8 @@ bool FGHFarmState::Recover(TArray<int32>& Chest, int64 Until, int64 RecoveredAt,
 {
     using namespace GH::Farm;
     using A = EGHFarmAction;
-    if (!Valid() || Until < 0 || (Events && (RecoveredAt <= 0 || RecoveredAt < Until))) return false;
+    // 产权已确认封存。回拨后实际领取时间可早于生产截止时间。
+    if (!Valid() || Until < 0 || (Events && RecoveredAt <= 0)) return false;
     if (Empty()) return true;
     auto Next = Chest;
     const auto Store = Stock(Next, MaterialLimit);

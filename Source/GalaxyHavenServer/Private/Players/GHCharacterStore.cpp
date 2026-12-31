@@ -128,6 +128,15 @@ bool FGHCharacterStore::Write(uint32 Seed, int32 Slot, FGHCharacterRecord Record
     return Players.IsValidIndex(Slot) && Galaxy && *Galaxy == Seed && Record.Valid() && WriteRow(Slot, Record);
 }
 
+bool FGHCharacterStore::ChangedOne()
+{
+    int32 Changed = 0;
+    FSQLitePreparedStatement Count;
+    return Count.Create(Database, TEXT("SELECT changes()"), ESQLitePreparedStatementFlags::None) &&
+        Count.Step(nullptr) == ESQLitePreparedStatementStepResult::Row &&
+        Count.GetColumnValueByIndex(0, Changed) && Changed == 1;
+}
+
 // 产权、挂单或区域成交必须恰好变更一行。条件失效时，连同本次人物结算一起回滚。
 bool FGHCharacterStore::CommitChange(uint32 Seed, int32 Slot, FGHCharacterRecord& Record, TFunction<bool()> Change)
 {
@@ -135,16 +144,7 @@ bool FGHCharacterStore::CommitChange(uint32 Seed, int32 Slot, FGHCharacterRecord
         !Database.Execute(TEXT("BEGIN IMMEDIATE"))) return false;
     bool bCommitted = false;
     ON_SCOPE_EXIT { if (!bCommitted) Database.Execute(TEXT("ROLLBACK")); };
-    if (Change)
-    {
-        if (!Change()) return false;
-        // 零行表示已被其他请求处理。先释放查询，再写入角色和提交事务。
-        int32 Changed = 0;
-        FSQLitePreparedStatement Count;
-        if (!Count.Create(Database, TEXT("SELECT changes()"), ESQLitePreparedStatementFlags::None) ||
-            Count.Step(nullptr) != ESQLitePreparedStatementStepResult::Row ||
-            !Count.GetColumnValueByIndex(0, Changed) || Changed != 1) return false;
-    }
+    if (Change && (!Change() || !ChangedOne())) return false;
     if (!Record.FarmEvents.IsEmpty() && !WriteFarmEvents(Slot, Record)) return false;
     bCommitted = WriteRow(Slot, Record) && Database.Execute(TEXT("COMMIT"));
     return bCommitted;

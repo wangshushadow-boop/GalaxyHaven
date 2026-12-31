@@ -39,14 +39,35 @@ bool FGHHomeRightsTest::RunTest(const FString&)
     const auto Lease = Deed;
     TestTrue(TEXT("买断永久有效且不可退租"), Act(A::Buy) && !Balance && !Act(A::Release) &&
         Deed.Allows(Owner, R::Manage, MAX_int64) && !Act(A::Recover));
-    Deed = Lease;
-    Balance = 1000;
-    TestTrue(TEXT("到期封存，回收后才能出租"), !Deed.Allows(Owner, R::Manage, 1209610) &&
-        !Act(A::Renew, 1209610) && !Act(A::Rent, 1209610) && Act(A::Recover, 1209610) &&
-        Deed.Owner.IsEmpty() && !Act(A::Recover, 1209610) && Act(A::Buy, 1209611) && !Balance);
-    Deed = Lease;
-    TestTrue(TEXT("退租终止使用，不重复结算"), Act(A::Release, 31) && !Act(A::Release, 31) &&
-        !Deed.Allows(Owner, R::Visit, 31) && Act(A::Recover, 31) && !Balance);
+    for (const bool bRelease : {false, true})
+    {
+        Deed = Lease;
+        Balance = 1000;
+        if (!TestTrue(TEXT("封存前允许协作"), Act(A::Collaborate))) return false;
+        const int64 Revision = Deed.Revision;
+        const int64 Cutoff = bRelease ? 300 : Deed.Until;
+        if (bRelease)
+            TestTrue(TEXT("退租立即封存"), Act(A::Release, Cutoff));
+        else
+        {
+            TestTrue(TEXT("到期立即拒绝操作，封存落库前不能回收"),
+                !Deed.Allows(Owner, R::Manage, Cutoff) && !Act(A::Renew, Cutoff) && !Act(A::Recover, Cutoff));
+            Deed.Seal();
+        }
+        const int64 Earlier = Cutoff - 1;
+        TestTrue(TEXT("封存只推进一次版本，保留主人与结算截止时间，撤销访客权限"),
+            Deed.bSealed && Deed.Until == Cutoff && Deed.Revision == Revision + 1 &&
+            Deed.Owner == Owner && Deed.Guest.IsEmpty() && Deed.Access == EGHHomeAccess::None);
+        TestTrue(TEXT("回拨不能恢复访问、管理、建造或修改租约"),
+            !Deed.Allows(Owner, R::Visit, Earlier) && !Deed.Allows(Owner, R::Manage, Earlier) &&
+            !Deed.Allows(Friend, R::Build, Earlier) && !Act(A::Renew, Earlier) && !Act(A::Buy, Earlier) &&
+            !Act(A::Release, Earlier) && !Act(A::Invite, Earlier) && !Act(A::Rent, Earlier) && Balance == 1000);
+        TestTrue(TEXT("仅主人能在回拨期间回收一次，回收后允许重新签约"),
+            !Plan(Deed, Balance, Quote, Friend, Owner, A::Recover, {}, *Site, Earlier) &&
+            Act(A::Recover, Earlier) && !Act(A::Recover, Earlier) && !Deed.bSealed && Deed.Owner.IsEmpty() &&
+            Act(A::Rent, Earlier) && Balance == 800 && Deed.Allows(Owner, R::Manage, Earlier) &&
+            !Deed.Allows(Friend, R::Visit, Earlier));
+    }
     return true;
 }
 #endif

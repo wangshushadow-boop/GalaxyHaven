@@ -16,6 +16,7 @@ public:
     ~FGHCharacterStore() { if (Galaxy) Database.Close(); }
     bool Read(uint32 Seed, int32 Slot, FGHCharacterRecord& Out);
     bool Write(uint32 Seed, int32 Slot, FGHCharacterRecord Record);
+    bool SealHome(const GH::Home::FDeed& Site);
     bool LoadHomes(uint32 Seed, GH::Home::FRegistry& Out);
     bool ReadWorld(uint32 Seed, const GH::Home::FDeed& Site, TArray<uint8>& Out);
     bool CommitHome(uint32 Seed, int32 Slot, FGHCharacterRecord& Record, const GH::Home::FCommit& Change);
@@ -23,6 +24,7 @@ public:
     FString TradeMarket(uint32 Seed, int32 Slot, const FString& Planet, const FGHCommerceRequest& Request,
         FGHCharacterRecord& Record, const FGHJournal& Live);
 private:
+    bool ChangedOne();
     bool CommitChange(uint32 Seed, int32 Slot, FGHCharacterRecord& Record, TFunction<bool()> Change = {});
     bool WriteFarmEvents(int32 Slot, const FGHCharacterRecord& Record);
     bool OpenMarket(uint32 Seed, int32 Slot);

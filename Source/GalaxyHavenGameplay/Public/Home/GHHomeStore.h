@@ -14,7 +14,11 @@ namespace GH::Home
         int64 Until = 0;
         int64 Revision = 0;
 
-        bool Expired(int64 Now) const { return Until != 0 && Until <= Now; }
+        bool bSealed = false;
+        bool bSealPending = false; // 到期写入失败时继续拒绝访问，等待重试。
+
+        void Seal();
+        bool Expired(int64 Now) const { return bSealed || bSealPending || (Until && Until <= Now); }
         bool Allows(const FString& Name, EGHHomeRight Right, int64 Now) const;
     };
 
@@ -26,7 +30,10 @@ namespace GH::Home
         {
             return Sites.FindByPredicate([&](const auto& Site){ return Site.Id == Id; });
         }
-        bool CanEnter(int32 Slot, const FString& Id) const;
+        void Advance(int64 Now);
+        bool CanEnter(int32 Slot, const FString& Id);
+    private:
+        int64 LastCheck = -1;
     };
 
     // 签约把初始世界、产权与扣款一次提交。其后只有改动世界才需要再次写入快照。
@@ -37,9 +44,11 @@ namespace GH::Home
         bool bAcquire = false;
     };
 
+    DECLARE_DELEGATE_RetVal_OneParam(bool, FSeal, const FDeed&);
     DECLARE_DELEGATE_RetVal_TwoParams(bool, FLoadRegistry, uint32, FRegistry&);
     DECLARE_DELEGATE_RetVal_ThreeParams(bool, FLoadWorld, uint32, const FDeed&, TArray<uint8>&);
     DECLARE_DELEGATE_RetVal_FourParams(bool, FSave, uint32, int32, FGHCharacterRecord&, const FCommit&);
+    extern GALAXYHAVENGAMEPLAY_API FSeal Seal;
     extern GALAXYHAVENGAMEPLAY_API FLoadRegistry LoadRegistry;
     extern GALAXYHAVENGAMEPLAY_API FLoadWorld LoadWorld;
     extern GALAXYHAVENGAMEPLAY_API FSave Save;
