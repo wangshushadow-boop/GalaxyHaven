@@ -37,6 +37,11 @@ SUITES = {
         ("SkillServer", "SkillVariant", "WildServer", "AirCombo", "MeleeCancel", "Guard", "MultiHit", "HitControl",
          "HitFeedback", "HitRace", "Actions", "WeaponArt", "Archery", "ArcheryParty", "ArcheryQuiver",
          "ArcheryInterrupt", "Firearms", "WildArchery", "WildCombat", "RewardReconnect", *EFFECT_CASES)),
+    "work": _Suite(
+        ("Action", "Planet", "Inventory", "Crafting"),
+        ("FacilityServer", "WildServer"),
+        ("WorkOrder", "HomeTransfer"),
+        ("WorkTransfer", "FarmAuthority", "Mill", "FacilityVariant", "CraftAndWear", "HubProtection")),
     "inventory": _Suite(
         ("Inventory", "Equipment", "Crafting", "Economy", "Action"),
         ("Server", "ItemServer"),

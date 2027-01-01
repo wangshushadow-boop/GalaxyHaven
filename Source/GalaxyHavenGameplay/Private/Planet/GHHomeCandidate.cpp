@@ -38,18 +38,18 @@ namespace GH::Planet
             return true;
         }
 
-        bool Trace(const UWorld& World, FVector A, FVector B, FHitResult& Hit, FVector Up = FVector::ZeroVector, double MinUp = 0.)
+        bool Trace(const UWorld& World, FVector A, FVector B, FHitResult& Hit)
         {
-            return TraceGround(World, Hit, A, B, FCollisionQueryParams(SCENE_QUERY_STAT(HomeCandidate), true), Up, MinUp);
+            return TraceGround(World, Hit, A, B, FCollisionQueryParams(SCENE_QUERY_STAT(HomeCandidate), true), FVector::ZeroVector, 0.);
         }
 
         // 逐米找真实地面，并用角色默认胶囊扫过相邻落脚点，防止只检查端点漏掉悬崖或洞顶。
         bool Walk(const UWorld& World, TConstArrayView<FVector> Path, double MinUp = .8,
-            TArray<FVector>* Samples = nullptr, const FHomeTerrain* DryGround = nullptr)
+            TArray<FVector>* Samples = nullptr, const FHomeTerrain* DryGround = nullptr, const AGHPlanetCharacter* Walker = nullptr)
         {
             const auto Coordinates = FrameFor(&World);
-            const auto* Capsule = GetDefault<AGHPlanetCharacter>()->GetCapsuleComponent();
-            const FCollisionQueryParams Query(SCENE_QUERY_STAT(HomeWalk), true);
+            const auto* Capsule = (Walker ? Walker : GetDefault<AGHPlanetCharacter>())->GetCapsuleComponent();
+            const FCollisionQueryParams Query(SCENE_QUERY_STAT(HomeWalk), true, Walker);
             FVector Previous = FVector::ZeroVector;
             for (int32 I = 0; I < Path.Num(); ++I)
             {
@@ -62,7 +62,7 @@ namespace GH::Planet
                     if (DryGround && DryGround->Environment(Up).WaterBed()) return false;
                     const FVector Ground = Coordinates.ToWorld(Up * FMath::Lerp(A.Size(), B.Size(), T));
                     FHitResult Hit;
-                    if (!Trace(World, Ground + Up * 110., Ground - Up * 100., Hit, Up, MinUp)) return false;
+                    if (!TraceGround(World, Hit, Ground + Up * 110., Ground - Up * 100., Query, Up, MinUp)) return false;
                     const FVector Center = Hit.ImpactPoint + Up * (Capsule->GetScaledCapsuleHalfHeight() + GroundClearanceCm);
                     const FQuat Pose = FQuat::FindBetweenNormals(FVector::UpVector, Up);
                     const auto Channel = Capsule->GetCollisionObjectType();
@@ -190,10 +190,11 @@ namespace GH::Planet
         }
     }
 
-    TArray<FVector> SampleWalkablePath(const UWorld& World, TConstArrayView<FVector> PathM)
+    TArray<FVector> SampleWalkablePath(const UWorld& World, TConstArrayView<FVector> PathM,
+        const AGHPlanetCharacter* Walker)
     {
         TArray<FVector> Samples;
-        if (!Walk(World, PathM, .8, &Samples)) return {};
+        if (!Walk(World, PathM, .8, &Samples, nullptr, Walker)) return {};
         return Samples;
     }
 

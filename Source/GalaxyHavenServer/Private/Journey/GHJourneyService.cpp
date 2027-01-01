@@ -129,7 +129,8 @@ EGHResult FGHJourneyService::DispatchWork(UGHPlayerSession& Session, const GH::J
     if (!GH::Production::CanStartOrder(Order)) return R::Busy;
     auto* Journey = Session.GetOwner()->FindComponentByClass<UGHJourney>();
     if (!Journey || Journey->HasPendingWork()) return R::Busy;
-    auto* Worker = FGHWorkSlots::SpawnWorker(*Station);
+    GH::AI::FWorkRoute Route;
+    auto* Worker = Route.Spawn(*Station);
     if (!IsValid(Worker)) return R::NotReady;
 
     // 生成和注册都可能触发回调。只能使用请求携带的原授权和报价，不能就地换签。
@@ -140,7 +141,7 @@ EGHResult FGHJourneyService::DispatchWork(UGHPlayerSession& Session, const GH::J
         const FWorkSnapshot Expected{Intent.Journal, Intent.Inventory, Intent.Layout, Intent.OrderId,
             Intent.OrderStage, Intent.CatalogVersion, Intent.PriceVersion};
         const auto Ticket = Board->Authorize(C.Authority, *Worker, *Station, Intent.Action, Intent.DefinitionId, 30., 0, &Expected);
-        auto* Walk = Ticket ? UGHWorkApproach::Start(*Ticket) : nullptr;
+        auto* Walk = Ticket ? UGHWorkApproach::Start(*Ticket, Route) : nullptr;
         if (Walk && IsValid(Journey) && Journey->BoundSession() == &Session && Journey->DeferWork(Intent))
         {
             Walk->OnFinished.BindWeakLambda(Journey, [Journey, Id = Intent.Id](const FWorkTicket& Work, AGHPlanetCharacter* Arrived)

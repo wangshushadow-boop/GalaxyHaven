@@ -40,11 +40,17 @@ void AGHPlanetCharacter::ServerTransferReady_Implementation(uint32 Id)
 
 namespace GH::Planet
 {
+    bool IsGroundHit(const FHitResult& Hit, FVector Up, double MinUp)
+    {
+        return Hit.GetComponent() && Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface")) &&
+            Up.Dot(Hit.ImpactNormal) >= MinUp;
+    }
+
     bool TraceGround(const UWorld& World, FHitResult& Hit, FVector Start, FVector End,
         const FCollisionQueryParams& Query, FVector Up, double MinUp)
     {
         return World.LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Query) &&
-            Hit.GetComponent() && Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface")) && Up.Dot(Hit.ImpactNormal) >= MinUp;
+            IsGroundHit(Hit, Up, MinUp);
     }
 
     bool CapsuleFits(const UWorld& World, const UCapsuleComponent& Capsule, FVector Center, FQuat Rotation,

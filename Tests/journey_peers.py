@@ -437,6 +437,10 @@ def verify_peers(session, case):
                 return False
         if case == "WorkOrder":
             if actor == "Server":
+                travel = re.findall(r"ServerWorkTravel workers=2 probes=(\d+) dispatch_us=(\d+\.\d+)\b", data)
+                if len(travel) != 1 or not 2 <= int(travel[0][0]) <= 18 or float(travel[0][1]) <= 0:
+                    print("缺少有效的双工人寻路次数和专服耗时", travel)
+                    return False
                 completed = re.findall(r"ServerWorkBoard OK owner=(\d+) order=1 wood=2 plank=1 retry=1 replay=1 race=1\b", data)
                 if len(completed) != 1 or len(re.findall(r"Journey ready owner=\S+ order=1 revision=\d+ definition=2001\b", data)) != 1:
                     print("锯木工单未按原生产时钟完成一次", completed)

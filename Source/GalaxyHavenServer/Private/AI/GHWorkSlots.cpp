@@ -4,8 +4,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Facility/GHFieldStation.h"
 #include "Planet/GHPlanetCharacter.h"
-#include "Planet/GHHomeScene.h"
-#include "ProfilingDebugging/CpuProfilerTrace.h"
+#include "Planet/GHPlanetFrame.h"
 #include "SmartObjectComponent.h"
 #include "SmartObjectRequestTypes.h"
 #include "SmartObjectSubsystem.h"
@@ -17,12 +16,12 @@ FVector FGHWorkSlots::WorkPoint(const AGHFieldStation& Station)
     return Station.GetActorTransform().TransformPosition(FVector(WorkOffset));
 }
 
-FVector FGHWorkSlots::ApproachDelta(const AGHPlanetCharacter& Worker, FVector Goal)
+TOptional<FVector> FGHWorkSlots::ApproachDelta(const AGHPlanetCharacter& Worker, FVector Goal)
 {
-    const auto Delta = FVector::VectorPlaneProject(Goal - Worker.GetActorLocation(),
-        Worker.GetCharacterMovement()->GetGravityDirection());
-    return Delta.SizeSquared() <= FMath::Square(Worker.GetCapsuleComponent()->GetScaledCapsuleRadius())
-        ? FVector::ZeroVector : Delta;
+    auto Delta = GH::Planet::FrameFor(Worker.GetWorld()).TangentDelta(Worker.GetActorLocation(), Goal);
+    if (Delta && Delta->SizeSquared() <= FMath::Square(Worker.GetCapsuleComponent()->GetScaledCapsuleRadius()))
+        return FVector::ZeroVector;
+    return Delta;
 }
 
 bool FGHWorkSlots::Arrived(const AGHFieldStation& Station, const AGHPlanetCharacter& Worker)
@@ -31,36 +30,9 @@ bool FGHWorkSlots::Arrived(const AGHFieldStation& Station, const AGHPlanetCharac
     const auto Goal = WorkPoint(Station);
     // 上下层的切向距离也可能为零，提交时复核脚底高度。
     const auto Height = (Goal - Worker.GetActorLocation()).Dot(Move->GetGravityDirection());
-    return Move->IsMovingOnGround() && ApproachDelta(Worker, Goal).IsZero() &&
+    const auto Delta = ApproachDelta(Worker, Goal);
+    return Move->IsMovingOnGround() && Delta && Delta->IsZero() &&
         FMath::Abs(Height - Worker.GetCapsuleComponent()->GetScaledCapsuleHalfHeight()) <= Move->MaxStepHeight;
-}
-
-AGHPlanetCharacter* FGHWorkSlots::SpawnWorker(AGHFieldStation& Station)
-{
-    auto* World = Station.GetWorld();
-    if (!World || World->GetNetMode() != NM_DedicatedServer || !Station.IsAreaActive()) return nullptr;
-    const auto Frame = GH::Planet::FrameFor(World);
-    const auto Goal = WorkPoint(Station);
-    // 公共工位只有最后几米的短途。复用地表逐米探地和角色胶囊扫掠，不占用工位等路。
-    for (const FVector Side : {-Station.GetActorRightVector(), Station.GetActorForwardVector(), -Station.GetActorForwardVector()})
-    {
-        TRACE_CPUPROFILER_EVENT_SCOPE(GHWorkerPathProbe);
-        const FVector Route[] = {Frame.ToLocal(Goal + Side * 280.), Frame.ToLocal(Goal)};
-        const auto Path = GH::Planet::SampleWalkablePath(*World, Route);
-        if (Path.IsEmpty()) continue;
-        const FVector Up = Frame.UpAt(Path[0]);
-        const FVector Start = Path[0] + Up * GH::Planet::GroundClearanceCm;
-        FActorSpawnParameters Params;
-        Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::DontSpawnIfColliding;
-        const auto Facing = FRotationMatrix::MakeFromZX(Up, -Side).Rotator();
-        auto* Worker = World->SpawnActor<AGHPlanetCharacter>(Start, Facing, Params);
-        if (!IsValid(Worker)) continue;
-        auto* Move = Worker->GetCharacterMovement();
-        Move->bRunPhysicsWithNoController = true;
-        Move->SetMovementMode(MOVE_Falling);
-        return Worker;
-    }
-    return nullptr;
 }
 
 // UE 的事件委托位于运行时工位表中。广播期间允许撤销、归还，禁止注册新组件，
@@ -162,7 +134,8 @@ bool FGHWorkSlots::IsOccupied(const FSmartObjectClaimHandle& Claim, const AGHFie
 {
     const auto* Slot = Stations.Find(FObjectKey(&Station));
     const auto* System = Subsystem.Get();
-    if (!Claim.IsValid() || !System || !Slot || Slot->Claim != Claim || !Slot->Component.IsValid() ||
+    if (!Claim.IsValid() || !System || !System->IsSmartObjectSlotValid(Claim.SlotHandle) ||
+        !Slot || Slot->Claim != Claim || !Slot->Component.IsValid() ||
         Slot->Component->GetRegisteredHandle() != Claim.SmartObjectHandle || !IsValid(&Station) || !IsValid(&Worker))
         return false;
     bool bHeld = false;

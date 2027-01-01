@@ -26,6 +26,7 @@
 #include "Tests/AutomationCommon.h"
 #include "Tests/GHPlayerSave.h"
 #include "Tests/GHWorkRequest.h"
+#include "Tests/GHWorkTravel.h"
 
 namespace GH::WorkTests
 {
@@ -150,14 +151,15 @@ bool FGHWorkBoardTest::RunTest(const FString&)
                 if (!TestTrue(TEXT("移动中等待同一请求，无提前扣料或开工"), Journey->HasPendingWork() &&
                     Walk->OnFinished.IsBound() && !Camp.IsOperating() && Order.Id == 1 &&
                     Bag.Revision == Run->Inventory + 4 && Bag.Quantity(Wood) == Run->InitialWood - 2)) return true;
+                if (Run->bWalking || Worker->GetVelocity().SizeSquared() <= 100. ||
+                    !Worker->GetCharacterMovement()->IsMovingOnGround() || FGHWorkSlots::Arrived(Camp, *Worker)) continue;
                 if (!Run->bCancelled)
                 {
                     Run->bCancelled = true;
                     Worker->Destroy();
-                    return !TestTrue(TEXT("中断立即结束等待，重试可重新派工"), !Journey->HasPendingWork());
+                    return !TestTrue(TEXT("途中销毁立即结束等待，重试可重新派工"), !Journey->HasPendingWork() &&
+                        !Camp.IsOperating() && Bag.Revision == Run->Inventory + 4);
                 }
-                if (Run->bWalking || Worker->GetVelocity().SizeSquared() <= 100. || FGHWorkSlots::Arrived(Camp, *Worker))
-                    continue;
                 Run->bWalking = true;
                 // 在真实到站和库存通知之间销毁工人，EndPlay 不得抢先把成功回执改成中断。
                 auto Complete = MoveTemp(Walk->OnFinished);
@@ -200,6 +202,7 @@ bool FGHWorkBoardTest::RunTest(const FString&)
             Run->Inventory = Bag.Revision;
             Run->Layout = Bag.Layout.Version;
             Run->InitialWood = Bag.Quantity(Wood);
+            if (!CheckTravel(*this, Camp, *Owner.Pawn)) return true;
             Run->First = AtSlot(Camp, 60.);
             Run->Second = AtSlot(Camp, -60.);
             if (!TestTrue(TEXT("两个工人均可接近工位"), Run->First.IsValid() && Run->Second.IsValid() &&
@@ -274,10 +277,10 @@ bool FGHWorkBoardTest::RunTest(const FString&)
                 GH::Production::WorkOption(&First, J, A::StartRecipe).Status() == R::TooFar &&
                 Execute(*Moving) == R::TooFar &&
                 J.Revision == Run->Journal && Bag.Revision == Run->Inventory && !Workplace.Order.Id)) return true;
-            First.SetActorLocation(Here);
-
             const auto TempJob = Board.Authorize(FGHActorAuthority(*Owner.Pawn), First, Camp, A::StartRecipe, SawPlank);
-            if (!TestTrue(TEXT("临时接管前授权"), TempJob.IsSet())) return true;
+            if (!TestTrue(TEXT("路上只有任务票，不能提前认领或占位"), TempJob &&
+                !Board.TryClaim(TempJob->JobId, First) && Board.IsApproaching(*TempJob))) return true;
+            First.SetActorLocation(Here);
             const auto TempWork = Board.TryClaim(TempJob->JobId, First);
             if (!TestTrue(TEXT("工人占位后换控"), TempWork && Board.TryOccupy(TempWork->Claim))) return true;
             auto* Temporary = World->SpawnActor<APlayerController>();
@@ -326,6 +329,7 @@ bool FGHWorkBoardTest::RunTest(const FString&)
 
             const auto Rival = Board.Authorize(ObserverAuthority, First, Camp, A::StartRecipe, SawPlank);
             if (!TestTrue(TEXT("公共营地允许另一会话独立授权"), Rival.IsSet())) return true;
+            const auto OtherRevision = Observer.Bag->GetSnapshot().Revision;
             const auto Waiting = Board.TryClaim(Rival->JobId, First);
             if (!TestTrue(TEXT("同一交互位互斥，抢位失败退还认领"), Waiting &&
                 !Board.TryOccupy(Waiting->Claim) && !Board.Release(Waiting->Claim))) return true;
@@ -342,6 +346,7 @@ bool FGHWorkBoardTest::RunTest(const FString&)
             auto OriginalWear = MoveTemp(Owner.Bag->WearChanged);
             int32 Notifications = 0;
             bool bCommittedTogether = false;
+            TOptional<FWorkTicket> NextOrder;
             Owner.Bag->WearChanged.BindLambda([&](uint8 Worn, bool bPack)
             {
                 ++Notifications;
@@ -349,12 +354,17 @@ bool FGHWorkBoardTest::RunTest(const FString&)
                     Workplace.Order.Id == 1 && Camp.IsOperating() && Bag.Revision == Run->Inventory + 1 &&
                     Bag.Layout.Version == Run->Layout + 1 && Bag.Quantity(Wood) == Run->InitialWood - 2 &&
                     Execute(*Start) == R::Busy;
+                NextOrder = Board.Authorize(ObserverAuthority, First, Camp, A::StartRecipe, SawPlank);
                 OriginalWear.ExecuteIfBound(Worn, bPack);
             });
             const auto Started = Execute(*Start);
             const auto Replayed = Execute(*Start);
             Owner.Bag->WearChanged = MoveTemp(OriginalWear);
             if (!TestTrue(TEXT("穿戴观察到整笔开工，重放不重复通知"), Notifications == 1 && bCommittedTogether)) return true;
+            if (!TestTrue(TEXT("同台争抢只允许一名工人开工，旧票不能趁释放后再扣料"),
+                !Board.IsApproaching(*Rival) && FGHProductionService::PerformWork(Rival->JobId, First) == R::Stale &&
+                Observer.Bag->GetSnapshot().Revision == OtherRevision && !Observer.Session->State().Production.Places[0].Order.Id &&
+                NextOrder && Board.IsApproaching(*NextOrder))) return true;
             if (!TestTrue(TEXT("同帧代工先提交，手动开工与重放不再扣料"), Started == R::Success &&
                 FGHJourneyService::Decide(Session, Manual) == R::Stale &&
                 Replayed == R::Success && Execute(Forged) == R::Stale && J.Revision == Run->Journal + 1 &&
@@ -375,11 +385,11 @@ bool FGHWorkBoardTest::RunTest(const FString&)
                 Execute(*Start) == R::Success && Execute(Reissued) == R::Stale &&
                 Bag.Revision == Run->Inventory + 1 && J.Revision == Run->Journal + 1)) return true;
 
-            const auto Revoked = Board.TryClaim(Rival->JobId, First);
-            if (!TestTrue(TEXT("开工已释放工位，撤权后失去提交权限"), Revoked && Board.TryOccupy(Revoked->Claim) &&
-                Board.Revoke(*Observer.Session, Rival->JobId) && Execute(*Revoked) == R::Stale)) return true;
+            const auto Revoked = Board.TryClaim(NextOrder->JobId, First);
+            if (!TestTrue(TEXT("提交回调中的新票可占位，撤销后失去提交资格"), Revoked && Board.TryOccupy(Revoked->Claim) &&
+                Board.Revoke(*Observer.Session, NextOrder->JobId) && Execute(*Revoked) == R::Stale)) return true;
             const auto Leaving = Board.Authorize(ObserverAuthority, First, Camp, A::StartRecipe, SawPlank);
-            if (!TestTrue(TEXT("撤销的编号不能重用"), Leaving && Leaving->JobId != Rival->JobId)) return true;
+            if (!TestTrue(TEXT("撤销的编号不能重用"), Leaving && Leaving->JobId != NextOrder->JobId)) return true;
             Run->Abandoned = Board.TryClaim(Leaving->JobId, First);
             if (!TestTrue(TEXT("撤销归还交互位"), Run->Abandoned && Board.TryOccupy(Run->Abandoned->Claim))) return true;
             First.Destroy();

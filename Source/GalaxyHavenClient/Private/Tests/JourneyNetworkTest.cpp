@@ -27,6 +27,7 @@
 #include "Inventory/GHStock.h"
 #include "Inventory/GHStorageChest.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/ScopeExit.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Tests/AutomationCommon.h"
 #include "Tests/GHCampTest.h"
@@ -233,35 +234,65 @@ namespace GH::JourneyTests
 
         static bool CheckWorkSelection(UGHJourney& Journey, AGHPlanetCharacter& Local)
         {
-            // 使用现场的可达性和支撑，工单与编号只修改副本。
+            // 在已建厂的视线中点放另一台本地设施，只给日志副本添加更早的工位。
             auto Copy = Journey.State();
             auto& Places = Copy.Production.Places;
             const int32 MillId = Places.Last().Id;
-            auto Busy = Places.Last();
-            Busy.Id = MAX_int32;
-            Busy.Order.Stage = EGHOrder::Running;
-            Places.Add(Busy);
+            auto* Mill = Places.Last().Station.Get();
+            if (!IsValid(Mill) || MillId <= 1) return false;
+            const FVector From = Local.GetActorLocation();
+            const FVector Mid = (From + Mill->GetActorLocation()) * .5;
+            auto* Closer = Local.GetWorld()->SpawnActor<AGHFieldStation>(Mid, Local.GetActorRotation());
+            if (!Closer) return false;
+            ON_SCOPE_EXIT { Closer->Destroy(); };
+            Closer->SetReplicates(false);
+            Closer->FacilityId = Mill->FacilityId;
+            FGHWorkplace Earlier;
+            Earlier.Id = MillId - 1;
+            Earlier.Station = Closer;
+            Places.Insert(Earlier, 1);
+            const auto Available = [&](int32 Id)
+            {
+                return Production::WorkOption(&Local, Copy, Action::StartRecipe, Mill->FacilityId, Id)
+                    .Selected<AGHFieldStation>();
+            };
+            if (Available(Earlier.Id) != Closer || Available(MillId) != Mill ||
+                FVector::DistSquared(From, Closer->GetActorLocation()) >= FVector::DistSquared(From, Mill->GetActorLocation()))
+                return false;
+            const Camp::FVisit Visit{&Journey, FGHActorIntent(Local)};
             Camp::FWorkPreview Preview;
             const auto Current = [&]
             {
                 const auto* Site = Preview.Place(Local, Copy);
                 return Site ? Site->Id : INDEX_NONE;
             };
-            if (Current() != MillId) return false;
+            if (Current() != Earlier.Id) return false;
             Preview.Cycle(Copy);
-            if (Current() != Busy.Id) return false;
+            if (Current() != MillId || Preview.Confirm(Visit) != MillId) return false;
+            Places[1].Order.Stage = EGHOrder::Running;
+            ++Copy.Revision;
+            Camp::FWorkPreview Automatic;
+            const auto* Free = Automatic.Place(Local, Copy);
+            if (!Free || Free->Id != MillId) return false;
+            Places[1].Order.Stage = EGHOrder::Idle;
+            Places.Last().Order.Stage = EGHOrder::Running;
+            ++Copy.Revision;
+            if (Current() != MillId) return false;
             Places.Pop();
             ++Copy.Revision;
             if (Current() != INDEX_NONE || !Preview.CanCycle(Copy)) return false;
             Preview.Cycle(Copy);
             if (Current() != 0) return false;
 
-            // 同一实体、相同日志版本，旧工位号仍不允许在点击时换成新工位。
+            // 版本未变，工位号或实体任一变化都必须拒绝点击。
             Preview = {};
             Copy.Revision = Journey.State().Revision;
-            Places.Last().Id = Busy.Id;
-            const Camp::FVisit Visit{&Journey, FGHActorIntent(Local)};
-            return Current() == Busy.Id && Preview.Confirm(Visit) == INDEX_NONE;
+            Places.Last().Id = MillId;
+            if (Current() != MillId || Preview.Confirm(Visit) != INDEX_NONE) return false;
+            Preview = {};
+            Places.Last().Id = Earlier.Id;
+            Places.Last().Station = Mill;
+            return Current() == Earlier.Id && Preview.Confirm(Visit) == INDEX_NONE;
         }
 
         bool Mill(UGHJourney& Journey, const FGHInventorySnapshot& Bag, AGHPlanetCharacter& Local)

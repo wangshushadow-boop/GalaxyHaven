@@ -205,8 +205,8 @@ public:
     EGHResult CommitSnapshot(FGHInventorySnapshot&& Next, int32 ExpectedRevision, int32 ExpectedLayoutVersion,
         TFunctionRef<void()> CommitRelated, GH::Inventory::EGrant Grant = GH::Inventory::EGrant::Materials,
         const FGHInventoryReservation* Proposed = nullptr, TFunctionRef<bool()> Authorized = [] { return true; });
-    // 营地与拖拽只在目标格选择上不同。穿脱共用原角色、库存版本和交付预留，不写任务日志。
-    EGHResult ChangeWearables(const FGHActorAuthority& Wearer, int32 ExpectedRevision, int32 LayoutVersion,
+    // 营地与拖拽都按请求的格位版本定位装备，基于当前库存试算并复核交付预留。
+    EGHResult ChangeWearables(const FGHActorAuthority& Wearer, int32 LayoutVersion,
         TFunctionRef<GH::Inventory::EChange(FGHInventorySnapshot&)> Plan);
     // 仅在角色与订单已共同落库后应用随身格位。存档内的空箱子不能覆盖当前星位。
     void PublishSavedLayout(FGHInventorySnapshot&& Saved);

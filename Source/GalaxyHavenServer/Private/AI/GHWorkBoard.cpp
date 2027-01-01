@@ -60,7 +60,8 @@ bool FGHWorkBoard::IsAuthorized(const FWorkTicket& Ticket) const
         Ticket.Scene->IsActorBeingDestroyed() || !Employer || Employer->Health() <= 0 ||
         GH::Players::FindOnlineSession(Employer, Current) != Session ||
         !IsLiveWorker(Ticket.Worker.Get(), Current, Ticket.WorkerEpoch) ||
-        !Station || Station->IsActorBeingDestroyed() || Station->GetWorld() != Current || !Station->Serves(*Session))
+        !Station || Station->IsActorBeingDestroyed() || Station->GetWorld() != Current ||
+        !Station->IsAreaActive() || !Station->Serves(*Session))
         return false;
 
     const auto& J = Session->State();
@@ -145,7 +146,7 @@ TOptional<FWorkAssignment> FGHWorkBoard::TryClaim(uint64 JobId, AGHPlanetCharact
     auto* Job = Jobs.Find(JobId);
     if (!Job || Job->Receipt || Job->bExecuting || Job->Work.Claim.Serial || LastClaim == MAX_uint64) return {};
     const auto& Ticket = Job->Work.Ticket;
-    if (Ticket.Worker.Get() != &Worker || !IsAuthorized(Ticket)) return {};
+    if (Ticket.Worker.Get() != &Worker || !IsAuthorized(Ticket) || !Ticket.Station->InRange(Worker)) return {};
     for (const auto& Pair : Jobs)
         if (!Pair.Value.Receipt && Pair.Value.Work.Claim.Worker.Get() == &Worker) return {};
 
@@ -193,22 +194,16 @@ bool FGHWorkBoard::TryOccupy(const FWorkClaim& Claim)
         Slot = Slots.TryOccupy(Station, Worker);
     // UE 会同步派发占位事件。返回时重新找认领，避免回调撤权后仍持有工位。
     Job = Jobs.Find(Claim.JobId);
-    if (!Job || Job->Work.Claim != Claim || Job->Slot || !IsAuthorized(Job->Work.Ticket))
+    if (Job && Job->Work.Claim == Claim && !Job->Slot && !Job->Receipt && !Job->bExecuting)
     {
-        if (Slot) Slots.Release(*Slot);
-        return false;
+        Job->Slot = Slot;
+        if (Slot && IsAuthorized(Job->Work.Ticket) && ClaimCurrent(*Job) &&
+            Station.InRange(Worker) && Worker.Actions().Allows(EGHMotion::Interact)) return true;
+        Job->Work.Claim = {};
+        Job->Slot.Reset();
     }
-    if (!Slot) Job->Work.Claim = {};
-    else Job->Slot = Slot;
-    return Slot.IsSet();
-}
-
-void FGHWorkBoard::FreeSlot(FJob& Job)
-{
-    if (!Job.Slot) return;
-    const auto Handle = *Job.Slot;
-    Job.Slot.Reset();
-    Slots.Release(Handle);
+    if (Slot) Slots.Release(*Slot);
+    return false;
 }
 
 bool FGHWorkBoard::Release(const FWorkClaim& Claim)
@@ -216,23 +211,28 @@ bool FGHWorkBoard::Release(const FWorkClaim& Claim)
     Sweep();
     auto* Job = Jobs.Find(Claim.JobId);
     if (!Job || !Claim.Serial || Job->Work.Claim != Claim || Job->Receipt || Job->bExecuting) return false;
+    const auto Slot = Job->Slot;
     Job->Work.Claim = {};
-    FreeSlot(*Job);
+    Job->Slot.Reset();
+    if (Slot) Slots.Release(*Slot);
     return true;
 }
 
-bool FGHWorkBoard::HoldsSlot(const FJob& Job) const
+// 在工作票有效的前提下，派出的农工必须留在工位，UE 也必须仍承认本次占用。
+bool FGHWorkBoard::ClaimCurrent(const FJob& Job) const
 {
     const auto& Ticket = Job.Work.Ticket;
-    return Job.Slot && IsAuthorized(Ticket) && World->GetTimeSeconds() < Job.Work.Claim.ExpiresAt &&
-        Slots.IsOccupied(*Job.Slot, *Ticket.Station.Get(), *Ticket.Worker.Get());
+    const auto& Station = *Ticket.Station.Get();
+    const auto& Worker = *Ticket.Worker.Get();
+    return World->GetTimeSeconds() < Job.Work.Claim.ExpiresAt &&
+        (!Ticket.bDispatched || FGHWorkSlots::Arrived(Station, Worker)) &&
+        (!Job.Slot || Slots.IsOccupied(*Job.Slot, Station, Worker));
 }
 
 bool FGHWorkBoard::IsExecuting(const FWorkTicket& Ticket) const
 {
     const auto* Job = Jobs.Find(Ticket.JobId);
-    return Job && Job->bExecuting && Job->Work.Ticket == Ticket && HoldsSlot(*Job) &&
-        (!Ticket.bDispatched || FGHWorkSlots::Arrived(*Ticket.Station.Get(), *Ticket.Worker.Get()));
+    return Job && Job->bExecuting && Job->Work.Ticket == Ticket && Job->Slot && IsAuthorized(Ticket) && ClaimCurrent(*Job);
 }
 
 EGHResult FGHWorkBoard::Submit(const FWorkTicket& Ticket, const FWorkSnapshot& Snapshot, const FWorkClaim& Claim,
@@ -247,12 +247,13 @@ EGHResult FGHWorkBoard::Submit(const FWorkTicket& Ticket, const FWorkSnapshot& S
         return GH::Players::IsOnlineSession(Ticket.Employer.BoundSession(), World.Get()) ? *Job->Receipt : EGHResult::Stale;
     if (Job->bExecuting) return EGHResult::Busy;
     // Sweep 释放其他工位时会同步派发事件，解引用前再确认本次授权仍有效。
-    if (!HoldsSlot(*Job))
+    if (!Job->Slot || !IsAuthorized(Ticket) || !ClaimCurrent(*Job))
     {
         Release(Claim);
         return EGHResult::Stale;
     }
     // 视线复核和库存提交都可能触发同步回调。先占有执行权，阻止重复提交或转交此票。
+    const uint64 ThroughJob = LastJob;
     Job->bExecuting = true;
     const bool bReady = !Ticket.bDispatched || (Ticket.Station->InReach(*Ticket.Employer.Actor.Source.Get()) && IsExecuting(Ticket));
     const auto Result = bReady ? Execute() : EGHResult::Stale;
@@ -262,12 +263,14 @@ EGHResult FGHWorkBoard::Submit(const FWorkTicket& Ticket, const FWorkSnapshot& S
     {
         Completed->Receipt = Result;
         Completed->bExecuting = false;
-        FreeSlot(*Completed);
+        // 先清退同台竞争者，再归还交互位。提交回调中新发的票与已有回执不受影响。
+        Sweep(Result == EGHResult::Success && Ticket.Action == EGHAction::StartRecipe ? Ticket.Station.Get() : nullptr,
+            ThroughJob);
     }
     return Result;
 }
 
-void FGHWorkBoard::Sweep()
+void FGHWorkBoard::Sweep(const AGHFieldStation* StartedAt, uint64 ThroughJob)
 {
     if (Jobs.IsEmpty() || !World.IsValid()) return;
     const double Now = World->GetTimeSeconds();
@@ -278,18 +281,18 @@ void FGHWorkBoard::Sweep()
         if (Job.bExecuting) continue;
         const auto& Ticket = Job.Work.Ticket;
         // 换控期间可能暂时没有角色。已提交回执随原绑定保留，读取时再验在线身份。
-        const bool bExpired = Job.Receipt ? Now >= Ticket.ExpiresAt || !Ticket.Employer.BoundSession() : !IsAuthorized(Ticket);
-        if (bExpired)
+        const bool bLost = StartedAt && Ticket.JobId <= ThroughJob && Ticket.Station.Get() == StartedAt &&
+            Ticket.Action == EGHAction::StartRecipe;
+        const bool bRemove = Job.Receipt ? Now >= Ticket.ExpiresAt || !Ticket.Employer.BoundSession() :
+            bLost || !IsAuthorized(Ticket);
+        if (!Job.Receipt && !bRemove)
         {
-            if (Job.Slot) Released.Add(*Job.Slot);
-            It.RemoveCurrent();
-        }
-        else if (!Job.Receipt && Job.Work.Claim.Serial && Now >= Job.Work.Claim.ExpiresAt)
-        {
+            if (!Job.Work.Claim.Serial || ClaimCurrent(Job)) continue;
             Job.Work.Claim = {};
-            if (Job.Slot) Released.Add(*Job.Slot);
-            Job.Slot.Reset();
         }
+        if (Job.Slot) Released.Add(*Job.Slot);
+        Job.Slot.Reset();
+        if (bRemove) It.RemoveCurrent();
     }
     // 释放事件可能触发新的工作请求，遍历完成后才能通知 UE。
     for (const auto& Handle : Released) Slots.Release(Handle);

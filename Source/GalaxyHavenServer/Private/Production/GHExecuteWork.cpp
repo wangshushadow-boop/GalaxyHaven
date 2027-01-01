@@ -17,7 +17,8 @@ EGHResult FGHProductionService::PerformWork(uint64 JobId, AGHPlanetCharacter& Wo
     if (!Board) return EGHResult::Stale;
     const auto Work = Board->TryClaim(JobId, Worker);
     if (!Work) return EGHResult::Stale;
-    if (!Board->TryOccupy(Work->Claim)) return EGHResult::Busy;
+    if (!Board->TryOccupy(Work->Claim))
+        return Board->IsApproaching(Work->Ticket) ? EGHResult::Busy : EGHResult::Stale;
     return ExecuteWork(Work->Ticket, Work->Snapshot, Work->Claim);
 }
 

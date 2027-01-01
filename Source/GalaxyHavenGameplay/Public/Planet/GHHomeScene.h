@@ -25,13 +25,15 @@ namespace GH::Planet
     // 资源星只探测保护区内的台地，避免把保护区上方的填土当成落点。
     inline constexpr double PlateauProbeM = 3.;
 
+    GALAXYHAVENGAMEPLAY_API bool IsGroundHit(const FHitResult& Hit, FVector Up, double MinUp);
     GALAXYHAVENGAMEPLAY_API bool TraceGround(const UWorld& World, FHitResult& Hit, FVector Start, FVector End,
         const FCollisionQueryParams& Query, FVector Up, double MinUp);
     bool CapsuleFits(const UWorld& World, const UCapsuleComponent& Capsule, FVector Center, FQuat Rotation,
         const FCollisionQueryParams& Query);
 
     // 输入星心局部米坐标，返回逐米采样的玩家中心世界厘米坐标。任一段不通则整条为空。
-    GALAXYHAVENGAMEPLAY_API TArray<FVector> SampleWalkablePath(const UWorld& World, TConstArrayView<FVector> PathM);
+    GALAXYHAVENGAMEPLAY_API TArray<FVector> SampleWalkablePath(const UWorld& World, TConstArrayView<FVector> PathM,
+        const AGHPlanetCharacter* Walker = nullptr);
 }
 
 // 一次家园访问的物理场景。地形、建筑和刚体快照由 GameState 跨访问保存。

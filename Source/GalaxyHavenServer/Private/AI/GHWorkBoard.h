@@ -89,9 +89,8 @@ private:
     };
 
     bool IsAuthorized(const FWorkTicket& Ticket) const;
-    bool HoldsSlot(const FJob& Job) const;
-    void FreeSlot(FJob& Job);
-    void Sweep();
+    bool ClaimCurrent(const FJob& Job) const;
+    void Sweep(const AGHFieldStation* StartedAt = nullptr, uint64 ThroughJob = 0);
     void Reset();
 
     TWeakObjectPtr<UWorld> World;

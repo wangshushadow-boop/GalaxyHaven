@@ -60,7 +60,7 @@ bool FGHGrowthTest::RunTest(const FString&)
         }
 
         int32 Sequence = 0;
-        const auto Act = [&](FUser& User, A Action, int32 Id = 0, int32 Slot = INDEX_NONE, int32 PlaceId = 0)
+        const auto Request = [&](FUser& User, A Action, int32 Id, int32 Slot, int32 PlaceId)
         {
             const auto& J = User.Session->State();
             const auto& Bag = User.Bag->GetSnapshot();
@@ -81,7 +81,11 @@ bool FGHGrowthTest::RunTest(const FString&)
             Intent.CatalogVersion = Journey::SelectDefinition(*Game, Action, Id).Version;
             Intent.PriceVersion = Offers::QuoteVersion(Action, World, Intent.CatalogVersion);
             Intent.Motion.Capture(*User.Pawn);
-            return FGHJourneyService::Decide(*User.Session, Intent);
+            return Intent;
+        };
+        const auto Act = [&](FUser& User, A Action, int32 Id = 0, int32 Slot = INDEX_NONE, int32 PlaceId = 0)
+        {
+            return FGHJourneyService::Decide(*User.Session, Request(User, Action, Id, Slot, PlaceId));
         };
         auto& Owner = Users[0];
         auto& Peer = Users[1];
@@ -177,14 +181,39 @@ bool FGHGrowthTest::RunTest(const FString&)
         const int32 Free = Layout.FreeSlot(), Revision = Items.Revision, Version = Layout.Version;
         constexpr int32 Head = Pack::WearSlot(Pack::EWearSlot::Helmet);
         const auto Helmet = Layout.Slots[Head];
-        if (!TestTrue(TEXT("日志耗尽仍可通过营地卸装"), !Peer.Session->State().CanAdvance() &&
-            Free != INDEX_NONE && Helmet.Count == 1 && Act(Peer, A::Remove, 0, Head) == R::Success &&
-            Layout.Slots[Free] == Helmet && !Layout.Slots[Head].Count && Items.Revision == Revision + 1 &&
+        auto Remove = Request(Peer, A::Remove, 0, Head, 0);
+        // 模拟预留查询中途发生的箱子入账。旧试算不得覆盖新库存，原格位仍可重新试算。
+        const auto SavedReservations = Peer.Bag->Reservations;
+        Peer.Bag->Reservations.BindLambda([&]
+        {
+            const auto Pending = Peer.Session->State().PendingGrants();
+            auto Next = Items;
+            ++Next.Chest[Inventory::Wood];
+            ++Next.Revision;
+            Peer.Bag->CommitSnapshot(MoveTemp(Next), Revision, Version, []{}, Inventory::EGrant::Chest, &Pending);
+            return Pending;
+        });
+        const auto Interrupted = FGHJourneyService::Decide(*Peer.Session, Remove);
+        Peer.Bag->Reservations = SavedReservations;
+        if (!TestTrue(TEXT("预留期间库存变化，拒绝旧试算并保留箱子入账"), Interrupted == R::Stale &&
+            Items.Revision == Revision + 1 && Items.Chest[Inventory::Wood] == 1 &&
+            Layout.Version == Version && Layout.Slots[Head] == Helmet)) return false;
+        Remove.Id = ++Sequence;
+        if (!TestTrue(TEXT("日志耗尽且仅库存版本变化，营地仍可按原格位卸装"), !Peer.Session->State().CanAdvance() &&
+            Free != INDEX_NONE && Helmet.Count == 1 && FGHJourneyService::Decide(*Peer.Session, Remove) == R::Success &&
+            Layout.Slots[Free] == Helmet && !Layout.Slots[Head].Count && Items.Revision == Revision + 2 &&
+            Items.Chest[Inventory::Wood] == 1 &&
             Layout.Version == Version + 1 && Peer.Session->State().Revision == MAX_int32)) return false;
         Peer.Bag->ServerMove(FGHActorIntent(*Peer.Pawn), Free, Head, 1, Layout.Version);
         if (!TestTrue(TEXT("拖拽穿回原装备也只推进库存和布局版本"), Layout.Slots[Head] == Helmet &&
-            !Layout.Slots[Free].Count && Items.Revision == Revision + 2 && Layout.Version == Version + 2 &&
+            !Layout.Slots[Free].Count && Items.Revision == Revision + 3 && Layout.Version == Version + 2 &&
             Peer.Session->State().Revision == MAX_int32)) return false;
+        Remove.Id = ++Sequence;
+        Remove.Inventory = Items.Revision;
+        Peer.Bag->ServerMove(FGHActorIntent(*Peer.Pawn), Head, Free, 1, Version);
+        if (!TestTrue(TEXT("原物回到原格后，两入口仍拒绝过期格位版本"),
+            FGHJourneyService::Decide(*Peer.Session, Remove) == R::Stale && Layout.Slots[Head] == Helmet &&
+            Layout.Version == Version + 2 && Items.Revision == Revision + 3)) return false;
 
         // 模拟资源星采集和击败的权威事件，真实接单、交单、学习、授予和施放均经旅程入口。
         for (int32 Id : {5010, 5012, 5001, 5013})

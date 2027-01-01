@@ -1,7 +1,11 @@
 #include "AI/GHSurfacePath.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "AI/GHWorkRoute.h"
+#include "AI/GHWorkSlots.h"
 #include "Components/BoxComponent.h"
+#include "Facility/GHFieldStation.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
@@ -64,6 +68,39 @@ bool FGHSurfacePathTest::RunTest(const FString&)
             return Shape;
         };
         auto* Floor = Box({0,0,-AGHWildBeast::BodyHeight - 10.}, {2000,2000,10}, true);
+        // 共用这块地面，给人形角色的直线通道放一个障碍。夹具按切向输入逐步扫掠到下一点。
+        {
+            const FVector Site(1000., 400., -AGHWildBeast::BodyHeight);
+            auto* Station = World->SpawnActor<AGHFieldStation>(Origin + Site, FRotator::ZeroRotator);
+            if (!TestNotNull(TEXT("绕障工位"), Station)) return false;
+            auto* Block = Box(FGHWorkSlots::WorkPoint(*Station) - Origin + FVector(0, -140, 80), {12,12,80});
+            FWorkRoute Approach;
+            auto* Walker = Approach.Spawn(*Station);
+            ON_SCOPE_EXIT
+            {
+                if (IsValid(Walker)) Walker->Destroy();
+                Block->DestroyComponent();
+                Station->Destroy();
+            };
+            if (!TestTrue(TEXT("直达受阻，改走侧面"), Walker && Approach.Probes == 2)) return false;
+            const FVector Start = Walker->GetActorLocation();
+            Walker->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+            const auto Follow = [&]
+            {
+                for (int32 I = 0; I < 80; ++I)
+                {
+                    const auto Step = Approach.Advance(*Walker, .02f);
+                    if (Step != FWorkRoute::EStep::Moving) return Step == FWorkRoute::EStep::Arrived;
+                    Walker->AddActorWorldOffset(Walker->ConsumeMovementInputVector() * 8., true);
+                }
+                return false;
+            };
+            if (!TestTrue(TEXT("绕障进场后沿原路离开，正常走动不逐帧重查"),
+                Follow() && FGHWorkSlots::Arrived(*Station, *Walker))) return false;
+            Approach.ReturnHome();
+            if (!TestTrue(TEXT("绕障返回出发处"), Follow() && Walker->GetActorLocation().Equals(Start, 40.) &&
+                Approach.Probes == 2)) return false;
+        }
         // 两段墙在领地内只留 Y=150～490 的缺口，不能从墙尾绕行。
         Box({0,-600,0}, {10,750,150});
         Box({0,990,0}, {10,500,150});

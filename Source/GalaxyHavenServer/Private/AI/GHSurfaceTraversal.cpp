@@ -2,7 +2,7 @@
 #include "Planet/GHPlanetCatalog.h"
 #include "AI/GHWildCost.h"
 #include "CollisionQueryParams.h"
-#include "Components/PrimitiveComponent.h"
+#include "Planet/GHHomeScene.h"
 #include "Engine/World.h"
 #include "Planet/GHWildBeast.h"
 
@@ -24,8 +24,7 @@ namespace GH::AI
         if (!World.LineTraceSingleByObjectType(Hit, Coordinates.CenterCm + Up * Start,
             Coordinates.CenterCm + Up * End,
             FCollisionObjectQueryParams(ECC_WorldStatic), FCollisionQueryParams(SCENE_QUERY_STAT(WildGround), true)) ||
-            !Hit.GetComponent() || !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface")) ||
-            Hit.ImpactNormal.Dot(Up) < MinUp) return false;
+            !Planet::IsGroundHit(Hit, Up, MinUp)) return false;
         Point = Hit.ImpactPoint + Up * AGHWildBeast::BodyHeight;
         return true;
     }

@@ -171,12 +171,19 @@ class JourneyResultsTest(unittest.TestCase):
         self.assertIn("-GHWildPeace", flags)
         self.assertIn("-ExecCmds=Automation RunTests ^GalaxyHaven.Server.WorkBoard$", flags)
         ready = "Journey ready owner=pc1 order=1 revision=4 definition=2001\n"
-        server = SCENE + ready + "ServerWorkBoard OK owner=7 order=1 wood=2 plank=1 retry=1 replay=1 race=1\n"
+        self.assertIn("Server.WorkSelection", SERVER_CASES["FacilityServer"])
+        self.assertEqual(select_cases("work", 2, None, ROOT, ROOT.parent / "GameTools"),
+                         ["FacilityServer", "WildServer", "WorkOrder", "HomeTransfer"])
+        travel = "ServerWorkTravel workers=2 probes=5 dispatch_us=51.210\n"
+        server = SCENE + travel + ready + "ServerWorkBoard OK owner=7 order=1 wood=2 plank=1 retry=1 replay=1 race=1\n"
         observer = SCENE + "NetworkWorkOrder OK first=0 owner=7 order=0 wood=0 plank=0 cycle=1\n"
         self.write("Server", server)
         self.write("Client1", SCENE + "NetworkWorkOrder OK first=1 owner=7 order=1 wood=2 plank=1 cycle=1\n")
         self.write("Client2", observer)
         self.assertTrue(self.check("WorkOrder"))
+        for invalid in ("", travel * 2, travel.replace("probes=5", "probes=19"), travel.replace("51.210", "0.0")):
+            self.write("Server", server.replace(travel, invalid))
+            self.assertFalse(self.check("WorkOrder"))
         self.write("Server", server + ready)
         self.assertFalse(self.check("WorkOrder"))
         self.write("Server", server)

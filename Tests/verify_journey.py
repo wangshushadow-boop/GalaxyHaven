@@ -51,7 +51,7 @@ SERVER_CASES = {
     "ContactServer": ("Server.MeleeContact",),
     "ItemServer": (*ITEM_RULES, "Server.MeleeContact"),
     "SkillServer": ("Skills.Catalog", "Server.SkillGrant", "Server.CombatGuard", "Server.JourneyRoutes", "Server.TrainingFight"),
-    "FacilityServer": ("Data.Tables",
+    "FacilityServer": ("Data.Tables", "Server.WorkSelection",
                        "GameTools.Blast", "GameTools.BlockMaterial", "GameTools.BlueprintRules", "Journey.CatalogRules",
                        "Server.OrderLoss", "Server.JourneyRoutes", "Debug.JourneyRules", "Server.ProductionPose"),
     "QuestServer": ("Quests.Catalog", "Progress.Settlement", "Progress.RewardDelivery", "Server.QuestRewards", "Debug.JourneyRules",

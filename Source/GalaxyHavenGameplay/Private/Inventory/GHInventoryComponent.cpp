@@ -415,12 +415,12 @@ void UGHInventoryComponent::ServerMove_Implementation(const FGHActorIntent& Inte
     }
     auto* Pawn = InteractionPawn(Intent, EGHHomeRight::Visit);
     if (!Pawn) return ClientMoveRejected(Intent, EGHResult::Blocked);
-    const auto Result = ChangeWearables(FGHActorAuthority(*Pawn), Snapshot.Revision, LayoutVersion,
+    const auto Result = ChangeWearables(FGHActorAuthority(*Pawn), LayoutVersion,
         [&](FGHInventorySnapshot& Next){ return Next.MoveSlot(From, To, Amount, LayoutVersion); });
     if (Result != EGHResult::Success) ClientMoveRejected(Intent, Result);
 }
 
-EGHResult UGHInventoryComponent::ChangeWearables(const FGHActorAuthority& Wearer, int32 ExpectedRevision, int32 LayoutVersion,
+EGHResult UGHInventoryComponent::ChangeWearables(const FGHActorAuthority& Wearer, int32 LayoutVersion,
     TFunctionRef<GH::Inventory::EChange(FGHInventorySnapshot&)> Plan)
 {
     using namespace GH::Inventory;
@@ -429,11 +429,12 @@ EGHResult UGHInventoryComponent::ChangeWearables(const FGHActorAuthority& Wearer
         const auto* Pawn = GH::Home::AuthorizedPlayer(Wearer, EGHHomeRight::Visit);
         return Pawn && ForPlayer(*Pawn) == this && Pawn->Hands().CanChangeWearables();
     };
-    if (Snapshot.Revision != ExpectedRevision || Snapshot.Layout.Version != LayoutVersion) return EGHResult::Stale;
+    if (Snapshot.Layout.Version != LayoutVersion) return EGHResult::Stale;
     if (!CanChange()) return EGHResult::Blocked;
+    const int32 Revision = Snapshot.Revision;
     auto Next = Snapshot;
     if (const auto Result = Plan(Next); Result != EChange::Success) return InventoryResult(Result);
-    return CommitSnapshot(MoveTemp(Next), ExpectedRevision, LayoutVersion, []{}, EGrant::Materials, nullptr, CanChange);
+    return CommitSnapshot(MoveTemp(Next), Revision, LayoutVersion, []{}, EGrant::Materials, nullptr, CanChange);
 }
 
 void UGHInventoryComponent::ClientMoveRejected_Implementation(const FGHActorIntent& Intent, EGHResult Reason)

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AI/GHWorkBoard.h"
+#include "AI/GHWorkRoute.h"
 #include "Components/ActorComponent.h"
 #include "GHWorkApproach.generated.h"
 
@@ -15,7 +16,7 @@ class UGHWorkApproach final : public UActorComponent
     GENERATED_BODY()
 public:
     UGHWorkApproach();
-    static UGHWorkApproach* Start(const FWorkTicket& Ticket);
+    static UGHWorkApproach* Start(const FWorkTicket& Ticket, const GH::AI::FWorkRoute& Path);
     FGHApproachFinished OnFinished;
     virtual void TickComponent(float Delta, ELevelTick Type, FActorComponentTickFunction* Tick) override;
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
@@ -24,7 +25,7 @@ private:
     UFUNCTION() void OnEmployerChanged(APawn* OldPawn, APawn* NewPawn);
     bool Finish(AGHPlanetCharacter* Arrived);
     FWorkTicket Ticket;
+    GH::AI::FWorkRoute Route;
     bool bReturning = false;
-    FVector Origin = FVector::ZeroVector;
     float Elapsed = 0.f;
 };
