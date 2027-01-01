@@ -139,15 +139,7 @@ ESiteResult UGHTerrainToolComponent::TraceBrush(GH::Planet::FTerrainBrush Brush,
         Actual.FitSurface(Hit, Aim);
         const FVector End = Actual.Tool == ETool::Tunnel ?
             Hit.ImpactPoint + Aim.GetSafeNormal() * (Actual.LengthM * 100.) : Hit.ImpactPoint;
-        if (CrossesProtected(*GetWorld(), Hit.ImpactPoint, End, Actual.RadiusCm())) return ESiteResult::Protected;
-        if (Role(*GetWorld()) == EGHPlanetRole::Resource)
-        {
-            const auto& Planet = GetWorld()->GetGameState<AGHGalaxyGameState>()->Planet();
-            const auto& Sites = Planet.Terrain()->Landmarks();
-            const FVector A = Planet.Frame().ToLocal(Hit.ImpactPoint), B = Planet.Frame().ToLocal(End);
-            const FVector Nearest = A == B ? A : FMath::ClosestPointOnSegment(Sites.Training, A, B);
-            if (Sites.InTrainingGround(Nearest, Actual.RadiusM())) return ESiteResult::Protected;
-        }
+        if (CrossesProtected(*GetWorld(), Hit.ImpactPoint, End, Actual.RadiusCm(), true)) return ESiteResult::Protected;
     }
     else if (Protected(*GetWorld(), Hit.ImpactPoint, Cast<AGHFallenRock>(Hit.GetActor()) ? Brush.RadiusCm() : 0.))
         return ESiteResult::Protected;

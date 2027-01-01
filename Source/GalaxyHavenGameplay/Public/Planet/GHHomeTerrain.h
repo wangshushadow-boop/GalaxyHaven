@@ -9,6 +9,7 @@
 #include "Planet/GHSurfaceSites.h"
 #include "Settings/GHRuleDefaults.h"
 
+enum class EGHPlanetRole : uint8;
 struct FHitResult;
 class AGHFallenRock;
 class AGHHomeScene;
@@ -61,11 +62,8 @@ namespace GH::Planet
         FVector Training = FVector::ZeroVector, Pass = FVector::ZeroVector;
         FVector Mouth = FVector::ZeroVector, Mine = FVector::ZeroVector;
 
-        // 固定靶场的五米交互区保留地面与净空，不计入战斗安全区。
-        bool InTrainingGround(FVector PointM, double MarginM = 0.) const
-        {
-            return FVector::DistSquared(PointM, Training) <= FMath::Square(5. + MarginM);
-        }
+        // 台地随星球角色受保护。地形编辑还须避开资源星训练场，线段和半径均以米为单位。
+        bool Protects(EGHPlanetRole Role, FVector FromM, FVector ToM, double MarginM, bool bTerrain = false) const;
 
         FVector OrbitFocus() const { return Mouth.IsZero() ? Plateau : Mouth; }
     };

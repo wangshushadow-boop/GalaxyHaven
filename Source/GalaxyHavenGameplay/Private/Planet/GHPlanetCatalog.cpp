@@ -1,4 +1,5 @@
 #include "Planet/GHPlanetCatalog.h"
+#include "Planet/GHHomeTerrain.h"
 #include "Galaxy/GalaxyMap.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Engine/World.h"
@@ -150,16 +151,27 @@ namespace GH::Planet
         return State ? State->Planet().Role() : EGHPlanetRole::Hub;
     }
 
-    bool CrossesProtected(const UWorld& World, FVector FromCm, FVector ToCm, double MarginCm)
+    bool CrossesProtected(const UWorld& World, FVector FromCm, FVector ToCm, double MarginCm, bool bTerrain)
     {
         const auto Kind = Role(World);
-        if (Kind != EGHPlanetRole::Resource && Kind != EGHPlanetRole::Home) return Kind == EGHPlanetRole::Hub;
+        if (Kind == EGHPlanetRole::Hub || Kind == EGHPlanetRole::TestHome) return Kind == EGHPlanetRole::Hub;
         const auto& Planet = World.GetGameState<AGHGalaxyGameState>()->Planet();
         const auto Terrain = Planet.Terrain();
         if (!Terrain || FromCm.ContainsNaN() || ToCm.ContainsNaN() || !FMath::IsFinite(MarginCm)) return true;
-        // 直径 18 米的台地包含落点、站点和登船区。按完整作用范围判定越界挖掘和弹道。
-        const FVector Center = Planet.Frame().ToWorld(Terrain->Landmarks().Plateau);
-        const FVector Nearest = FromCm == ToCm ? FromCm : FMath::ClosestPointOnSegment(Center, FromCm, ToCm);
-        return FVector::DistSquared(Center, Nearest) <= FMath::Square(SafeRadiusCm + FMath::Max(0., MarginCm));
+        return Terrain->Landmarks().Protects(Kind, Planet.Frame().ToLocal(FromCm), Planet.Frame().ToLocal(ToCm),
+            FMath::Max(0., MarginCm) * .01, bTerrain);
+    }
+
+    bool FHomeLandmarks::Protects(EGHPlanetRole Role, FVector FromM, FVector ToM, double MarginM, bool bTerrain) const
+    {
+        if (Role == EGHPlanetRole::Hub || Role == EGHPlanetRole::TestHome) return Role == EGHPlanetRole::Hub;
+        const double Margin = FMath::Max(0., MarginM);
+        const auto Near = [&](FVector Center, double RadiusM)
+        {
+            const FVector Point = FromM == ToM ? FromM : FMath::ClosestPointOnSegment(Center, FromM, ToM);
+            return FVector::DistSquared(Center, Point) <= FMath::Square(RadiusM + Margin);
+        };
+        // 台地包含落点、站点和登船区。靶场五米内只保留地面与净空，不计入战斗安全区。
+        return Near(Plateau, SafeRadiusCm * .01) || (bTerrain && Role == EGHPlanetRole::Resource && Near(Training, 5.));
     }
 }

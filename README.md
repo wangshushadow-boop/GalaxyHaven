@@ -247,7 +247,7 @@ C 位于银河中心，全星保护。A1、A2、B1 各有直达 C 的免费双�
 
 [构建和启动脚本](Scripts/workspace.py)通过 UE 导入正式数据表和缺失的星球宿主地图。导入前验证 CSV 与调参索引，已有地图不会跳过数据核对。打包前执行 `python Scripts/workspace.py data` 和只读校验 `python Scripts/workspace.py data --check`。本机验收运行 `python Tests/verify_journey.py --quick CharacterStore Freight Plaza HubProtection FieldProtection PlanetTravel FlightRecovery HomeTransfer QuestServer CatalogReject`。运行 `python Tests/verify_planets.py c800 c1000 c1200 c800-3141 c1000-3141 c1200-3141` 覆盖两组种子及三档主星和铜丘直径的往返。
 
-**落地与探索**　玩家从本星台地的空闲安全点进入，战败后在本星复活。资源星台地中心周围 9 米保护落点、公共站和星港。离开保护区后可伐木、开采矿洞和进行 PvE，训练场可召唤讨伐目标。公共星球均禁止私人建造和放置箱子。
+**落地与探索**　玩家从本星台地的空闲安全点进入，战败后在本星复活。资源星台地中心周围 9 米保护落点、公共站和星港。训练场周围 5 米只禁止挖填，不计入战斗安全区。家园步道上的同名地点不是训练场，可以挖填。离开保护区后可伐木、开采矿洞和进行 PvE，训练场可召唤讨伐目标。公共星球均禁止私人建造和放置箱子。
 
 **野怪游荡**　资源星首位玩家落地后，[专用服](Source/GalaxyHavenServer/Private/Planet/GHWildPopulation.cpp)按当前星球种子锁定 **20～30 只**野怪的名额。荒原狼与岩背狼轮流分配，按天然栖息地在全球预留巢位。前 3～5 只优先分配到距台地中心 30～45 米的外围，第一只优先靠近地表通路。无合适位置时从全图补足。巢心相距至少 15 米。玩家接近后才复核实际地面和占用，初生实体相距至少 8 米，出生与复活避开台地、道路、洞口和河湖床。游荡与追击不得侵入公共航站保护区。多人接近同一巢位时共用同一只野怪。
 

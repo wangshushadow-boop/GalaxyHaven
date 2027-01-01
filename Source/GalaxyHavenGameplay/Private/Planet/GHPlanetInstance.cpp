@@ -116,18 +116,12 @@ TArray<FIntVector> UGHPlanetInstance::CommitBrush(const GH::Planet::FBrushPlan& 
     auto Dirty = HomeTerrain->CommitBrush(Plan, Points, [&](const GH::Planet::FChunkEdit& Edit)
     {
         // 坍塌可能超出笔刷半径。最终改动只要触及保护区就整笔拒绝。
-        if (Role() != EGHPlanetRole::TestHome)
-        {
-            const auto& Sites = HomeTerrain->Landmarks();
-            const double RadiusSq = FMath::Square(GH::Planet::SafeRadiusCm * .01);
-            for (const auto& Change : Edit.Samples)
-                if (Role() == EGHPlanetRole::Hub || FVector::DistSquared(FVector(Change.Key), Sites.Plateau) <= RadiusSq ||
-                    Sites.InTrainingGround(FVector(Change.Key)))
-                {
-                    if (Feedback) *Feedback = INVTEXT("地形变化会影响保护区");
-                    return false;
-                }
-        }
+        for (const auto& Change : Edit.Samples)
+            if (HomeTerrain->Landmarks().Protects(Role(), FVector(Change.Key), FVector(Change.Key), 0., true))
+            {
+                if (Feedback) *Feedback = INVTEXT("地形变化会影响保护区");
+                return false;
+            }
         // 在扣料和修改权威状态前完成本批构网。失败不撤下旧碰撞，也不触发地基复核。
         bool bReady = HomeScene->RequireEdit(Edit.Keys);
         bReady &= HomeScene->PrepareTrees(Edit.Samples, Roots);

@@ -398,16 +398,23 @@ bool FGHPlanetEcologyTest::RunTest(const FString&)
                 Nearest = FMath::Min(Nearest, FVector::DistSquared(Tree.RootM, Trees[J].RootM));
         }
         TestTrue(TEXT("穷举跨格、跨块和同块树间距"), Nearest >= FMath::Square(double(Config.TreeSpacingM)));
+        const auto& Sites = Field->Landmarks();
+        const auto SiteRole = bForest ? EGHPlanetRole::Resource : EGHPlanetRole::Home;
+        TestTrue(TEXT("台地受地形保护，家园步道上的训练点可以挖填"),
+            Sites.Protects(SiteRole, Sites.Plateau, Sites.Plateau, 0., true) &&
+            (bForest || !Sites.Protects(SiteRole, Sites.Training, Sites.Training, 0., true)));
         if (!bForest)
         {
             TestTrue(TEXT("家园不发布资源星路线"), Field->Routes().IsEmpty());
             continue;
         }
 
-        const auto& Sites = Field->Landmarks();
         TestTrue(TEXT("训练场沿已验收的山口通路布置，位于航站保护区外"),
             Field->ApproachTrail().Contains(Sites.Training) &&
             FVector::Dist(Sites.Training, Sites.Plateau) * 100. > SafeRadiusCm);
+        TestTrue(TEXT("资源星训练场只禁止地形编辑，不计入战斗安全区"),
+            Sites.Protects(SiteRole, Sites.Training, Sites.Training, 0., true) &&
+            !Sites.Protects(SiteRole, Sites.Training, Sites.Training, 0.));
         const auto Routes = Field->Routes();
         const auto* Wood = Routes.FindByPredicate([](const auto& R){ return R.Kind == EResourceRoute::Wood; });
         const auto* Copper = Routes.FindByPredicate([](const auto& R){ return R.Kind == EResourceRoute::Copper; });

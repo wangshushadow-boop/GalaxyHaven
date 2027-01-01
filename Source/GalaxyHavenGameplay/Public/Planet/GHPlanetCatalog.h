@@ -10,7 +10,8 @@ namespace GH::Planet
 {
     inline constexpr double SafeRadiusCm = 900.;
     GALAXYHAVENGAMEPLAY_API EGHPlanetRole Role(const UWorld& World);
-    GALAXYHAVENGAMEPLAY_API bool CrossesProtected(const UWorld& World, FVector FromCm, FVector ToCm, double MarginCm = 0.);
+    GALAXYHAVENGAMEPLAY_API bool CrossesProtected(const UWorld& World, FVector FromCm, FVector ToCm, double MarginCm = 0.,
+        bool bTerrain = false);
     inline bool Protected(const UWorld& World, FVector PointCm, double MarginCm = 0.)
     {
         return CrossesProtected(World, PointCm, PointCm, MarginCm);
