@@ -47,9 +47,11 @@ void FConstructionTarget::Aim(EGHBuildAction Action, FVector Eye, FVector Direct
 void FConstructionTarget::AimWinch(FVector Eye, FVector Aim)
 {
     FGHBuildRequest Request;
-    const auto& Winch = Pawn.WinchTool().State();
+    const auto* WinchTool = Pawn.WinchTool();
+    if (!WinchTool) return Clear();
+    const auto& Winch = WinchTool->State();
     FVector A, B;
-    const int32 Points = Pawn.WinchTool().GetPoints(A, B);
+    const int32 Points = WinchTool->GetPoints(A, B);
     if (Points != int32(Winch.A.Id != 0) + int32(Winch.B.Id != 0))
     {
         BrushHint = LOCTEXT("AwaitWinch","等待绞盘锚点同步");
@@ -63,7 +65,7 @@ void FConstructionTarget::AimWinch(FVector Eye, FVector Aim)
             FMath::RoundToInt(FVector::Distance(A,B)));
         return Buildings.HidePreview();
     }
-    const auto Result = Pawn.WinchTool().Preview(Eye, Aim, Request);
+    const auto Result = WinchTool->Preview(Eye, Aim, Request);
     if (Result != EPlacement::Ready && Result != EPlacement::Miss)
     {
         BrushHint = BuildText::Reason(Result);
@@ -82,7 +84,7 @@ void FConstructionTarget::AimJoint(FVector Eye, FVector Aim)
     FGHBuildRequest Request;
     FVector Marker = FVector::ZeroVector;
     int32 Count = 0;
-    const auto Result = Pawn.Construction().PreviewJoint(Eye,Aim,Tool.SelectedJoint(),Plan,Request,&Marker,&Count);
+    const auto Result = Builder.PreviewJoint(Eye,Aim,Tool.SelectedJoint(),Plan,Request,&Marker,&Count);
     Tool.UpdateJoints(Count);
     Buildings.Outlines.ReportPreview(Result == EPlacement::BrokenJoint,TEXT("Joint"),Result,{},Request);
     if (Result != EPlacement::Ready && Result != EPlacement::BrokenJoint)
@@ -106,7 +108,7 @@ void FConstructionTarget::AimBlast(FVector Eye, FVector Aim)
     FPiece Plan;
     FGHBuildRequest Request;
     TArray<int32> Targets;
-    const auto Result = Pawn.Construction().PreviewBlast(Eye, Aim, Plan, Request, &Targets);
+    const auto Result = Builder.PreviewBlast(Eye, Aim, Plan, Request, &Targets);
     if (Result != EPlacement::Ready)
     {
         BrushHint = Result == EPlacement::NoChange ? LOCTEXT("NoBlast","范围内没有可爆破的构件") :

@@ -38,7 +38,7 @@ bool FGHWildFightTest::RunTest(const FString&)
     {
         // 在星球外侧的临时平地推进实际模拟，用同一堵墙测试发现、扑咬和玩家攻击。
         auto* Controller = World->SpawnActor<APlayerController>();
-        auto* Player = World->SpawnActor<AGHPlanetCharacter>(Origin, FRotator::ZeroRotator);
+        auto* Player = World->SpawnActor<AGHExplorerCharacter>(Origin, FRotator::ZeroRotator);
         auto* Stage = World->SpawnActor<AActor>();
         auto* Beast = World->SpawnActor<AGHWildBeast>(Origin + FVector(750,0,-5), FRotator(0,180,0));
         const FTransform OtherPose(Origin + FVector(0,200,0));
@@ -355,7 +355,7 @@ bool FGHWildFightTest::RunTest(const FString&)
         const FVector Bottom = Origin - FVector(0,0,5);
         {
             auto* SecondController = World->SpawnActor<APlayerController>();
-            auto* Second = World->SpawnActor<AGHPlanetCharacter>(Origin + FVector(0,500,100), FRotator::ZeroRotator);
+            auto* Second = World->SpawnActor<AGHExplorerCharacter>(Origin + FVector(0,500,100), FRotator::ZeroRotator);
             ON_SCOPE_EXIT
             {
                 if (IsValid(SecondController)) SecondController->Destroy();
@@ -484,7 +484,7 @@ bool FGHWildFightTest::RunTest(const FString&)
             const auto ResetTarget = [&]
             {
                 At(0);
-                ++Poisoned->Generation;
+                TestTrue(TEXT("目标开启新生命"), Poisoned->RenewLife(Full));
                 Poisoned->HealAfter.Reset();
                 Poisoned->SetPhase(P::Roam);
                 DirectHits = Defeats = 0;
@@ -505,6 +505,16 @@ bool FGHWildFightTest::RunTest(const FString&)
             Shoot(*Player);
             TestTrue(TEXT("首箭只扣直击并启动定时器"), Poisoned->Health() == Full - 1 &&
                 Poisoned->Poisons.Num() == 1 && World->GetTimerManager().TimerExists(Poisoned->PoisonTimer));
+            const int32 PreviousLife = Poisoned->Encounter();
+            TestTrue(TEXT("非法上限不清除当前生命的伤害和毒跳"), !Poisoned->RenewLife(0) &&
+                Poisoned->Encounter() == PreviousLife && Poisoned->Health() == Full - 1 && !Idle());
+            ResetTarget();
+            FGHImpactEvent Expired{FGHActionEpoch(*Player)};
+            Expired.Encounter = PreviousLife;
+            TestTrue(TEXT("新生命清理毒跳和连击，不接受上一代的命中"), Idle() && !Poisoned->RangedChain &&
+                Poisoned->Encounter() == PreviousLife + 1 && !Poisoned->Strike(*Player, 10, Expired) &&
+                Poisoned->Health() == Full && !DirectHits);
+            Shoot(*Player);
             TestEqual(TEXT("同刻仍允许刷新"), DamageAt(1000), 1);
             TestEqual(TEXT("第一跳"), DamageAt(1001), 4);
             TestEqual(TEXT("旧唤醒不重复扣血"), DamageAt(1001), 4);

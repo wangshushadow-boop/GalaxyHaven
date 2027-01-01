@@ -157,7 +157,8 @@ void AGHHomeScene::StepStructures(float DeltaSeconds)
     Batch.RemoveAll([&](const auto& Hit) { return !GH::Building::CurrentHit(Structures.Pieces(), Hit); });
     bStepStructures = Impacts.Num() != 0;
     for (const auto& Walker : LandedPlayers)
-        if (auto* Player = Walker.Get()) bStepStructures |= Player->WinchTool().Step(*State.Get(), DeltaSeconds, Budget, Batch);
+        if (auto* Player = Walker.Get(); Player && Player->WinchTool())
+            bStepStructures |= Player->WinchTool()->Step(*State.Get(), DeltaSeconds, Budget, Batch);
     if (Batch.IsEmpty()) return;
     if (const int32 Targets = Structures.ApplyImpacts(Batch))
         UE_LOG(LogTemp, Display, TEXT("GalaxyHaven impact step targets=%d pending=%d rev=%d"),

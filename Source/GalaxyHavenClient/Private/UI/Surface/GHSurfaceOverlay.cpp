@@ -15,7 +15,7 @@
 #include "Fonts/FontMeasure.h"
 #include "UI/GHUIDrawing.h"
 
-static void DrawStationLabels(const APawn& Player, const UGHPlayerSettings& Settings, const FGHCameraProjection& Projection,
+static void DrawStationLabels(const APawn& Player, int32 AttendantId, const UGHPlayerSettings& Settings, const FGHCameraProjection& Projection,
     const FGeometry& Geo, FSlateWindowElementList& Out, int32 Layer)
 {
     using namespace GH::UIStyle;
@@ -42,10 +42,9 @@ static void DrawStationLabels(const APawn& Player, const UGHPlayerSettings& Sett
         const auto Staff = UGHHubStaff::At(*Station);
         if (!Staff.IsEmpty() && Meters <= 10.)
         {
-            const auto* Nearest = GH::Camp::Nearest(Player, *Station);
             for (const auto& Person : Staff)
             {
-                const bool bActive = Nearest == &Person;
+                const bool bActive = AttendantId == Person.Id;
                 FString Name = GH::Camp::Title(Person.Service).ToString();
                 if (bActive) Name = Settings.Label(EKeys::E).ToString() + TEXT("  ") + Name;
                 Draw(Station->GetActorTransform().TransformPosition(Person.At(190.)), Name, bActive ? Gold : Light);
@@ -72,7 +71,7 @@ int32 SGHPlanetView::OnPaint(const FPaintArgs& Args, const FGeometry& Geo, const
         {
             if (!Modes.Building())
             {
-                DrawStationLabels(*Walker.Get(), *Preferences, Projection, Geo, Out, Layer);
+                DrawStationLabels(*Walker.Get(), InteractionHints.AttendantId, *Preferences, Projection, Geo, Out, Layer);
                 DrawWildlife(Projection, Geo, Out, Layer + 1);
             }
             DrawImpacts(Projection, Geo, Out, Layer + 2);

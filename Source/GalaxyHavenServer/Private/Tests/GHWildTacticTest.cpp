@@ -38,7 +38,7 @@ bool FGHWildTacticTest::RunTest(const FString&)
         TGuardValue<EGHMonsterBrain> Cautious(Species->Brain, EGHMonsterBrain::CautiousHunter);
         auto* Stage = World->SpawnActor<AActor>();
         auto* Controller = World->SpawnActor<APlayerController>();
-        auto* Player = World->SpawnActor<AGHPlanetCharacter>(Origin + FVector(650,0,0), FRotator::ZeroRotator);
+        auto* Player = World->SpawnActor<AGHExplorerCharacter>(Origin + FVector(650,0,0), FRotator::ZeroRotator);
         auto* Beast = World->SpawnActor<AGHWildBeast>(Origin - FVector(0,0,5), FRotator::ZeroRotator);
         ON_SCOPE_EXIT
         {

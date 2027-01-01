@@ -53,8 +53,11 @@ bool UGHEquipmentComponent::CanEquip(EGHHeldItem Item) const
 {
     if (Item == EGHHeldItem::Empty) return true;
     const auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
-    if (!Pawn.Mount().IsMounted()) return Pawn.Actions().Allows(EGHMotion::Equip);
-    return Item == EGHHeldItem::Bow && Pawn.Mount().CanHoldBow() && Pawn.Health() > 0 &&
+    if ((GH::Planet::IsRanged(Item) && !Pawn.Ranged()) ||
+        (GH::Planet::TerrainTool(Item).IsSet() && !Pawn.TerrainTool()) ||
+        (Item == EGHHeldItem::BlockGun && !Pawn.Construction())) return false;
+    if (!Pawn.IsMounted()) return Pawn.Actions().Allows(EGHMotion::Equip);
+    return Item == EGHHeldItem::Bow && Pawn.Mount()->CanHoldBow() && Pawn.Health() > 0 &&
         Pawn.GetTraversal() == EGHTraversal::None && Pawn.Actions().Current() == EGHMotion::Idle;
 }
 
@@ -62,7 +65,7 @@ bool UGHEquipmentComponent::CanChangeWearables() const
 {
     // 换手持物可以主动收弓，穿脱装备不能中断或绕过蓄弓。
     const auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
-    return Pawn.HasAuthority() && !Pawn.Ranged().DrawingBow() && Pawn.Actions().Allows(EGHMotion::Equip);
+    return Pawn.HasAuthority() && !Pawn.IsDrawingBow() && Pawn.Actions().Allows(EGHMotion::Equip);
 }
 
 void UGHEquipmentComponent::EquipEntry(GH::Pack::EEntry Entry)

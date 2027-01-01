@@ -2,6 +2,7 @@
 #include "Economy/GHTradePlans.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Tests/PlanetNetworkChecks.h"
 #include "UI/Debug/GHDebugWindowSubsystem.h"
 #include "UI/Debug/SGHDebugPanel.h"
 #include "Camera/CameraActor.h"
@@ -12,7 +13,6 @@
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/LocalPlayer.h"
-#include "EngineUtils.h"
 #include "Data/GHOfferCatalog.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Inventory/GHInventoryComponent.h"
@@ -162,9 +162,7 @@ namespace GH::DebugTests
             FString Instance;
             FParse::Value(FCommandLine::Get(),TEXT("GHDebugInstance="),Instance);
             if (bWriter != (Instance==TEXT("Client1"))) return Fail(TEXT("授权与实例不符"));
-            bool bPeer = false;
-            for (auto* Other : TActorRange<AGHPlanetCharacter>(World))
-                if (Other->GetLocalRole() == ROLE_SimulatedProxy) bPeer = true;
+            const bool bPeer = GH::Planet::RemotePlayer(World) != nullptr;
             const bool bLate = Case == TEXT("DebugLateJoin");
             if (!bPeer && !(bLate && bWriter)) return false;
 
@@ -591,12 +589,12 @@ namespace GH::DebugTests
                         {
                             if (BeforeEdit.PlacementRevision == Building::PlacementVersion(*World))
                                 return Fail(TEXT("调参没有使原选位版本过期"));
-                            Submission = Pawn->Construction().SubmitBuild(BeforeEdit);
+                            Submission = Pawn->Construction()->SubmitBuild(BeforeEdit);
                             if (Submission != 1) return Fail(TEXT("首笔未按原报价提交"));
                             ++Phase;
                             return false;
                         }
-                        const auto& Reply = Pawn->Construction().GetBuildReply();
+                        const auto& Reply = Pawn->Construction()->GetBuildReply();
                         if (Reply.Operation != Submission) return false;
                         if (Reply.Action != EGHBuildAction::Blueprint || Reply.Result != Building::EPlacement::Stale ||
                             Reply.PieceId || Reply.bReplay || Reply.Revision != Build ||
@@ -619,7 +617,7 @@ namespace GH::DebugTests
                             if (!FGHBuildRequest::StaticStruct()->CompareScriptStruct(&BeforeEdit, &Fresh, 0))
                                 return Fail(TEXT("重新报价除选位版本外应完全一致"));
                             BeforeEdit.PartitionDigest ^= 1u;
-                            Submission = Pawn->Construction().SubmitBuild(BeforeEdit);
+                            Submission = Pawn->Construction()->SubmitBuild(BeforeEdit);
                             if (Submission != 2) return Fail(TEXT("第二笔未按伪造摘要提交"));
                             UE_LOG(LogTemp,Display,TEXT("DebugPlacement quoted added=%d cubes=%d digest=%08x"),
                                 Plan.Added.Num(),Plan.Cost.Required(Stock::Index(1,EGHShape::Cube)),Fresh.PartitionDigest);

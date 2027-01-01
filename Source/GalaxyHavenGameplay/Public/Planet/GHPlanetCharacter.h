@@ -94,22 +94,28 @@ public:
     bool CanFlyHere() const;
     bool CrossesFlightExclusion(FVector From, FVector To) const;
     UGHActions& Actions() const { return *ActionState; }
-    UGHAntiGravity& AntiGravity() const { return *FlightPack; }
     bool IsPiloting() const { return ShipPhase != EGHShipPhase::Grounded; }
     bool IsShipLanding() const { return ShipPhase == EGHShipPhase::Landing; }
-    UGHMountComponent& Mount() const { return *Vehicle; }
-    UGHConstructionComponent& Construction() const { return *ConstructionState; }
-    UGHWinchComponent& WinchTool() const { return *Winch; }
-    UGHTerrainToolComponent& TerrainTool() const { return *Terrain; }
+    // 能力由出生时的组件决定，切换控制器不增删复制子对象。
+    UGHRangedComponent* Ranged() const { return RangedWeapons; }
+    UGHMountComponent* Mount() const { return Vehicle; }
+    UGHAntiGravity* AntiGravity() const { return FlightPack; }
+    UGHConstructionComponent* Construction() const { return ConstructionState; }
+    UGHWinchComponent* WinchTool() const { return Winch; }
+    UGHTerrainToolComponent* TerrainTool() const { return Terrain; }
+    bool IsMounted() const { return Vehicle && Vehicle->IsMounted(); }
+    int32 SeatRevision() const { return Vehicle ? Vehicle->SeatRevision() : 0; }
+    bool IsUsingAntiGravity() const { return FlightPack && FlightPack->Active(); }
+    bool IsDrawingBow() const { return RangedWeapons && RangedWeapons->DrawingBow(); }
+    bool IsReloading() const { return RangedWeapons && RangedWeapons->Reloading(); }
     void CancelActions();
-    bool MatchesPickupDraw(int32 DrawRequest) const { return !Ranged().DrawingBow() || Ranged().BowRequest() == DrawRequest; }
+    bool MatchesPickupDraw(int32 DrawRequest) const { return !IsDrawingBow() || RangedWeapons->BowRequest() == DrawRequest; }
     UFUNCTION(Server, Reliable)
     void ServerPickUp(const FGHActionEpoch& Epoch, AGHGroundItem* Item, int32 ExpectedCount, int32 DrawRequest = 0);
     UFUNCTION(Client, Reliable)
     void ClientPickupFailed(const FGHActionEpoch& Epoch, EGHResult Result);
     EGHHeldItem HeldItem() const { return Equipment->HeldItem(); }
     UGHEquipmentComponent& Hands() const { return *Equipment; }
-    UGHRangedComponent& Ranged() const { return *RangedWeapons; }
     void SetSprinting(bool bSprint);
     void RequestClimbJump(bool bEnable);
     virtual void CheckJumpInput(float DeltaTime) override;
@@ -131,6 +137,15 @@ public:
     virtual void BeginPlay() override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     virtual void UnPossessed() override;
+
+protected:
+    FTransform LandingPose;
+    UPROPERTY() TObjectPtr<UGHRangedComponent> RangedWeapons;
+    UPROPERTY() TObjectPtr<UGHMountComponent> Vehicle;
+    UPROPERTY() TObjectPtr<UGHAntiGravity> FlightPack;
+    UPROPERTY() TObjectPtr<UGHConstructionComponent> ConstructionState;
+    UPROPERTY() TObjectPtr<UGHWinchComponent> Winch;
+    UPROPERTY() TObjectPtr<UGHTerrainToolComponent> Terrain;
 
 private:
     UPROPERTY(ReplicatedUsing=OnRep_ControlEpoch) FGHControlState ControlEpoch;
@@ -168,7 +183,6 @@ private:
     TObjectPtr<UAbilitySystemComponent> Abilities;
     UPROPERTY()
     TObjectPtr<UGHVitals> Vitals;
-    FTransform LandingPose;
     // 传送目的地由专服指定，两端保留当前位置，直到目标碰撞就绪或请求过期。
     FBox TransferArea = FBox(ForceInit);
     double TransferUntil = 0.;
@@ -182,8 +196,6 @@ private:
     FTimerHandle ReturnTimer;
     friend class UGHActions;
     UPROPERTY() TObjectPtr<UGHActions> ActionState;
-    UPROPERTY() TObjectPtr<UGHMountComponent> Vehicle;
-    UPROPERTY() TObjectPtr<UGHAntiGravity> FlightPack;
     friend class UGHShipComponent;
     void SetShipPhase(EGHShipPhase Next);
     void CheckShipLanding();
@@ -193,13 +205,9 @@ private:
     bool bLandingAtSpawn = false;
     UPROPERTY(ReplicatedUsing=OnRep_ShipPhase) EGHShipPhase ShipPhase = EGHShipPhase::Grounded;
     UFUNCTION() void OnRep_ShipPhase(EGHShipPhase Previous);
-    UPROPERTY() TObjectPtr<UGHConstructionComponent> ConstructionState;
-    UPROPERTY() TObjectPtr<UGHWinchComponent> Winch;
-    UPROPERTY() TObjectPtr<UGHTerrainToolComponent> Terrain;
 
     UPROPERTY()
     TObjectPtr<UGHEquipmentComponent> Equipment;
-    UPROPERTY() TObjectPtr<UGHRangedComponent> RangedWeapons;
     friend class UGHPlanetMovement;
     UPROPERTY(Replicated)
     double AirJumpStarted = -1.;
@@ -216,5 +224,17 @@ private:
     bool bRejected = false;
     FText ToolFeedback;
     friend class AGHHomeScene;
-    static AGHPlanetCharacter* Land(APlayerController& Player, const UGHPlanetInstance& Instance, FVector FocusCm);
+};
+
+// 探索者预设只装配组件。移动、交互、战斗和生命期仍由同一个人形角色执行。
+UCLASS()
+class GALAXYHAVENGAMEPLAY_API AGHExplorerCharacter : public AGHPlanetCharacter
+{
+    GENERATED_BODY()
+public:
+    AGHExplorerCharacter(const FObjectInitializer& Initializer);
+
+private:
+    friend class AGHHomeScene;
+    static AGHExplorerCharacter* Land(APlayerController& Player, const UGHPlanetInstance& Instance, FVector FocusCm);
 };

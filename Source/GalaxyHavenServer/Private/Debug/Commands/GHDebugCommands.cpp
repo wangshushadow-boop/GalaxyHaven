@@ -33,7 +33,7 @@ namespace
         using namespace GH::Building;
         const auto* State = Pawn.GetWorld()->GetGameState<AGHGalaxyGameState>();
         const FGHActorAuthority Builder(Pawn);
-        if (!State || !Pawn.Actions().Allows(EGHMotion::Tool)) return Result(TEXT("Busy"),TEXT("当前无法拆除"));
+        if (!State || !Pawn.Construction() || !Pawn.Actions().Allows(EGHMotion::Tool)) return Result(TEXT("Busy"),TEXT("当前无法拆除"));
         const auto& Pieces = State->Planet().Structures().Pieces();
         const int32 Index = Pieces.IndexOfByPredicate([Id](const FPiece& Piece){return Piece.Id == Id && Piece.Fixed();});
         if (Index == INDEX_NONE || Pieces[Index].Kind != EPart::Module)
@@ -42,7 +42,7 @@ namespace
         const auto Aim = (Pieces[Index].Pose().GetLocation()-Eye).GetSafeNormal();
         FPiece Plan;
         FGHBuildRequest Request;
-        if (Pawn.Construction().PreviewDismantle(Eye,Aim,Plan,Request) != EPlacement::Ready || Plan.Id != Id || Plan.GroupId)
+        if (Pawn.Construction()->PreviewDismantle(Eye,Aim,Plan,Request) != EPlacement::Ready || Plan.Id != Id || Plan.GroupId)
             return Result(TEXT("Invalid"),TEXT("请靠近目标构件并确保无遮挡"));
         // 最终提交仍走普通施工请求和碰撞、设施校验。
         if (!CanRemoveWithoutCollapse(Pieces,Index,LoadRules(*Pawn.GetWorld())))
@@ -164,7 +164,7 @@ FGHDebugReply FGHDebugCommands::Run(APlayerController& Operator, const FGHDebugB
         if (Owned == bOn) return Result(TEXT("Unchanged"),TEXT("效果未变化"));
         if (bFlight)
         {
-            if (bOn && (Pawn->Mount().IsMounted() || Pawn->GetTraversal() != EGHTraversal::None))
+            if (bOn && (Pawn->IsMounted() || Pawn->GetTraversal() != EGHTraversal::None))
                 return Result(TEXT("Busy"),TEXT("请先离开坐骑并结束移动动作"));
             if (bOn || Move->IsFlying()) Move->SetMovementMode(bOn ? MOVE_Flying : MOVE_Falling);
         }
@@ -180,7 +180,7 @@ FGHDebugReply FGHDebugCommands::Run(APlayerController& Operator, const FGHDebugB
     if (Is(TEXT("Teleport")))
     {
         auto* Host = Operator.GetPawn<AGHPlanetCharacter>();
-        if (!Host || !Host->Health() || Pawn->Mount().IsMounted() || !Moves.Allows(EGHMotion::Interact))
+        if (!Host || !Host->Health() || Pawn->IsMounted() || !Moves.Allows(EGHMotion::Interact))
             return Result(TEXT("Busy"),TEXT("请先结束战斗或离开坐骑"));
         const auto Anchor = Host == Pawn ? Pawn->LandingPose : Host->GetActorTransform();
         const auto Transfer = GH::Planet::TransferToGround(*Pawn, Anchor, Host == Pawn);

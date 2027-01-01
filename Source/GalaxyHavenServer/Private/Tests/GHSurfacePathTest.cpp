@@ -48,7 +48,7 @@ bool FGHSurfacePathTest::RunTest(const FString&)
         auto* Replacement = World->SpawnActor<AGHHomeScene>();
         auto* Beast = World->SpawnActor<AGHWildBeast>(Origin - FVector(420,0,0), FRotator::ZeroRotator);
         auto* Controller = World->SpawnActor<APlayerController>();
-        auto* Player = World->SpawnActor<AGHPlanetCharacter>(Origin + FVector(420,0,0), FRotator::ZeroRotator);
+        auto* Player = World->SpawnActor<AGHExplorerCharacter>(Origin + FVector(420,0,0), FRotator::ZeroRotator);
         ON_SCOPE_EXIT
         {
             for (AActor* Actor : TArray<AActor*>{Player, Controller, Beast, Replacement})

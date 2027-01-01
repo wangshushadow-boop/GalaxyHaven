@@ -62,10 +62,10 @@ FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
             if (auto* Ship = Player->FindComponentByClass<UGHShipComponent>()) Ship->Toggle();
             return FReply::Handled();
         }
-        if (Key == EKeys::H && Walker.IsValid())
+        if (Key == EKeys::H && Walker.IsValid() && Walker->Mount())
         {
             if (auto* Journey = Player->FindComponentByClass<UGHJourney>())
-                Journey->Send(Walker->Mount().IsMounted() ? EGHAction::Dismount : EGHAction::Mount);
+                Journey->Send(Walker->IsMounted() ? EGHAction::Dismount : EGHAction::Mount);
             return FReply::Handled();
         }
     }
@@ -78,7 +78,7 @@ FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
         const auto Pickup = Bag->PickupOption();
         if (auto* Item = Pickup.Selected<AGHGroundItem>())
         {
-            const int32 DrawRequest = Walker->Ranged().BowRequest();
+            const int32 DrawRequest = Walker->IsDrawingBow() ? Walker->Ranged()->BowRequest() : 0;
             CancelBowInput();
             Walker->ServerPickUp(FGHActionEpoch(*Walker.Get()), Item, Item->Contents.Count, DrawRequest);
         }
@@ -134,7 +134,7 @@ FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
 
 void SGHPlanetView::TryRoll(bool bPressed)
 {
-    if (Modes.Building() || Modes.BagOpen() || BlueprintControlsInput() || Walker->Mount().IsMounted() ||
+    if (Modes.Building() || Modes.BagOpen() || BlueprintControlsInput() || Walker->IsMounted() ||
         Walker->Health() <= 0)
     {
         Walk.bRollHeld = false;

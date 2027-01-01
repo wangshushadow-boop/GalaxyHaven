@@ -1,11 +1,11 @@
 #include "Building/GHBlueprintComponent.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Tests/PlanetNetworkChecks.h"
 #include "Inventory/GHStock.h"
 #include "BuildingNetworkChecks.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
-#include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
@@ -74,10 +74,8 @@ bool FGHStockGroupTest::RunTest(const FString& Scenario)
             !State->Planet().Structures().IsReady() || !State->Planet().Scene() || !State->Planet().Scene()->IsReady() ||
             !Book || !Bag || !Bag->GetSnapshot().Revision || !Pawn->GetCharacterMovement()->IsMovingOnGround())
             return false;
-        AGHPlanetCharacter* Other = nullptr;
-        for (auto* P : TActorRange<AGHPlanetCharacter>(World))
-            if (P->GetLocalRole() == ROLE_SimulatedProxy) Other = P;
-        if (!Other || !Other->GetPlayerState()) return false;
+        auto* Other = GH::Planet::RemotePlayer(World);
+        if (!Other) return false;
         const int32 Player = Pawn->GetPlayerState()->GetPlayerId();
         const int32 Peer = Other->GetPlayerState()->GetPlayerId();
         if (Player == Peer) return false;
@@ -85,7 +83,7 @@ bool FGHStockGroupTest::RunTest(const FString& Scenario)
         if (!bBuilder && Book->Handle().IsValid()) return Fail(TEXT("观察端收到私人设计"));
         if (Run->Pending)
         {
-            const auto& Reply = Pawn->Construction().GetBuildReply();
+            const auto& Reply = Pawn->Construction()->GetBuildReply();
             if (Reply.Operation != Run->Pending) return false;
             if (Reply.bReplay || Reply.Result != EPlacement::Ready || Reply.Revision != Run->Expected ||
                 Reply.PieceId != 1) return Fail(TEXT("专服回执或实例身份不符"),int32(Reply.Result));
@@ -234,7 +232,7 @@ bool FGHStockGroupTest::RunTest(const FString& Scenario)
             UE_LOG(LogTemp,Display,TEXT("StockPerf group_ray=%.17g_%.17g_%.17g_%.17g_%.17g_%.17g"),
                 Request.Eye.X,Request.Eye.Y,Request.Eye.Z,Request.Aim.X,Request.Aim.Y,Request.Aim.Z);
         }
-        Run->Pending = Pawn->Construction().SubmitBuild(Request);
+        Run->Pending = Pawn->Construction()->SubmitBuild(Request);
         Run->Expected = Rev+1;
         return Run->Pending ? false : Fail(TEXT("未提交"));
     }));

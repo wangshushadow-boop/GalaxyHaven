@@ -22,13 +22,7 @@ AGHPlanetCharacter::AGHPlanetCharacter(const FObjectInitializer& Initializer)
         .SetDefaultSubobjectClass<UGHCharacterMesh>(ACharacter::MeshComponentName))
 {
     Equipment = CreateDefaultSubobject<UGHEquipmentComponent>(TEXT("Equipment"));
-    RangedWeapons = CreateDefaultSubobject<UGHRangedComponent>(TEXT("RangedWeapons"));
     ActionState = CreateDefaultSubobject<UGHActions>(TEXT("Actions"));
-    Vehicle = CreateDefaultSubobject<UGHMountComponent>(TEXT("Mount"));
-    FlightPack = CreateDefaultSubobject<UGHAntiGravity>(TEXT("AntiGravity"));
-    ConstructionState = CreateDefaultSubobject<UGHConstructionComponent>(TEXT("Construction"));
-    Winch = CreateDefaultSubobject<UGHWinchComponent>(TEXT("Winch"));
-    Terrain = CreateDefaultSubobject<UGHTerrainToolComponent>(TEXT("TerrainTool"));
     Abilities = CreateDefaultSubobject<UAbilitySystemComponent>(TEXT("Abilities"));
     Abilities->SetIsReplicated(true);
     Abilities->SetReplicationMode(EGameplayEffectReplicationMode::Mixed);
@@ -44,6 +38,17 @@ AGHPlanetCharacter::AGHPlanetCharacter(const FObjectInitializer& Initializer)
     GetMesh()->SetRelativeLocationAndRotation(FVector(0,0,-90), FRotator(0,-90,0));
     Movement->GetNavAgentPropertiesRef().bCanCrouch = true;
     Movement->SetCrouchedHalfHeight(60.f);
+}
+
+AGHExplorerCharacter::AGHExplorerCharacter(const FObjectInitializer& Initializer)
+    : Super(Initializer)
+{
+    RangedWeapons = CreateDefaultSubobject<UGHRangedComponent>(TEXT("RangedWeapons"));
+    Vehicle = CreateDefaultSubobject<UGHMountComponent>(TEXT("Mount"));
+    FlightPack = CreateDefaultSubobject<UGHAntiGravity>(TEXT("AntiGravity"));
+    ConstructionState = CreateDefaultSubobject<UGHConstructionComponent>(TEXT("Construction"));
+    Winch = CreateDefaultSubobject<UGHWinchComponent>(TEXT("Winch"));
+    Terrain = CreateDefaultSubobject<UGHTerrainToolComponent>(TEXT("TerrainTool"));
 }
 
 bool AGHPlanetCharacter::HasGroundSupport(float Clearance) const
@@ -80,8 +85,8 @@ bool AGHPlanetCharacter::CanTakeOff() const
     const auto& Move = *GetCharacterMovement();
     return HasAuthority() && GetNetMode() == NM_DedicatedServer && IsPlayerControlled() &&
         GetController()->GetPawn() == this && Move.IsMovingOnGround() && !Move.bWantsToCrouch && !bIsCrouched &&
-        Actions().Allows(EGHMotion::Jump) && !Actions().HasMeleeWork() && !Ranged().DrawingBow() &&
-        !Ranged().Reloading() && !Hands().IsCarrying() && !WinchTool().State().A.Id && HasGroundSupport(6.f);
+        Actions().Allows(EGHMotion::Jump) && !Actions().HasMeleeWork() && !IsDrawingBow() &&
+        !IsReloading() && !Hands().IsCarrying() && (!Winch || !Winch->State().A.Id) && HasGroundSupport(6.f);
 }
 
 void AGHPlanetCharacter::SetSprinting(bool bSprint)
@@ -214,7 +219,7 @@ bool AGHPlanetCharacter::GetBackRoll(float Phase, float& Yaw, float& Progress) c
     return Read(CastChecked<UGHPlanetMovement>(GetCharacterMovement())->Step);
 }
 
-AGHPlanetCharacter* AGHPlanetCharacter::Land(APlayerController& Player, const UGHPlanetInstance& Instance,
+AGHExplorerCharacter* AGHExplorerCharacter::Land(APlayerController& Player, const UGHPlanetInstance& Instance,
     FVector FocusCm)
 {
     auto* World = Player.GetWorld();
@@ -222,7 +227,7 @@ AGHPlanetCharacter* AGHPlanetCharacter::Land(APlayerController& Player, const UG
     if (!World || World->GetNetMode() != NM_DedicatedServer || !Player.HasAuthority() || Instance.GetWorld() != World || !Field) return nullptr;
     const auto& Coordinates = Instance.Frame();
 
-    const auto* Capsule = GetDefault<AGHPlanetCharacter>()->GetCapsuleComponent();
+    const auto* Capsule = GetDefault<AGHExplorerCharacter>()->GetCapsuleComponent();
     const double Lift = Capsule->GetScaledCapsuleHalfHeight() + GH::Planet::GroundClearanceCm;
     const FCollisionQueryParams Query(SCENE_QUERY_STAT(HomeLanding), true);
     FActorSpawnParameters Params;
@@ -257,7 +262,7 @@ AGHPlanetCharacter* AGHPlanetCharacter::Land(APlayerController& Player, const UG
         const FVector Start = Hit.ImpactPoint + Up * Lift;
         const FRotator Facing = FRotationMatrix::MakeFromZX(Up, Forward).Rotator();
         if (!GH::Planet::CapsuleFits(*World, *Capsule, Start, Facing.Quaternion(), Query)) continue;
-        auto* Walker = World->SpawnActor<AGHPlanetCharacter>(Start, Facing, Params);
+        auto* Walker = World->SpawnActor<AGHExplorerCharacter>(Start, Facing, Params);
         if (!Walker) continue;
         Walker->GetCharacterMovement()->SetGravityDirection(Coordinates.GravityAt(Start));
         Player.Possess(Walker);
@@ -357,7 +362,7 @@ void AGHPlanetCharacter::ResetTraversal()
 void AGHPlanetCharacter::ResetInput(bool bSameOwner)
 {
     ResetTraversal();
-    Ranged().ResetControl(bSameOwner);
+    if (RangedWeapons) RangedWeapons->ResetControl(bSameOwner);
     ResetTools(bSameOwner);
 }
 
@@ -370,8 +375,8 @@ void AGHPlanetCharacter::ResetLife()
 
 void AGHPlanetCharacter::ResetTools(bool bSameOwner)
 {
-    Construction().ResetSession(bSameOwner);
-    TerrainTool().ResetSession(bSameOwner);
+    if (ConstructionState) ConstructionState->ResetSession(bSameOwner);
+    if (Terrain) Terrain->ResetSession(bSameOwner);
     FeedbackUntil = 0.;
     bRejected = false;
 }
@@ -383,7 +388,7 @@ void AGHPlanetCharacter::RebindPlayer()
     AdvanceControl();
     if (ShipPhase == EGHShipPhase::Flying) SetShipPhase(EGHShipPhase::Landing);
     Actions().Clear();
-    WinchTool().Release(TEXT("rebound"));
+    if (Winch) Winch->Release(TEXT("rebound"));
     ResetInput(true);
     Hands().ResetUse();
     RestoreLoadout(*GetController());
@@ -421,7 +426,7 @@ void AGHPlanetCharacter::OnRep_Controller()
         if (ControlId() && GetLocalRole() == ROLE_SimulatedProxy)
         {
             ControlEpoch = {};
-            Ranged().LoseControl();
+            if (RangedWeapons) RangedWeapons->LoseControl();
             Hands().LoseControl();
             ResetTools(false);
         }
@@ -440,7 +445,7 @@ void AGHPlanetCharacter::ServerPickUp_Implementation(const FGHActionEpoch& Epoch
     if (Result != EGHResult::Success) return ClientPickupFailed(Epoch, Result);
     // 销毁包裹时也可能触发新的操作，只打断发起拾取时的那次拉弓。
     if (!MatchesPickupDraw(DrawRequest)) return;
-    Ranged().CancelBow();
+    if (RangedWeapons) RangedWeapons->CancelBow();
     Hands().ShowGesture(EGHWorkGesture::Pickup);
 }
 
@@ -475,8 +480,8 @@ void AGHPlanetCharacter::UnPossessed()
     }
     ResetTools(true);
     Hands().ReleaseEquipment();
-    Ranged().SetArrowAvailability(false);
-    WinchTool().Release(TEXT("unpossessed"));
+    if (RangedWeapons) RangedWeapons->SetArrowAvailability(false);
+    if (Winch) Winch->Release(TEXT("unpossessed"));
     Super::UnPossessed();
 }
 

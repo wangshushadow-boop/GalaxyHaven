@@ -107,12 +107,12 @@ namespace GH::WildArchery
                 return false;
             }
             auto* Driver = bDriver ? Local : Peer;
-            const auto& Ranged = Driver->Ranged();
+            const auto& Ranged = *Driver->Ranged();
             const auto* Wild = Beast.Get();
             const int32 Hp = Wild->Health();
             const FVector Target = Wild->GetActorLocation();
             const double Range = FVector::Dist(Driver->GetActorLocation(), Target);
-            if (!bDriver && (Bag->ArrowCount() != 30 || Local->Ranged().BowShots()))
+            if (!bDriver && (Bag->ArrowCount() != 30 || Local->Ranged()->BowShots()))
                 return Fail(TEXT("误扣观察端弹药"));
             const int32 ShotLimit = bPoison ? 1 : 2;
             if (Ranged.BowShots() > ShotLimit || Wild->Encounter() != 1) return Fail(TEXT("重复发射或遭遇已切换"));

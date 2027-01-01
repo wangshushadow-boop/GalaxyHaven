@@ -280,7 +280,7 @@ bool FGHClientResourceRace::RunTest(const FString&)
             FTerrainBrush Brush(ETool::Dig);
             Brush.Tune(World);
             FHitResult Hit;
-            if (Pawn->TerrainTool().TraceBrush(Brush, Eye, Aim, Hit) != GH::Interaction::ESiteResult::Ready ||
+            if (Pawn->TerrainTool()->TraceBrush(Brush, Eye, Aim, Hit) != GH::Interaction::ESiteResult::Ready ||
                 (bTree ? State->Planet().Scene()->TreeId(Hit.GetComponent()) != Tree->Id :
                     !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface"))))
                 return Fail(TEXT("未命中预期的树干或树下地表"));
@@ -303,13 +303,13 @@ bool FGHClientResourceRace::RunTest(const FString&)
             if (!bPeerReady && Rev == Run->Round) return false;
             if (!bTree) Pawn->Hands().EquipEntry(EEntry::Tunnel);
             if (Pawn->HeldItem() != EGHHeldItem::Drill) return Fail(TEXT("钻机未就绪"));
-            Run->Operation = Pawn->TerrainTool().SubmitTerrain(Run->Request);
+            Run->Operation = Pawn->TerrainTool()->SubmitTerrain(Run->Request);
             if (!Run->Operation) return Fail(TEXT("未发出施工意图"));
             Run->Stage = EStage::Submitted;
             return false;
         }
 
-        const auto& Reply = Pawn->TerrainTool().GetTerrainReply();
+        const auto& Reply = Pawn->TerrainTool()->GetTerrainReply();
         if (Reply.Operation != Run->Operation || Rev == Run->Round) return false;
         const bool bWon = Reply.bSuccess;
         const int32 Delta = Stock.Revision - Run->Request.InventoryRevision;

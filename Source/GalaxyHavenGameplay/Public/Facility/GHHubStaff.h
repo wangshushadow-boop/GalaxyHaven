@@ -4,6 +4,7 @@
 #include "GHHubStaff.generated.h"
 
 class AGHFieldStation;
+class APawn;
 
 UENUM()
 enum class EGHHubService : uint8 { None, Guide, Quests, Skills, Shop, Flights, Homes };
@@ -20,6 +21,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHAttendant
 
     FVector At(double Height) const { return FVector(Offset.X, Offset.Y, Height); }
     FBox Bounds() const { return FBox::BuildAABB(At(85.), FVector(40., 35., 95.)); }
+    static const FGHAttendant* Nearest(TConstArrayView<FGHAttendant> Staff, FVector LocalPosition);
 };
 
 UCLASS(Config=Game)
@@ -29,6 +31,7 @@ class GALAXYHAVENGAMEPLAY_API UGHHubStaff final : public UObject
 public:
     virtual void PostInitProperties() override;
     static TConstArrayView<FGHAttendant> At(const AGHFieldStation& Station);
+    static const FGHAttendant* TalkTarget(const APawn& Actor);
     UPROPERTY(Config) TArray<FGHAttendant> Plaza;
     UPROPERTY(Config) TArray<FGHAttendant> Port;
 };

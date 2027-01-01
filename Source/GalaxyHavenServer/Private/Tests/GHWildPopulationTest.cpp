@@ -110,7 +110,7 @@ bool FGHWildPopulationTest::RunTest(const FString&)
             Coordinates.UpAt(Path[0]).Equals(Trail[0].GetSafeNormal(), 1.e-5) &&
             Coordinates.UpAt(Path.Last()).Equals(Trail.Last().GetSafeNormal(), 1.e-5))) return true;
         const FRotator StartPose = FRotationMatrix::MakeFromZ(Coordinates.UpAt(Path[0])).Rotator();
-        auto* Player = World->SpawnActor<AGHPlanetCharacter>(Path[0], StartPose);
+        auto* Player = World->SpawnActor<AGHExplorerCharacter>(Path[0], StartPose);
         auto* Controller = World->SpawnActor<APlayerController>();
         ON_SCOPE_EXIT
         {
@@ -435,7 +435,7 @@ bool FGHWildPopulationTest::RunTest(const FString&)
         if (!TestTrue(TEXT("空服重开未重抽名额、巢位或生命"), bReady && AI->Habitat.Get() == &Home && AI->IsCurrent(Scene) &&
             AI->Herd.Num() == 1 && AI->PlacementRound == 1 && AI->Herd[0].Home == Position &&
             AI->Herd[0].Rest && AI->Herd[0].Rest->Health == 7 && !AI->Herd[0].Beast.IsValid())) return true;
-        auto* Player = World->SpawnActor<AGHPlanetCharacter>(Position + FVector::ForwardVector * 600., FRotator::ZeroRotator);
+        auto* Player = World->SpawnActor<AGHExplorerCharacter>(Position + FVector::ForwardVector * 600., FRotator::ZeroRotator);
         auto* Controller = World->SpawnActor<APlayerController>();
         ON_SCOPE_EXIT
         {

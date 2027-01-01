@@ -6,7 +6,7 @@
 
 class AGHPlanetCharacter;
 
-// 每个角色自带一台折叠独轮车。网络移动仍归角色控制，只额外复制骑乘状态。
+// 选装的折叠独轮车。网络移动仍归角色控制，只额外复制骑乘状态。
 UCLASS(Config=Game)
 class GALAXYHAVENGAMEPLAY_API UGHMountComponent : public UActorComponent
 {

@@ -59,7 +59,7 @@ bool FGHDebugMovementTest::RunTest(const FString&)
     TestEqual(TEXT("晚加入且旧快照不回退"), Peer->Revision(P::Sprint), 2);
     TestEqual(TEXT("本机基线隔离"), Peer->Baseline(P::BaseFov), 100.);
     auto* Player = World->SpawnActor<APlayerController>();
-    auto* Pawn = World->SpawnActor<AGHPlanetCharacter>();
+    auto* Pawn = World->SpawnActor<AGHExplorerCharacter>();
     if (!TestTrue(TEXT("移动回包测试角色"), Player && Pawn)) return false;
     Player->Possess(Pawn);
     auto* Movement = CastChecked<UGHPlanetMovement>(Pawn->GetCharacterMovement());

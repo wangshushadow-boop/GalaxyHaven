@@ -134,8 +134,12 @@ bool FGHWorkBoardTest::RunTest(const FString&)
             {
                 auto* Walk = Worker->FindComponentByClass<UGHWorkApproach>();
                 if (!Walk) continue;
-                if (!TestTrue(TEXT("临时农工无控制器和玩家资产"), !Worker->GetController() &&
-                    !UGHInventoryComponent::ForPlayer(*Worker) && !Worker->HasSkill(3001))) return true;
+                if (!TestTrue(TEXT("正式派工只装配人形基础能力和工作行为"), !Worker->GetController() &&
+                    !UGHInventoryComponent::ForPlayer(*Worker) && !Worker->HasSkill(3001) &&
+                    !Worker->Ranged() && !Worker->Mount() && !Worker->AntiGravity() &&
+                    !Worker->Construction() && !Worker->WinchTool() && !Worker->TerrainTool() &&
+                    !Worker->IsCombatant() && Worker->Health() > 0 &&
+                    Worker->Actions().Allows(EGHMotion::Interact))) return true;
                 if (!TestTrue(TEXT("移动中等待同一请求，无提前扣料或开工"), Journey->HasPendingWork() &&
                     Walk->OnFinished.IsBound() && !Camp.IsOperating() && Order.Id == 1 &&
                     Bag.Revision == Run->Inventory + 4 && Bag.Quantity(Wood) == Run->InitialWood - 2)) return true;
@@ -276,7 +280,7 @@ bool FGHWorkBoardTest::RunTest(const FString&)
             Temporary->UnPossess();
             Temporary->Destroy();
             if (!TestTrue(TEXT("工人被短暂接管后释放，旧授权不能恢复"),
-                !First.GetController() && First.ControlId() != TempJob->WorkerEpoch.Control &&
+                !First.GetController() && First.ControlId() != TempJob->WorkerEpoch.Control && !TempJob->HasLiveWorker(World) &&
                 Execute(*TempWork) == R::Stale && Bag.Revision == Run->Inventory && !Workplace.Order.Id)) return true;
 
             const auto BeforeControl = Owner.Request(A::StartRecipe);

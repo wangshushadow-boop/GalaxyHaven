@@ -296,16 +296,17 @@ namespace GH::Planet
             return;
         }
 
-        const auto& Ranged = CastChecked<AGHPlanetCharacter>(Mesh.GetOwner())->Ranged();
+        const auto* Ranged = CastChecked<AGHPlanetCharacter>(Mesh.GetOwner())->Ranged();
+        if (!Ranged) return;
         const auto Read = [&Mesh](EGHParam Id){ return GH::Debug::Read(Mesh.GetWorld(),Id); };
-        const bool Drawing = Ranged.DrawingBow();
-        const float Charge = Ranged.BowCharge();
+        const bool Drawing = Ranged->DrawingBow();
+        const float Charge = Ranged->BowCharge();
         const float Snap = float(Read(EGHParam::BowSnap)*.01);
         const float Raised = FMath::SmoothStep(0.f,float(Read(EGHParam::BowRaise)*.01),Charge);
         // 点射松弦从当时的举弓进度接续，不能一帧跳到满蓄。右键保持时只回弹弓弦。
         const float Recovery = FMath::Lerp(Raised,1.f,Ease(0.f,Snap)) * (1.f-Ease(Snap,1.f));
-        const double Draw = FMath::Max(Ranged.BowSightWeight(),Drawing ? Raised : Input.bUsing ? Recovery : 0.f);
-        const FVector Aim = Mesh.GetComponentTransform().InverseTransformVectorNoScale(Ranged.BowPoseDirection());
+        const double Draw = FMath::Max(Ranged->BowSightWeight(),Drawing ? Raised : Input.bUsing ? Recovery : 0.f);
+        const FVector Aim = Mesh.GetComponentTransform().InverseTransformVectorNoScale(Ranged->BowPoseDirection());
         // 转身尚未跟上镜头时，限制上身侧转。按角度插值，避免反向向量相消后弓身翻转。
         const double Yaw = FMath::Clamp(FMath::Atan2(Aim.Dot(Side),Aim.Dot(Front)),-UE_HALF_PI,UE_HALF_PI);
         const FVector2D Angles(Yaw,FMath::Atan2(Aim.Z,Aim.Size2D()));
@@ -348,7 +349,7 @@ namespace GH::Planet
         const double Pull = Drawing || Input.bUsing ? Read(EGHParam::BowPull)*Charge : 0.;
         // 逻辑出箭点和模型搭箭点不重合。让搭在弦上的箭也指向准星选中的同一世界点。
         FVector ArrowAxis = Direction;
-        if (const FVector* Point = Ranged.BowSightPoint(); Draw > 0. && Point)
+        if (const FVector* Point = Ranged->BowSightPoint(); Draw > 0. && Point)
         {
             const FVector ToPoint = Mesh.GetComponentTransform().InverseTransformPosition(*Point) - Rest;
             // 贴墙或转身时目标可能已在握点后方，避免箭和拉弦手翻向身体。
@@ -383,7 +384,7 @@ namespace GH::Planet
         Stretch(Lower,-84.);
         if (!Arrow) return;
         Arrow->SetRelativeLocationAndRotation(Nock,FRotationMatrix::MakeFromXZ(ArrowAxis,Up).ToQuat());
-        Arrow->SetVisibility(!Input.bUsing && Ranged.ArrowReady());
+        Arrow->SetVisibility(!Input.bUsing && Ranged->ArrowReady());
     }
 
     void FToolPose::TraceBlade(USkeletalMeshComponent& Mesh, const TArray<FTransform>& Pose,

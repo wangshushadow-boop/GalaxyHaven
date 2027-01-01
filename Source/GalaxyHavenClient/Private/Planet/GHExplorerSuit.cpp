@@ -6,7 +6,6 @@
 #include "Animation/GHAnimLibrary.h"
 #include "Animation/GHCombatPose.h"
 #include "Animation/GHLimb.h"
-#include "Mount/GHMountComponent.h"
 #include "Planet/GHToolPose.h"
 #include "Planet/GHSwordContact.h"
 #include "Debug/GHDebug.h"
@@ -153,7 +152,7 @@ namespace GH::Planet
             }
 
             void ApplyGun(USkeletalMeshComponent& Body, TArray<FTransform>& Pose, const AGHPlanetCharacter& Pawn,
-                const Animation::FPoseInput& Input, Animation::FPoseTrace& Trace)
+                const UGHRangedComponent& Weapon, const Animation::FPoseInput& Input, Animation::FPoseTrace& Trace)
             {
                 using namespace GH::Animation;
                 const auto* Gun = HeldGun(Pawn);
@@ -162,9 +161,9 @@ namespace GH::Planet
                     Trace.Reason = TEXT("GunStyle");
                     return;
                 }
-                const bool Reload = Pawn.Ranged().Reloading();
+                const bool Reload = Weapon.Reloading();
                 const bool Fire = Input.bUsing && !Reload;
-                const FVector Sight = Pawn.Ranged().GunSight();
+                const FVector Sight = Weapon.GunSight();
                 Raise = FMath::FInterpTo(Raise, !Sight.IsNearlyZero() && !Reload ? 1.f : 0.f, Input.Delta, 16.f);
                 const float Time = Body.GetWorld()->GetTimeSeconds();
                 const auto Play = [&](FName Clip, float Weight, FQuat Turn, bool bLoop)
@@ -179,7 +178,7 @@ namespace GH::Planet
                     else Trace.Reason = TEXT("GunClip");
                 };
                 // 绕腰部抬枪，肩膀和双臂一起后收，保留原片两手相对枪身的握点。
-                const FVector Direction = Fire ? (Input.Target-Pawn.Ranged().ShotOrigin()).GetSafeNormal() : Sight;
+                const FVector Direction = Fire ? (Input.Target-Weapon.ShotOrigin()).GetSafeNormal() : Sight;
                 const FVector Local = Body.GetComponentTransform().InverseTransformVectorNoScale(Direction);
                 const double Yaw = FMath::Clamp(FMath::Atan2(-Local.X,Local.Y),-1.2,1.2);
                 const double Pitch = FMath::Clamp(FMath::Asin(Local.Z),-1.05,1.05);
@@ -212,13 +211,14 @@ namespace GH::Planet
                 Input.Health = Pawn->Health();
                 const auto Travel = Pawn->GetTraversal(&Input.TravelPhase);
                 if (Input.Health <= 0) Input.Base = EBase::Down;
-                else if (Pawn->Mount().IsMounted() || Pawn->IsPiloting()) Input.Base = EBase::Mounted;
+                else if (Pawn->IsMounted() || Pawn->IsPiloting()) Input.Base = EBase::Mounted;
                 else if (Travel == EGHTraversal::Roll) Input.Base = EBase::Roll;
                 else if (Travel == EGHTraversal::Slide) Input.Base = EBase::Slide;
                 else if (Travel == EGHTraversal::Climb) Input.Base = EBase::Climb;
                 Input.Item = Hands.HeldItem();
-                Input.bUsing = GH::Planet::IsRanged(Input.Item)
-                    ? Pawn->Ranged().GetUse(Input.ToolPhase, Input.Target)
+                const auto* Ranged = GH::Planet::IsRanged(Input.Item) ? Pawn->Ranged() : nullptr;
+                Input.bUsing = Ranged
+                    ? Ranged->GetUse(Input.ToolPhase, Input.Target)
                     : Hands.GetUse(Input.ToolPhase, Input.Target);
                 Input.bCarrying = Hands.IsCarrying();
                 Input.Gesture = Hands.GetGesture(Input.GestureAge);
@@ -269,7 +269,7 @@ namespace GH::Planet
                 Combat.Apply(Body,Pose,Input,Plan,Library,Trace);
                 if (Input.Item == EGHHeldItem::Firearm)
                 {
-                    if (Plan.bEquipment) ApplyGun(Body,Pose,*Pawn,Input,Trace);
+                    if (Plan.bEquipment && Ranged) ApplyGun(Body,Pose,*Pawn,*Ranged,Input,Trace);
                 }
                 else if (Input.Item == EGHHeldItem::Sword || Input.Item == EGHHeldItem::Bow ||
                     (Plan.bEquipment && Input.Item != EGHHeldItem::Empty))

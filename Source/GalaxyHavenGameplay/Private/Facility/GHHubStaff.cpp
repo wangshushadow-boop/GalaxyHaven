@@ -1,6 +1,7 @@
 #include "Facility/GHHubStaff.h"
 #include "Facility/GHFieldStation.h"
 #include "Planet/GHPlanetCatalog.h"
+#include "GameFramework/Pawn.h"
 
 void UGHHubStaff::PostInitProperties()
 {
@@ -39,4 +40,36 @@ TConstArrayView<FGHAttendant> UGHHubStaff::At(const AGHFieldStation& Station)
     if (Station.Site() == EGHStationSite::Service) return Staff->Plaza;
     if (Station.Site() == EGHStationSite::Port) return Staff->Port;
     return {};
+}
+
+const FGHAttendant* FGHAttendant::Nearest(TConstArrayView<FGHAttendant> Staff, FVector LocalPosition)
+{
+    const FGHAttendant* Selected = nullptr;
+    double Best = FMath::Square(145.);
+    for (const auto& Person : Staff)
+    {
+        const double D = FVector::DistSquared(LocalPosition, Person.At(95.));
+        if (D < Best || (D == Best && (!Selected || Person.Id < Selected->Id)))
+        {
+            Best = D;
+            Selected = &Person;
+        }
+    }
+    return Selected;
+}
+
+const FGHAttendant* UGHHubStaff::TalkTarget(const APawn& Actor)
+{
+    const auto* World = Actor.GetWorld();
+    if (!World || GH::Planet::Role(*World) != EGHPlanetRole::Hub) return nullptr;
+    for (auto Site : {EGHStationSite::Service, EGHStationSite::Port})
+    {
+        const auto* Station = AGHFieldStation::StationAt(*World, Site);
+        if (!Station) continue;
+        const auto Local = Station->GetActorTransform().InverseTransformPosition(Actor.GetActorLocation());
+        // 对话距离只缩小选择范围。所有服务仍按所在站点的半径、区域和视线判断。
+        if (const auto* Person = FGHAttendant::Nearest(At(*Station), Local))
+            return Station->InReach(Actor) ? Person : nullptr;
+    }
+    return nullptr;
 }

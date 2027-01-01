@@ -1,6 +1,7 @@
 #include "Planet/GHWildBeast.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Tests/PlanetNetworkChecks.h"
 #include "Components/DynamicMeshComponent.h"
 #include "Debug/GHDebug.h"
 #include "Engine/Engine.h"
@@ -93,10 +94,7 @@ namespace GH::WildlifeTests
                 Seen = MoveTemp(Current);
                 Stable = 0;
             }
-            bool bPeer = false;
-            for (auto* Walker : TActorRange<AGHPlanetCharacter>(World))
-                if (Walker->GetLocalRole() == ROLE_SimulatedProxy) bPeer = true;
-            if (!bPeer)
+            if (!GH::Planet::RemotePlayer(World))
             {
                 Stable = 0;
                 return Samples ? Fail(TEXT("采样期间另一端离开")) : false;

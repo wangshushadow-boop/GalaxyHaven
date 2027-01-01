@@ -36,7 +36,7 @@ bool FGHSkillGrantTest::RunTest(const FString&)
 
         auto* PC = World->SpawnActor<AGHInventoryPlayerController>();
         auto* Other = World->SpawnActor<APlayerController>();
-        auto* Pawn = World->SpawnActor<AGHPlanetCharacter>(Origin, FRotator::ZeroRotator);
+        auto* Pawn = World->SpawnActor<AGHExplorerCharacter>(Origin, FRotator::ZeroRotator);
         auto* Camp = World->SpawnActor<AGHFieldStation>(Origin + FVector(135, 0, -95), FRotator::ZeroRotator);
         AGHPlanetCharacter* Replacement = nullptr;
         ON_SCOPE_EXIT
@@ -53,7 +53,8 @@ bool FGHSkillGrantTest::RunTest(const FString&)
         {
             return UGHInventoryComponent::ForPlayer(Actor) == Bag &&
                 Bag->WearChanged.IsBoundToObject(&Actor.Hands()) &&
-                Bag->ArrowAvailabilityChanged.IsBoundToObject(&Actor.Ranged()) &&
+                (Actor.Ranged() ? Bag->ArrowAvailabilityChanged.IsBoundToObject(Actor.Ranged()) :
+                    !Bag->ArrowAvailabilityChanged.IsBound()) &&
                 Actor.Hands().Worn() == Bag->GetSnapshot().Layout.Worn();
         };
         FGHSessionSnapshot Saved;
@@ -167,7 +168,8 @@ bool FGHSkillGrantTest::RunTest(const FString&)
         Replacement = World->SpawnActor<AGHPlanetCharacter>(Origin + FVector(0, 150, 0), FRotator::ZeroRotator);
         if (!TestNotNull(TEXT("创建新角色"), Replacement)) return false;
         PC->Possess(Replacement);
-        if (!TestTrue(TEXT("换角只恢复技能簿内的能力，不重复扣费"), PC->GetPawn() == Replacement &&
+        if (!TestTrue(TEXT("换到轻装角色只绑定穿戴，恢复技能簿且不重复扣费"), PC->GetPawn() == Replacement &&
+            !Replacement->Ranged() && BoundTo(*Replacement) && !Replacement->IsDrawingBow() &&
             Replacement->HasSkill(Prospecting) && !Replacement->KnowsDash(Prospecting) &&
             !Replacement->TryDash(FGHActorAuthority(*Replacement), *Catalog.Find(Prospecting)) &&
             Replacement->KnowsDash(LightStep) && !Replacement->HasSkill(3003) &&

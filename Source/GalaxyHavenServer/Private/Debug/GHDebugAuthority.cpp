@@ -299,9 +299,9 @@ namespace GH::Debug
         auto* Operator = Match->SpawnActor<APlayerController>();
         auto* Target = Match->SpawnActor<APlayerController>();
         const auto Coordinates = GH::Planet::FrameFor(Match);
-        auto* Pawn = Match->SpawnActor<AGHPlanetCharacter>(Coordinates.ToWorld(FVector(0,0,300)),
+        auto* Pawn = Match->SpawnActor<AGHExplorerCharacter>(Coordinates.ToWorld(FVector(0,0,300)),
             FRotator::ZeroRotator);
-        auto* Host = Match->SpawnActor<AGHPlanetCharacter>(Coordinates.ToWorld(FVector(4,0,300)),
+        auto* Host = Match->SpawnActor<AGHExplorerCharacter>(Coordinates.ToWorld(FVector(4,0,300)),
             FRotator::ZeroRotator);
         FGHDebugCommands Commands;
         ON_SCOPE_EXIT

@@ -50,12 +50,12 @@ bool FGHDebugCombatTest::RunTest(const FString&)
         const auto* Pistol = GH::Pack::FindRanged(Entry(TEXT("Pistol")));
         const auto* LongPistol = GH::Pack::FindRanged(Entry(TEXT("LongPistol")));
         const auto* Bow = GH::Pack::FindRanged(EEntry::Bow);
-        auto* Owner = World->SpawnActor<AGHPlanetCharacter>();
+        auto* Owner = World->SpawnActor<AGHExplorerCharacter>();
         if (TestTrue(TEXT("武器目录与测试角色齐备"), Rifle && Pistol && LongPistol && Bow && Owner &&
             Rifle->MagazineIndex >= 0 && Rifle->MagazineIndex < GH::Pack::MagazineCount()))
         {
             auto& Equipment = Owner->Hands();
-            auto& Ranged = Owner->Ranged();
+            auto& Ranged = *Owner->Ranged();
             Equipment.State.Entry = uint8(RifleEntry);
             Equipment.OnRep_State({});
             TestTrue(TEXT("仅同步步枪编号即可确定手持动作"), Equipment.HeldItem() == EGHHeldItem::Firearm);

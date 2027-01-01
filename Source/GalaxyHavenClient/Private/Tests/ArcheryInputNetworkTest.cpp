@@ -99,8 +99,8 @@ namespace GH::ArcheryInput
             auto* Beast = Camp->Beast.Get();
             if (!IsValid(Beast)) return false;
             auto* Driver = bDriver ? Local : Peer;
-            const auto& Ranged = Driver->Ranged();
-            const bool Riding = Driver->Mount().IsMounted();
+            const auto& Ranged = *Driver->Ranged();
+            const bool Riding = Driver->IsMounted();
             const double Speed = Driver->GetVelocity().Size();
             const auto* Arrow = Driver->FindComponentByTag<UMeshComponent>(TEXT("NockedArrow"));
             if (Riding && Ranged.DrawingBow() && Arrow && Arrow->IsVisible())

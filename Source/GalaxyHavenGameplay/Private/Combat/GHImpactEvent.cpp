@@ -2,7 +2,6 @@
 #include "Action/GHActions.h"
 #include "Combat/GHCombatTarget.h"
 #include "Planet/GHPlanetCharacter.h"
-#include <gametools/combat/strike.hpp>
 
 UGHActions::FOnImpact UGHActions::Impact;
 
@@ -27,13 +26,6 @@ FGHImpactEvent FGHImpactEvent::Contact(AGHPlanetCharacter& Pawn, const AActor& O
     Event.LocalPoint = Transform.InverseTransformPosition(Position);
     Event.Normal = Direction.GetSafeNormal(UE_SMALL_NUMBER, Pawn.GetActorForwardVector());
     return Event;
-}
-
-void FGHImpactEvent::Damage(const gametools::combat::StrikeResult& Result)
-{
-    Applied = Result.applied;
-    Absorbed = Result.absorbed;
-    bDowned = Result.downed_now;
 }
 
 void UGHActions::PublishImpact(FGHImpactEvent Event)

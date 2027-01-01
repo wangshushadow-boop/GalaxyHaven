@@ -60,7 +60,7 @@ void SGHPlanetView::SetBuildAction(TOptional<EGHBuildAction> Action, TOptional<F
 
 FReply SGHPlanetView::SelectAction(EGHBuildAction Action, bool bKeepBagOpen)
 {
-    if (!CanBuild()) return FReply::Handled();
+    if (!CanBuild() || (Action == EGHBuildAction::Winch && !Walker->WinchTool())) return FReply::Handled();
     SetBuildAction(Action);
     if (bKeepBagOpen) return FReply::Handled();
     if (Modes.BagOpen()) return CloseForTool(UsesLookCamera());
@@ -70,12 +70,12 @@ FReply SGHPlanetView::SelectAction(EGHBuildAction Action, bool bKeepBagOpen)
 
 FReply SGHPlanetView::ControlWinch(EGHBuildAction Action)
 {
-    if (!CanBuild() || Modes.Action() != EGHBuildAction::Winch) return FReply::Handled();
-    const auto& Winch = Walker->WinchTool().State();
+    if (!CanBuild() || !Walker->WinchTool() || Modes.Action() != EGHBuildAction::Winch) return FReply::Handled();
+    const auto& Winch = Walker->WinchTool()->State();
     if (Winch.A.Id && (Action == EGHBuildAction::Release || Winch.B.Id))
     {
         PointerInput.CancelClick();
-        Walker->Construction().SubmitWinchControl(Action);
+        Walker->Construction()->SubmitWinchControl(Action);
         ClearBuildPreview();
     }
     return FReply::Handled();
@@ -183,7 +183,7 @@ int32 SGHPlanetView::SubmitPlacement(const FGHBuildRequest& Request)
 
 GH::Building::FConstructionTarget SGHPlanetView::BuildTarget(bool bPassive)
 {
-    return {Construction, BuildFocus, *Walker.Get(), Camera, *Preferences, Buildings,
+    return {Construction, BuildFocus, *Walker.Get(), *Walker->Construction(), Camera, *Preferences, Buildings,
         BrushHint, bPassive, BlockGun.Shell()};
 }
 
@@ -198,15 +198,15 @@ void SGHPlanetView::ClearBuildPreview()
 FReply SGHPlanetView::SampleConstruction()
 {
     using namespace GH::Building;
-    if (!Walker.IsValid() || Construction.Draft().Stroke || EntryDrag().Pulling() || PointerInput.IsPressed() ||
+    if (!Walker.IsValid() || !Walker->Construction() || Construction.Draft().Stroke || EntryDrag().Pulling() || PointerInput.IsPressed() ||
         (BlueprintActive() && (!Blueprints->Quick() || Blueprints->Held()))) return FReply::Handled();
     FVector Eye, Aim;
     FHitResult Hit;
     auto* World = Walker->GetWorld();
     const auto* State = World->GetGameState<AGHGalaxyGameState>();
-    const auto Area = Walker->Construction().GetBuildArea();
+    const auto Area = Walker->Construction()->GetBuildArea();
     if (!State || !State->Planet().Structures().IsReady() || !AimRay(AimPoint(), Eye, Aim)) return FReply::Handled();
-    const auto Ray = Walker->Construction().TracePlacement(Eye,Aim,Hit);
+    const auto Ray = Walker->Construction()->TracePlacement(Eye,Aim,Hit);
     if (Ray == EPlacement::Pending || Ray == EPlacement::Obstructed) return SelectUnavailable(BuildText::Reason(Ray));
     if (Ray != EPlacement::Ready && Ray != EPlacement::TooFar) return FReply::Handled();
     const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent());
@@ -233,7 +233,7 @@ FReply SGHPlanetView::SampleConstruction()
 FReply SGHPlanetView::BeginConstruction()
 {
     using namespace GH::Building;
-    if (!Walker.IsValid() || !Camera.Active() || Placements.Pending())
+    if (!Walker.IsValid() || !Walker->Construction() || !Camera.Active() || Placements.Pending())
         return FReply::Handled();
     if (Construction.Draft().Frozen) return ConfirmStock();
     if (Modes.Placing() && Construction.Alignment.Mode() == EGHBuildPattern::Span)

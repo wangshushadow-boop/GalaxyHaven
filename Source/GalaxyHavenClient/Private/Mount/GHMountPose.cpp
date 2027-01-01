@@ -39,7 +39,7 @@ namespace GH::Mount
     bool ApplyPose(USkeletalMeshComponent& Body, TArray<FTransform>& Pose)
     {
         auto* Player = Cast<AGHPlanetCharacter>(Body.GetOwner());
-        if (!Player || (!Player->Mount().IsMounted() && !Player->IsPiloting()) || !Body.GetSkeletalMeshAsset()) return false;
+        if (!Player || (!Player->IsMounted() && !Player->IsPiloting()) || !Body.GetSkeletalMeshAsset()) return false;
 
         const double Speed = Player->GetVelocity().Dot(Player->GetActorForwardVector());
         if (auto* Wheel = Player->FindComponentByTag<UDynamicMeshComponent>(TEXT("MountWheel")); Wheel && Wheel->IsVisible())

@@ -20,7 +20,6 @@ public:
     static constexpr double BodyHeight = 85.;
     const FGHMonsterDefinition* Definition() const;
     int32 MonsterId() const { return DefinitionId; }
-    int32 HealthLimit() const { return LifeHealth; }
     TOptional<EGHWildChoice> ChooseTactic(const FGHWildChoiceInput& Input);
     virtual void TryApplyMeleeReaction(const AGHPlanetCharacter& Attacker, const FGHMeleeControl& Rules) override;
     virtual double MeleeRadius(const FGHMeleeShape& Shape) const override;
@@ -63,6 +62,7 @@ private:
     FOnWindupEnded WindupEnded;
     // 仅在索敌或换人时传入目标。客户端只需要看向谁，专服还锁定当时的控制和生命代次。
     void SetPhase(EGHWildPhase Next, AGHPlanetCharacter* NewTarget = nullptr);
+    bool RecoverAtHome(double Now);
     UPROPERTY(Replicated) EGHWildPhase CurrentPhase = EGHWildPhase::Roam;
     UPROPERTY(Replicated) TObjectPtr<AGHPlanetCharacter> Focus;
     FGHActionEpoch FocusEpoch;
@@ -91,7 +91,6 @@ private:
     double AttackRange = 0.;
     int32 AttackPower = 0;
     bool bResolvingBite = false;
-    UPROPERTY(Replicated) int32 LifeHealth = 0;
     UPROPERTY(Replicated) int32 DefinitionId = 0;
     UPROPERTY(Replicated)
     uint8 Number = 0;

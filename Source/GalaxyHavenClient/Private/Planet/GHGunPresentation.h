@@ -65,7 +65,8 @@ namespace GH::Planet
     {
         float Phase;
         FVector Target;
-        if (Pawn.HeldItem()!=EGHHeldItem::Firearm || Pawn.Ranged().Reloading() || !Pawn.Ranged().GetUse(Phase,Target)) return {};
+        const auto* GunState = Pawn.Ranged();
+        if (!GunState || Pawn.HeldItem()!=EGHHeldItem::Firearm || GunState->Reloading() || !GunState->GetUse(Phase,Target)) return {};
         const auto* Gun = HeldGun(Pawn);
         return Gun ? Gun->Recoil(Phase) : FGunRecoil{};
     }

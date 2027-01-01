@@ -3,7 +3,8 @@
 #include "Building/GHBuildRequest.h"
 #include "Building/GHPartShape.h"
 
-class AGHPlanetCharacter;
+class AActor;
+namespace GH::Interaction { struct FSiteArea; }
 
 namespace GH::Building { class FBuildingGrid; struct FPendingParts; struct FGripFrame; struct FConstructionPlan; }
 namespace GH::Building::Blueprint { struct FNeighborhood; }
@@ -57,7 +58,8 @@ namespace GH::Building::Module
     EPlacement Fit(const FPiece& Host, FVector Point, FVector Normal, int32 Turns, FPiece& Part,
         FGHGrip Grip = {}, FQuat Twist = FQuat::Identity, FGripFrame* Match = nullptr,
         TConstArrayView<FPiece> Scene = {}, const FBuildingGrid* Grid = nullptr);
-    EPlacement Preview(const AGHPlanetCharacter& Pawn, const TArray<FPiece>& Parts, const FHitResult& Hit,
+    EPlacement Preview(const AActor& Builder, const Interaction::FSiteArea& Area,
+        const TArray<FPiece>& Parts, const FHitResult& Hit,
         FGHPartSpec Spec, FPiece& Part, FGHBuildRequest& Request, EPlacement Prerequisite,
         const FBuildingGrid* Grid, FConstructionPlan& Plan, const FQuat* Heading);
 }

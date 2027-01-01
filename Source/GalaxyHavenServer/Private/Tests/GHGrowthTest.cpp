@@ -46,7 +46,7 @@ bool FGHGrowthTest::RunTest(const FString&)
             auto* PC = World->SpawnActor<APlayerController>();
             const auto Foot = Counter->GetActorLocation() + Counter->GetActorUpVector() * 110. +
                 Counter->GetActorRightVector() * (&User == &Users[0] ? -150. : 150.);
-            User.Pawn = World->SpawnActor<AGHPlanetCharacter>(Foot, Counter->GetActorRotation());
+            User.Pawn = World->SpawnActor<AGHExplorerCharacter>(Foot, Counter->GetActorRotation());
             Actors.Add(User.Pawn);
             Actors.Add(PC);
             if (!TestTrue(TEXT("创建两名独立玩家"), User.Pawn && PC)) return false;

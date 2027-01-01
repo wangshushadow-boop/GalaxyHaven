@@ -43,7 +43,7 @@ bool FGHPlanetProtectionTest::RunTest(const FString&)
             !Error.IsEmpty() && !bCharged && Planet.Revision() == Revision);
 
         auto* PC = World->SpawnActor<APlayerController>();
-        auto* Pawn = World->SpawnActor<AGHPlanetCharacter>(Center + Sites.Plateau.GetSafeNormal() * 350., FRotator::ZeroRotator);
+        auto* Pawn = World->SpawnActor<AGHExplorerCharacter>(Center + Sites.Plateau.GetSafeNormal() * 350., FRotator::ZeroRotator);
         ON_SCOPE_EXIT
         {
             if (IsValid(Pawn)) Pawn->Destroy();
@@ -73,7 +73,7 @@ bool FGHPlanetProtectionTest::RunTest(const FString&)
                 Status && *Status == GH::Building::EPlacement::PlanetRestricted);
         }
         Build.Action = EGHBuildAction::Release;
-        Build.WinchSerial = Pawn->WinchTool().State().Serial;
+        Build.WinchSerial = Pawn->WinchTool()->State().Serial;
         const auto Release = FGHBuildAuthority::Submit(Builder, Build, Piece);
         TestTrue(TEXT("解除绞盘不受禁建影响，空绞盘仍按无效请求处理"),
             Release && *Release == GH::Building::EPlacement::Invalid && !Piece && Bag->GetSnapshot().Revision == Stock);

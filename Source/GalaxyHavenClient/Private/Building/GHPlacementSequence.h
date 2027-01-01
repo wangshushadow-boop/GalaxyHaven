@@ -17,7 +17,7 @@ namespace GH::Building
 
         static bool InCoverage(const AGHPlanetCharacter& Pawn, const FGHBuildRequest& Request);
         int32 Submit(AGHPlanetCharacter& Pawn, const FGHBuildRequest& Request);
-        void Update(AGHPlanetCharacter& Pawn, APlayerController* Player);
+        void Update(const AGHPlanetCharacter& Pawn, APlayerController* Player);
         int32 Pending() const { return Phase == EStatus::Finished ? 0 : Id; }
         EStatus Status(int32 Operation, FObjectKey Character) const
         {

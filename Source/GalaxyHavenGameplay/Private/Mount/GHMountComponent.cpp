@@ -106,6 +106,6 @@ void UGHMountComponent::ForceDismount()
 void UGHMountComponent::OnRep_Mounted()
 {
     auto& Rider = *CastChecked<AGHPlanetCharacter>(GetOwner());
-    if (Rider.IsLocallyControlled()) Rider.Ranged().CancelBow();
+    if (Rider.IsLocallyControlled() && Rider.Ranged()) Rider.Ranged()->CancelBow();
     Changed.Broadcast(Rider, bMounted);
 }

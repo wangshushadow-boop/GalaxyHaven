@@ -105,7 +105,7 @@ AGHPlanetCharacter* AGHHomeScene::Land(APlayerController& Player)
     }
     const auto Center = LandingCenter(Player);
     if (!Center || !AGHFieldStation::Ready(*GetWorld())) return nullptr;
-    auto* Walker = AGHPlanetCharacter::Land(Player, State->Planet(), *Center);
+    auto* Walker = AGHExplorerCharacter::Land(Player, State->Planet(), *Center);
     if (Walker)
     {
         // 大厅可一直有人在线，往返旅客的旧角色不等场景关闭才清理。

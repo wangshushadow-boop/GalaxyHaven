@@ -1,9 +1,9 @@
 #include "Abilities/GHSkillCatalog.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Tests/PlanetNetworkChecks.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
-#include "EngineUtils.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -96,9 +96,7 @@ namespace GH::SkillVariantTests
             const auto& J = Player->State();
             const auto& Catalog = State->Catalogs().Skills();
             if (!Catalog.Version || !Bag.Revision || !Bag.Layout.Version || !State->Catalogs().Offers().Shops.Version) return false;
-            AGHPlanetCharacter* Peer = nullptr;
-            for (auto* Other : TActorRange<AGHPlanetCharacter>(World))
-                if (Other->GetLocalRole() == ROLE_SimulatedProxy) Peer = Other;
+            auto* Peer = GH::Planet::RemotePlayer(World);
             if (!Step)
             {
                 if (!Peer || !Pawn->GetCharacterMovement()->IsMovingOnGround() || !Pair.Ready(*Pawn, *Peer, !bObserver))

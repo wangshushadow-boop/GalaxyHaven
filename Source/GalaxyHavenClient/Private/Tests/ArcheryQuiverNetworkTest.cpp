@@ -70,8 +70,8 @@ namespace GH::QuiverTests
             auto* Peer = Partner.Get();
             if (!Peer) return Fail(TEXT("同伴离开"));
             auto* Rider = bDriver ? Local : Peer;
-            const auto& Ranged = Rider->Ranged();
-            const auto& Seat = Rider->Mount();
+            const auto& Ranged = *Rider->Ranged();
+            const auto& Seat = *Rider->Mount();
             const auto* Arrow = Rider->FindComponentByTag<UMeshComponent>(TEXT("NockedArrow"));
             const int32 Arrows = Bag->ArrowCount();
             if (Ranged.BowShots()>1) return Fail(TEXT("取消后多射"));
@@ -108,7 +108,7 @@ namespace GH::QuiverTests
                     if (Arrows!=1 || !Parcel) return false;
                     if (!Mouse(EKeys::LeftMouseButton,true) || !Ranged.DrawingBow()) return Fail(TEXT("无法开始拉弓"));
                     const int32 LastDraw = Ranged.BowRequest();
-                    Local->Ranged().CancelBow();
+                    Local->Ranged()->CancelBow();
                     Mouse(EKeys::LeftMouseButton,false);
                     if (!Mouse(EKeys::LeftMouseButton,true) || !Ranged.DrawingBow() || Ranged.BowRequest() == LastDraw)
                         return Fail(TEXT("无法重新拉弓"));

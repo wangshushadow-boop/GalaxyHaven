@@ -2,7 +2,6 @@
 #include "Planet/GHPlanetCatalog.h"
 #include "GameFramework/PlayerController.h"
 #include "Inventory/GHInventoryComponent.h"
-#include "Journey/GHCampView.h"
 #include "Journey/GHCampActions.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/SNullWidget.h"
@@ -122,29 +121,36 @@ FReply SGHPlanetView::ToggleBag(GH::Pack::EPage Page)
     return Reply;
 }
 
-FReply SGHPlanetView::ToggleCamp()
+FReply SGHPlanetView::ToggleCamp(bool bTalk)
 {
-    return Modes.CampOpen() ? ClosePanel() : OpenCamp(EGHHubService::None);
-}
-
-FReply SGHPlanetView::OpenCamp(EGHHubService Service)
-{
-    if (!CanSwitchPanel() || Modes.PanelOpen() || !Player.IsValid()) return FReply::Handled();
-    auto* Journey = Player->FindComponentByClass<UGHJourney>();
-    if (!Journey || !Walker.IsValid() || !WalkerEpoch.Matches(*Walker.Get())) return FReply::Handled();
-    const GH::Camp::FVisit Visit{Journey, FGHActorIntent(*Walker.Get())};
-    if (!Visit.Resolve()) return FReply::Handled();
-    if (!AGHFieldStation::Nearby(*Walker.Get()))
+    if (Modes.CampOpen()) return ClosePanel();
+    if (!CanSwitchPanel() || Modes.PanelOpen() || !Walker.IsValid() || !WalkerEpoch.Matches(*Walker.Get()))
+        return FReply::Handled();
+    const FGHActorIntent Actor(*Walker.Get());
+    // E 重新选择可交谈对象，J 直接查询公共站或训练场。视线检测可能触发场景回调。
+    const auto* Person = bTalk ? UGHHubStaff::TalkTarget(*Walker.Get()) : nullptr;
+    const bool bNear = bTalk ? Person != nullptr : AGHFieldStation::Nearby(*Walker.Get()) != nullptr;
+    auto* Pawn = Actor.Resolve(Player.Get());
+    if (!Pawn) return FReply::Handled();
+    if (!bNear)
     {
-        Walker->ShowToolFeedback(false, GH::Planet::Role(*Walker->GetWorld()) == EGHPlanetRole::Resource ?
-            INVTEXT("请靠近服务站或训练场，并避开遮挡") : INVTEXT("请靠近公共服务站，并避开遮挡"), 1.5);
+        const auto Hint = GH::Planet::Role(*Pawn->GetWorld()) == EGHPlanetRole::Resource ?
+            INVTEXT("请靠近服务站或训练场，并避开遮挡") : INVTEXT("请靠近公共服务站，并避开遮挡");
+        Pawn->ShowToolFeedback(false, bTalk ? INVTEXT("请靠近服务人员并避开遮挡") : Hint, 1.5);
         return FReply::Handled();
     }
+    const auto Service = Person ? Person->Service : EGHHubService::None;
+    if (Service == EGHHubService::Flights || Service == EGHHubService::Homes)
+        return LeaveHome(Service == EGHHubService::Homes);
+
+    auto* Journey = Player->FindComponentByClass<UGHJourney>();
+    const GH::Camp::FVisit Visit{Journey, Actor};
+    if (!Visit.Resolve()) return FReply::Handled();
     CampService = Service;
     CampPage = ECampPage::Services;
     CampPanel->SetContent(BuildCampPanel(Visit));
     OpenPanel(FSurfaceInteraction::EPanel::Camp);
-    if (!IsValid(Journey->State().Camp) && Visit.Resolve()) Journey->Send(EGHAction::Open);
+    if (Visit.Resolve() && !IsValid(Journey->State().Camp)) Journey->Send(EGHAction::Open);
     return MouseLook(false, true);
 }
 
@@ -173,7 +179,7 @@ FReply SGHPlanetView::ToggleConstruction()
 {
     if (!CanSwitchPanel() || !Walker.IsValid() || !Blueprints || EntryDrag().Active()) return FReply::Handled();
     if (BlueprintActive() && !Blueprints->Quick()) return Blueprints->Exit();
-    if (!Walker->IsLocallyControlled()) return FReply::Handled();
+    if (!Walker->Construction() || !Walker->IsLocallyControlled()) return FReply::Handled();
     const auto Access = GH::Building::CheckBuildAccess(*Walker.Get(), EGHBuildAction::Place);
     if (Access != GH::Building::EPlacement::Ready)
     {
@@ -235,23 +241,7 @@ FReply SGHPlanetView::RoutePanelKey(const FKeyEvent& Event)
     if (Key == EKeys::M) return LeaveHome();
     if (Key == EKeys::E && CanInteract())
     {
-        if (GH::Planet::Role(*Walker->GetWorld()) == EGHPlanetRole::Hub)
-        {
-            // 名牌只提示。按键时重新选择，并沿用站点视线及服务端各业务提交检查。
-            for (auto Site : {EGHStationSite::Service, EGHStationSite::Port})
-            {
-                const auto* Station = AGHFieldStation::StationAt(*Walker->GetWorld(), Site);
-                const auto* Person = Station ? GH::Camp::Nearest(*Walker.Get(), *Station) : nullptr;
-                if (!Person) continue;
-                if (Person->Service != EGHHubService::Flights && Person->Service != EGHHubService::Homes)
-                    return OpenCamp(Person->Service);
-                if (Station->InReach(*Walker.Get())) return LeaveHome(Person->Service == EGHHubService::Homes);
-                Walker->ShowToolFeedback(false, INVTEXT("请靠近服务人员并避开遮挡"), 1.5);
-                return FReply::Handled();
-            }
-            Walker->ShowToolFeedback(false, INVTEXT("请靠近服务人员交谈"), 1.5);
-            return FReply::Handled();
-        }
+        if (GH::Planet::Role(*Walker->GetWorld()) == EGHPlanetRole::Hub) return ToggleCamp(true);
         if (const auto* Bag = UGHInventoryComponent::ForPlayer(*Walker.Get()))
         {
             const auto Option = Bag->ChestOption();

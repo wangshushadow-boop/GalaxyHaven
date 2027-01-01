@@ -6,7 +6,6 @@
 
 class AActor;
 class AGHPlanetCharacter;
-namespace gametools::combat { struct StrikeResult; }
 
 UENUM()
 enum class EGHImpactSource : uint8 { Melee, Practice, Arrow, Counter, Firearm, Poison };
@@ -57,5 +56,4 @@ struct GALAXYHAVENGAMEPLAY_API FGHImpactEvent : public FGHActionEpoch
 
     static FGHImpactEvent Contact(AGHPlanetCharacter& Pawn, const AActor& Other,
         EGHImpactSource Kind, FVector Position, FVector Direction);
-    void Damage(const gametools::combat::StrikeResult& Result);
 };

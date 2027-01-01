@@ -11,7 +11,8 @@
 
 bool SGHPlanetView::HasTerrainTool() const
 {
-    return Camera.OnSurface() && !Modes.Building() && Walker.IsValid() && GH::Planet::TerrainTool(Walker->HeldItem()).IsSet();
+    return Camera.OnSurface() && !Modes.Building() && Walker.IsValid() && Walker->TerrainTool() &&
+        GH::Planet::TerrainTool(Walker->HeldItem()).IsSet();
 }
 
 bool SGHPlanetView::AimRay(FVector2D Position, FVector& Eye, FVector& Aim) const
@@ -41,7 +42,7 @@ void SGHPlanetView::ApplyTool(FVector2D Position)
     if (Walker.IsValid() && Construction.CanApplyAt(Position) &&
         GH::Building::FPlacementSequence::InCoverage(*Walker.Get(), *Construction.Shown()))
     {
-        const int32 Operation = Walker->Construction().SubmitBuild(*Construction.Shown());
+        const int32 Operation = Walker->Construction()->SubmitBuild(*Construction.Shown());
         if (bShot) BlockGun.Fired(Operation);
     }
     ClearBuildPreview();
@@ -59,7 +60,7 @@ void SGHPlanetView::AimBrush(FVector2D Position, FGHBuildRequest* Start, bool bP
     // 拖出的泥土只改变当前射线的用途，不能改掉背包下面的工具选择。
     const bool bSoil = Modes.BagOpen() && EntryDrag().Pressed() && GH::Pack::Draggable(EntryDrag().Item);
     const bool bBuildTarget = Modes.Building() && !bSoil;
-    if ((bBuildTarget || bShot) && !Camera.Active()) return ClearBuildPreview();
+    if ((bBuildTarget || bShot) && (!Camera.Active() || !Walker->Construction())) return ClearBuildPreview();
     if (bBuildTarget && Construction.Draft().Frozen) return BuildTarget(bPassive).PreviewStock(*Construction.Draft().Frozen);
     const auto Active = bSoil ? TOptional<ETool>(ETool::Fill) : TerrainTool(Walker->HeldItem());
     if (!bBuildTarget && !bShot && !Active) return ClearBuildPreview();

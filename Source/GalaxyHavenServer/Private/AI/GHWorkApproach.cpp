@@ -80,7 +80,7 @@ void UGHWorkApproach::TickComponent(float Delta, ELevelTick Type, FActorComponen
 
     // 去程由原票到期时间约束。返程不再持票，单独限制离场时间，受阻由路线提前终止。
     auto* Board = bReturning ? nullptr : FGHWorkBoard::Find(GetWorld());
-    const bool bActive = bReturning ? Worker->Health() > 0 && FGHActionEpoch(*Worker) == Ticket.WorkerEpoch :
+    const bool bActive = bReturning ? Ticket.HasLiveWorker(GetWorld()) :
         OnFinished.IsBound() && Board && Board->IsApproaching(Ticket) &&
         FGHWorkSlots::WorkPoint(*Ticket.Station.Get()) == Route.Goal;
     if (bReturning) Elapsed += Delta;

@@ -43,11 +43,12 @@ FText GH::Building::PlacementMessage(EPlacement Result)
 
 int32 UGHConstructionComponent::SubmitWinchControl(EGHBuildAction Action)
 {
-    if (Action != EGHBuildAction::Reel && Action != EGHBuildAction::Release) return 0;
+    const auto* Winch = Character().WinchTool();
+    if (!Winch || (Action != EGHBuildAction::Reel && Action != EGHBuildAction::Release)) return 0;
     FGHBuildRequest Request;
     Request.Action = Action;
     Request.Aim = FVector::ForwardVector;
-    Request.WinchSerial = Character().WinchTool().State().Serial;
+    Request.WinchSerial = Winch->State().Serial;
     return SubmitBuild(Request);
 }
 

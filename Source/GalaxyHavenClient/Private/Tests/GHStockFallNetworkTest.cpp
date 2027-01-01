@@ -1,6 +1,7 @@
 #include "Building/GHBlueprintComponent.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Tests/PlanetNetworkChecks.h"
 #include "BuildingNetworkChecks.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
@@ -68,7 +69,7 @@ namespace GH::Building::FallTest
         Intent.Eye = Pawn.GetActorLocation()+Pawn.GetActorUpVector()*50.;
         Intent.Aim = (Target.Pose().GetLocation()-Intent.Eye).GetSafeNormal();
         FConstructionPlan Plan;
-        const auto Status = Pawn.Construction().PreviewStock(Intent,Plan,Request);
+        const auto Status = Pawn.Construction()->PreviewStock(Intent,Plan,Request);
         if (Status != EPlacement::Ready) return Status;
         return Request.Action == Intent.Action && Request.TargetId == Target.Id && Plan.bRisk ?
             EPlacement::Ready : EPlacement::Invalid;
@@ -118,16 +119,14 @@ static bool RunStockFall(FAutomationTestBase& Test, bool bFire)
         }
         if (bFire && !Rev && !GH::TestTuning::Ready(*PC,Test,Run->Tuning,{{EGHParam::BowArrowEffect,2}}))
             return Test.HasAnyErrors();
-        AGHPlanetCharacter* Peer = nullptr;
-        for (auto* P : TActorRange<AGHPlanetCharacter>(World))
-            if (P->GetLocalRole() == ROLE_SimulatedProxy) Peer = P;
-        if (!Peer || !Peer->GetPlayerState()) return false;
+        auto* Peer = GH::Planet::RemotePlayer(World);
+        if (!Peer) return false;
         const int32 Other = Peer->GetPlayerState()->GetPlayerId();
         if (Player == Other) return false;
         const bool bBuilder = Player < Other;
         if (Run->Operation)
         {
-            const auto& Reply = Pawn->Construction().GetBuildReply();
+            const auto& Reply = Pawn->Construction()->GetBuildReply();
             if (Reply.Operation != Run->Operation) return false;
             if (Reply.bReplay || Reply.Result != EPlacement::Ready || Reply.Revision != Run->Expected ||
                 Reply.PieceId != (Run->Expected == 3 ? 4 : 1))
@@ -157,7 +156,7 @@ static bool RunStockFall(FAutomationTestBase& Test, bool bFire)
         {
             if (Rev == Run->Checked) return false;
             const int32 Spent = Run->Arrows-Inventory->ArrowCount();
-            const int32 Shots = (bBuilder ? Pawn : Peer)->Ranged().BowShots();
+            const int32 Shots = (bBuilder ? Pawn : Peer)->Ranged()->BowShots();
             if (Spent != int32(bBuilder) || Shots != 1 || Wood != Run->Wood || Run->Cubes-Cubes != 3*int32(bBuilder))
                 return Fail(TEXT("火箭扣费、出箭次数或破坏返料错误"),Spent);
             if (Rev < 4)
@@ -279,7 +278,7 @@ static bool RunStockFall(FAutomationTestBase& Test, bool bFire)
                 Run->Next = Now+.3;
                 return false;
             }
-            auto& Ranged = Pawn->Ranged();
+            auto& Ranged = *Pawn->Ranged();
             const FVector Point = Parts[0].Pose().GetLocation();
             const FVector Direction = Ranged.ShotDirection(Point);
             if (!Run->bDrawing)
@@ -300,7 +299,7 @@ static bool RunStockFall(FAutomationTestBase& Test, bool bFire)
             const auto Result = FallTest::Remove(*Pawn,Parts[Rev == 1 ? 0 : 3],Request);
             if (Result != EPlacement::Ready) return Fail(TEXT("撤去支撑预览失败或未预警"),int32(Result));
         }
-        Run->Operation = Pawn->Construction().SubmitBuild(Request);
+        Run->Operation = Pawn->Construction()->SubmitBuild(Request);
         Run->Expected = Rev+1;
         return Run->Operation ? false : Fail(TEXT("操作未发出"));
     }));

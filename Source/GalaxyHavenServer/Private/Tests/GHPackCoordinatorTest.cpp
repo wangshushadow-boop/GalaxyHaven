@@ -28,8 +28,8 @@ bool FGHPackCoordinatorTest::RunTest(const FString&)
     auto* Scene = World->SpawnActor<AGHHomeScene>();
     auto* Controller = World->SpawnActor<APlayerController>();
     auto* OtherController = World->SpawnActor<APlayerController>();
-    auto* Player = World->SpawnActor<AGHPlanetCharacter>(Origin, FRotator::ZeroRotator);
-    auto* Other = World->SpawnActor<AGHPlanetCharacter>(Origin + FVector(0,800,0), FRotator::ZeroRotator);
+    auto* Player = World->SpawnActor<AGHExplorerCharacter>(Origin, FRotator::ZeroRotator);
+    auto* Other = World->SpawnActor<AGHExplorerCharacter>(Origin + FVector(0,800,0), FRotator::ZeroRotator);
     auto* A = World->SpawnActor<AGHWildBeast>(Origin + FVector(-500,0,0), FRotator::ZeroRotator);
     auto* B = World->SpawnActor<AGHWildBeast>(Origin + FVector(500,0,0), FRotator::ZeroRotator);
     ON_SCOPE_EXIT

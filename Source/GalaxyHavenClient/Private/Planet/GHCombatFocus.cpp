@@ -23,7 +23,7 @@ namespace
 
     bool CanLockOn(const AGHPlanetCharacter& Pawn)
     {
-        return Pawn.IsLocallyControlled() && Pawn.Health() > 0 && !Pawn.Mount().IsMounted() &&
+        return Pawn.IsLocallyControlled() && Pawn.Health() > 0 && !Pawn.IsMounted() &&
             (GH::Planet::CanMelee(Pawn.HeldItem()) || GH::Planet::IsRanged(Pawn.HeldItem()));
     }
 }

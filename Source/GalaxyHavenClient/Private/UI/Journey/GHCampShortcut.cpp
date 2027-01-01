@@ -26,7 +26,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampShortcut()
                 SAssignNew(CampButton,SButton).Tag("CampOpen").ButtonStyle(Button()).TextStyle(Action()).IsFocusable(false)
                 .Cursor(EMouseCursor::Hand)
                 .Text_Lambda([this]{return Preferences->Hint(INVTEXT("J   服务站"),true);}).ButtonColorAndOpacity(Cyan).ForegroundColor(Ink)
-                .ContentPadding(FMargin(12,6)).OnClicked(this,&SGHPlanetView::ToggleCamp)
+                .ContentPadding(FMargin(12,6)).OnClicked(this,&SGHPlanetView::ToggleCamp,false)
             ]
             + SHorizontalBox::Slot().AutoWidth().Padding(9,0).VAlign(VAlign_Center)
             [
@@ -46,7 +46,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampShortcut()
                 if (!Journal.IsValid() || !Walker.IsValid() || !Preferences->On(GH::Options::EId::Quest)) return FText::GetEmpty();
                 const auto& State = Journal->State();
                 const auto* Beast = IsValid(State.Camp) ? State.Camp->Beast.Get() : nullptr;
-                const bool Riding = Walker->Mount().IsMounted();
+                const bool Riding = Walker->IsMounted();
                 const bool Bow = Walker->HeldItem() == EGHHeldItem::Bow;
                 if (Riding && !Bow) return Preferences->Hint(INVTEXT("独轮车    H  下车"));
                 const auto View = Walker->Actions().View();
@@ -58,7 +58,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampShortcut()
                     Port && Port->InRange(*Walker.Get()) ? TEXT("M  选择目的地 · 免费乘航班") :
                     Role == EGHPlanetRole::Resource && AGHFieldStation::AtTraining(*Walker.Get()) ?
                         (State.Quest.CanSummon() ? TEXT("J  训练场 · 召唤讨伐目标") : TEXT("J  训练场")) :
-                    Service && Service->InRange(*Walker.Get()) ? TEXT("J  打开服务站    H  骑乘") :
+                    Service && Service->InRange(*Walker.Get()) ? (Walker->Mount() ? TEXT("J  打开服务站    H  骑乘") : TEXT("J  打开服务站")) :
                     Port ? TEXT("星港 ") + GH::Camp::Distance(*Walker.Get(), *Port) + TEXT("    M  查看星图") : FString();
                 const auto& Guide = State.Quest.Get(GH::Quests::FirstVoyage);
                 if (Guide.Stage == EGHQuest::Active)

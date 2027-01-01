@@ -1,13 +1,13 @@
 #include "Planet/GHPlanetCharacter.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Tests/PlanetNetworkChecks.h"
 #include "Building/GHBlueprintComponent.h"
 #include "Building/GHConstruction.h"
 #include "Building/GHPartShape.h"
 #include "BuildingNetworkChecks.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
-#include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
@@ -47,10 +47,8 @@ bool FGHStockEditTest::RunTest(const FString&)
         if (!State || !State->Planet().Structures().IsReady() || !State->Planet().Scene() || !State->Planet().Scene()->IsReady() ||
             !Pawn || !Pawn->GetPlayerState() || World->GetNetMode()!=NM_Client ||
             !Bag || !Bag->GetSnapshot().Revision || !Pawn->GetCharacterMovement()->IsMovingOnGround()) return false;
-        AGHPlanetCharacter* Peer = nullptr;
-        for (auto* Other : TActorRange<AGHPlanetCharacter>(World))
-            if (Other->GetLocalRole()==ROLE_SimulatedProxy) Peer=Other;
-        if (!Peer || !Peer->GetPlayerState()) return false;
+        auto* Peer = GH::Planet::RemotePlayer(World);
+        if (!Peer) return false;
         const int32 Player = Pawn->GetPlayerState()->GetPlayerId();
         const bool Writer = Player<Peer->GetPlayerState()->GetPlayerId();
         const auto& Stock = Bag->GetSnapshot();
@@ -59,7 +57,7 @@ bool FGHStockEditTest::RunTest(const FString&)
         if (Run->Seen<0) Run->Before = Stock;
         if (Writer && Run->Operation)
         {
-            const auto& Reply=Pawn->Construction().GetBuildReply();
+            const auto& Reply=Pawn->Construction()->GetBuildReply();
             if (Reply.Operation!=Run->Operation || Reply.bReplay!=Run->bReplay) return false;
             if (Reply.Result!=EPlacement::Ready || Reply.PieceId!=1) return Fail(TEXT("施工拒绝"),int32(Reply.Result));
             if (Rev<Reply.Revision || Stock.Revision<Reply.InventoryRevision) return false;
@@ -97,7 +95,7 @@ bool FGHStockEditTest::RunTest(const FString&)
             if (Writer && !Run->bReplay)
             {
                 Run->bReplay=true;
-                Pawn->Construction().ServerQueryBuild(FGHActionEpoch(*Pawn), Run->Operation);
+                Pawn->Construction()->ServerQueryBuild(FGHActionEpoch(*Pawn), Run->Operation);
                 return false;
             }
             UE_LOG(LogTemp,Display,TEXT("NetworkStockEdit OK player=%d builder=%d rev=3 rod=%d wood=%d"),
@@ -117,7 +115,7 @@ bool FGHStockEditTest::RunTest(const FString&)
             for (int32 I=0;I<24;++I)
             {
                 Intent.Aim=(Pawn->GetActorForwardVector().RotateAngleAxis(I*15.,Up)*3.-Up).GetSafeNormal();
-                if (Pawn->Construction().PreviewStock(Intent,Plan,Request)==EPlacement::Ready && !Plan.bRisk) break;
+                if (Pawn->Construction()->PreviewStock(Intent,Plan,Request)==EPlacement::Ready && !Plan.bRisk) break;
             }
         }
         else
@@ -126,10 +124,10 @@ bool FGHStockEditTest::RunTest(const FString&)
             Intent.LengthCm=Rev==1 ? 200. : 0.;
             Intent.Aim=(Parts[0].Pose().GetLocation()-Intent.Eye).GetSafeNormal();
         }
-        const auto Result=Pawn->Construction().PreviewStock(Intent,Plan,Request);
+        const auto Result=Pawn->Construction()->PreviewStock(Intent,Plan,Request);
         if (Result!=EPlacement::Ready || Plan.bRisk) return Fail(TEXT("预览失败"),int32(Result));
         Run->Sent=Rev;
-        Run->Operation=Pawn->Construction().SubmitBuild(Request);
+        Run->Operation=Pawn->Construction()->SubmitBuild(Request);
         return !Run->Operation ? Fail(TEXT("请求未发送")) : false;
     }));
     return true;

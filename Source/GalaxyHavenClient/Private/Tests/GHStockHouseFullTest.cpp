@@ -1,13 +1,13 @@
 #include "Building/GHBlueprintComponent.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Tests/PlanetNetworkChecks.h"
 #include "Building/GHAssemblyEdit.h"
 #include "Building/GHPartShape.h"
 #include "BuildingNetworkChecks.h"
 #include "Components/CapsuleComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
-#include "EngineUtils.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
@@ -268,12 +268,10 @@ bool FGHStockHouseFullTest::RunTest(const FString& Scenario)
         if (!Pawn || !Bag || !Bag->GetSnapshot().Revision || !State || !State->Planet().Structures().IsReady() ||
             !View || !View->Camera.OnSurface() || !Pawn->GetPlayerState() || !Library ||
             (Run->Step < 4 && !Pawn->GetCharacterMovement()->IsMovingOnGround())) return false;
-        AGHPlanetCharacter* Peer = nullptr;
-        for (auto* P : TActorRange<AGHPlanetCharacter>(World))
-            if (P->GetLocalRole() == ROLE_SimulatedProxy) Peer = P;
+        auto* Peer = GH::Planet::RemotePlayer(World);
         if (!Run->Step)
         {
-            if (!Peer || !Peer->GetPlayerState()) return false;
+            if (!Peer) return false;
             Run->bBuilder = Pawn->GetPlayerState()->GetPlayerId() < Peer->GetPlayerState()->GetPlayerId();
         }
         const bool bBuild = Run->bBuilder;
@@ -416,8 +414,8 @@ bool FGHStockHouseFullTest::RunTest(const FString& Scenario)
         if (Run->Step == 3)
         {
             if (View->Placements.Pending()) return false;
-            if (bBuild && Pawn->Construction().GetBuildReply().Operation == Run->Operation &&
-                Pawn->Construction().GetBuildReply().Result != EPlacement::Ready) return Fail(TEXT("专服未接受整屋"));
+            if (bBuild && Pawn->Construction()->GetBuildReply().Operation == Run->Operation &&
+                Pawn->Construction()->GetBuildReply().Result != EPlacement::Ready) return Fail(TEXT("专服未接受整屋"));
             if (!State->Planet().Structures().Revision()) return false;
             if (State->Planet().Structures().Revision()!=1 || Parts.Num()!=Total || Stock!=Run->Expected)
                 return Fail(TEXT("一次提交后的成员数、场景版本或私人库存不符"));
@@ -557,7 +555,7 @@ bool FGHStockHouseFullTest::RunTest(const FString& Scenario)
             const auto& Old = Parts[Run->Lintel];
             if (Run->Operation)
             {
-                const auto& Reply = Pawn->Construction().GetBuildReply();
+                const auto& Reply = Pawn->Construction()->GetBuildReply();
                 if (Reply.Operation!=Run->Operation) return false;
                 if (Reply.Result!=EPlacement::Ready || Reply.Revision!=Run->Seen+1 ||
                     Reply.PieceId!=(Run->Seen==1 ? Old.Id : Total+1))
@@ -607,13 +605,13 @@ bool FGHStockHouseFullTest::RunTest(const FString& Scenario)
                     Intent.Twist = Module::Orientation(Old);
                     Intent.Grip.bManual = true; // 门楣短料只有一格，抓点就是局部中心。
                 }
-                Run->Status = Pawn->Construction().PreviewStock(Intent,Plan,Request);
+                Run->Status = Pawn->Construction()->PreviewStock(Intent,Plan,Request);
                 if (Run->Status!=EPlacement::Ready || Plan.bRisk ||
                     (Rev==1 && (Request.TargetId!=Old.Id || Plan.Retired.Num()!=1 || Plan.Retired[0]!=Run->Lintel)) ||
                     (Rev==2 && (Plan.Added.Num()!=1 || !Plan.Added[0].Pose().Equals(Old.Pose(),.01))))
                     return Fail(*FString::Printf(TEXT("门楣预览失败，版本 %d 目标 %d 命中 %s 风险 %d"),
                         Rev,Request.TargetId,*Base.InverseTransformPosition(Request.Hit).ToString(),int32(Plan.bRisk)));
-                Run->Operation = Pawn->Construction().SubmitBuild(Request);
+                Run->Operation = Pawn->Construction()->SubmitBuild(Request);
                 if (!Run->Operation) return Fail(TEXT("门楣请求未发出"));
                 return false;
             }

@@ -41,11 +41,11 @@ namespace GH::Building::Construction
     }
 
     // 按同一射线平面求线、面、体三种手势的局部格数。数量限额在展开前验证。
-    EPlacement Repeat(const AGHPlanetCharacter& Pawn, const TArray<FPiece>& Parts, const FPiece& Origin,
+    EPlacement Repeat(const AGHPlanetCharacter& Pawn, const GH::Interaction::FSiteArea& Area,
+        const TArray<FPiece>& Parts, const FPiece& Origin,
         const FGHInventorySnapshot& Bag, FGHBuildRequest& R, FConstructionPlan& Plan)
     {
         const int32 NormalAxis = Origin.GuideAxis == INDEX_NONE ? 2 : Origin.GuideAxis;
-        const auto Area = Pawn.Construction().GetBuildArea();
         FDragPlane Plane;
         const auto Projection = Plane.Plan(R,Origin.Floor,Origin.StockBounds().GetSize(),NormalAxis,Area,{MaxPieces,1,MaxSide});
         Plan.Drag = Plane.Drag;
@@ -395,14 +395,15 @@ EPlacement UGHConstructionComponent::PreviewStock(const FGHBuildRequest& Intent,
         }
         FPiece Origin;
         const auto Prerequisite = Ray != EPlacement::Ready ? Ray : bMissingStock ? EPlacement::Shortage : EPlacement::Ready;
-        Status = Module::Preview(Pawn,Parts,Hit,Spec,Origin,R,Prerequisite,State->Planet().Structures().Grid(),Plan,Heading);
+        const auto Area = GetBuildArea();
+        Status = Module::Preview(Pawn,Area,Parts,Hit,Spec,Origin,R,Prerequisite,State->Planet().Structures().Grid(),Plan,Heading);
         if (Prerequisite != EPlacement::Ready) Status = Prerequisite;
         if (R.Pattern != EGHBuildPattern::One && Origin.FloorId &&
             (Status == EPlacement::Ready || Status == EPlacement::Occupied))
         {
             // 拖建可以跳过起点，不能用起点的占用提示覆盖整批的拒绝原因。
             Plan.OccupiedHint = FText::GetEmpty();
-            Status = Construction::Repeat(Pawn,Parts,Origin,Bag,R,Plan);
+            Status = Construction::Repeat(Pawn,Area,Parts,Origin,Bag,R,Plan);
         }
         if (Status == EPlacement::Occupied && Hint) *Hint = Plan.OccupiedHint;
 

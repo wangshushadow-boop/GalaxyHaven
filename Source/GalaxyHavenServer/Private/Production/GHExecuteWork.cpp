@@ -65,7 +65,7 @@ EGHResult FGHProductionService::ProcessWork(FGHWorkBoard& Board, const FWorkTick
     if (Result == R::Success && Ticket.Employer.BoundSession())
     {
         // 库存提交可能触发同步回调，手势不能落到重生后的工人身上。
-        if (Ticket.Worker.IsValid() && !Worker.GetController() && FGHActionEpoch(Worker) == Ticket.WorkerEpoch && Ticket.Station.IsValid())
+        if (Ticket.HasLiveWorker(World) && Ticket.Station.IsValid())
             GH::Action::ShowWorkGesture(Worker, Station, Ticket.Action);
         if (auto* Owner = Session.GetOwner(); IsValid(Owner))
         {

@@ -24,11 +24,11 @@ bool SGHPlanetView::HandleMovementKey(const FKeyEvent& Event)
 {
     if (Walker->IsShipLanding()) return false;
     const auto Key = Event.GetKey();
-    if (Key == EKeys::P)
+    if (Key == EKeys::P && Walker->AntiGravity())
     {
-        if (!Event.IsRepeat() && (Walker->AntiGravity().Active() ||
+        if (!Event.IsRepeat() && (Walker->IsUsingAntiGravity() ||
             (!Modes.Building() && !Modes.BagOpen() && !BlueprintControlsInput() && !EntryDrag().Pressed())))
-            Walker->AntiGravity().Toggle();
+            Walker->AntiGravity()->Toggle();
         return true;
     }
     if (Key == EKeys::LeftShift || Key == EKeys::RightShift)
@@ -43,7 +43,7 @@ bool SGHPlanetView::HandleMovementKey(const FKeyEvent& Event)
     }
     if (Key == EKeys::C)
     {
-        if (!Event.IsRepeat() && !Construction.Draft().Stroke && Walker->GetTraversal() == EGHTraversal::None && !Walker->Mount().IsMounted())
+        if (!Event.IsRepeat() && !Construction.Draft().Stroke && Walker->GetTraversal() == EGHTraversal::None && !Walker->IsMounted())
         {
             if (Walker->GetCharacterMovement()->bWantsToCrouch) Walker->UnCrouch();
             else if (Walker->GetCharacterMovement()->IsMovingOnGround())

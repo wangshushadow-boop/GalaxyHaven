@@ -37,7 +37,7 @@ GH::Debug::FSample GH::Debug::Sample(const APlayerController& Player)
     if (Travel == EGHTraversal::Climb) State.Motion = TEXT("攀爬");
     else if (Travel != EGHTraversal::None)
         State.Motion = Travel == EGHTraversal::Roll ? TEXT("翻滚") : TEXT("滑铲");
-    else if (Pawn->Mount().IsMounted()) State.Motion = TEXT("骑乘");
+    else if (Pawn->IsMounted()) State.Motion = TEXT("骑乘");
     else if (const auto Action = Pawn->Actions().Current(&State.Phase); Action != EGHMotion::Idle)
         State.Motion = StaticEnum<EGHMotion>()->GetNameStringByValue(int64(Action));
     else if (Movement->IsFalling()) State.Motion = TEXT("空中");

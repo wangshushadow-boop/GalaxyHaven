@@ -200,7 +200,9 @@ void UGHInventoryComponent::BindEquipment(AGHPlanetCharacter& Pawn)
 {
     if (!Pawn.HasAuthority() || Pawn.GetController() != GetOwner() || !Pawn.IsPlayerControlled()) return;
     WearChanged.BindUObject(&Pawn.Hands(), &UGHEquipmentComponent::SetWorn);
-    ArrowAvailabilityChanged.BindUObject(&Pawn.Ranged(), &UGHRangedComponent::SetArrowAvailability);
+    ArrowAvailabilityChanged.Unbind();
+    if (auto* Ranged = Pawn.Ranged())
+        ArrowAvailabilityChanged.BindUObject(Ranged, &UGHRangedComponent::SetArrowAvailability);
     PublishLayout();
     ArrowAvailabilityChanged.ExecuteIfBound(Ammo.Arrows > 0);
 }
@@ -209,7 +211,7 @@ void UGHInventoryComponent::UnbindEquipment(AGHPlanetCharacter& Pawn)
 {
     // 换角时新角色可能已经接管同一个背包。
     if (WearChanged.IsBoundToObject(&Pawn.Hands())) WearChanged.Unbind();
-    if (ArrowAvailabilityChanged.IsBoundToObject(&Pawn.Ranged())) ArrowAvailabilityChanged.Unbind();
+    if (Pawn.Ranged() && ArrowAvailabilityChanged.IsBoundToObject(Pawn.Ranged())) ArrowAvailabilityChanged.Unbind();
 }
 
 AGHPlanetCharacter* UGHInventoryComponent::InteractionPawn(const FGHActorIntent& Intent, EGHHomeRight Right) const

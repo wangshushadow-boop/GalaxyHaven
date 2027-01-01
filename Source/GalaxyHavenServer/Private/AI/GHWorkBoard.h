@@ -29,6 +29,7 @@ struct FWorkTicket
     double ExpiresAt = 0.;
     int32 PlaceId = 0;
     bool bDispatched = false;
+    bool HasLiveWorker(const UWorld* World) const;
     bool operator==(const FWorkTicket& Other) const;
 };
 

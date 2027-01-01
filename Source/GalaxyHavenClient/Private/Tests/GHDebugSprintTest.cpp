@@ -1,10 +1,10 @@
 #include "Debug/GHDebug.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Tests/PlanetNetworkChecks.h"
 #include "Debug/GHDebugInspect.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
-#include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Misc/AutomationTest.h"
@@ -54,9 +54,7 @@ namespace GH::DebugSprint
             auto* Service = PC ? PC->FindComponentByClass<UGHDebugComponent>() : nullptr;
             auto* Pawn = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
             if (!Service || !Service->SessionId() || !Pawn || !Pawn->IsLocallyControlled()) return false;
-            AGHPlanetCharacter* Peer = nullptr;
-            for (auto* Other : TActorRange<AGHPlanetCharacter>(World))
-                if (Other->GetLocalRole() == ROLE_SimulatedProxy) Peer = Other;
+            auto* Peer = GH::Planet::RemotePlayer(World);
             if (!Peer) return false;
             Local = Pawn;
             bWriter = Service->CanWrite();

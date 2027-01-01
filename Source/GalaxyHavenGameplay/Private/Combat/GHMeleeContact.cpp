@@ -1,5 +1,4 @@
 #include "Combat/GHMeleeContact.h"
-#include "Planet/GHPlanetCatalog.h"
 #include "Abilities/GHAbilities.h"
 #include "Combat/GHHitProfile.h"
 #include "Action/GHActionRules.h"
@@ -218,7 +217,7 @@ bool UGHActions::TryStartMelee(AActor* Target, const FMeleeRelease& Shot)
     auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
     const auto& Rules = Shot.Rules;
     if (!Pawn.HasAuthority() || bCommittingMelee || Active.Instance || Rules.Source.Current() != &Pawn ||
-        !Rules.Melee.Shape.Matches(Pawn) || GH::Planet::Protected(*GetWorld(), Pawn.GetActorLocation()))
+        !Rules.Melee.Shape.Matches(Pawn) || !GH::Melee::CanEngage(Pawn))
         return false;
     const bool bHeavy = Shot.Move == EGHMotion::Heavy;
     const auto Frame = NextMelee(Shot);
@@ -303,10 +302,8 @@ void UGHActions::AdvanceMelee(int64 Time, bool bInterrupt)
         if (!IsValid(this) || !IsValid(&Pawn) || Active.Instance != Instance) return false;
         const bool bTargetValid = Active.Shape.bSword || (Receiver && Active.Target.Get() == Locked &&
             Receiver->Encounter() == Active.Encounter && GH::Combat::Eligible(Locked, Pawn));
-        if (bTargetValid && Frame.Instance == Instance && Active.Source.Current() == &Pawn && Pawn.IsCombatant() &&
-            !GH::Planet::Protected(*GetWorld(), Pawn.GetActorLocation()) &&
-            Pawn.Health() > 0 && !Pawn.Mount().IsMounted() && Pawn.GetTraversal() == EGHTraversal::None &&
-            Active.Shape.Matches(Pawn)) return true;
+        if (bTargetValid && Frame.Instance == Instance && Active.Source.Current() == &Pawn &&
+            GH::Melee::CanEngage(Pawn) && Active.Shape.Matches(Pawn)) return true;
         CancelMelee(EGHMissReason::Invalid);
         return false;
     };

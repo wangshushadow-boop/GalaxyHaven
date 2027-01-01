@@ -160,7 +160,7 @@ void AGHPlanetCharacter::OnRep_ShipPhase(EGHShipPhase Previous)
             Move.SetMovementMode(MOVE_Flying);
             Move.Velocity = -Move.GetGravityDirection() * 550.;
         }
-        else if (IsShipLanding() || (Move.IsFlying() && !AntiGravity().Active()))
+        else if (IsShipLanding() || (Move.IsFlying() && !IsUsingAntiGravity()))
         {
             Move.StopMovementImmediately();
             Move.SetMovementMode(MOVE_Falling);

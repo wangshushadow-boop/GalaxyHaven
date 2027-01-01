@@ -5,6 +5,7 @@
 #include "Abilities/GHSkillCatalog.h"
 #include "AbilitySystemComponent.h"
 #include "Combat/GHBeastAI.h"
+#include "Combat/GHCombatDamage.h"
 #include "Components/BoxComponent.h"
 #include "Debug/GHDebug.h"
 #include "Engine/Engine.h"
@@ -24,7 +25,6 @@
 #include "TimerManager.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHPlanetMovement.h"
-#include <gametools/combat/strike.hpp>
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHTrainingTest, "GalaxyHaven.Server.TrainingFight",
     EAutomationTestFlags::ServerContext | EAutomationTestFlags::EngineFilter)
@@ -51,21 +51,34 @@ bool FGHTrainingTest::RunTest(const FString&)
     for (const auto& [Power, Armor, Damage] : Cases)
     {
         using namespace gametools::combat;
-        const DamagePart Parts[]{{Power, Armor}};
         for (const int32 Hp : {120, Damage, 1, 0})
         {
             const int32 Applied = FMath::Min(Damage, Hp);
-            const auto Hit = resolve_strike({Parts}, {Hp});
+            FGHImpactEvent Event;
+            const auto Hit = GH::Combat::ResolveHit(Event, Hp, {Power, Armor}).hit;
             TestTrue(FString::Printf(TEXT("单击对照 威力=%d 护甲=%d 生命=%d"), Power, Armor, Hp),
-                Hit == StrikeResult{HitStatus::Success, Damage, 0, Applied, {Hp - Applied}, false, Hp > 0 && Applied == Hp});
+                Hit == StrikeResult{HitStatus::Success, Damage, 0, Applied, {Hp - Applied}, false, Hp > 0 && Applied == Hp} &&
+                Event.Applied == Applied && !Event.Absorbed && Event.bDowned == Hit.downed_now);
         }
+    }
+    {
+        using namespace gametools::combat;
+        FGHImpactEvent Event;
+        const Defense Guard{false, true, false, true, 20};
+        const Impact Attack{false, true, 8, 5000};
+        const auto Block = GH::Combat::ResolveHit(Event, 10, {12, 2}, Guard, Attack);
+        TestTrue(TEXT("同一结算叠加护甲和格挡，反馈使用实伤"), Block.outcome == DefenseOutcome::Blocked &&
+            Block.stamina_after == 12 && Block.hit.after.hp == 5 && Event.Applied == 5 && !Event.bDowned);
+        const auto Invalid = GH::Combat::ResolveHit(Event, 10, {-1}, Guard, Attack);
+        TestTrue(TEXT("无效输入不扣体力、生命或覆盖命中反馈"), Invalid.hit.status == HitStatus::InvalidInput &&
+            Invalid.stamina_after == 20 && Invalid.hit.after.hp == 10 && Event.Applied == 5);
     }
 
     // 在共享星球的外侧搭一个临时平面，独立验证真正的属性集、能力和服务端命中校验。
     return GH::PlanetTests::OnStage(*this, *World, [this, World](AGHHomeScene*, FVector Position)
     {
         auto* Player = World->SpawnActor<APlayerController>();
-        auto* Walker = World->SpawnActor<AGHPlanetCharacter>(Position, FRotator::ZeroRotator);
+        auto* Walker = World->SpawnActor<AGHExplorerCharacter>(Position, FRotator::ZeroRotator);
         auto* Camp = World->SpawnActor<AGHFieldStation>();
         AActor* Stage = World->SpawnActor<AActor>();
         ON_SCOPE_EXIT

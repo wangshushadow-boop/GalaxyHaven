@@ -116,10 +116,10 @@ void UGHBuildingSync::ServerAim_Implementation(FVector Eye, FVector_NetQuantizeN
 {
     auto* Pawn = CastChecked<APlayerController>(GetOwner())->GetPawn<AGHPlanetCharacter>();
     const double Now = GetWorld()->GetTimeSeconds();
-    if (!Pawn || bStopped || !Installed || Now < NextAim) return;
+    if (!Pawn || !Pawn->Construction() || bStopped || !Installed || Now < NextAim) return;
     NextAim = Now + .1;
     FHitResult Hit;
-    if (Pawn->Construction().TracePlacement(Eye, Direction, Hit) == GH::Building::EPlacement::Ready)
+    if (Pawn->Construction()->TracePlacement(Eye, Direction, Hit) == GH::Building::EPlacement::Ready)
         RequireTarget(FBox::BuildAABB(Hit.ImpactPoint, FVector(GH::Planet::FHomeTerrain::ChunkSize * 100.)));
 }
 

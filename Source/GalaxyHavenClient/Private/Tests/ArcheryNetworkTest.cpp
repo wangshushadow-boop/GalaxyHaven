@@ -37,17 +37,17 @@ namespace GH::ArcheryTests
         auto Pose = Base;
         FPoseInput Input;
         Input.Item = EGHHeldItem::Bow;
-        Input.Base = Pawn.Mount().IsMounted() ? EBase::Mounted : EBase::Travel;
+        Input.Base = Pawn.IsMounted() ? EBase::Mounted : EBase::Travel;
         FPoseTrace Trace;
         Planet::FToolPose Tool;
         Tool.Apply(Mesh,Pose,Input,Trace);
         if (Trace.Clip != TEXT("LongBow") || !Base[0].Equals(Pose[0])) return false;
-        if (Pawn.Ranged().BowCharge()>=1.f)
+        if (Pawn.Ranged()->BowCharge()>=1.f)
         {
             const auto Bone = [&](const TCHAR* Name) { return Mesh.GetBoneIndex(Name); };
             const int32 Left = Bone(TEXT("hand_l")), Right = Bone(TEXT("hand_r"));
             const int32 Shoulder = Bone(TEXT("upperarm_r")), Elbow = Bone(TEXT("lowerarm_r"));
-            const FVector Aim = Mesh.GetComponentTransform().InverseTransformVectorNoScale(Pawn.Ranged().BowDirection());
+            const FVector Aim = Mesh.GetComponentTransform().InverseTransformVectorNoScale(Pawn.Ranged()->BowDirection());
             const FVector Wrist = Pose[Right].GetLocation();
             const auto Length = [&](int32 A, int32 B)
             {
@@ -57,7 +57,7 @@ namespace GH::ArcheryTests
             const double HandAxis = Pose[Left].GetRotation().GetAxisX().Dot(Aim);
             const double ElbowHeight = Pose[Elbow].GetLocation().Z - Wrist.Z;
             UE_LOG(LogTemp,Display,TEXT("Archery pose mounted=%d grip_cm=%.3f axis=%.3f elbow_cm=%.2f"),
-                Pawn.Mount().IsMounted(),Trace.HandErrorCm,HandAxis,ElbowHeight);
+                Pawn.IsMounted(),Trace.HandErrorCm,HandAxis,ElbowHeight);
             if (Trace.HandErrorCm<0 || Trace.HandErrorCm>3.f || HandAxis<.99 ||
                 !Length(Shoulder,Elbow) || !Length(Elbow,Right) || !Length(Bone(TEXT("upperarm_l")),Bone(TEXT("lowerarm_l"))) ||
                 !Length(Bone(TEXT("lowerarm_l")),Left)) return false;
@@ -104,9 +104,9 @@ namespace GH::ArcheryTests
         bool Interrupt(AGHPlanetCharacter& Local, AGHPlanetCharacter& Peer, UGHJourney& Session)
         {
             using GH::Pack::EEntry;
-            auto& Ranged = Local.Ranged();
+            auto& Ranged = *Local.Ranged();
             auto& Hands = Local.Hands();
-            if (Ranged.BowShots() || Peer.Ranged().BowShots()) return Fail(TEXT("中断后误射"));
+            if (Ranged.BowShots() || Peer.Ranged()->BowShots()) return Fail(TEXT("中断后误射"));
             if (Step == EStep::Respawn)
             {
                 const FGHActionEpoch Current(Local);
@@ -134,13 +134,13 @@ namespace GH::ArcheryTests
                 return Send(Session,EGHAction::Mount,Step == EStep::Equip ? EStep::Mounted : EStep::Down);
             if (!Request)
             {
-                if (!Local.Mount().IsMounted() || !Peer.Mount().IsMounted()) return false;
+                if (!Local.IsMounted() || !Peer.IsMounted()) return false;
                 if (!Ranged.BeginBow(Local.GetActorForwardVector())) return Fail(TEXT("上车后无法开弓"));
                 Request = Ranged.BowRequest();
                 return false;
             }
-            bObserved |= Ranged.DrawingBow() && Peer.Ranged().DrawingBow();
-            if (Ranged.DrawingBow() || Peer.Ranged().DrawingBow() || Local.Mount().IsMounted() || Peer.Mount().IsMounted())
+            bObserved |= Ranged.DrawingBow() && Peer.IsDrawingBow();
+            if (Ranged.DrawingBow() || Peer.IsDrawingBow() || Local.IsMounted() || Peer.IsMounted())
                 return false;
             if (!bObserved) return Fail(TEXT("没有在两端同时看到骑射蓄力"));
             Ranged.ServerEndBow(FGHActionEpoch(Local), Request,true,Ranged.ShotOrigin()+Local.GetActorForwardVector()*1000.);
@@ -205,7 +205,7 @@ namespace GH::ArcheryTests
                 Partner = Peer;
                 bObserved = false;
                 if (Local->HeldItem() != EGHHeldItem::Empty || Local->Hands().IsCarrying() ||
-                    Local->Ranged().DrawingBow()) return Fail(TEXT("接管仍保留旁观时的装备姿态"));
+                    Local->IsDrawingBow()) return Fail(TEXT("接管仍保留旁观时的装备姿态"));
                 Local->Hands().EquipEntry(GH::Pack::EEntry::Bow);
                 Step = EStep::Interrupted;
             }
@@ -232,8 +232,8 @@ namespace GH::ArcheryTests
                 return Interrupt(*Local,*Peer,*Session);
             }
             auto* Driver = bDriver ? Local : Peer;
-            auto& Ranged = Driver->Ranged();
-            auto& Seat = Driver->Mount();
+            auto& Ranged = *Driver->Ranged();
+            auto& Seat = *Driver->Mount();
             const auto* Beast = Camp->Beast.Get();
             if (Step == EStep::Equip)
             {

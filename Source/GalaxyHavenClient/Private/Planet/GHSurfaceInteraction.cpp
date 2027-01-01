@@ -21,9 +21,9 @@ void SGHPlanetView::ChangeTool(TOptional<EGHBuildAction> Action, TOptional<FGHPa
 void SGHPlanetView::SyncBuildSession() const
 {
     // 只浏览材料或构件时不申请施工范围。
-    if (!Walker.IsValid()) return;
+    if (!Walker.IsValid() || !Walker->Construction()) return;
     const bool bActive = Camera.Active() && Camera.OnSurface() && (Modes.Building() || (Blueprints && Blueprints->Placing()));
-    Walker->Construction().SetBuildMode(bActive);
+    Walker->Construction()->SetBuildMode(bActive);
     if (bActive && Walker->HeldItem() != EGHHeldItem::Empty)
         Walker->Hands().EquipEntry(GH::Pack::EEntry::Empty);
 }

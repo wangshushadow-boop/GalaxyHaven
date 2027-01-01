@@ -143,8 +143,8 @@ namespace GH::ArcheryParty
                 return true;
             }
 
-            const auto& Ranged = Local->Ranged();
-            bSawDraw |= Peer->Ranged().DrawingBow() && Peer->Ranged().BowCharge() > .3f;
+            const auto& Ranged = *Local->Ranged();
+            bSawDraw |= Peer->IsDrawingBow() && Peer->Ranged()->BowCharge() > .3f;
             const int32 Hp = Beast->Health();
             // 未命中时双方都在等待生命变化，无需耗尽整场超时。
             if (AwaitingHitAtHp && Hp < AwaitingHitAtHp) AwaitingHitAtHp = 0;
@@ -152,10 +152,10 @@ namespace GH::ArcheryParty
                 return Fail(*FString::Printf(TEXT("松弦后目标生命未下降 hp=%d 弹药=%d"), Hp, Bag->ArrowCount()));
             if (!Hp)
             {
-                if (!State.Loot.Pending || Ranged.BowShots() + Peer->Ranged().BowShots() < 3 ||
+                if (!State.Loot.Pending || Ranged.BowShots() + Peer->Ranged()->BowShots() < 3 ||
                     Bag->ArrowCount() > 30 - Shots) return false;
                 if (!bSawDraw || Local->Health() >= 100 || Peer->Health() >= 100 ||
-                    Shots != (bFirst ? 2 : 1) || Ranged.BowShots() != Shots || Peer->Ranged().BowShots() != 3 - Shots ||
+                    Shots != (bFirst ? 2 : 1) || Ranged.BowShots() != Shots || Peer->Ranged()->BowShots() != 3 - Shots ||
                     Bag->ArrowCount() != 30 - Shots || State.Loot.Pending != 1 || State.Quest.Get(5001).Stage != EGHQuest::Ready ||
                     State.Quest.Get(5001).Progress != 1 || State.Loot.Material != Inventory::Metal ||
                     State.Loot.Amount < 1 || State.Loot.Amount > 3)

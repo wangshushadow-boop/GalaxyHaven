@@ -3,6 +3,7 @@
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "Planet/GHPlanetFrame.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "Planet/GHPlanetCharacter.h"
 
 GH::Melee::EStage FGHChargeTiming::Stage(int64 Age) const
@@ -31,8 +32,23 @@ namespace GH::Actions
     using M = EGHMotion;
     // 规则库只保留 0 表示空槽，其余动作编号由游戏分配。
     static_assert(uint32(M::Idle) == 0);
-    constexpr Mask Fallen = 1, Riding = 2, Traversing = 4;
+    constexpr Mask Fallen = 1, Riding = 2, Traversing = 4, HasSeat = 8;
+    constexpr Mask Stop = Fallen | Riding | Traversing;
     constexpr Mask Evade = 1, Follow = 2, Release = 4;
+
+    static Mask BodyTags(const AGHPlanetCharacter& Pawn)
+    {
+        Mask Tags = Pawn.Health() <= 0 ? Fallen : 0;
+        if (const auto* Vehicle = Pawn.Mount())
+        {
+            if (Vehicle->HasSeat()) Tags |= HasSeat;
+            if (Vehicle->IsMounted()) Tags |= Riding;
+        }
+        if (Pawn.GetTraversal() != EGHTraversal::None || Pawn.IsPiloting() || Pawn.IsUsingAntiGravity())
+            Tags |= Traversing;
+        return Tags;
+    }
+
     using namespace GH::Melee;
     using P = EGHParam;
 
@@ -67,7 +83,6 @@ namespace GH::Actions
     static Spec Rule(M Move, int32 DurationMs = 0)
     {
         const uint32 Id = uint32(Move);
-        constexpr Mask Stop = Fallen | Riding | Traversing;
         switch (Move)
         {
         case M::Guard: return {Id,0,10,DurationMs ? DurationMs : GetDefault<UGHTrainingRules>()->Guard.DurationMs,0,Stop};
@@ -78,7 +93,8 @@ namespace GH::Actions
         // 准入查询仅需正时长，已启动的疾步一律取动作帧的技能时长。
         case M::Dash: return {Id,0,Defaults::DashPriority,DurationMs ? DurationMs : 1,0,Stop,0,Evade};
         case M::Roll: case M::Slide: return {Id,0,Defaults::EvadePriority,1,0,Stop,0,Evade};
-        case M::Mount: case M::Jump: return {Id,0,1,1,0,Stop};
+        case M::Mount: return {Id,0,1,1,HasSeat,Stop};
+        case M::Jump: return {Id,0,1,1,0,Stop};
         case M::Dismount: return {Id,0,1,1,Riding,Fallen | Traversing};
         case M::Tool: case M::Interact: case M::Pickup: return {Id,1,1,1,0,Stop};
         case M::Equip: return {Id,2,1,1,0,Stop};
@@ -163,10 +179,7 @@ namespace GH::Actions
         if (ReleasePlan ? Request == M::Heavy : IsCharging(Frame, Now))
             AdvanceCharge(Frame, Now, ReleasePlan);
         auto Spec = Rule(Request);
-        Mask Tags = Pawn.Health() <= 0 ? Fallen : 0;
-        if (Pawn.Mount().IsMounted()) Tags |= Riding;
-        if (Pawn.GetTraversal() != EGHTraversal::None || Pawn.IsPiloting() || Pawn.AntiGravity().Active())
-            Tags |= Traversing;
+        const Mask Tags = BodyTags(Pawn);
         // 瞬时操作只做查询，不为装备或工具制造第二个计时器。
         Slot Slots[3]{};
         Slots[0].excludes = 6;
@@ -210,6 +223,12 @@ namespace GH::Actions
         Frame.Instance = Frame.Serial;
         return Frame;
     }
+}
+
+bool GH::Melee::CanEngage(const AGHPlanetCharacter& Pawn)
+{
+    return Pawn.IsCombatant() && Planet::CanMelee(Pawn.HeldItem()) && !Pawn.IsDrawingBow() &&
+        !(Actions::BodyTags(Pawn) & Actions::Stop) && !Planet::Protected(*Pawn.GetWorld(), Pawn.GetActorLocation());
 }
 
 bool UGHActions::CapturePress(FGHActionFrame& Frame, const AGHPlanetCharacter& Pawn, int32 Id, int64 Time)
@@ -298,7 +317,7 @@ bool UGHActions::Allows(EGHMotion Move) const
     if (!CanSwitch(Frame, Move)) return false;
     const auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
     // 拾取可打断拉弓。其余交互必须先结束拉弓，迟到的工作手势也走这条准入规则。
-    if (Move == EGHMotion::Interact && Pawn.Ranged().DrawingBow()) return false;
+    if (Move == EGHMotion::Interact && Pawn.IsDrawingBow()) return false;
     return GH::Actions::Check(Pawn,Frame,Now(),Move,false).accepted();
 }
 

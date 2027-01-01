@@ -25,7 +25,7 @@ namespace
         const FVector Target = Frame.ToLocal(From + Delta);
         if (Target.SizeSquared() > Limit * Limit)
             Delta = Frame.ToWorld(Target.GetClampedToMaxSize(Limit)) - From;
-        if (Pawn.AntiGravity().Active() && Pawn.CrossesFlightExclusion(From, From + Delta))
+        if (Pawn.IsUsingAntiGravity() && Pawn.CrossesFlightExclusion(From, From + Delta))
             return FVector::ZeroVector;
         return Delta;
     }
@@ -403,7 +403,7 @@ float UGHPlanetMovement::GetMaxSpeed() const
     if (IsMovingOnGround() || IsFalling())
     {
         const auto* Pawn = Cast<AGHPlanetCharacter>(CharacterOwner);
-        if (Pawn && Pawn->Mount().IsMounted()) return Pawn->Mount().SpeedLimit();
+        if (Pawn && Pawn->IsMounted()) return Pawn->Mount()->SpeedLimit();
         if (Step.Action == EGHTraversal::Climb) return Rules().MoveClimb;
         if (Step.Action != EGHTraversal::None) return Step.Limit();
         const bool Sword = Pawn && Pawn->HeldItem() == EGHHeldItem::Sword;
@@ -430,7 +430,7 @@ float UGHPlanetMovement::GetMaxSpeed() const
 bool UGHPlanetMovement::CanCrouchInCurrentState() const
 {
     const auto* Pawn = Cast<AGHPlanetCharacter>(CharacterOwner);
-    return Pawn && !Pawn->IsPiloting() && !Pawn->Mount().IsMounted() && Super::CanCrouchInCurrentState();
+    return Pawn && !Pawn->IsPiloting() && !Pawn->IsMounted() && Super::CanCrouchInCurrentState();
 }
 
 bool UGHPlanetMovement::CanAttemptJump() const
@@ -477,7 +477,7 @@ bool UGHPlanetMovement::MoveUpdatedComponentImpl(const FVector& Delta, const FQu
         // 平台带动、贴坡和碰撞滑动可能超出预计的中心轨迹。只对越界的实际位移补查。
         const FVector From = UpdatedComponent->GetComponentLocation();
         const auto* Pawn = IsFlying() ? Cast<AGHPlanetCharacter>(CharacterOwner) : nullptr;
-        if (Pawn && (Pawn->AntiGravity().Active() || Pawn->IsPiloting()) && Pawn->GetLocalRole() != ROLE_SimulatedProxy)
+        if (Pawn && (Pawn->IsUsingAntiGravity() || Pawn->IsPiloting()) && Pawn->GetLocalRole() != ROLE_SimulatedProxy)
             Travel = FlightDelta(*Pawn, From, Delta);
         const FVector To = From + Travel;
         if ((!ReadyCenters.IsValid || !ReadyCenters.IsInsideOrOn(From) || !ReadyCenters.IsInsideOrOn(To)) &&
@@ -493,7 +493,7 @@ bool UGHPlanetMovement::MoveUpdatedComponentImpl(const FVector& Delta, const FQu
 
 void UGHPlanetMovement::UpdateClimb(AGHPlanetCharacter& Pawn, bool bWasClimbing)
 {
-    if (bAiming || IsCrouching() || bWantsToCrouch || Pawn.Mount().IsMounted()) return;
+    if (bAiming || IsCrouching() || bWantsToCrouch || Pawn.IsMounted()) return;
     const FVector Up = -GetGravityDirection();
     const FVector Input = FVector::VectorPlaneProject(Acceleration, Up).GetSafeNormal();
     // 抓墙后沿原方向复核。空中起跳的上升阶段不重新吸附。
@@ -516,7 +516,7 @@ void UGHPlanetMovement::UpdateClimb(AGHPlanetCharacter& Pawn, bool bWasClimbing)
     if (bAirborneGrab && Velocity.Dot(Normal) > UE_KINDA_SMALL_NUMBER) return;
     if (!Surface || (!Surface->ComponentHasTag(TEXT("HomeSurface")) && !Surface->IsA<UGHBuildingBox>()) ||
         IsWalkable(Wall) || Normal.Dot(Up) < -.1 || Normal.Dot(Toward) > -.7 ||
-        Pawn.Ranged().DrawingBow() || Pawn.Ranged().Reloading() || !CanAttemptJump()) return;
+        Pawn.IsDrawingBow() || Pawn.IsReloading() || !CanAttemptJump()) return;
 
     const FVector Inward = FVector::VectorPlaneProject(-Normal, Up).GetSafeNormal();
     const bool bAdvance = Input.Dot(Inward) >= .5;
@@ -597,7 +597,7 @@ void UGHPlanetMovement::PerformMovement(float DeltaSeconds)
         }
     }
     const bool bWasClimbing = Step.Action == EGHTraversal::Climb;
-    const bool bMounted = Rider && Rider->Mount().IsMounted();
+    const bool bMounted = Rider && Rider->IsMounted();
     if (bMounted) bWantsToCrouch = false;
     if (bWasClimbing || bMounted || !IsMovingOnGround() || (Step.Action == EGHTraversal::Slide && !bWantsToCrouch))
     {
@@ -671,7 +671,7 @@ void UGHPlanetMovement::CalcVelocity(float Delta, float Friction, bool bFluid, f
     if (IsFlying())
     {
         const auto* Pawn = Cast<AGHPlanetCharacter>(CharacterOwner);
-        if (Pawn && Pawn->AntiGravity().Active()) Braking = 1800.f;
+        if (Pawn && Pawn->IsUsingAntiGravity()) Braking = 1800.f;
     }
     if (Step.Action == EGHTraversal::None || Step.Action == EGHTraversal::Climb || !IsMovingOnGround())
         return Super::CalcVelocity(Delta,Friction,bFluid,Braking);
@@ -686,7 +686,7 @@ FRotator UGHPlanetMovement::ComputeOrientToMovementRotation(const FRotator& Curr
     const auto* Pawn = Cast<AGHPlanetCharacter>(CharacterOwner);
     if (Pawn)
     {
-        if (IsFlying() && (Pawn->AntiGravity().Active() || Pawn->IsPiloting()))
+        if (IsFlying() && (Pawn->IsUsingAntiGravity() || Pawn->IsPiloting()))
         {
             // 升降不改变航向，角色的上方始终指向本地球面法线。
             const FVector Up = -GetGravityDirection();
@@ -704,7 +704,7 @@ FRotator UGHPlanetMovement::ComputeOrientToMovementRotation(const FRotator& Curr
                 return Action.Frame.StrikeForward(-GetGravityDirection()).Rotation();
             if (Motion == EGHMotion::Guard && Item == EGHHeldItem::Sword) return Pawn->GetControlRotation();
         }
-        if ((bAiming || Pawn->Ranged().DrawingBow() || Item == EGHHeldItem::Firearm) && !Pawn->Mount().IsMounted())
+        if ((bAiming || Pawn->IsDrawingBow() || Item == EGHHeldItem::Firearm) && !Pawn->IsMounted())
             return Pawn->GetControlRotation();
     }
     return Super::ComputeOrientToMovementRotation(Current,Delta,DeltaRot);

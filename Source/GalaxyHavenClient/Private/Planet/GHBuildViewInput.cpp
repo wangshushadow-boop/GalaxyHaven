@@ -1,11 +1,12 @@
 #include "UI/Surface/SGHPlanetView.h"
 #include "Debug/GHDebug.h"
 #include "GameFramework/PlayerController.h"
+#include "Planet/GHPlanetCharacter.h"
 #include "UI/Building/SGHBlueprintPanel.h"
 
 bool SGHPlanetView::UsingBuildView() const
 {
-    return Camera.OnSurface() && Walker.IsValid() && !Modes.PanelOpen() &&
+    return Camera.OnSurface() && Walker.IsValid() && Walker->Construction() && !Modes.PanelOpen() &&
         (Modes.Building() || (BlueprintActive() && Blueprints->Aiming()));
 }
 

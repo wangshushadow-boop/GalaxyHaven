@@ -1,6 +1,7 @@
 #include "Tests/GHJourneyTest.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Tests/PlanetNetworkChecks.h"
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerState.h"
@@ -63,9 +64,7 @@ namespace GH::JourneyTests
                 if (Workplace.Station || Job.Id || Job.Stage != EGHOrder::Idle || Layout.BonusSlots() ||
                     !FGHInventorySnapshot::StaticStruct()->CompareScriptStruct(&ExpectedBag, &Bag, 0))
                     return Fail(TEXT("观察者的私人库存或工单不符"));
-                AGHPlanetCharacter* Peer = nullptr;
-                for (auto* Actor : TActorRange<AGHPlanetCharacter>(World))
-                    if (Actor->GetLocalRole() == ROLE_SimulatedProxy && Actor->GetPlayerState()) Peer = Actor;
+                auto* Peer = GH::Planet::RemotePlayer(World);
                 if (!Peer) return false;
                 if (Peer->FindComponentByClass<UGHInventoryComponent>() || Peer->FindComponentByClass<UGHPlayerSession>() ||
                     Peer->GetPlayerState()->FindComponentByClass<UGHInventoryComponent>() ||
@@ -101,14 +100,14 @@ namespace GH::JourneyTests
                     const auto Status = Bridge.Build(*Local, *Game);
                     if (Status == EPlacement::Pending) return false;
                     if (Status != EPlacement::Ready) return Fail(TEXT("桥墩、跨梁或建造回执异常"));
-                    if (Bag.Revision < Local->Construction().GetBuildReply().InventoryRevision) return false;
+                    if (Bag.Revision < Local->Construction()->GetBuildReply().InventoryRevision) return false;
                     ++Step;
                     return false;
                 }
                 case 2: return PlaceFloor(*Local);
                 case 3:
                 {
-                    const auto& Reply = Local->Construction().GetBuildReply();
+                    const auto& Reply = Local->Construction()->GetBuildReply();
                     if (Reply.Operation != BuildOperation || Bag.Revision < Reply.InventoryRevision) return false;
                     if (Reply.Result != EPlacement::Ready || Reply.Revision != 2) return Fail(TEXT("施工台面失败"));
                     if (Site.Revision() < 2) return false;

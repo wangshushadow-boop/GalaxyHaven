@@ -35,7 +35,7 @@ bool FGHCombatGuardTest::RunTest(const FString&)
         const FVector Lane = Origin + FVector(0, 900, 0), Reach(130, 0, 0);
         auto* PC = World->SpawnActor<APlayerController>();
         auto* AI = World->SpawnActor<AGHGuardController>();
-        auto* Player = World->SpawnActor<AGHPlanetCharacter>(Origin, FRotator::ZeroRotator);
+        AGHPlanetCharacter* Player = World->SpawnActor<AGHExplorerCharacter>(Origin, FRotator::ZeroRotator);
         auto* Guard = World->SpawnActor<AGHPlanetCharacter>(Lane, FRotator::ZeroRotator);
         auto* First = World->SpawnActor<AGHWildBeast>(Origin + Reach, FRotator::ZeroRotator);
         auto* Second = World->SpawnActor<AGHWildBeast>(Lane + Reach, FRotator::ZeroRotator);
@@ -46,8 +46,19 @@ bool FGHCombatGuardTest::RunTest(const FString&)
                 if (IsValid(Actor)) Actor->Destroy();
         };
         if (!TestTrue(TEXT("双路对照场景就绪"), PC && AI && Player && Guard && First && Second && Probe)) return false;
+        if (!TestTrue(TEXT("探索者按需配齐工具，守卫只持有人形共用能力"),
+            Player->Ranged() && Player->Mount() && Player->AntiGravity() && Player->Construction() &&
+            Player->WinchTool() && Player->TerrainTool() && !Guard->Ranged() && !Guard->Mount() &&
+            !Guard->AntiGravity() && !Guard->Construction() && !Guard->WinchTool() && !Guard->TerrainTool() &&
+            Guard->GetAbilitySystemComponent() && Guard->Health() == Player->Health() &&
+            Guard->Stamina() == Player->Stamina() && !Guard->IsMounted() && !Guard->SeatRevision() &&
+            !Guard->IsDrawingBow() && !Guard->IsReloading() && !Guard->IsUsingAntiGravity())) return false;
         auto& Human = Player->Actions();
         auto& Moves = Guard->Actions();
+        TestTrue(TEXT("坐骑按装配开放，不改变共享的跳跃与交互"),
+            Human.Allows(EGHMotion::Mount) && !Moves.Allows(EGHMotion::Mount) &&
+            Human.Allows(EGHMotion::Jump) && Moves.Allows(EGHMotion::Jump) &&
+            Human.Allows(EGHMotion::Interact) && Moves.Allows(EGHMotion::Interact));
         auto* Session = NewObject<UGHPlayerSession>(PC);
         Session->RegisterComponent();
         FGHSessionSnapshot Saved;
@@ -323,6 +334,11 @@ bool FGHCombatGuardTest::RunTest(const FString&)
         if (!Moves.TryAIStrike(*Second)) return false;
         PC->Possess(Guard);
         Moves.AdvanceMelee(End);
+        if (!TestTrue(TEXT("换控保持原装配，允许近战且拒绝无组件的手持物"),
+            Guard->IsPlayerControlled() && !Guard->Ranged() && !Guard->Construction() && !Guard->TerrainTool() &&
+            Guard->Hands().CanEquip(EGHHeldItem::Sword) && !Guard->Hands().CanEquip(EGHHeldItem::Bow) &&
+            !Guard->Hands().CanEquip(EGHHeldItem::Firearm) && !Guard->Hands().CanEquip(EGHHeldItem::Shovel) &&
+            !Guard->Hands().CanEquip(EGHHeldItem::Drill) && !Guard->Hands().CanEquip(EGHHeldItem::BlockGun))) return false;
         TestTrue(TEXT("玩家接管同一角色后不会继承旧守卫的反击目标"),
             !GH::AI::ResolveCombatant(Focus, World) && Second->CheckBite(*Guard) == EGHMissReason::Invalid);
         return TestTrue(TEXT("换人打断旧攻击并清除守卫权限、冷却与装备"),

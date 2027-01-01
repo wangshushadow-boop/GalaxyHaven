@@ -110,7 +110,7 @@ namespace GH::Building
     {
         FPiece Part;
         FGHBuildRequest Request;
-        const auto Check = Walker->Construction().PreviewDismantle(Eye, Direction, Part, Request);
+        const auto Check = Walker->Construction()->PreviewDismantle(Eye, Direction, Part, Request);
         const bool bValid = Check == EPlacement::Ready && Part.Active() && Part.Kind == EPart::Module;
         if (bClick)
         {

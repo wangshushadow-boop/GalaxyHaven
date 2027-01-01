@@ -16,14 +16,12 @@
 #include "SmartObjectSubsystem.h"
 #include "TimerManager.h"
 
-namespace
+bool FWorkTicket::HasLiveWorker(const UWorld* World) const
 {
-    bool IsLiveWorker(const AGHPlanetCharacter* Worker, const UWorld* World, const FGHActionEpoch& Epoch)
-    {
-        return IsValid(Worker) && Worker->GetWorld() == World && Worker->HasAuthority() &&
-            !Worker->IsActorBeingDestroyed() && !Worker->GetController() &&
-            Worker->Health() > 0 && FGHActionEpoch(*Worker) == Epoch;
-    }
+    const auto* Actor = Worker.Get();
+    return Actor && Actor->GetWorld() == World && Actor->HasAuthority() &&
+        !Actor->IsActorBeingDestroyed() && !Actor->GetController() &&
+        Actor->Health() > 0 && FGHActionEpoch(*Actor) == WorkerEpoch;
 }
 
 // 回执可能比工人或设施活得更久。失效的弱引用仍须指向当时的同一实例。
@@ -60,7 +58,7 @@ bool FGHWorkBoard::IsAuthorized(const FWorkTicket& Ticket) const
         !Ticket.Scene.IsValid() || State->Planet().Scene() != Ticket.Scene.Get() || !Ticket.Scene->IsReady() ||
         Ticket.Scene->IsActorBeingDestroyed() || !Employer || Employer->Health() <= 0 ||
         GH::Players::FindOnlineSession(Employer, Current) != Session ||
-        !IsLiveWorker(Ticket.Worker.Get(), Current, Ticket.WorkerEpoch) ||
+        !Ticket.HasLiveWorker(Current) ||
         !Station || Station->IsActorBeingDestroyed() || Station->GetWorld() != Current ||
         !Station->IsAreaActive() || !Station->Serves(*Session))
         return false;

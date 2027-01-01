@@ -30,7 +30,11 @@ bool FGHSharedRulesTest::RunTest(const FString&)
         int32 Players = 0;
         for (TActorIterator<AGHPlanetCharacter> It(World); It; ++It)
         {
+            if (!It->GetPlayerState()) continue;
             if (!It->HasActorBegunPlay()) return false;
+            if (!TestTrue(TEXT("本机与远端玩家均装配完整探索组件"),
+                It->Ranged() && It->Mount() && It->AntiGravity() &&
+                It->Construction() && It->WinchTool() && It->TerrainTool())) return true;
             TestEqual(TEXT("本机及远端角色使用专服速度"), It->GetCharacterMovement()->MaxWalkSpeed, 615.f);
             ++Players;
         }

@@ -1,10 +1,10 @@
 #include "Debug/GHDebug.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Tests/PlanetNetworkChecks.h"
 #include "Building/GHHomeBuilding.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
-#include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
 #include "Misc/AutomationTest.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -42,10 +42,7 @@ bool FGHDebugRaceTest::RunTest(const FString&)
         auto& Original = Run->Original;
         if (!Run->Step)
         {
-            bool bPeer = false;
-            for (auto* Pawn : TActorRange<AGHPlanetCharacter>(World))
-                if (Pawn->GetLocalRole() == ROLE_SimulatedProxy) bPeer = true;
-            if (!bPeer) return false;
+            if (!GH::Planet::RemotePlayer(World)) return false;
             FString Instance;
             FParse::Value(FCommandLine::Get(),TEXT("GHDebugInstance="),Instance);
             if (Instance != TEXT("Client1") && Instance != TEXT("Client2")) return Fail(TEXT("未知客户端"));

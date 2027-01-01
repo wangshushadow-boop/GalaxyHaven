@@ -22,7 +22,7 @@ void FConstructionTarget::AimPart(EGHBuildAction Action, FVector Eye, FVector Ai
     {
         FPiece Target;
         FGHBuildRequest Hit;
-        const auto Result = Pawn.Construction().PreviewDismantle(Eye,Aim,Target,Hit);
+        const auto Result = Builder.PreviewDismantle(Eye,Aim,Target,Hit);
         if (Result == EPlacement::TooFar && !Target.GroupId && Target.Kind == EPart::Module)
             return PreviewStock(Request,Start);
         if (Result != EPlacement::Ready || Target.GroupId || Target.Kind != EPart::Module)
@@ -60,7 +60,7 @@ void FConstructionTarget::AimPart(EGHBuildAction Action, FVector Eye, FVector Ai
                 Tool.ClearPreview();
                 Buildings.HidePreview();
                 FGHBuildRequest Point;
-                const auto Result = Pawn.Construction().PreviewSpanPoint(Eye,Aim,Point,Request.SnapTargets.X);
+                const auto Result = Builder.PreviewSpanPoint(Eye,Aim,Point,Request.SnapTargets.X);
                 const bool bValid = Result == EPlacement::Ready;
                 BrushHint = bValid || Result == EPlacement::Miss ?
                     BuildText::Label(TEXT("单击第一个接点"),TEXT("Pick first connection")) : BuildText::Reason(Result);
@@ -113,7 +113,7 @@ void FConstructionTarget::PreviewStock(const FGHBuildRequest& Input, FGHBuildReq
     FText Hint;
     // 起按后 Twist 已是施工坐标系内的旋转，拖建和复核直接沿用。
     const auto* Heading = Tool.Draft().Stroke || Tool.Draft().Frozen ? nullptr : Tool.Alignment.Heading();
-    auto Result = Pawn.Construction().PreviewStock(Intent,Plan,Actual,&Hint,nullptr,Heading);
+    auto Result = Builder.PreviewStock(Intent,Plan,Actual,&Hint,nullptr,Heading);
     if (Tool.Draft().Stroke) Tool.Gesture.Observe(Actual.Drag,Plan.Drag);
     Tool.Alignment.ObserveGrip(Plan.Grip);
     const bool bSpan = Intent.Pattern == EGHBuildPattern::Span;
@@ -184,7 +184,7 @@ void FConstructionTarget::DrawStock(const FGHBuildRequest& Intent, const FGHBuil
         if (!bReady && Plan.Skipped.IsEmpty() && Plan.Added.IsEmpty())
         {
             FGHBuildRequest End;
-            const auto Result = Pawn.Construction().PreviewSpanPoint(Intent.Drag.Eye,Intent.Drag.Aim,End,Intent.SnapTargets.Y);
+            const auto Result = Builder.PreviewSpanPoint(Intent.Drag.Eye,Intent.Drag.Aim,End,Intent.SnapTargets.Y);
             if (Result != EPlacement::Miss && Result != EPlacement::Pending)
                 Buildings.Outlines.MarkRejectedSpan(Tool.Draft().Anchor->Hit,End.Hit);
         }
@@ -270,7 +270,7 @@ bool FConstructionTarget::PickSpan(FVector Eye, FVector Direction)
     if (!Tool.Draft().Anchor)
     {
         FGHBuildRequest Point;
-        if (Pawn.Construction().PreviewSpanPoint(Eye,Direction,Point,Focus.SnapTarget()) != EPlacement::Ready)
+        if (Builder.PreviewSpanPoint(Eye,Direction,Point,Focus.SnapTarget()) != EPlacement::Ready)
             return false;
         Tool.StartSpan(Point);
         Focus.Reset();

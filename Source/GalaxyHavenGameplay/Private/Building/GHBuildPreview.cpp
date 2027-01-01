@@ -61,7 +61,8 @@ namespace GH::Building
     static EPlacement TraceConstruction(const AGHPlanetCharacter& Pawn, FVector Eye, FVector Aim,
         FHitResult& Hit, bool bFromBody, int32* SnapTarget)
     {
-        const auto Area = Pawn.Construction().GetBuildArea();
+        if (!Pawn.Construction()) return EPlacement::Invalid;
+        const auto Area = Pawn.Construction()->GetBuildArea();
         const double Length = Area.TraceLengthCm(Eye);
         Interaction::FSiteRay Ray(Pawn, Eye, Aim, Hit);
         if (Length <= 0. || Eye.ContainsNaN() || !Ray.Scene || !Ray.Aim.IsNormalized()) return EPlacement::Miss;

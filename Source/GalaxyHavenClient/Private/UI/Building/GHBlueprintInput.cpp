@@ -128,7 +128,7 @@ namespace GH::Building
 
     bool SBlueprintPanel::HasBuilder() const
     {
-        return Player.IsValid() && Walker.IsValid() && View->BuildCamera().Active() &&
+        return Player.IsValid() && Walker.IsValid() && Walker->Construction() && View->BuildCamera().Active() &&
             Walker->Health() > 0 && Player->GetPawn() == Walker.Get();
     }
 
@@ -192,7 +192,7 @@ namespace GH::Building
         if (Session.RefitId()) return UpdatePlacement(*Component,*Scene,FVector::ZeroVector,FVector::UpVector,Probe);
         if (Session.Volume())
         {
-            if (Walker->Construction().GetBuildArea().Contains(Session.Volume()->Hit))
+            if (Walker->Construction()->GetBuildArea().Contains(Session.Volume()->Hit))
                 return UpdatePlacement(*Component,*Scene,Session.Volume()->Eye,Session.Volume()->Aim,Probe);
             Session.ResetPlacement();
             Notice = BuildText::Reason(EPlacement::TooFar).ToString();

@@ -179,10 +179,9 @@ bool UGHWildlife::CommitRespawn(AGHWildBeast& Beast, const FSpawnPose& Pose, boo
             Generation < MAX_int32 && Beast.Definition() && Beast.Definition()->Health > 0;
     };
     if (!CanCommit() || !Beast.SetActorLocationAndRotation(Pose.CenterCm, SpawnRotation(Habitat->Frame(), Pose)) ||
-        !CanCommit() || !Beast.GetActorLocation().Equals(Pose.CenterCm, .1)) return false;
+        !CanCommit() || !Beast.GetActorLocation().Equals(Pose.CenterCm, .1) ||
+        !Beast.RenewLife(Beast.Definition()->Health)) return false;
     if (bRebind) Walker->Home = Pose.CenterCm;
-    ++Beast.Generation;
-    Beast.LifeHealth = Beast.Definition()->Health;
     Beast.SetPhase(EGHWildPhase::Roam);
     BeginLife(*Walker);
     return true;

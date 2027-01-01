@@ -170,8 +170,7 @@ private:
     TSharedRef<SWidget> BuildCampPanel(const GH::Camp::FVisit& Visit);
     TSharedRef<SWidget> BuildCampShortcut();
     EGHHubService CampService = EGHHubService::None;
-    FReply ToggleCamp();
-    FReply OpenCamp(EGHHubService Service);
+    FReply ToggleCamp(bool bTalk = false);
     void DrawInstruments(const FGeometry& Geo, FSlateWindowElementList& Out, int32 Layer) const;
     FDelegateHandle SpawnHandle;
     void DecorateActor(AActor* Actor);
@@ -193,6 +192,7 @@ private:
     {
         GH::Interaction::FOption Pickup{GH::Interaction::EVerb::PickUp};
         GH::Interaction::FOption Chest{GH::Interaction::EVerb::OpenChest};
+        int32 AttendantId = 0;
         double NextScan = 0.;
     } InteractionHints;
     FText SelectionNotice;

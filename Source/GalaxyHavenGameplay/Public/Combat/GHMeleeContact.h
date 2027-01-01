@@ -62,6 +62,8 @@ namespace GH::Melee
         double ExtraReachCm, ExtraAngleDeg;
     };
     FSwordCut SwordCut(bool Heavy, uint8 Combo);
+    // 起手、候招和接触时复核同一份近战条件，动作窗口仍由动作槽裁决。
+    GALAXYHAVENGAMEPLAY_API bool CanEngage(const AGHPlanetCharacter& Pawn);
     // 空手按下时选定目标，剑击只在完全挥空时用它定位未命中原因。
     GALAXYHAVENGAMEPLAY_API AActor* SelectTarget(const AGHPlanetCharacter& Pawn, const FGHTargetScope* Scope = nullptr);
     GALAXYHAVENGAMEPLAY_API void FaceTarget(AGHPlanetCharacter& Pawn, const AActor& Target);

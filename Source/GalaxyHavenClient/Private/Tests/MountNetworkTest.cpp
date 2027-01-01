@@ -28,7 +28,7 @@ namespace GH::MountTest
 
     static bool HasModel(const AGHPlanetCharacter& Pawn, bool bVisible)
     {
-        if (Pawn.Mount().IsMounted() != bVisible) return false;
+        if (Pawn.IsMounted() != bVisible) return false;
         for (const TCHAR* Tag : {TEXT("MountFrame"),TEXT("MountWheel")})
         {
             auto* Part = Pawn.FindComponentByTag<UDynamicMeshComponent>(Tag);
@@ -158,14 +158,14 @@ namespace GH::MountTest
             if (Step == EStep::Open)
             {
                 if (!Move->IsMovingOnGround() || !Camp->InReach(*Local)) return false;
-                if (Local->HeldItem() != EGHHeldItem::Empty || Local->Mount().IsMounted())
+                if (Local->HeldItem() != EGHHeldItem::Empty || Local->IsMounted())
                     return Fail(TEXT("上车前角色状态错误"));
                 return Send(*Session,EGHAction::Mount,EStep::Mount);
             }
             if (Step == EStep::Mount)
             {
                 if (!HasModel(*Local,true) || !HasModel(*Remote,true)) return false;
-                if (Move->GetMaxSpeed() != Local->Mount().SpeedLimit() || Local->Actions().Allows(EGHMotion::Roll) ||
+                if (Move->GetMaxSpeed() != Local->Mount()->SpeedLimit() || Local->Actions().Allows(EGHMotion::Roll) ||
                     Local->Actions().Allows(EGHMotion::Strike) || Local->Actions().Allows(EGHMotion::Tool))
                     return Fail(TEXT("骑乘速度或动作互斥错误"));
                 Local->RequestRoll(true);

@@ -20,7 +20,6 @@ class GALAXYHAVENGAMEPLAY_API AGHTrainingBeast : public AGHBeast
     GENERATED_BODY()
 
 public:
-    int32 HealthLimit() const { return LifeHealth; }
     AGHTrainingBeast();
     int32 MonsterId() const { return DefinitionId; }
     bool ChangeMonster(int32 Id);
@@ -42,8 +41,6 @@ public:
 
 private:
     UPROPERTY(Replicated) int32 DefinitionId = GH::Monsters::DefaultMonster;
-    // 首次生成及复活由服务端按怪物目录填入，再与本次生命一起同步。
-    UPROPERTY(Replicated) int32 LifeHealth = 0;
     friend class FGHTrainingTest;
     friend class AGHFieldStation;
     friend struct FGHDebugCommands;

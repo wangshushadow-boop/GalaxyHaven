@@ -68,7 +68,7 @@ namespace GH::JourneyTests
             const auto* Port = AGHFieldStation::StationAt(*World, EGHStationSite::Port);
             if (Id != TEXT("C"))
             {
-                if (!UGHHubStaff::At(*Plaza).IsEmpty() || !UGHHubStaff::At(*Port).IsEmpty())
+                if (!UGHHubStaff::At(*Plaza).IsEmpty() || !UGHHubStaff::At(*Port).IsEmpty() || UGHHubStaff::TalkTarget(*Pawn))
                     return Fail(TEXT("主星服务角色跨星泄漏"));
                 const auto* Node = Chart.Planets.FindByPredicate([&](const auto& P){ return P.Id == Id; });
                 const int32 Yield = Game->Planet().Terrain()->TreeWood();
@@ -76,6 +76,21 @@ namespace GH::JourneyTests
                     !Node->Resources.Contains(FString::Printf(TEXT("木材 %d 份/株"), Yield)))
                     return Fail(TEXT("本地地表与星图产量或直径不符"));
             }
+            // 只遮挡本端到站点的视线，保持角色位置不变，撤掉后继续走真实输入。
+            const auto Occluded = [&](const AGHFieldStation& Station, auto Available)
+            {
+                auto* Wall = NewObject<UBoxComponent>(Game);
+                Wall->SetBoxExtent(FVector(30.));
+                Wall->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+                Wall->SetCollisionResponseToAllChannels(ECR_Ignore);
+                Wall->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+                Wall->SetWorldLocation((Pawn->GetActorLocation() + Pawn->GetActorUpVector() * 50. +
+                    Station.GetActorLocation() + Station.GetActorUpVector() * 95.) * .5);
+                Wall->RegisterComponent();
+                const bool bBlocked = Station.InRange(*Pawn) && !Available();
+                Wall->DestroyComponent();
+                return bBlocked;
+            };
             const auto Depart = [&](const TCHAR* To)
             {
                 DepartJournal = Log.Revision;
@@ -101,11 +116,22 @@ namespace GH::JourneyTests
                     const auto Goal = Plaza->GetActorTransform().TransformPosition(Guide->At(95.) + FVector(bFirst ? -42. : 42.,-65,0));
                     if (!ApproachMarker(*Pawn, Game->Planet().Frame().ToLocal(Goal), 28.) || !Plaza->InReach(*Pawn))
                         return false;
-                    if (Camp::Nearest(*Pawn, *Plaza) != Guide) return Fail(TEXT("未选中最近的接引官"));
-                    if (!SlateTests::PlanetView()) return false;
+                    if (UGHHubStaff::TalkTarget(*Pawn) != Guide) return Fail(TEXT("未选中最近的接引官"));
+                    const auto View = SlateTests::PlanetView();
+                    if (!View) return false;
+                    const auto Talk = []
+                    {
+                        SlateTests::SendWalkKey(EKeys::E, true);
+                        SlateTests::SendWalkKey(EKeys::E, false);
+                    };
                     const int32 Before = Journey->LastRequest().Id;
-                    SlateTests::SendWalkKey(EKeys::E, true);
-                    SlateTests::SendWalkKey(EKeys::E, false);
+                    if (!Occluded(*Plaza, [&]
+                    {
+                        Talk();
+                        return UGHHubStaff::TalkTarget(*Pawn) || Journey->LastRequest().Id != Before ||
+                            SlateTests::FindWidget(View.ToSharedRef(), "CampTitle").IsValid();
+                    })) return Fail(TEXT("遮挡后仍能选中或打开接引官面板"));
+                    Talk();
                     bAtGuide = true;
                     if (Journey->LastRequest().Id > Before)
                         return Wait(*Journey, Journey->LastRequest().Id, Step + 1);
@@ -259,17 +285,7 @@ namespace GH::JourneyTests
                     if (!Field || !IsValid(Log.Camp) || !AGHFieldStation::AtTraining(*Pawn)) return false;
                     const auto CanSummon = [&] { return Visit.CanCommand(Action::Hunt, nullptr, Quests::DefaultQuest); };
                     if (!CanSummon()) return Fail(TEXT("无遮挡时训练场召唤按钮不可用"));
-                    // 仅遮挡本端视线，站位不变。撤掉遮挡后通过真实按钮发起召唤。
-                    auto* Wall = NewObject<UBoxComponent>(Game);
-                    Wall->SetBoxExtent(FVector(30.));
-                    Wall->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
-                    Wall->SetCollisionResponseToAllChannels(ECR_Ignore);
-                    Wall->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
-                    Wall->SetWorldLocation((Pawn->GetActorLocation() + Pawn->GetActorUpVector() * 50. +
-                        Field->GetActorLocation() + Field->GetActorUpVector() * 95.) * .5);
-                    Wall->RegisterComponent();
-                    const bool bBlocked = Field->InRange(*Pawn) && !AGHFieldStation::AtTraining(*Pawn) && !CanSummon();
-                    Wall->DestroyComponent();
+                    const bool bBlocked = Occluded(*Field, [&]{ return AGHFieldStation::AtTraining(*Pawn) || CanSummon(); });
                     if (!bBlocked) return Fail(TEXT("训练场遮挡时召唤按钮仍可用"));
                     const auto Before = Journey->LastRequest().Id;
                     if (!Camp::ClickQuest(Camp::Entries(Visit, Action::Accept), Quests::DefaultQuest) ||

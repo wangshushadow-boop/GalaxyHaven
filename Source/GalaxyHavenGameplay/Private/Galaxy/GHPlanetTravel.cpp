@@ -119,7 +119,7 @@ bool UGHPlanetTravel::AtPort(const FGHActorAuthority& Authority, bool bRequireGr
 {
     const auto* PC = Cast<AGHInventoryPlayerController>(GetOwner());
     const auto* Pawn = PC ? PC->ResolveOperator(Authority) : nullptr;
-    return Pawn && !Pawn->IsPiloting() && !Pawn->AntiGravity().Active() &&
+    return Pawn && !Pawn->IsPiloting() && !Pawn->IsUsingAntiGravity() &&
         (!bRequireGround || Pawn->GetCharacterMovement()->IsMovingOnGround()) &&
         Pawn->Actions().Allows(EGHMotion::Interact) && AGHFieldStation::AtPort(*Pawn);
 }

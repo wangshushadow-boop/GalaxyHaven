@@ -36,15 +36,15 @@ void SGHPlanetView::BeginAttack()
     }
     if (Walker->HeldItem() == EGHHeldItem::Firearm)
     {
-        if (const auto Point = RangedAimPoint()) Walker->Ranged().UseFirearm(*Point);
+        if (const auto Point = RangedAimPoint()) Walker->Ranged()->UseFirearm(*Point);
         return;
     }
     if (Walker->HeldItem() == EGHHeldItem::Bow)
     {
-        if (Bow.Held() || Bow.Pending()) return;
-        auto& Ranged = Walker->Ranged();
+        if (!Walker->Ranged() || Bow.Held() || Bow.Pending()) return;
+        auto& Ranged = *Walker->Ranged();
         if (Ranged.BowCooldown() > 0.)
-            Bow.Queue({Walker->Actions().Life(),Walker->Mount().SeatRevision(),IsMouseLook(),{}});
+            Bow.Queue({Walker->Actions().Life(),Walker->SeatRevision(),IsMouseLook(),{}});
         else
         {
             const auto Point = RangedAimPoint();
@@ -54,7 +54,7 @@ void SGHPlanetView::BeginAttack()
         Bow.Press();
         return;
     }
-    if (Melee.IsHeld() || GuardActor.Control || !Walker->IsLocallyControlled() || Walker->Mount().IsMounted())
+    if (Melee.IsHeld() || GuardActor.Control || !Walker->IsLocallyControlled() || Walker->IsMounted())
         return;
     // 右键已松开就能立刻按剑击，不能等松防回包才开始计时。练习格挡仍需走完。
     const auto Frame = Walker->Actions().View().Frame;
@@ -108,8 +108,8 @@ void SGHPlanetView::EndAttack(bool bValidAim)
 
 FReply SGHPlanetView::ReloadWeapon()
 {
-    if (GH::Planet::IsRanged(Walker->HeldItem()))
-        Walker->Ranged().Reload();
+    if (Walker->Ranged() && GH::Planet::IsRanged(Walker->HeldItem()))
+        Walker->Ranged()->Reload();
     else if (UsingBlockGun())
     {
         BlockGun.SwitchMode();
@@ -128,7 +128,7 @@ void SGHPlanetView::UpdateCombatInput()
     RangedTarget.Reset();
     bOutsideBowSeat = false;
     if (Bow.Held() && (!HasAimWeapon() || Walker->HeldItem() != EGHHeldItem::Bow ||
-        (!Bow.Pending() && !Walker->Ranged().DrawingBow()) || !HasMouseCapture()))
+        (!Bow.Pending() && !Walker->IsDrawingBow()) || !HasMouseCapture()))
         CancelBowInput();
     if (Bow.Pending()) UpdateQueuedBow();
 }
@@ -137,14 +137,13 @@ void SGHPlanetView::UpdateAimFeedback(float DeltaSeconds)
 {
     // 相机更新后只采样一次，瞄准同步、准星和目标标签共享结果。按下和松开仍即时采样。
     const auto HeldItem = Walker->HeldItem();
-    auto& Ranged = Walker->Ranged();
     if (GH::Planet::IsRanged(HeldItem) && HasRangedAimPoint())
     {
+        auto& Ranged = *Walker->Ranged();
         AActor* Target = nullptr;
         const auto Point = RangedAimPoint(&Target);
         const FVector Direction = Point ? Ranged.ShotDirection(*Point) : FVector::ZeroVector;
-        const auto& Seat = Walker->Mount();
-        bOutsideBowSeat = HeldItem == EGHHeldItem::Bow && Seat.IsMounted() && !Seat.AllowsBow(Direction);
+        bOutsideBowSeat = HeldItem == EGHHeldItem::Bow && Walker->IsMounted() && !Walker->Mount()->AllowsBow(Direction);
         if (!bOutsideBowSeat) RangedTarget = Target;
         if (HeldItem == EGHHeldItem::Firearm)
             Ranged.AimFirearm(bAiming ? Direction : FVector::ZeroVector);
@@ -174,7 +173,7 @@ bool SGHPlanetView::HasAimWeapon() const
     if (!Walker.IsValid() || Modes.Building() || Modes.CampOpen() || BlueprintControlsInput()) return false;
     // 只有明确支持过肩瞄准的武器才启用变焦、瞄准灵敏度和射击准星。
     const auto Item = Walker->HeldItem();
-    return GH::Planet::IsRanged(Item) || Item == EGHHeldItem::BlockGun;
+    return (Walker->Ranged() && GH::Planet::IsRanged(Item)) || (Walker->Construction() && Item == EGHHeldItem::BlockGun);
 }
 
 bool SGHPlanetView::UsingBlockGun() const
@@ -189,10 +188,10 @@ void SGHPlanetView::SetAim(bool bEnable)
     {
         // 防御和锁定仍可面向目标侧移，镜头不进入瞄准状态。
         Walker->SetAiming(bAiming || bGuardConfirmed || LockedTarget.IsValid());
-        if (!bAiming)
+        if (!bAiming && Walker->Ranged())
         {
-            Walker->Ranged().PreviewBow({}, 0.f);
-            Walker->Ranged().AimFirearm(FVector::ZeroVector);
+            Walker->Ranged()->PreviewBow({}, 0.f);
+            Walker->Ranged()->AimFirearm(FVector::ZeroVector);
         }
     }
 }
@@ -207,27 +206,27 @@ void SGHPlanetView::CancelAttacks(GH::Planet::EInputLoss Reason)
 TOptional<FVector> SGHPlanetView::RangedAimPoint(AActor** OutHit) const
 {
     FVector Eye, Aim;
-    if (!Walker.IsValid() || !Player.IsValid() || !AimRay(AimPoint(), Eye, Aim)) return {};
-    return Walker->Ranged().ResolveSightPoint(Eye, Aim, OutHit);
+    if (!Walker.IsValid() || !Walker->Ranged() || !Player.IsValid() || !AimRay(AimPoint(), Eye, Aim)) return {};
+    return Walker->Ranged()->ResolveSightPoint(Eye, Aim, OutHit);
 }
 
 void SGHPlanetView::CancelBowInput()
 {
     Bow.Reset();
-    if (Walker.IsValid()) Walker->Ranged().CancelBow();
+    if (Walker.IsValid() && Walker->Ranged()) Walker->Ranged()->CancelBow();
 }
 
 void SGHPlanetView::ReleaseArrow(FVector TargetPoint)
 {
-    auto& Ranged = Walker->Ranged();
-    if (!Ranged.DrawingBow()) return;
+    if (!Walker->IsDrawingBow()) return;
+    auto& Ranged = *Walker->Ranged();
     if (Ranged.BowDrawWait() > 0.)
     {
         // 已松手的点射仍要完成本次起拉，不能套用到换装后新开的弓上。
         Ranged.PreviewBow(TargetPoint, float(Camera.AimWeight()));
         Ranged.AimBow(Ranged.ShotDirection(TargetPoint));
         if (!Ranged.DrawingBow()) return;
-        Bow.Queue({Walker->Actions().Life(),Walker->Mount().SeatRevision(),UsesLookCamera(),
+        Bow.Queue({Walker->Actions().Life(),Walker->SeatRevision(),UsesLookCamera(),
             TargetPoint,Ranged.BowRequest()});
         return;
     }
@@ -241,9 +240,9 @@ void SGHPlanetView::UpdateQueuedBow()
     // 只保留下一箭。切换装备、上下车、翻滚或失焦后不能补射。
     if (!HasAimWeapon() || Walker->HeldItem() != EGHHeldItem::Bow || Walker->Health() <= 0 ||
         Walker->GetTraversal() != EGHTraversal::None || Walker->Actions().Life() != Shot.Life ||
-        Walker->Mount().SeatRevision() != Shot.Seat || UsesLookCamera() != Shot.bLook)
+        Walker->SeatRevision() != Shot.Seat || UsesLookCamera() != Shot.bLook)
         return CancelBowInput();
-    auto& Ranged = Walker->Ranged();
+    auto& Ranged = *Walker->Ranged();
     if (Shot.Request)
     {
         if (Shot.Request != Ranged.BowRequest())

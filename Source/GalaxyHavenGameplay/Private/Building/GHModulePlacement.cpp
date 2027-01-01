@@ -2,13 +2,15 @@
 #include "Building/GHBlueprintLayout.h"
 #include "Building/GHBuildBaseline.h"
 #include "Building/GHBuildingGrid.h"
+#include "Building/GHHomeBuilding.h"
 #include "Building/GHConstructionInternal.h"
 #include "Building/GHModuleGround.h"
 #include "Building/GHRigidPlacement.h"
 #include "Building/GHBuildValidation.h"
 #include "Building/GHStockSolid.h"
 #include "GameToolsSpace.h"
-#include "Planet/GHPlanetCharacter.h"
+#include "GameFramework/Actor.h"
+#include "Interaction/GHSite.h"
 #include "Planet/GHPlanetFrame.h"
 #include "Components/PrimitiveComponent.h"
 #include "Algo/Unique.h"
@@ -355,14 +357,15 @@ namespace GH::Building::Module
         }
     }
 
-    EPlacement Preview(const AGHPlanetCharacter& Pawn, const TArray<FPiece>& Parts, const FHitResult& Hit,
+    EPlacement Preview(const AActor& Builder, const Interaction::FSiteArea& Area,
+        const TArray<FPiece>& Parts, const FHitResult& Hit,
         FGHPartSpec Spec, FPiece& Part, FGHBuildRequest& Request, EPlacement Prerequisite,
         const FBuildingGrid* Grid, FConstructionPlan& Plan, const FQuat* Heading)
     {
         const int32 Turns = Request.Turns;
         const int32 Last = Parts.IsEmpty() ? 0 : Parts.Last().Id;
         if (Last >= MAX_int32) return EPlacement::Limit;
-        const auto& World = *Pawn.GetWorld();
+        const auto& World = *Builder.GetWorld();
         Part.Id = Last+1;
         Part.Kind = EPart::Module;
         Part.Spec = Spec;
@@ -380,7 +383,6 @@ namespace GH::Building::Module
         Result = Surface.Host ? Placement.OnFace(*Surface.Host,Hit.ImpactPoint,Hit.ImpactNormal,Seats) :
             Placement.OnGround(Surface,Hit,{&Part,1},Turns,Part,Seats);
         if (Result != EPlacement::Ready) return Result;
-        const auto Area = Pawn.Construction().GetBuildArea();
         const auto Settings = Tuning(World);
         const auto Base = Part;
         return Seats.Select(Request,Plan,[&](const FPlacementSeat& Seat, FConstructionPlan& Trial)
@@ -396,7 +398,7 @@ namespace GH::Building::Module
             if (!Area.Contains(Seat.Match.Point)) return EPlacement::TooFar;
             // 射线只确定接面，实际支撑可以来自相邻件。
             if (Status != EPlacement::Ready && Status != EPlacement::NeedSupport) return Status;
-            auto* Hint = Pawn.HasAuthority() ? nullptr : &Trial.OccupiedHint;
+            auto* Hint = Builder.HasAuthority() ? nullptr : &Trial.OccupiedHint;
             AutoLink(Parts,P,{},Grid);
             Status = Validation::CheckSpace(World,Parts,P,Settings,{},Hint);
             if (Status != EPlacement::Ready || Request.Pattern != EGHBuildPattern::One) return Status;

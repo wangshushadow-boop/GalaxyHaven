@@ -90,7 +90,7 @@ static bool DelayedFarmDeposit(FGHGalaxyHost& Host)
     Farm.Field.Output = 4;
     Session->RestorePlayer(MoveTemp(Saved));
 
-    auto* Pawn = PC->GetWorld()->SpawnActor<AGHPlanetCharacter>();
+    auto* Pawn = PC->GetWorld()->SpawnActor<AGHExplorerCharacter>();
     if (!Pawn) return false;
     ON_SCOPE_EXIT { Pawn->Destroy(); };
     PC->Possess(Pawn);

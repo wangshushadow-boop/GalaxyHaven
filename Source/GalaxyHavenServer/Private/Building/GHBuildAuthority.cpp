@@ -17,7 +17,7 @@ using namespace GH::Building;
 TOptional<EPlacement> FGHBuildAuthority::Submit(const FGHActorAuthority& Builder, const FGHBuildRequest& Request, int32& PieceId)
 {
     auto* Player = Builder.Player();
-    if (!Player || !Player->HasAuthority() || Player->GetNetMode() != NM_DedicatedServer) return EPlacement::Invalid;
+    if (!Player || !Player->Construction() || !Player->HasAuthority() || Player->GetNetMode() != NM_DedicatedServer) return EPlacement::Invalid;
     auto* State = Player->GetWorld()->GetGameState<AGHGalaxyGameState>();
     auto* Scene = State ? State->Planet().Scene() : nullptr;
     if (!Scene || !Scene->IsReady() || Request.Eye.ContainsNaN() || Request.Hit.ContainsNaN() ||
@@ -79,7 +79,7 @@ EPlacement FGHBuildAuthority::EditBlock(int32& PieceId) const
     using namespace GH::Building::Block;
     const auto Tool = ETool(Request.BlockTool);
     if (Request.GroupId || Request.Turns || Request.Kind != uint8(EPart::Module)) return EPlacement::Invalid;
-    auto& Build = Player.Construction();
+    auto& Build = *Player.Construction();
     const auto* World = Player.GetWorld();
     const double Now = World->GetTimeSeconds();
     if (IsShot(Tool) && Player.HeldItem() != EGHHeldItem::BlockGun) return EPlacement::Invalid;
@@ -119,7 +119,8 @@ EPlacement FGHBuildAuthority::EditBlock(int32& PieceId) const
 
 EPlacement FGHBuildAuthority::UseWinch(int32& PieceId) const
 {
-    auto& Tool = Player.WinchTool();
+    if (!Player.WinchTool()) return EPlacement::Invalid;
+    auto& Tool = *Player.WinchTool();
     const auto& Winch = Tool.State();
     if (Request.WinchSerial != Winch.Serial) return EPlacement::Stale;
     if (Request.Action == EGHBuildAction::Release)
@@ -154,7 +155,7 @@ EPlacement FGHBuildAuthority::StrikeJoint(int32& PieceId) const
     FGHBuildRequest Actual;
     if (Request.JointIndex < 0 || Request.LowerId <= 0 || Request.GroupId || Request.Turns ||
         Request.Drag != FGHDragRay{}) return EPlacement::Invalid;
-    const auto Result = Player.Construction().PreviewJoint(Request.Eye, Request.Aim, Request.JointIndex, Plan, Actual);
+    const auto Result = Player.Construction()->PreviewJoint(Request.Eye, Request.Aim, Request.JointIndex, Plan, Actual);
     if (Result != EPlacement::Ready) return Result;
     if (!Request.SameHit(Actual) || Actual.LowerId != Request.LowerId ||
         Actual.Kind != Request.Kind || Actual.JointIndex != Request.JointIndex) return EPlacement::Stale;
@@ -169,7 +170,7 @@ EPlacement FGHBuildAuthority::Blast(int32& PieceId) const
     FPiece Plan;
     FGHBuildRequest Actual;
     if (Request.GroupId || Request.Turns || Request.Drag != FGHDragRay{}) return EPlacement::Invalid;
-    const auto Result = Player.Construction().PreviewBlast(Request.Eye, Request.Aim, Plan, Actual);
+    const auto Result = Player.Construction()->PreviewBlast(Request.Eye, Request.Aim, Plan, Actual);
     if (Result != EPlacement::Ready) return Result;
     if (!Request.SameHit(Actual) || Actual.Kind != Request.Kind) return EPlacement::Stale;
     const auto Status = State.Planet().Structures().Blast(Actual.Hit, Edit);
@@ -190,7 +191,7 @@ EPlacement FGHBuildAuthority::Place(int32& PieceId, const UGHBlueprintComponent*
     const auto Result = Blueprint ?
         Blueprint->Preview(Request.Eye, Request.Aim, Request.Turns, Request.bMirror, Plan, Actual, Request.Drag,
             Request.Grip, Request.Twist, Request.Pattern, Request.Layers, Request.SnapTargets.X, &Payment) :
-        Player.Construction().PreviewStock(Request, Plan, Actual, nullptr, &Payment);
+        Player.Construction()->PreviewStock(Request, Plan, Actual, nullptr, &Payment);
     if (Result != EPlacement::Ready) return Result;
     if (!Blueprint && (Actual.SupportDigest != Request.SupportDigest || Actual.GroupId != Request.GroupId))
         return EPlacement::Stale;

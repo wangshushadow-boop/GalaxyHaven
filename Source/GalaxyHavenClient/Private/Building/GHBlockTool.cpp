@@ -19,7 +19,7 @@ void FConstructionTarget::AimBlock(FVector Eye, FVector Aim, bool bShot, FGHBuil
     FPiece Plan;
     FGHBuildRequest Request;
     // 修复只作用于按下时命中的方材，滑动鼠标不会扩大修复范围。
-    const auto Result = Pawn.Construction().PreviewBlock(Tool.Draft().Stroke ? Tool.Draft().Stroke->Eye : Eye,
+    const auto Result = Builder.PreviewBlock(Tool.Draft().Stroke ? Tool.Draft().Stroke->Eye : Eye,
         Tool.Draft().Stroke ? Tool.Draft().Stroke->Aim : Aim,Mode,Plan,Request);
     if (Start && Result == EPlacement::Ready) *Start = Request;
     bool bShowBlocked = false;

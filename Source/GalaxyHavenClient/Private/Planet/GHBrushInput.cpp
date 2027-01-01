@@ -28,7 +28,7 @@ void FBrushInput::Press()
 
 bool FBrushInput::CanSubmit(const AGHPlanetCharacter& Pawn) const
 {
-    if (!Ready() || Pawn.GetTraversal() != EGHTraversal::None) return false;
+    if (!Ready() || !Pawn.TerrainTool() || Pawn.GetTraversal() != EGHTraversal::None) return false;
     const auto Mode = TerrainTool(Pawn.HeldItem());
     const auto& Target = *BrushHit;
     if (!Mode || uint8(*Mode) != Target.Tool) return false;
@@ -61,7 +61,7 @@ ESiteResult FBrushInput::Trace(const AGHPlanetCharacter& Pawn, FVector& Eye, FVe
     ESiteResult Result = ESiteResult::Miss;
     if (CameraRange <= FGHCamera::NearCameraCm)
     {
-        Result = Pawn.TerrainTool().TraceBrush(Settings,Eye,Aim,Hit,Stroke);
+        Result = Pawn.TerrainTool()->TraceBrush(Settings,Eye,Aim,Hit,Stroke);
         if (Hit.bBlockingHit || Result == ESiteResult::Pending) return Result;
     }
 
@@ -72,12 +72,13 @@ ESiteResult FBrushInput::Trace(const AGHPlanetCharacter& Pawn, FVector& Eye, FVe
     if (!(Stroke && Stroke->Project(Eye,Aim,Length,Hit)) && !bHit) return Result;
     if (FVector::DistSquared(Hit.ImpactPoint, Body) > FMath::Square(Settings.RangeCm)) return ESiteResult::TooFar;
     Eye = Hit.ImpactPoint - Aim * FMath::Min(double(Hit.Distance), FTerrainBrush::ProbeCm);
-    return Pawn.TerrainTool().TraceBrush(Settings,Eye,Aim,Hit,Stroke);
+    return Pawn.TerrainTool()->TraceBrush(Settings,Eye,Aim,Hit,Stroke);
 }
 
 void FBrushInput::Preview(AGHPlanetCharacter& Pawn, FVector Eye, FVector Aim,
     FVector2D Position, ETool Tool, FText& BrushHint)
 {
+    if (!Pawn.TerrainTool()) return;
     auto Settings = Brushes[uint8(Tool)];
     Settings.Tune(Pawn.GetWorld());
     const auto* State = Pawn.GetWorld()->GetGameState<AGHGalaxyGameState>();

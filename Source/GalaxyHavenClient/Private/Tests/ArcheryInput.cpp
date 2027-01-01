@@ -75,7 +75,7 @@ namespace GH::ArcheryInput
     // 准星对准时弓口仍可能被遮挡。只预检本地出箭方向，实箭仍由专服结算。
     bool ClearShot(const AGHPlanetCharacter& Shooter, const AActor& Target)
     {
-        const auto& Bow = Shooter.Ranged();
+        const auto& Bow = *Shooter.Ranged();
         const auto* World = Shooter.GetWorld();
         double Distance;
         return GH::Archery::Trace(Shooter, Bow.ShotOrigin(), Bow.BowPoseDirection().GetSafeNormal(),

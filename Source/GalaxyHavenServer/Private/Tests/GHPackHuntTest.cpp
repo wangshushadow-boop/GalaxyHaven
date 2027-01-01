@@ -76,7 +76,7 @@ bool FGHPackHuntTest::RunTest(const FString&)
             Input.Aim = (Flank->GoalCm - Up * AGHWildBeast::BodyHeight - Input.Eye).GetSafeNormal();
             Input.Spec.Material = 1;
             Input.Spec.Shape = EGHShape::Rod2;
-            if (!TestTrue(TEXT("封锁侧翼位置"), Player.Construction().PreviewStock(Input, Plan, Quote) == EPlacement::Ready &&
+            if (!TestTrue(TEXT("封锁侧翼位置"), Player.Construction()->PreviewStock(Input, Plan, Quote) == EPlacement::Ready &&
                 Plan.Added.Num() == 1 && Commit())) return true;
             Run->Wall = Plan.Added[0].Pose().GetLocation();
             Run->Revision = Game->Planet().Structures().Revision();
@@ -88,7 +88,7 @@ bool FGHPackHuntTest::RunTest(const FString&)
                 Pin && Pin->OrderId == Run->Pin && !Flank)) return true;
             Input.Action = EGHBuildAction::Dismantle;
             Input.Aim = (Run->Wall - Input.Eye).GetSafeNormal();
-            if (!TestTrue(TEXT("拆除障碍"), Player.Construction().PreviewStock(Input, Plan, Quote) == EPlacement::Ready &&
+            if (!TestTrue(TEXT("拆除障碍"), Player.Construction()->PreviewStock(Input, Plan, Quote) == EPlacement::Ready &&
                 Commit() &&
                 Game->Planet().Structures().Revision() > Run->Revision)) return true;
             Run->bRemoved = true;

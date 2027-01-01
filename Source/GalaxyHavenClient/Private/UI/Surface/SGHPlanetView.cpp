@@ -26,8 +26,16 @@ void SGHPlanetView::UpdateInteractionHints()
     if (!CanInteract()) InteractionHints = {};
     else if (const double Now = FPlatformTime::Seconds(); Now >= InteractionHints.NextScan)
     {
-        const auto* Bag = UGHInventoryComponent::ForPlayer(*Walker.Get());
-        InteractionHints = Bag ? FInteractionHints{Bag->PickupOption(), Bag->ChestOption(), Now + .2} : FInteractionHints{};
+        FInteractionHints Hints;
+        Hints.NextScan = Now + .2;
+        if (const auto* Bag = UGHInventoryComponent::ForPlayer(*Walker.Get()))
+        {
+            Hints.Pickup = Bag->PickupOption();
+            Hints.Chest = Bag->ChestOption();
+        }
+        const auto* Person = Walker.IsValid() ? UGHHubStaff::TalkTarget(*Walker.Get()) : nullptr;
+        if (Person) Hints.AttendantId = Person->Id;
+        InteractionHints = Hints;
     }
 }
 
@@ -89,9 +97,10 @@ void SGHPlanetView::UpdateWalking(float DeltaSeconds)
         BrushInput.Release();
     const bool bHoldingBrush = PointerInput.IsPressed() && !BrushInput.Held() && !UsingBuildView() && !PointerInput.IsDragging() && BrushInput.Target().IsSet();
     if (BuildAdjustment && !Camera.Controls.IsOrbiting() && !AlignmentTarget()) EndBuildAdjustment();
+    const auto* Builder = Walker->Construction();
     if (UsingBuildView() && (BuildFocus.Pinned() || Construction.Draft().Anchor || Construction.Draft().Frozen))
     {
-        const auto Area = Walker->Construction().GetBuildArea();
+        const auto Area = Builder->GetBuildArea();
         if (BuildFocus.Pinned() && !Area.Contains(BuildFocus.Target()->Point)) UnlockPlacement();
         Construction.CheckArea(Area);
     }
@@ -99,7 +108,7 @@ void SGHPlanetView::UpdateWalking(float DeltaSeconds)
     else UpdateFollowCamera(DeltaSeconds);
     UpdateAimFeedback(DeltaSeconds);
     Placements.Update(*Walker.Get(), Player.Get());
-    BlockGun.Update(Walker->Construction().GetBuildReply(), DeltaSeconds);
+    if (Builder) BlockGun.Update(Builder->GetBuildReply(), DeltaSeconds);
 
     if (Menu->Active()) return;
     if (Blueprints) Blueprints->Update(Walker);

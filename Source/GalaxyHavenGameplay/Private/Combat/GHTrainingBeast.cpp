@@ -116,7 +116,7 @@ const FGHMonsterDefinition* AGHTrainingBeast::Definition() const
 
 bool AGHTrainingBeast::ChangeMonster(int32 Id)
 {
-    if (!HasAuthority() || !Brain || Id == DefinitionId || Generation == MAX_int32 ||
+    if (!HasAuthority() || !Brain || Id == DefinitionId ||
         (CurrentPhase != EGHBeastPhase::Idle && CurrentPhase != EGHBeastPhase::Alert) ||
         HitPoints != LifeHealth || !Participants.IsEmpty()) return false;
     const auto* Next = CampMonster(GetWorld(), Id);
@@ -129,10 +129,8 @@ bool AGHTrainingBeast::ChangeMonster(int32 Id)
         const auto* Shooter = Cast<AGHPlanetCharacter>(Arrow->GetInstigator());
         if (Shooter && CampBeast(*Shooter) == this) return false;
     }
-    ClearPoison();
+    if (!RenewLife(Next->Health)) return false;
     DefinitionId = Id;
-    ++Generation;
-    HitPoints = LifeHealth = Next->Health;
     Warning.Reset();
     ForceNetUpdate();
     return true;
@@ -208,7 +206,6 @@ void AGHTrainingBeast::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME(AGHTrainingBeast, CurrentPhase);
     DOREPLIFETIME(AGHTrainingBeast, DefinitionId);
-    DOREPLIFETIME(AGHTrainingBeast, LifeHealth);
     DOREPLIFETIME(AGHTrainingBeast, VolleyCount);
 }
 
@@ -379,12 +376,8 @@ void AGHTrainingBeast::Retaliate()
 
 void AGHTrainingBeast::Respawn()
 {
-    if (Generation == MAX_int32) return;
     const auto* Monster = Definition();
-    if (!Monster) return;
-    ClearPoison();
-    ++Generation;
+    if (!Monster || !RenewLife(Monster->Health)) return;
     StaggerUntil = 0.;
-    HitPoints = LifeHealth = Monster->Health;
     ForceNetUpdate();
 }

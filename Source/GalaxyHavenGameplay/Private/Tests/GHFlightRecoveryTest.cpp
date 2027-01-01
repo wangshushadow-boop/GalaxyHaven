@@ -153,7 +153,7 @@ bool FGHFlightRecoveryTest::RunTest(const FString&)
             if (!TestTrue(TEXT("重登最后已提交星"), Id == TEXT("A1"))) return true;
             if (!bHome && !TestTrue(TEXT("重登不重复收取航费"), Session->State().Ship.Fuel == 4)) return true;
             const auto& Center = Pawn->LandingPose;
-            auto* Other = World->SpawnActor<AGHPlanetCharacter>(Center.GetLocation(), Center.Rotator());
+            auto* Other = World->SpawnActor<AGHExplorerCharacter>(Center.GetLocation(), Center.Rotator());
             if (!TestNotNull(TEXT("占用首选复活点"), Other)) return true;
             Other->GetCharacterMovement()->DisableMovement();
             Run->Blocker = Other;

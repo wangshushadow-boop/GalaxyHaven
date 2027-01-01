@@ -64,7 +64,7 @@ bool FGHDebugWorldTest::RunTest(const FString&)
     return GH::PlanetTests::OnStage(*this, *World, [this, World, AI, Store, Apply](AGHHomeScene*, FVector Origin)
     {
         auto* Controller = World->SpawnActor<APlayerController>();
-        auto* Player = World->SpawnActor<AGHPlanetCharacter>(Origin, FRotator::ZeroRotator);
+        auto* Player = World->SpawnActor<AGHExplorerCharacter>(Origin, FRotator::ZeroRotator);
         auto* Floor = World->SpawnActor<AActor>();
         auto* Beast = World->SpawnActor<AGHWildBeast>(Origin + FVector(1100,0,-5), FRotator(0,180,0));
         const auto ResetTerrain = [&]()

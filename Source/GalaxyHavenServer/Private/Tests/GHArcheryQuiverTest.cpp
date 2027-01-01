@@ -39,7 +39,7 @@ bool FGHArcheryQuiverTest::RunTest(const FString&)
             {
                 auto* PC = It->Get();
                 auto* Pawn = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
-                if (!Pawn || Pawn->HeldItem()!=EGHHeldItem::Bow) continue;
+                if (!Pawn || !Pawn->Ranged() || !Pawn->Mount() || Pawn->HeldItem()!=EGHHeldItem::Bow) continue;
                 auto* Bag = PC->FindComponentByClass<UGHInventoryComponent>();
                 if (!TestNotNull(TEXT("箭袋"),Bag)) return true;
                 // 只布置现场。之后拾取、开弓、制箭和上车全部由客户端输入触发。
@@ -56,8 +56,8 @@ bool FGHArcheryQuiverTest::RunTest(const FString&)
             return false;
         }
         auto& Rider = *Run->Rider.Get();
-        auto& Seat = Rider.Mount();
-        auto& Ranged = Rider.Ranged();
+        auto& Seat = *Rider.Mount();
+        auto& Ranged = *Rider.Ranged();
         if (Seat.HasSeat())
         {
             if (!Seat.IsMounted() || !Ranged.DrawingBow()) return false;

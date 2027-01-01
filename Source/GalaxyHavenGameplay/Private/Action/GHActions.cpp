@@ -86,8 +86,8 @@ void AGHPlanetCharacter::CancelActions()
     ++ArrowSession;
     GH::Combat::ClearRiposte(*this);
     Actions().Clear();
-    Mount().ForceDismount();
-    AntiGravity().Stop();
+    if (Vehicle) Vehicle->ForceDismount();
+    if (FlightPack) FlightPack->Stop();
     SetShipPhase(EGHShipPhase::Grounded);
     Hands().StopUse();
     Traversal = {};

@@ -203,7 +203,7 @@ bool FGHFirstFlightTest::RunTest(const FString&)
                 FTerrainBrush Brush(ETool::Dig);
                 Brush.Tune(World);
                 FHitResult Hit;
-                auto& Tool = Pawn->TerrainTool();
+                auto& Tool = *Pawn->TerrainTool();
                 if (Tool.TraceBrush(Brush, Site.Eye, Site.Aim, Hit) != GH::Interaction::ESiteResult::Ready) return false;
                 FGHTerrainRequest Request(*State, Brush, Site.Eye, Site.Aim, Hit.ImpactPoint);
                 Request.CoverageGeneration = Sync->Generation();

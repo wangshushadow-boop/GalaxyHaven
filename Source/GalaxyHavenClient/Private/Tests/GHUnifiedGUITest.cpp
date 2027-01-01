@@ -2,6 +2,7 @@
 #include "Building/GHBuildGesture.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Tests/PlanetNetworkChecks.h"
 #include "Tests/GHPoseReady.h"
 #include "Tests/GHCampTest.h"
 #include "UI/Journey/GHCampWidgets.h"
@@ -13,7 +14,6 @@
 #include "Tests/AutomationCommon.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
-#include "EngineUtils.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
@@ -65,10 +65,8 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
     // 只在开局分配角色。观察端完成检查后允许先退出，不让已确认的施工者重新等待队友。
     if (!Step && (bHouse || bGUI || bBar))
     {
-        AGHPlanetCharacter* Peer = nullptr;
-        for (auto* P : TActorRange<AGHPlanetCharacter>(World))
-            if (P->GetLocalRole() == ROLE_SimulatedProxy) Peer = P;
-        if (!Peer || !Peer->GetPlayerState()) return false;
+        auto* Peer = GH::Planet::RemotePlayer(World);
+        if (!Peer) return false;
         if (Peer->GetPlayerState()->GetPlayerId() < Pawn->GetPlayerState()->GetPlayerId()) Player = 2;
     }
     const int32 Available = Stock.StockCount(1,EGHShape::Cube);
@@ -557,7 +555,7 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
                     Input.Drag = {Eye,Aim};
                     FConstructionPlan Plan;
                     FGHBuildRequest Actual;
-                    if (Pawn->Construction().PreviewStock(Input,Plan,Actual) == EPlacement::Ready && Plan.Added.Num()>1)
+                    if (Pawn->Construction()->PreviewStock(Input,Plan,Actual) == EPlacement::Ready && Plan.Added.Num()>1)
                     {
                         B = End;
                         Qty = Plan.Added.Num();
@@ -637,14 +635,14 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
     case 14:
         if (View->Placements.Pending() || Rev < Revision) return false;
         if (Rev != Revision || Available != StockBefore-Paid || Parts.Num() != Existing+Paid ||
-            Pawn->Construction().GetBuildReply().Result != EPlacement::Ready) return Fail(TEXT("放置与方材扣费未同步"));
+            Pawn->Construction()->GetBuildReply().Result != EPlacement::Ready) return Fail(TEXT("放置与方材扣费未同步"));
         if (bContinue && Revision == 1) return Advance(10);
         return Advance(20);
     case 20:
         if (!Rev || Parts.IsEmpty() || (bHouse && Rev<2)) return false;
         if (bHouse && (Rev!=2 || Paid<2 || StockBefore-Paid != Available || Parts.Num()<=Paid))
             return Fail(TEXT("两人未分别完成拖建，或对方施工错误扣费"));
-        if (bObserver && (Available != StockBefore || Pawn->Construction().GetBuildReply().Operation)) return Fail(TEXT("观察端被扣费"));
+        if (bObserver && (Available != StockBefore || Pawn->Construction()->GetBuildReply().Operation)) return Fail(TEXT("观察端被扣费"));
         for (const auto& Part : Parts)
             if (!Part.Fixed() || Part.Kind != EPart::Module || Part.Spec.Shape != EGHShape::Cube || !Part.Body.IsValid())
                 return Fail(TEXT("复制的方材规格或碰撞错误"));

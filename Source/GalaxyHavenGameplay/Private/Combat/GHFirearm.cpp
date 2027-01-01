@@ -77,7 +77,7 @@ UGHInventoryComponent* UGHRangedComponent::ValidateFirearm(uint8 Entry) const
     auto* Bag = Inventory();
     if (Pawn.HeldItem()!=EGHHeldItem::Firearm || Pawn.Hands().HeldEntry()!=Entry || !Pawn.IsPlayerControlled() ||
         !Bag || !Bag->GetSnapshot().Layout.Has(GH::Pack::EEntry(Entry)) ||
-        !IsValid(&Pawn.Mount()) || Pawn.Hands().IsCarrying() || !Pawn.Actions().Allows(EGHMotion::Tool)) return nullptr;
+        Pawn.Hands().IsCarrying() || !Pawn.Actions().Allows(EGHMotion::Tool)) return nullptr;
     return Bag;
 }
 

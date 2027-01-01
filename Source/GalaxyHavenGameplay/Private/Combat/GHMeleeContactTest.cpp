@@ -124,8 +124,8 @@ bool FGHMeleeContactTest::RunTest(const FString&)
         const FVector NearPoint = Origin + FVector(160., 0., 0.);
         auto* First = World->SpawnActor<APlayerController>();
         auto* Second = World->SpawnActor<APlayerController>();
-        auto* Left = World->SpawnActor<AGHPlanetCharacter>(Origin, FRotator::ZeroRotator);
-        auto* Right = World->SpawnActor<AGHPlanetCharacter>(Origin + FVector(320., 0., 0.), FRotator(0., 180., 0.));
+        auto* Left = World->SpawnActor<AGHExplorerCharacter>(Origin, FRotator::ZeroRotator);
+        auto* Right = World->SpawnActor<AGHExplorerCharacter>(Origin + FVector(320., 0., 0.), FRotator(0., 180., 0.));
         auto* Beast = World->SpawnActor<AGHWildBeast>(NearPoint, FRotator::ZeroRotator);
         auto* Stage = World->SpawnActor<AActor>();
         ON_SCOPE_EXIT

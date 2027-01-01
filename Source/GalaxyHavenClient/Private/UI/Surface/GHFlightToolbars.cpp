@@ -42,12 +42,12 @@ TSharedRef<SWidget> SGHPlanetView::BuildPartBar()
             .Visibility_Lambda([this] { return (Modes.Action() == EGHBuildAction::StrikeJoint && Construction.Joints() > 1) || Modes.Action() == EGHBuildAction::Winch ?
                 EVisibility::Visible : EVisibility::Collapsed; })
             .IsEnabled_Lambda([this] { return Modes.Action() != EGHBuildAction::Winch ||
-                (Walker.IsValid() && Walker->WinchTool().State().B.Id); })
+                (Walker.IsValid() && Walker->WinchTool() && Walker->WinchTool()->State().B.Id); })
             .Text_Lambda([this]
             {
                 FText Action;
                 if (Modes.Action() == EGHBuildAction::Winch)
-                    Action = Walker.IsValid() && Walker->WinchTool().State().bReeling ? INVTEXT("暂停") : INVTEXT("收绳");
+                    Action = Walker.IsValid() && Walker->WinchTool() && Walker->WinchTool()->State().bReeling ? INVTEXT("暂停") : INVTEXT("收绳");
                 else Action = GH::Building::BuildText::Label(TEXT("下个接头"),TEXT("Next joint"));
                 return FText::Format(INVTEXT("{0} {1}"),Preferences->Label(EKeys::R),Action);
             })
@@ -65,7 +65,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildPartBar()
         [
             SNew(SButton).Tag(TEXT("ReleaseWinch")).ButtonStyle(Button()).TextStyle(Action()).ContentPadding(FMargin(5,10))
             .Visibility_Lambda([this] { return Modes.Action() == EGHBuildAction::Winch ? EVisibility::Visible : EVisibility::Collapsed; })
-            .IsEnabled_Lambda([this] { return Walker.IsValid() && Walker->WinchTool().State().A.Id; })
+            .IsEnabled_Lambda([this] { return Walker.IsValid() && Walker->WinchTool() && Walker->WinchTool()->State().A.Id; })
             .IsFocusable(false).ButtonColorAndOpacity(Ink).ForegroundColor(Alert).Text_Lambda([this]{return Preferences->Hint(INVTEXT("X 解除"),true);})
             .OnClicked_Lambda([this] { return ControlWinch(EGHBuildAction::Release); })
         ];

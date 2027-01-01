@@ -34,7 +34,7 @@ bool FGHArcheryTest::RunTest(const FString&)
         // 仅让临时角色消耗箭、销毁座位。测试平台远离正常玩家和星球碰撞。
         auto* PC = World->SpawnActor<APlayerController>();
         auto* Stage = World->SpawnActor<AActor>();
-        auto* Pawn = World->SpawnActor<AGHPlanetCharacter>(Origin,FRotator::ZeroRotator);
+        auto* Pawn = World->SpawnActor<AGHExplorerCharacter>(Origin,FRotator::ZeroRotator);
         auto* Target = World->SpawnActor<AGHWildBeast>(Origin+FVector(800,0,40),FRotator::ZeroRotator);
         struct FRun
         {
@@ -76,8 +76,8 @@ bool FGHArcheryTest::RunTest(const FString&)
         Session->RestorePlayer({});
         PC->Possess(Pawn);
         Pawn->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
-        auto& Ranged = Pawn->Ranged();
-        auto& Seat = Pawn->Mount();
+        auto& Ranged = *Pawn->Ranged();
+        auto& Seat = *Pawn->Mount();
         const auto Aim = FVector::ForwardVector;
         const auto Begin = [Pawn,Aim,&Ranged,&Seat](int32 Id)
         {
@@ -312,8 +312,8 @@ bool FGHArcheryTest::RunTest(const FString&)
             if (Run->Step < 3)
             {
                 if (!TestTrue(TEXT("临时角色有效"),IsValid(Pawn) && IsValid(Bag))) return true;
-                auto& Gear = Pawn->Ranged();
-                auto& Vehicle = Pawn->Mount();
+                auto& Gear = *Pawn->Ranged();
+                auto& Vehicle = *Pawn->Mount();
                 if (Run->Arrow.IsStale())
                 {
                     AddError(TEXT("箭在观测到终点前销毁"));
@@ -440,7 +440,7 @@ bool FGHArcheryTest::RunTest(const FString&)
                 auto* Rider = Controller ? Controller->GetPawn<AGHPlanetCharacter>() : nullptr;
                 if (!IsValid(Rider)) continue;
                 if (Run->Step == 4 ? Rider->HeldItem() == EGHHeldItem::Sword :
-                    Rider->Mount().IsMounted() && Rider->Ranged().DrawingBow()) Riders.Add(Rider);
+                    Rider->IsMounted() && Rider->IsDrawingBow()) Riders.Add(Rider);
             }
             if (Riders.Num()!=2)
             {
@@ -467,13 +467,13 @@ bool FGHArcheryTest::RunTest(const FString&)
             }
             for (auto* Rider : Riders)
             {
-                auto& Equipment = Rider->Ranged();
+                auto& Equipment = *Rider->Ranged();
                 auto* Inventory = Rider->GetController()->FindComponentByClass<UGHInventoryComponent>();
                 if (!TestNotNull(TEXT("玩家箭袋"),Inventory)) return true;
-                const int32 Request = Equipment.BowRequest(), Epoch = Rider->Mount().SeatRevision();
+                const int32 Request = Equipment.BowRequest(), Epoch = Rider->SeatRevision();
                 const int32 Before = Inventory->ArrowCount(), Shots = Equipment.BowShots();
                 const FVector Point = Equipment.ShotOrigin() + Equipment.BowDirection()*800.;
-                if (Run->Step==3) Rider->Mount().ForceDismount();
+                if (Run->Step==3) Rider->Mount()->ForceDismount();
                 else
                 {
                     // 走真实反击、死亡和复活计时流程，不直接写生命或座位状态。
@@ -486,8 +486,8 @@ bool FGHArcheryTest::RunTest(const FString&)
                     TestEqual(TEXT("骑乘中死亡"),Rider->Health(),0);
                 }
                 Equipment.ServerEndBow_Implementation(FGHActionEpoch(*Rider), Request,true,Point);
-                TestTrue(TEXT("中断后迟到的释放不可发射"),!Rider->Mount().IsMounted() &&
-                    Rider->Mount().SeatRevision()>Epoch && !Equipment.DrawingBow() &&
+                TestTrue(TEXT("中断后迟到的释放不可发射"),!Rider->IsMounted() &&
+                    Rider->SeatRevision()>Epoch && !Equipment.DrawingBow() &&
                     Shots==Equipment.BowShots() && Before==Inventory->ArrowCount());
             }
             Run->Ready = 0.;

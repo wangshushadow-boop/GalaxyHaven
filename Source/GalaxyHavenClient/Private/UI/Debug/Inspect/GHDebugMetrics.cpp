@@ -245,9 +245,9 @@ void SGHDebugInspect::DescribePose(const UGHDebugTuning& Store)
     if (!Trace.Reason.IsNone()) Details+=FString::Printf(TEXT("   分支 %s"),*Trace.Reason.ToString());
     if (M.Motion==EGHMotion::Strike || M.Motion==EGHMotion::Heavy)
         Details+=Trace.Clip==TEXT("ProceduralCombat") ? TEXT("   出拳幅度生效") : TEXT("   序列不使用程序出拳幅度");
-    if (Trace.Clip==TEXT("LongBow") && Selected.IsValid())
+    if (Trace.Clip==TEXT("LongBow") && Selected.IsValid() && Selected->Ranged())
     {
-        const auto& Ranged=Selected->Ranged();
+        const auto& Ranged=*Selected->Ranged();
         const TCHAR* Phase=Ranged.DrawingBow() ? TEXT("拉弓") : PoseInput.bUsing ? TEXT("松弦") : TEXT("持弓");
         Details+=FString::Printf(TEXT("\n长弓   %s   请求 #%d   已射 %d   拉弦 %.1f cm   瞄准跟随 %.1f /s"),
             Phase,Ranged.BowRequest(),Ranged.BowShots(),Store.Get(P::BowPull),Store.Get(P::BowAimInterp));

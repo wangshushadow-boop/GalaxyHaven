@@ -1,7 +1,7 @@
 #include "Planet/GHAntiGravity.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
-#include "EngineUtils.h"
+#include "Tests/PlanetNetworkChecks.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerState.h"
@@ -39,14 +39,12 @@ bool FGHAntiGravityTest::RunTest(const FString&)
         const auto* Game = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
         if (!Pawn || !Pawn->GetPlayerState() || !Bag || !Bag->GetSnapshot().Revision ||
             !Game || !Game->Planet().Terrain()) return false;
-        AGHPlanetCharacter* Other = nullptr;
-        for (auto* Peer : TActorRange<AGHPlanetCharacter>(World))
-            if (Peer->GetLocalRole() == ROLE_SimulatedProxy) Other = Peer;
-        if (!Other || !Other->GetPlayerState()) return false;
+        auto* Other = GH::Planet::RemotePlayer(World);
+        if (!Other) return false;
         const bool bPilot = Pawn->GetPlayerState()->GetPlayerId() < Other->GetPlayerState()->GetPlayerId();
         auto& Pilot = bPilot ? *Pawn : *Other;
         const auto& Move = *Pilot.GetCharacterMovement();
-        const auto& Pack = Pilot.AntiGravity();
+        const auto& Pack = *Pilot.AntiGravity();
         const double Radius = Game->Planet().Frame().ToLocal(Pilot.GetActorLocation()).Size();
         if (!bPilot)
         {

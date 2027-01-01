@@ -1,12 +1,11 @@
 #include "Combat/GHBeast.h"
 #include "Planet/GHPlanetCatalog.h"
 #include "Combat/GHArrowTicks.h"
-#include "Combat/GHImpactEvent.h"
+#include "Combat/GHCombatDamage.h"
 #include "Components/SceneComponent.h"
 #include "Engine/World.h"
 #include "Net/UnrealNetwork.h"
 #include "Planet/GHPlanetCharacter.h"
-#include <gametools/combat/strike.hpp>
 
 AGHBeast::AGHBeast()
 {
@@ -19,7 +18,19 @@ void AGHBeast::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetime
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME(AGHBeast, HitPoints);
+    DOREPLIFETIME(AGHBeast, LifeHealth);
     DOREPLIFETIME(AGHBeast, Generation);
+}
+
+bool AGHBeast::RenewLife(int32 Limit)
+{
+    if (!HasAuthority() || Limit <= 0 || Generation == MAX_int32) return false;
+    ClearPoison();
+    RangedChain = 0;
+    RangedChainUntil = 0.;
+    ++Generation;
+    HitPoints = LifeHealth = Limit;
+    return true;
 }
 
 bool AGHBeast::HasSight(const AGHPlanetCharacter& Character, double Range, GH::Combat::FSightStats* Stats) const
@@ -46,19 +57,10 @@ bool AGHBeast::Strike(AGHPlanetCharacter& Pawn, int32 Power, FGHImpactEvent& Eve
     if (!HasAuthority() || Health() <= 0 || Pawn.Health() <= 0 || DrainBp < 0 || DrainBp > full_bp ||
         Event.Encounter != Encounter() || !Event.Matches(Pawn) ||
         GH::Planet::Protected(*GetWorld(), GetActorLocation())) return false;
-    const DamagePart Parts[]{{Power}};
-    const auto Hit = resolve_strike({Parts}, {Health()});
+    const auto Hit = GH::Combat::ResolveHit(Event, Health(), {Power}).hit;
     if (Hit.status != HitStatus::Success) return false;
-    CommitHit(Pawn, Hit, Event, DrainBp);
-    return true;
-}
-
-void AGHBeast::CommitHit(AGHPlanetCharacter& Pawn, const gametools::combat::StrikeResult& Hit,
-    FGHImpactEvent& Event, int32 DrainBp)
-{
     // 登记贡献、吸血和倒地转换都可能触发同步回调，整次命中沿用同一份归属。
     const FGHActorAuthority Source(Pawn);
-    Event.Damage(Hit);
     HitPoints = Hit.after.hp;
     const bool bPoison = Event.Source == EGHImpactSource::Poison;
     if (bPoison)
@@ -75,6 +77,7 @@ void AGHBeast::CommitHit(AGHPlanetCharacter& Pawn, const gametools::combat::Stri
         ClearPoison();
         NotifyDefeat(Source, bPoison ? Event.ServerMs / 1000. : GetWorld()->GetTimeSeconds());
     }
+    return true;
 }
 
 void AGHBeast::RangedHit(AGHPlanetCharacter& Pawn, FVector Point,
@@ -87,12 +90,10 @@ void AGHBeast::RangedHit(AGHPlanetCharacter& Pawn, FVector Point,
     if (!SettleEffects() || !Shooter.Get()) return;
     Event.Instance = ShotId;
     const double Now = GetWorld()->GetTimeSeconds();
-    const bool bContinue = RangedEncounter == Encounter() && Now <= RangedChainUntil;
-    Event.Tier = bHeavy ? 2 : bContinue ? RangedChain : 0;
+    Event.Tier = bHeavy ? 2 : Now <= RangedChainUntil ? RangedChain : 0;
     if (!Strike(Pawn, Power, Event)) return;
-    if (Event.Applied > 0 && !Event.bDowned)
+    if (Event.Applied > 0 && IsValid(this) && Encounter() == Event.Encounter && Health() > 0)
     {
-        RangedEncounter = Encounter();
         RangedChainUntil = Now + 1.25;
         RangedChain = Event.Tier == 2 ? 0 : Event.Tier + 1;
         // 共享远程硬直档位。连续第三击、满弓和长管手枪可打断扑咬。

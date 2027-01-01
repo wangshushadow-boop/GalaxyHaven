@@ -1,6 +1,7 @@
 #include "UI/Debug/Inspect/SGHDebugInspect.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Tests/PlanetNetworkChecks.h"
 #include "Animation/GHAnimLibrary.h"
 #include "Animation/GHCombatPose.h"
 #include "Planet/GHWorkPose.h"
@@ -12,7 +13,6 @@
 #include "Engine/GameViewportClient.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/NetConnection.h"
-#include "EngineUtils.h"
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/PlatformMemory.h"
@@ -162,10 +162,7 @@ namespace GH::Debug
             if (!PC || !PC->GetLocalPlayer() || !PC->GetPawn<AGHPlanetCharacter>() || !PC->GetNetConnection()) return false;
             if (!Window.IsValid())
             {
-                bool bPeer=false;
-                for (const auto* Pawn : TActorRange<AGHPlanetCharacter>(World))
-                    if (Pawn->GetLocalRole()==ROLE_SimulatedProxy) bPeer=true;
-                if (!bPeer) return false;
+                if (!GH::Planet::RemotePlayer(World)) return false;
                 Window=PC->GetLocalPlayer()->GetSubsystem<UGHDebugWindowSubsystem>();
                 if (!Window.IsValid()) return Fail(TEXT("窗口管理器缺失"));
                 Pre=FSlateApplication::Get().OnPreTick().AddSP(AsShared(),&FInspectRun::PreSlate);

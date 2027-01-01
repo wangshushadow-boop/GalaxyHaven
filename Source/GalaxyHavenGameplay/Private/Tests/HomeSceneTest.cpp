@@ -104,7 +104,7 @@ namespace GH::Building
         const auto* Pawn = CastChecked<APlayerController>(Bag.GetOwner())->GetPawn();
         FActorSpawnParameters Spawn;
         Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-        auto* Visitor = World->SpawnActor<AGHPlanetCharacter>(
+        auto* Visitor = World->SpawnActor<AGHExplorerCharacter>(
             Parcel.GetActorLocation() + Pawn->GetActorUpVector() * 100., Pawn->GetActorRotation(), Spawn);
         if (!Test.TestNotNull(TEXT("包裹旁的另一名角色"), Visitor)) return false;
         ON_SCOPE_EXIT { Visitor->Destroy(); };
@@ -272,7 +272,7 @@ namespace GH::Building
             const FGHActorAuthority Original(*Pawn);
             FGHBuildRequest Request;
             FPiece Preview;
-            auto& Build = Pawn->Construction();
+            auto& Build = *Pawn->Construction();
             if (bShoot && !Test.TestTrue(TEXT("试射枪已就绪"), EquipGun())) return false;
             const auto Status = bShoot ? Build.PreviewBlock(Eye, Aim, Block::ETool::Shoot, Preview, Request) :
                 Build.PreviewDismantle(Eye, Aim, Preview, Request);
@@ -334,7 +334,7 @@ namespace GH::Building
         const auto Old = FGHActorIntent::From(First.GetOwner());
         if (!InterruptCollapse(Test, Buildings, Index, First, *Peer, EquipGun)) return false;
         const auto Builder = FGHActorIntent::From(First.GetOwner());
-        auto* Other = State.GetWorld()->SpawnActor<AGHPlanetCharacter>(
+        auto* Other = State.GetWorld()->SpawnActor<AGHExplorerCharacter>(
             Target.Pose().GetLocation() + Target.Pose().GetUnitAxis(EAxis::Z) * 500., FRotator::ZeroRotator);
         if (!Test.TestNotNull(TEXT("第二名施工者"), Other)) return false;
         ON_SCOPE_EXIT { Other->Destroy(); };
@@ -452,7 +452,7 @@ namespace GH::Building
             Intent.Spec.Shape = EGHShape::Cube;
             Intent.Spec.Material = 2;
             FConstructionPlan Plan;
-            const auto Status = Pawn.Construction().PreviewStock(Intent,Plan,Actual);
+            const auto Status = Pawn.Construction()->PreviewStock(Intent,Plan,Actual);
             if (!Test.TestTrue(FString::Printf(TEXT("平台首击 状态=%d 偏离=%.3fcm"),int32(Status),
                 FVector::Dist(Origin,Actual.Hit)),Status==EPlacement::Ready && Plan.Added.Num()==1 &&
                 Plan.Added[0].GroundModule() && Actual.Hit.Equals(Origin,.1))) return false;
@@ -476,7 +476,7 @@ namespace GH::Building
             const int32 Revision = State.Planet().Structures().Revision();
             const int32 Size = State.Planet().Structures().Pieces().Num();
             FConstructionPlan Plan;
-            const auto Status = Pawn.Construction().PreviewStock(Intent,Plan,Actual);
+            const auto Status = Pawn.Construction()->PreviewStock(Intent,Plan,Actual);
             const FString Case = FString::Printf(TEXT("%d×%d×%d 状态=%d 末格=(%d,%d) 实装=%d 跳过=%d 缺料=%d"),
                 Width,Depth,Layers,int32(Status),Actual.EndOffset.X,Actual.EndOffset.Y,
                 Plan.Added.Num(),Plan.SkippedCount,Plan.Shortage);
@@ -539,7 +539,7 @@ namespace GH::Building
         Intent.Turns = 0;
         FConstructionPlan Plan;
         if (!Test.TestTrue(TEXT("同一支点先试放单根，未超载"),
-            Pawn.Construction().PreviewStock(Intent,Plan,Actual)==EPlacement::Ready && Actual.TargetId==FootId &&
+            Pawn.Construction()->PreviewStock(Intent,Plan,Actual)==EPlacement::Ready && Actual.TargetId==FootId &&
             !Plan.bRisk && Plan.Added.Num()==1 && Plan.Added[0].HostId==FootId &&
             Plan.Added[0].SupportCount()==1)) return false;
         Intent.Pattern = EGHBuildPattern::Volume;
@@ -549,7 +549,7 @@ namespace GH::Building
         const int32 StockRevision = Bag.GetSnapshot().Revision;
         const int32 Start = State.Planet().Structures().Pieces().Num();
         if (!Test.TestTrue(TEXT("默认承载下两根叠放可施工，试算不扣料"),
-            Pawn.Construction().PreviewStock(Intent,Plan,Actual)==EPlacement::Ready && !Plan.bRisk && !Plan.Problem &&
+            Pawn.Construction()->PreviewStock(Intent,Plan,Actual)==EPlacement::Ready && !Plan.bRisk && !Plan.Problem &&
             Plan.Added.Num()==2 && Plan.Cost.Required(GH::Stock::Index(2,EGHShape::Rod4))==2 &&
             State.Planet().Structures().Revision()==Version && StockRevision==Bag.GetSnapshot().Revision)) return false;
         int32 Problem = 0;
@@ -993,8 +993,8 @@ bool FGHHomeSceneTest::RunTest(const FString&)
             if (bMissingBag)
             {
                 // 用被拒的真实请求占用序号，无需修改起始场景。重绑前后的首号相同。
-                auto& Build = Walker->Construction();
-                auto& Tool = Walker->TerrainTool();
+                auto& Build = *Walker->Construction();
+                auto& Tool = *Walker->TerrainTool();
                 const auto Submit = [&](const FGHActionEpoch& Epoch)
                 {
                     Build.ServerBuild_Implementation(Epoch, {}, 1);
@@ -1093,7 +1093,7 @@ bool FGHHomeSceneTest::RunTest(const FString&)
                 return Brush.Execute(FGHActorAuthority(*Walker), ToolType, Origin, Direction, Expected, Feedback);
             };
             TestTrue(TEXT("远端伪造视点无效"), !Edit(ETool::Dig, Eye + Up * 3000, Aim));
-            if (TestTrue(TEXT("服务端独立命中地表"), Walker->TerrainTool().TraceBrush(ETool::Dig, Eye, Aim, Before) == GH::Interaction::ESiteResult::Ready))
+            if (TestTrue(TEXT("服务端独立命中地表"), Walker->TerrainTool()->TraceBrush(ETool::Dig, Eye, Aim, Before) == GH::Interaction::ESiteResult::Ready))
             {
                 FHitResult FillHit;
                 FVector FillAim = Aim;
@@ -1101,7 +1101,7 @@ bool FGHHomeSceneTest::RunTest(const FString&)
                 for (int32 Angle = 180; Angle < 540 && !bCanFill; Angle += 30)
                 {
                     FillAim = Aim.RotateAngleAxis(Angle, Up);
-                    bCanFill = Walker->TerrainTool().TraceBrush(ETool::Fill, Eye, FillAim, FillHit) == GH::Interaction::ESiteResult::Ready;
+                    bCanFill = Walker->TerrainTool()->TraceBrush(ETool::Fill, Eye, FillAim, FillHit) == GH::Interaction::ESiteResult::Ready;
                 }
                 TestTrue(TEXT("找到附近无人时可以填充的施工点"), bCanFill);
                 using namespace GH::Inventory;
@@ -1120,10 +1120,10 @@ bool FGHHomeSceneTest::RunTest(const FString&)
                 FActorSpawnParameters Spawn;
                 Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
                 const FVector Beside = FillHit.ImpactPoint + Up * 120 + Up.Cross(FillAim).GetSafeNormal() * 150;
-                auto* Visitor = State->GetWorld()->SpawnActor<AGHPlanetCharacter>(Beside, Walker->GetActorRotation(), Spawn);
+                auto* Visitor = State->GetWorld()->SpawnActor<AGHExplorerCharacter>(Beside, Walker->GetActorRotation(), Spawn);
                 if (TestNotNull(TEXT("在施工点旁加入另一名角色"), Visitor))
                 {
-                    TestTrue(TEXT("填土不能覆盖其他角色"), Walker->TerrainTool().TraceBrush(ETool::Fill, Eye, FillAim, FillHit) == GH::Interaction::ESiteResult::Overlap &&
+                    TestTrue(TEXT("填土不能覆盖其他角色"), Walker->TerrainTool()->TraceBrush(ETool::Fill, Eye, FillAim, FillHit) == GH::Interaction::ESiteResult::Overlap &&
                         !Edit(ETool::Fill, Eye, FillAim));
                     Visitor->Destroy();
                 }
@@ -1138,7 +1138,7 @@ bool FGHHomeSceneTest::RunTest(const FString&)
                     Stock.Revision == Revision && Stock.Quantity(Soil) == 0 && Stock.Quantity(Stone) == 0);
                 TestTrue(TEXT("挖掘产生脏块"), Edit(ETool::Dig, Eye, Aim));
                 TestTrue(TEXT("挖掘成功后采集到泥土"), Stock.Revision == PaidRevision + 3 && Stock.Quantity(Soil) > 0);
-                const auto Result = Walker->TerrainTool().TraceBrush(ETool::Dig, Eye, Aim, After);
+                const auto Result = Walker->TerrainTool()->TraceBrush(ETool::Dig, Eye, Aim, After);
                 TestTrue(TEXT("同帧碰撞反映挖掘结果"), Result == GH::Interaction::ESiteResult::Miss || After.Distance > Before.Distance + 100);
             }
             FGHBuildRequest Input, Quote;
@@ -1158,7 +1158,7 @@ bool FGHHomeSceneTest::RunTest(const FString&)
             for (int32 Angle = 0; Angle < 360 && !Id; Angle += 15)
             {
                 Input.Aim = Aim.RotateAngleAxis(Angle,Up);
-                if (Walker->Construction().PreviewStock(Input,Plan,Quote)!=EPlacement::Ready) continue;
+                if (Walker->Construction()->PreviewStock(Input,Plan,Quote)!=EPlacement::Ready) continue;
                 auto Forged = Quote;
                 Forged.Kind = uint8(EPart::None);
                 int32 FakeId = 0;
@@ -1250,7 +1250,7 @@ bool FGHHomeSceneTest::RunTest(const FString&)
             const auto Top = FirstPose.TransformPosition(FVector(0.,0.,10.));
             Input.Eye = FirstPose.TransformPosition(FVector(-40.,0.,110.));
             Input.Aim = (Top-Input.Eye).GetSafeNormal();
-            if (!TestTrue(TEXT("沿首件顶面添加第二件"),Walker->Construction().PreviewStock(Input,Plan,Quote)==EPlacement::Ready &&
+            if (!TestTrue(TEXT("沿首件顶面添加第二件"),Walker->Construction()->PreviewStock(Input,Plan,Quote)==EPlacement::Ready &&
                 Quote.TargetId == Id && Build(Quote,Second)==EPlacement::Ready && Second>Id &&
                 Bag->GetSnapshot().StockCount(1,EGHShape::Cube)==Initial &&
                 State->Planet().Structures().HomePieces[1].Pose().GetLocation().Equals(FirstPose.TransformPosition(FVector(0.,0.,20.)),.01)))
@@ -1442,7 +1442,7 @@ bool FGHHomeSceneTest::RunTest(const FString&)
                             {
                                 Walker->Hands().ServerEquip_Implementation(FGHActionEpoch(*Walker),
                                     uint8(GH::Pack::EEntry::Gun), GH::Pack::ItemCatalogVersion(), 1);
-                                return Walker->HeldItem() == EGHHeldItem::BlockGun && !Walker->Construction().NextBlockShot;
+                                return Walker->HeldItem() == EGHHeldItem::BlockGun && !Walker->Construction()->NextBlockShot;
                             }));
                 }
                 State->Planet().Close();

@@ -5,7 +5,6 @@
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "GameFramework/GameStateBase.h"
-#include "GameFramework/Pawn.h"
 #include "GameFramework/RotatingMovementComponent.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
@@ -149,24 +148,6 @@ FText GH::Camp::Title(EGHHubService Service)
     }
 }
 
-const FGHAttendant* GH::Camp::Nearest(const APawn& Player, const AGHFieldStation& Station)
-{
-    if (!Station.InRange(Player)) return nullptr;
-    const auto Local = Station.GetActorTransform().InverseTransformPosition(Player.GetActorLocation());
-    const FGHAttendant* Selected = nullptr;
-    double Best = FMath::Square(145.);
-    for (const auto& Person : UGHHubStaff::At(Station))
-    {
-        const double D = FVector::DistSquared(Local, Person.At(95.));
-        if (D < Best || (D == Best && (!Selected || Person.Id < Selected->Id)))
-        {
-            Best = D;
-            Selected = &Person;
-        }
-    }
-    return Selected;
-}
-
 void GH::Camp::DrawStation(AGHFieldStation& Station, bool bOperationOnly)
 {
     if (!Station.IsAreaActive())
@@ -231,6 +212,7 @@ bool FGHStationBoundsTest::RunTest(const FString&)
         auto Region = AGHFieldStation::LocalRegionBounds();
         for (const auto& Person : Rows)
         {
+            TestTrue(TEXT("每位服务人员都可按站位选中"), FGHAttendant::Nearest(Rows, Person.At(95.)) == &Person);
             Services.Add(Person.Service);
             TestFalse(TEXT("每个服务角色都有可见名称"), GH::Camp::Title(Person.Service).IsEmpty());
             Region += Person.Bounds();
@@ -249,6 +231,14 @@ bool FGHStationBoundsTest::RunTest(const FString&)
             Region.IsInsideOrOn(Bounds.Min) && Region.IsInsideOrOn(Bounds.Max));
     }
     TestEqual(TEXT("主星开放六类服务"), Services.Num(), 6);
+    FGHAttendant Pair[2];
+    Pair[0].Id = 2;
+    Pair[0].Offset.X = -100.;
+    Pair[1].Id = 1;
+    Pair[1].Offset.X = 100.;
+    TestTrue(TEXT("等距选择较小编号"), FGHAttendant::Nearest(Pair, FVector(0,0,95)) == &Pair[1]);
+    TestTrue(TEXT("对话边界含 145 厘米"), FGHAttendant::Nearest(Pair, FVector(-245,0,95)) == &Pair[0]);
+    TestNull(TEXT("超出对话距离"), FGHAttendant::Nearest(Pair, FVector(-246,0,95)));
     return !HasAnyErrors();
 }
 #endif

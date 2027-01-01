@@ -210,7 +210,7 @@ namespace GH::JourneyTests
                             FCollisionQueryParams(SCENE_QUERY_STAT(MillTest), true, &Walker));
                 };
                 if (!CanSeeTop(Local) || (Other && !CanSeeTop(*Other))) continue;
-                BuildOperation = Local.Construction().SubmitBuild(Build);
+                BuildOperation = Local.Construction()->SubmitBuild(Build);
                 ++Step;
                 return false;
             }

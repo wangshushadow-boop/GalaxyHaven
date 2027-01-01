@@ -1,19 +1,23 @@
 #include "Action/GHActions.h"
-#include "Planet/GHPlanetCatalog.h"
 #include "Combat/GHCombatTarget.h"
 #include "Engine/World.h"
 #include "Planet/GHPlanetCharacter.h"
 #include <gametools/combat/hit_window.hpp>
 
+static bool CanTrain(const AGHPlanetCharacter& Pawn, const FGHActorAuthority& Source)
+{
+    return Source.Player() == &Pawn && Pawn.HeldItem() == EGHHeldItem::Empty && GH::Melee::CanEngage(Pawn);
+}
+
 bool UGHActions::StartTraining(EGHMotion Move, AActor& Actor)
 {
     auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
     const FGHActorAuthority Source(Pawn);
-    if (!Pawn.HasAuthority() || !Source.Player() || bCommittingMelee || !UGHTrainingRules::PracticeEnabled() ||
+    if (!Pawn.HasAuthority() || !CanTrain(Pawn, Source) || bCommittingMelee || !UGHTrainingRules::PracticeEnabled() ||
         (Move != EGHMotion::Guard && Move != EGHMotion::MultiHit)) return false;
     const auto* Target = GH::Combat::Eligible(&Actor, Pawn);
     if (Authoritative.PressId || Authoritative.QueuedId || !Allows(Move) ||
-        Pawn.HeldItem() != EGHHeldItem::Empty || !Target || !Target->CanReach(Pawn))
+        !Target || !Target->CanReach(Pawn))
         return false;
 
     FGHMultiHitRules MultiHit;
@@ -38,7 +42,7 @@ bool UGHActions::StartTraining(EGHMotion Move, AActor& Actor)
     if (Active.Instance)
     {
         const int32 Encounter = Target->Encounter();
-        if (!SettleAttack() || !Source.Player() || !GH::Combat::Eligible(&Actor, Pawn) ||
+        if (!SettleAttack() || !CanTrain(Pawn, Source) || !GH::Combat::Eligible(&Actor, Pawn) ||
             Target->Encounter() != Encounter || !Target->CanReach(Pawn)) return false;
     }
     Publish(Frame);
@@ -64,10 +68,7 @@ void UGHActions::AdvanceSwing()
     {
         if (!IsValid(this) || !IsValid(&Pawn) || Swing.Serial != Serial) return false;
         if (Authoritative.Motion == EGHMotion::MultiHit && Authoritative.Serial == Serial &&
-            !GH::Planet::Protected(*GetWorld(), Pawn.GetActorLocation()) &&
-            Swing.Source.Player() == &Pawn && Pawn.Health() > 0 &&
-            Pawn.GetTraversal() == EGHTraversal::None && !Pawn.Mount().IsMounted() &&
-            Pawn.HeldItem() == EGHHeldItem::Empty) return true;
+            CanTrain(Pawn, Swing.Source)) return true;
         Clear();
         return false;
     };
@@ -116,7 +117,7 @@ bool UGHActions::TrySegment(FSwingTarget& Target, uint32 Segment)
     const int32 Generation = Target.Encounter;
     if (!Receiver || Receiver->Encounter() != Generation || !Receiver->CanReach(Pawn) ||
         !Receiver->SettleContact(*Actor, Generation) || !IsValid(this) || Swing.Serial != Serial ||
-        Swing.Source.Player() != &Pawn || !GH::Combat::Eligible(Actor, Pawn)) return false;
+        !CanTrain(Pawn, Swing.Source) || !GH::Combat::Eligible(Actor, Pawn) || !Receiver->CanReach(Pawn)) return false;
 
     auto Event = FGHImpactEvent::Contact(Pawn, *Actor, EGHImpactSource::Practice, Actor->GetActorLocation(),
         Pawn.GetActorLocation() - Actor->GetActorLocation());

@@ -17,9 +17,9 @@ using GH::Interaction::ESiteResult;
 FGHTerrainReply FGHTerrainAuthority::Decide(const FGHActorAuthority& Author, const FGHTerrainRequest& Request)
 {
     auto* Pawn = Author.Player();
-    if (!Pawn || Pawn->GetNetMode() != NM_DedicatedServer || !Pawn->HasAuthority()) return {};
+    if (!Pawn || !Pawn->TerrainTool() || Pawn->GetNetMode() != NM_DedicatedServer || !Pawn->HasAuthority()) return {};
     auto& Walker = *Pawn;
-    auto& Tool = Walker.TerrainTool();
+    auto& Tool = *Walker.TerrainTool();
     auto& LastCut = Tool.LastCut;
     const FGHSiteEdit Edit{Author, Request.TargetPiece > 0 ? EGHHomeRight::Dismantle : EGHHomeRight::Build};
     if (!GH::Home::Allowed(Walker, Edit.Right))
@@ -104,12 +104,12 @@ bool FGHTerrainAuthority::EditTerrain(const FGHActorAuthority& Author, GH::Plane
     const FVector* ExpectedHit, FText& Feedback)
 {
     auto* Pawn = Author.Player();
-    if (!Pawn || Pawn->GetNetMode() != NM_DedicatedServer || !Pawn->HasAuthority() || !Pawn->Actions().Allows(EGHMotion::Tool)) return false;
+    if (!Pawn || !Pawn->TerrainTool() || Pawn->GetNetMode() != NM_DedicatedServer || !Pawn->HasAuthority() || !Pawn->Actions().Allows(EGHMotion::Tool)) return false;
     auto& Walker = *Pawn;
     const FGHSiteEdit Edit{Author, EGHHomeRight::Build};
     Brush.Tune(Walker.GetWorld());
     FHitResult Hit;
-    const auto Result = Walker.TerrainTool().TraceBrush(Brush, Eye, Aim, Hit);
+    const auto Result = Walker.TerrainTool()->TraceBrush(Brush, Eye, Aim, Hit);
     if (Result != ESiteResult::Ready || !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface")))
     {
         if (Result == ESiteResult::Protected) Feedback = INVTEXT("保护区禁止地形编辑");

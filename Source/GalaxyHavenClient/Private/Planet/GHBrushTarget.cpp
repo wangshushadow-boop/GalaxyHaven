@@ -36,7 +36,7 @@ void SGHPlanetView::SubmitBrush()
 {
     if (!Walker.IsValid() || !BrushInput.CanSubmit(*Walker.Get())) return;
     const auto& Target = *BrushInput.Target();
-    if (!Walker->TerrainTool().SubmitTerrain(Target)) return;
+    if (!Walker->TerrainTool()->SubmitTerrain(Target)) return;
     BrushInput.Submitted(*Walker->GetWorld());
     Walker->Hands().StartUse(Target.ImpactPoint);
 }

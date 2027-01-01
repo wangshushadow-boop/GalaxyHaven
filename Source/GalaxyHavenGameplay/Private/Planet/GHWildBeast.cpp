@@ -6,6 +6,7 @@
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Net/UnrealNetwork.h"
 #include "Planet/GHPlanetCharacter.h"
+#include <gametools/combat/heal.hpp>
 
 AGHWildBeast::FOnAppeared AGHWildBeast::Appeared;
 
@@ -25,7 +26,6 @@ void AGHWildBeast::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLife
     DOREPLIFETIME(AGHWildBeast, CurrentPhase);
     DOREPLIFETIME(AGHWildBeast, StaggerUntil);
     DOREPLIFETIME(AGHWildBeast, Focus);
-    DOREPLIFETIME(AGHWildBeast, LifeHealth);
 }
 
 const FGHMonsterDefinition* AGHWildBeast::Definition() const
@@ -155,6 +155,21 @@ void AGHWildBeast::SetPhase(EGHWildPhase Next, AGHPlanetCharacter* NewTarget)
 FGHCounterInput AGHWildBeast::CounterInput() const
 {
     return {AttackPower, {}};
+}
+
+bool AGHWildBeast::RecoverAtHome(double Now)
+{
+    // 回巢后只计游荡期间的恢复，不补追击和回程时间。到期毒伤优先于回血。
+    if (!HealAfter || Now < *HealAfter) return true;
+    if (!SettleEffects()) return false;
+    HitPoints = gametools::combat::resolve_heal(Health(), LifeHealth, FMath::Max(1, LifeHealth / 20)).hp_after;
+    if (HitPoints == LifeHealth)
+    {
+        HealAfter.Reset();
+        ClearPoison();
+    }
+    else HealAfter = Now + 1.;
+    return true;
 }
 
 void AGHWildBeast::NotifyDefeat(const FGHActorAuthority& Killer, double DefeatTime)

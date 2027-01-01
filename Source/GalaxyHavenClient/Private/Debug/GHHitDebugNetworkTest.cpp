@@ -1,13 +1,13 @@
 #include "Debug/GHDebug.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Tests/PlanetNetworkChecks.h"
 #include "Combat/GHTrainingBeast.h"
 #include "UI/Debug/GHDebugWindowSubsystem.h"
 #include "UI/Debug/SGHDebugPanel.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/LocalPlayer.h"
-#include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Inventory/GHInventoryComponent.h"
@@ -101,9 +101,7 @@ namespace GH::HitDebug
             auto* Store = Service->Tuning();
             const bool bWriter = Service->CanWrite();
             const auto& Last = Service->Last();
-            AGHPlanetCharacter* Peer = nullptr;
-            for (auto* Actor : TActorRange<AGHPlanetCharacter>(World))
-                if (Actor->GetLocalRole() == ROLE_SimulatedProxy) { Peer = Actor; break; }
+            auto* Peer = GH::Planet::RemotePlayer(World);
             if (!Peer) return false;
             if (Step == EStep::Meet)
             {

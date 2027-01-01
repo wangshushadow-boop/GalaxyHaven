@@ -29,7 +29,7 @@ namespace GH::Building
             if (!Scene.IsReady()) return EPlacement::Pending;
             if (Operation)
             {
-                const auto& Reply = Local.Construction().GetBuildReply();
+                const auto& Reply = Local.Construction()->GetBuildReply();
                 if (Reply.Operation != Operation) return EPlacement::Pending;
                 if (Reply.bReplay || Reply.Result != EPlacement::Ready || Reply.Revision != 1 || Reply.PieceId != 1)
                     return EPlacement::Invalid;
@@ -66,7 +66,7 @@ namespace GH::Building
                 const FVector Mid = (Plan.Added[0].Pose().GetLocation() + Plan.Added[1].Pose().GetLocation()) * .5;
                 const double Distance = FVector::Dist(Origin, Mid);
                 if (Distance < 420 || Distance > 600) continue;
-                Operation = Local.Construction().SubmitBuild(Request);
+                Operation = Local.Construction()->SubmitBuild(Request);
                 return Operation ? EPlacement::Pending : EPlacement::Invalid;
             }
             return EPlacement::NeedSupport;

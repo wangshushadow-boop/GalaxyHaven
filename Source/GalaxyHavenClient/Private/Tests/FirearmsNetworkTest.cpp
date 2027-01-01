@@ -110,7 +110,7 @@ namespace GH::FirearmTest
             if (!IsValid(Beast)) return false;
             auto* Shooter = bDriver ? Local : Peer;
             const auto& Hands = Shooter->Hands();
-            auto& Ranged = Shooter->Ranged();
+            auto& Ranged = *Shooter->Ranged();
             auto* Model = Shooter->FindComponentByTag<UStaticMeshComponent>(TEXT("Firearm"));
             if (Hands.HeldItem()==EGHHeldItem::Firearm && Model && Model->IsVisible() && Model->GetStaticMesh())
             {
@@ -166,7 +166,7 @@ namespace GH::FirearmTest
                 if (Index == 0)
                 {
                     if (!Ranged.CanPredictShot()) return false;
-                    if (Peer->Ranged().ControlRecovery.Epoch.Control) return Fail(TEXT("旁观者收到了持有者的冷却快照"));
+                    if (Peer->Ranged()->ControlRecovery.Epoch.Control) return Fail(TEXT("旁观者收到了持有者的冷却快照"));
                     const auto Epoch = FGHActionEpoch(*Local);
                     const double At = World->GetGameState()->GetServerWorldTimeSeconds();
                     const uint32 Before = Ranged.GunRequest;

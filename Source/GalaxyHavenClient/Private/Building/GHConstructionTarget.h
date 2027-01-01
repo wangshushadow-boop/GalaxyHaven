@@ -5,6 +5,7 @@
 
 class FGHCamera;
 class AGHPlanetCharacter;
+class UGHConstructionComponent;
 class UGHPlayerSettings;
 
 namespace GH::Building
@@ -17,6 +18,7 @@ namespace GH::Building
         FConstructionTool& Tool;
         FBuildFocus& Focus;
         AGHPlanetCharacter& Pawn;
+        const UGHConstructionComponent& Builder;
         const FGHCamera& Camera;
         const UGHPlayerSettings& Settings;
         FBuildingView& Buildings;

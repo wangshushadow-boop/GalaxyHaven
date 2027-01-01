@@ -1,10 +1,10 @@
 #include "Planet/GHPlanetCharacter.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Tests/PlanetNetworkChecks.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
-#include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
@@ -78,14 +78,11 @@ bool FGHGaitTest::RunTest(const FString&)
             return true;
         }
         if (!Pawn || !View || !View->HasKeyboardFocus() || !Pawn->GetMesh()->GetSkeletalMeshAsset()) return false;
-        AGHPlanetCharacter* Peer = nullptr;
-        for (auto* P : TActorRange<AGHPlanetCharacter>(World))
-            if (P->GetLocalRole() == ROLE_SimulatedProxy) Peer = P;
+        auto* Peer = GH::Planet::RemotePlayer(World);
         if (!Peer || !Peer->GetMesh()->GetSkeletalMeshAsset()) return false;
         if (!Run->Start)
         {
-            if (!Pawn->GetPlayerState() || !Peer->GetPlayerState() ||
-                !Pawn->GetCharacterMovement()->IsMovingOnGround()) return false;
+            if (!Pawn->GetPlayerState() || !Pawn->GetCharacterMovement()->IsMovingOnGround()) return false;
             const bool Leader = Pawn->GetPlayerState()->GetPlayerId() < Peer->GetPlayerState()->GetPlayerId();
             if (!Run->Pair.Ready(*Pawn,*Peer,Leader)) return false;
             // 对方会走出本机镜头，仍需采样完整左右步，不能只计算入镜时的半步。

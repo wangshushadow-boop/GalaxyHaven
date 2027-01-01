@@ -295,9 +295,10 @@ namespace GH::Building
         };
         for (auto* Owner : TActorRange<AGHPlanetCharacter>(Scene->GetWorld()))
         {
-            if (!Owner->WinchTool().State().A.Id) continue;
+            const auto* Winch = Owner->WinchTool();
+            if (!Winch || !Winch->State().A.Id) continue;
             FVector A, B;
-            const int32 Count = Owner->WinchTool().GetPoints(A, B);
+            const int32 Count = Winch->GetPoints(A, B);
             if (Count < 1) continue;
             Draw(Anchors, NumAnchors, EOutline::Anchor, FTransform(A));
             if (Count < 2) continue;

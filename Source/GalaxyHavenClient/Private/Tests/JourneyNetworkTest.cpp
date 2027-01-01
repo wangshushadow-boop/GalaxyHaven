@@ -1,6 +1,7 @@
 #include "Journey/GHJourney.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Tests/PlanetNetworkChecks.h"
 #include "Abilities/GHSkillCatalog.h"
 #include "Building/GHPartShape.h"
 #include "Building/GHBlueprintComponent.h"
@@ -320,7 +321,7 @@ namespace GH::JourneyTests
             }
             if (Step == 9)
             {
-                const auto& Removed = Local.Construction().GetBuildReply();
+                const auto& Removed = Local.Construction()->GetBuildReply();
                 if (Removed.Operation != BuildOperation) return false;
                 if (Removed.Result != EPlacement::Ready) return Fail(TEXT("领取后拆除台面仍被拒绝"));
                 if (Galaxy->Planet().Structures().Revision() < Removed.Revision || Bag.Revision < Removed.InventoryRevision ||
@@ -335,7 +336,7 @@ namespace GH::JourneyTests
                     MillSupports.Num());
                 return Finish(State,Bag);
             }
-            if (Step == 3) Placed = Local.Construction().GetBuildReply();
+            if (Step == 3) Placed = Local.Construction()->GetBuildReply();
             if (Step >= 3)
             {
                 if (Placed.Operation != BuildOperation || Galaxy->Planet().Structures().Revision() < Placed.Revision ||
@@ -373,8 +374,7 @@ namespace GH::JourneyTests
             case 2:
             {
                 if (Bag.StockCount(1,EGHShape::Rod2) != 7) return Fail(TEXT("台面施工前应有七根两米方材"));
-                for (auto* Peer : TActorRange<AGHPlanetCharacter>(World))
-                    if (Peer != &Local && Peer->GetLocalRole() == ROLE_SimulatedProxy) return PlaceFloor(Local, Peer);
+                if (auto* Peer = GH::Planet::RemotePlayer(World)) return PlaceFloor(Local, Peer);
                 return false;
             }
             case 4:
@@ -411,7 +411,7 @@ namespace GH::JourneyTests
                 Brush.Tune(World);
                 FHitResult Hit;
                 Planet::FDrillStroke Cut;
-                if (Local.TerrainTool().TraceBrush(Brush,Eye,-Up,Hit) != GH::Interaction::ESiteResult::Ready ||
+                if (Local.TerrainTool()->TraceBrush(Brush,Eye,-Up,Hit) != GH::Interaction::ESiteResult::Ready ||
                     !Part.Owns(Cast<UGHBuildingBox>(Hit.GetComponent())) || !Cut.Advance(0,Hit,Brush.CuttingRadiusCm()))
                     return Fail(TEXT("钻机未命中同一台面"));
                 const auto Opening = Galaxy->Planet().Structures().CheckOpening(Cut,0);
@@ -459,7 +459,7 @@ namespace GH::JourneyTests
                 Intent.Spec.Material = 2;
                 Intent.Spec.Shape = EGHShape::Rod2;
                 FConstructionPlan Preview;
-                if (Local.Construction().PreviewStock(Intent,Preview,Build) == EPlacement::Ready)
+                if (Local.Construction()->PreviewStock(Intent,Preview,Build) == EPlacement::Ready)
                     return Fail(TEXT("新增方材不得占用锯木厂的操作区"));
                 if (!RefitOperation)
                 {
@@ -469,10 +469,10 @@ namespace GH::JourneyTests
                         return Fail(TEXT("加工期间不能替换台面方材"));
                     // 施工和开工已改变库存，使用当前版本以排除旧报价拒绝。
                     RefitRequest.InventoryRevision = Bag.Revision;
-                    RefitOperation = Local.Construction().SubmitBuild(RefitRequest);
+                    RefitOperation = Local.Construction()->SubmitBuild(RefitRequest);
                     return RefitOperation ? false : Fail(TEXT("未能验证专服改造保护"));
                 }
-                const auto& Rejected = Local.Construction().GetBuildReply();
+                const auto& Rejected = Local.Construction()->GetBuildReply();
                 if (Rejected.Operation != RefitOperation) return false;
                 if (Rejected.Result != EPlacement::MillInUse || Rejected.Action != EGHBuildAction::Blueprint ||
                     Rejected.Revision != Placed.Revision || Rejected.PieceId ||
@@ -486,7 +486,7 @@ namespace GH::JourneyTests
                 FGHTerrainRequest Drill(*Galaxy, Brush, Eye, -Up, Hit.ImpactPoint);
                 Drill.InventoryRevision = Bag.Revision;
                 Drill.TargetPiece = Part.Id;
-                Local.TerrainTool().SubmitTerrain(Drill);
+                Local.TerrainTool()->SubmitTerrain(Drill);
                 Step = 6;
                 return false;
             }
@@ -517,10 +517,10 @@ namespace GH::JourneyTests
                     const auto Top = Part.Pose().GetLocation()+Part.Floor.GetUnitAxis(EAxis::Z)*9.9;
                     Intent.Aim = (Top-Intent.Eye).GetSafeNormal();
                     FConstructionPlan Plan;
-                    if (Local.Construction().PreviewStock(Intent,Plan,Actual) != EPlacement::Ready || Plan.Retired.Num()!=1 ||
+                    if (Local.Construction()->PreviewStock(Intent,Plan,Actual) != EPlacement::Ready || Plan.Retired.Num()!=1 ||
                         !Pieces.IsValidIndex(Plan.Retired[0]) || !MillSupports.Contains(Pieces[Plan.Retired[0]].Id) ||
                         Plan.Cost.Returns[Inventory::Wood] != 10*Stock::UnitsPerItem) continue;
-                    BuildOperation = Local.Construction().SubmitBuild(Actual);
+                    BuildOperation = Local.Construction()->SubmitBuild(Actual);
                     Step = 9;
                     return BuildOperation ? false : Fail(TEXT("领取后未能发送拆除请求"));
                 }
@@ -583,9 +583,9 @@ namespace GH::JourneyTests
                         return Fail(TEXT("错站开工仍扣料或生成工单"));
                     return PlaceFloor(Local);
                 case 4:
-                    if (Local.Construction().GetBuildReply().Operation != BuildOperation) return false;
-                    if (Local.Construction().GetBuildReply().Result != Building::EPlacement::Ready) return Fail(TEXT("砖坊台面放置失败"));
-                    if (Pieces.IsEmpty() || Bag.Revision < Local.Construction().GetBuildReply().InventoryRevision) return false;
+                    if (Local.Construction()->GetBuildReply().Operation != BuildOperation) return false;
+                    if (Local.Construction()->GetBuildReply().Result != Building::EPlacement::Ready) return Fail(TEXT("砖坊台面放置失败"));
+                    if (Pieces.IsEmpty() || Bag.Revision < Local.Construction()->GetBuildReply().InventoryRevision) return false;
                     if (Pieces.Num() != 7 || !Pieces[0].GroundModule() || Bag.StockCount(1,EGHShape::Rod2))
                         return Fail(TEXT("砖坊台面应扣除七根落地方材"));
                     ToggleCamp();
@@ -1148,28 +1148,28 @@ namespace GH::JourneyTests
                         if (!Surface) return Fail(TEXT("未找到地表视图"));
                         if (Surface->IsMouseLook())
                         {
-                            if (!Mouse(true) || !Observed->Ranged().DrawingBow()) return Fail(TEXT("长弓左键未进入拉弓"));
+                            if (!Mouse(true) || !Observed->IsDrawingBow()) return Fail(TEXT("长弓左键未进入拉弓"));
                             Key(EKeys::Escape);
-                            if (Surface->IsMouseLook() || Observed->Ranged().DrawingBow()) return Fail(TEXT("退出环视未取消拉弓"));
+                            if (Surface->IsMouseLook() || Observed->IsDrawingBow()) return Fail(TEXT("退出环视未取消拉弓"));
                             return false; // 下一帧再点击刚显示的恢复环视按钮。
                         }
                         if (!SlateTests::ClickButton("ResumeLook") || !Surface->IsMouseLook()) return Fail(TEXT("恢复环视失败"));
-                        if (!Mouse(true) || !Observed->Ranged().DrawingBow()) return Fail(TEXT("恢复环视后不能重新开弓"));
+                        if (!Mouse(true) || !Observed->IsDrawingBow()) return Fail(TEXT("恢复环视后不能重新开弓"));
                     }
                     ++WeaponStage;
                     return false;
                 case 5:
-                    if (!Observed->Ranged().DrawingBow() || Observed->Ranged().BowCharge() < .55f ||
+                    if (!Observed->IsDrawingBow() || Observed->Ranged()->BowCharge() < .55f ||
                         !Visible(TEXT("NockedArrow"),NAME_None)) return false;
                     GH::PoseTests::CaptureFrame(TEXT("Draw"),true);
-                    UE_LOG(LogTemp,Display,TEXT("WeaponArt draw first=%d charge=%.2f"),bFirst,Observed->Ranged().BowCharge());
+                    UE_LOG(LogTemp,Display,TEXT("WeaponArt draw first=%d charge=%.2f"),bFirst,Observed->Ranged()->BowCharge());
                     ++WeaponStage;
                     Resume = Now+.15;
                     return false;
                 case 6:
                     if (bFirst)
                     {
-                        auto& Ranged = Observed->Ranged();
+                        auto& Ranged = *Observed->Ranged();
                         if (!Ranged.DrawingBow()) return Fail(TEXT("拉弓预测被拒绝"));
                         // 等旁观端实际看到持弓和搭箭，再松手，避免低帧率机器跳过整段蓄力。
                         if (Partner->HeldItem()!=Held::Empty) return false;
@@ -1188,7 +1188,7 @@ namespace GH::JourneyTests
                             Flight->Distance() > 0) bSawArrow = true;
                     }
                     const auto* Pack = Journey.GetOwner()->FindComponentByClass<UGHInventoryComponent>();
-                    if (!bSawArrow || !Pack || Observed->Ranged().BowShots() != 1 ||
+                    if (!bSawArrow || !Pack || Observed->Ranged()->BowShots() != 1 ||
                         Pack->ArrowCount() != (bFirst ? 29 : 30)) return false;
                     UE_LOG(LogTemp,Display,TEXT("WeaponArt arrow flight first=%d arrows=%d"),bFirst,Pack->ArrowCount());
                     if (!bFirst) Key(EKeys::K);

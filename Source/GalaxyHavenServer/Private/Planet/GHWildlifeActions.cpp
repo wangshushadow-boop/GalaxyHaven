@@ -114,19 +114,7 @@ EStep UGHWildlife::ExecuteWild(FStepContext& Frame, const GH::AI::FWildIntent& I
         Beast.SetPhase(Phase::Return);
         break;
     case EWildOp::Walk:
-        // 回巢后只计游荡期间的恢复，不补追击和回程时间。
-        if (Beast.HealAfter && Now >= *Beast.HealAfter)
-        {
-            if (!Beast.SettleEffects()) return EStep::Stale;
-            const int32 Gain = FMath::Max(1, Beast.LifeHealth / 20);
-            Beast.HitPoints = FMath::Min(Beast.HitPoints + Gain, Beast.LifeHealth);
-            if (Beast.HitPoints == Beast.LifeHealth)
-            {
-                Beast.HealAfter.Reset();
-                Beast.ClearPoison();
-            }
-            else Beast.HealAfter = Now + 1.;
-        }
+        if (!Beast.RecoverAtHome(Now)) return EStep::Stale;
         Walk(Walker);
         break;
     case EWildOp::Warn:

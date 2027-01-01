@@ -11,7 +11,7 @@
 
 bool SGHPlanetView::HasBuildAccess() const
 {
-    return Walker.IsValid() && Walker->IsLocallyControlled() &&
+    return Walker.IsValid() && Walker->Construction() && Walker->IsLocallyControlled() &&
         GH::Building::CheckBuildAccess(*Walker.Get(), EGHBuildAction::Place) == GH::Building::EPlacement::Ready;
 }
 
@@ -27,6 +27,8 @@ bool SGHPlanetView::CanUseEntry(GH::Pack::EEntry Entry) const
     if (Entry == EEntry::Empty) return true;
     if (Entry == EEntry::Chest && !GH::Home::Allowed(*Walker.Get(), EGHHomeRight::Manage)) return false;
     if (Entry == EEntry::Stock) return CanBuild();
+    if (Entry == EEntry::Winch && !Walker->WinchTool()) return false;
+    if ((Entry == EEntry::Winch || Entry == EEntry::Blast) && !Walker->Construction()) return false;
     if (Entry == EEntry::Soil) Entry = EEntry::Fill;
     const auto* Bag = Player.IsValid() ? Player->FindComponentByClass<UGHInventoryComponent>() : nullptr;
     if (!Bag || !FBinding{Entry}.InBag(Bag->GetSnapshot().Layout)) return false;

@@ -2,10 +2,10 @@
 #include "Economy/GHTradePlans.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Tests/PlanetNetworkChecks.h"
 #include "Debug/GHDebug.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
-#include "EngineUtils.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -171,11 +171,8 @@ namespace GH::CatalogTests
             if (!Step)
             {
                 if (!Pawn->GetCharacterMovement()->IsMovingOnGround()) return false;
-                bool bPeer = false;
-                for (auto* Other : TActorRange<AGHPlanetCharacter>(World))
-                    if (Other->GetLocalRole() == ROLE_SimulatedProxy)
-                        bPeer = Pair.Ready(*Pawn, *Other, !bObserver);
-                if (!bPeer) return false;
+                auto* Other = GH::Planet::RemotePlayer(World);
+                if (!Other || !Pair.Ready(*Pawn, *Other, !bObserver)) return false;
                 const auto Price = GH::Economy::Price(Catalog.Shops.Find(1091), World);
                 const auto* Added = Catalog.Recipes.Find(2091);
                 if (!Price || Price->Coins != -7 || Price->Item != Plank || Price->Quantity != 1 ||

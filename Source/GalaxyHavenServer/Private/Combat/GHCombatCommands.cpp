@@ -1,5 +1,4 @@
 #include "Action/GHJourneyCommands.h"
-#include "Planet/GHPlanetCatalog.h"
 #include "Combat/GHMonsterCatalog.h"
 #include "Combat/GHTrainingBeast.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -51,7 +50,7 @@ namespace GH::Combat
             Request.Stock != FGHStockCraftIntent{}) return Reject(R::Invalid);
         if (Request.Action == A::CancelCharge)
             return Moves.CancelPress(Intent.ChargeId) ? R::Success : R::NotReady;
-        if (Player.Ranged().DrawingBow() || GH::Planet::Protected(*Player.GetWorld(), Player.GetActorLocation()))
+        if (!GH::Melee::CanEngage(Player))
             return Reject(R::Blocked);
 
         auto* Target = Intent.Target.Get();
@@ -74,7 +73,7 @@ namespace GH::Combat
         PrepareSight(*Player.GetWorld());
         if (C.Authority.Player() != &Player) return R::Stale;
         auto* Camp = C.Journal.Camp.Get();
-        if (Player.Ranged().DrawingBow() || GH::Planet::Protected(*Player.GetWorld(), Player.GetActorLocation()))
+        if (!GH::Melee::CanEngage(Player))
             return R::Blocked;
         if (!IsValid(Camp)) return R::NotReady;
         if (!UGHTrainingRules::PracticeEnabled()) return R::Invalid;

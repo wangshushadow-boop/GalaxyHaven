@@ -322,8 +322,11 @@ bool AGHHomeScene::UpdateDemand()
                 }
             }
         }
-        const auto& Winch = Pawn->WinchTool().State();
-        if (!KeepPart(Winch.A.Id) || !KeepPart(Winch.B.Id)) return false;
+        if (const auto* Tool = Pawn->WinchTool())
+        {
+            const auto& Winch = Tool->State();
+            if (!KeepPart(Winch.A.Id) || !KeepPart(Winch.B.Id)) return false;
+        }
         auto* Previous = S.Players.Find(Pawn);
         if (!Previous)
         {

@@ -2,6 +2,7 @@
 #include "Planet/GHPlanetCatalog.h"
 #include "Abilities/GHAbilities.h"
 #include "AbilitySystemComponent.h"
+#include "Combat/GHCombatDamage.h"
 #include "Combat/GHCombatTarget.h"
 #include "Components/CapsuleComponent.h"
 #include "Debug/GHDebug.h"
@@ -11,7 +12,6 @@
 #include "Planet/GHPlanetFrame.h"
 #include "TimerManager.h"
 #include <gametools/attributes/value.hpp>
-#include <gametools/combat/contact.hpp>
 #include <gametools/combat/heal.hpp>
 
 namespace
@@ -82,20 +82,22 @@ EGHDefenseOutcome AGHPlanetCharacter::ReceiveCounterattack(const AActor& Attacke
     const int32 GuardCost = GH::Debug::Enabled() && Moves.InfiniteStaminaLife == Moves.Life() ? 0 : Guard.StaminaCost;
     const Impact Force = bPractice || bGuard ?
         Impact{true, true, GuardCost, Guard.ReductionBp, Guard.PoiseDamage} : Impact{};
-    const DamagePart Parts[]{{Rules.Power, Armor.value}};
+    // 在补算旧毒伤及清空动作之前锁定攻守双方，只有命中提交成功才发布。
+    const FVector Direction = Attacker.GetActorLocation() - GetActorLocation();
+    auto Event = FGHImpactEvent::Contact(*this, Attacker, EGHImpactSource::Counter,
+        GetActorLocation() + Direction.GetSafeNormal() * GetCapsuleComponent()->GetScaledCapsuleRadius(), Direction);
     const int32 BeforeHealth = Health();
-    const auto Result = resolve_contact({Parts}, {BeforeHealth}, State, Force);
+    const auto Result = GH::Combat::ResolveHit(Event, BeforeHealth, {Rules.Power, Armor.value}, State, Force);
     const auto& Hit = Result.hit;
     if (Hit.status != HitStatus::Success) return EGHDefenseOutcome::Inactive;
 
     if (Hit.downed_now)
     {
         // 写入零生命后来源即失效。先结清旧跳，防止本帧稍后的定时器丢掉应有的击败。
-        const int32 Before = Source->Encounter();
         const uint32 Session = ArrowSession;
         EndArrowEffects();
-        if (!IsValid(this) || ArrowSession != Session || Health() != BeforeHealth ||
-            !IsValid(&Attacker) || Source->Encounter() != Before || !Source->Health()) return EGHDefenseOutcome::Inactive;
+        if (!IsValid(this) || !Event.Matches(*this) || ArrowSession != Session || Health() != BeforeHealth ||
+            !IsValid(&Attacker) || Source->Encounter() != Event.Encounter || !Source->Health()) return EGHDefenseOutcome::Inactive;
     }
 
     const auto [DefenseResult, ImpactResult] = CounterOutcomes(Result.outcome);
@@ -113,11 +115,6 @@ EGHDefenseOutcome AGHPlanetCharacter::ReceiveCounterattack(const AActor& Attacke
             Report.Volley, Report.Serial, *StaticEnum<EGHDefenseOutcome>()->GetNameStringByValue(int64(Report.Outcome)),
             Hit.applied, Hit.after.hp, Hit.downed_now);
     }
-    // 在破防或倒地清空动作之前保存攻守身份。预警不产生实击反馈。
-    const FVector Direction = Attacker.GetActorLocation() - GetActorLocation();
-    auto Event = FGHImpactEvent::Contact(*this, Attacker, EGHImpactSource::Counter,
-        GetActorLocation() + Direction.GetSafeNormal() * GetCapsuleComponent()->GetScaledCapsuleRadius(), Direction);
-    Event.Damage(Hit);
     Event.Outcome = ImpactResult;
     if (Result.stamina_after != Energy)
     {

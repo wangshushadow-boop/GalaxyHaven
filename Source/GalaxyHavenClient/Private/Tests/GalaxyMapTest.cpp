@@ -32,7 +32,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHHomeTerrain.h"
-#include "PlanetNetworkChecks.h"
+#include "Tests/PlanetNetworkChecks.h"
 #include "UI/Surface/SGHPlanetView.h"
 #include "Tests/AutomationCommon.h"
 #include "UnrealClient.h"
@@ -185,10 +185,7 @@ bool FGHSharedPlanetTest::RunTest(const FString&)
         auto* World = GEngine->GameViewport->GetWorld();
         auto* PC = World ? World->GetFirstPlayerController() : nullptr;
         auto* Local = PC ? Cast<AGHPlanetCharacter>(PC->GetPawn()) : nullptr;
-        AGHPlanetCharacter* Remote = nullptr;
-        if (World && World->GetNetMode() == NM_Client)
-            for (auto* Pawn : TActorRange<AGHPlanetCharacter>(World))
-                if (Pawn->GetLocalRole() == ROLE_SimulatedProxy) Remote = Pawn;
+        auto* Remote = GH::Planet::RemotePlayer(World);
         const auto View = PlanetView();
         const double Now = FPlatformTime::Seconds();
         if (!View || !Local || !Remote || !View->HasKeyboardFocus() ||
@@ -353,10 +350,8 @@ bool FGHTraversalTest::RunTest(const FString&)
         if (Now - Run->Start > 32) return Fail(TEXT("双端动作超时"));
         if (!Local || !Local->GetPlayerState() || !View || !View->Walker.IsValid() ||
             !View->HasKeyboardFocus() || World->GetNetMode() != NM_Client) return false;
-        AGHPlanetCharacter* Other = nullptr;
-        for (auto* P : TActorRange<AGHPlanetCharacter>(World))
-            if (P->GetLocalRole() == ROLE_SimulatedProxy) Other = P;
-        if (!Other || !Other->GetPlayerState()) return false;
+        auto* Other = GH::Planet::RemotePlayer(World);
+        if (!Other) return false;
         const bool bDriver = Local->GetPlayerState()->GetPlayerId() < Other->GetPlayerState()->GetPlayerId();
         auto* Pawn = bDriver ? Local : Other;
         const auto Action = Pawn->GetTraversal();
@@ -741,10 +736,7 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
         auto* PC = World ? World->GetFirstPlayerController() : nullptr;
         auto* Local = PC ? Cast<AGHPlanetCharacter>(PC->GetPawn()) : nullptr;
         auto* State = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
-        AGHPlanetCharacter* Remote = nullptr;
-        if (World)
-            for (auto* Pawn : TActorRange<AGHPlanetCharacter>(World))
-                if (Pawn->GetLocalRole() == ROLE_SimulatedProxy) Remote = Pawn;
+        auto* Remote = GH::Planet::RemotePlayer(World);
         if (Now - Run->Begin > (Run->bEarly ? 75 : 35))
         {
             AddError(FString::Printf(TEXT("地形同步超时，步骤 %d，等待碰撞 %d"), Run->Step, Run->bWaiting));
@@ -976,7 +968,7 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
             !PC->DeprojectScreenPositionToWorld(Pixel.X, Pixel.Y, Eye, Aim)) return false;
         const FTerrainBrush Brush(Tools[Run->Step],5);
         const auto Revision = State->Planet().Revision();
-        const auto Result = Local->TerrainTool().TraceBrush(Brush, Eye, Aim, Hit);
+        const auto Result = Local->TerrainTool()->TraceBrush(Brush, Eye, Aim, Hit);
         UE_LOG(LogTemp, Display, TEXT("NetworkTerrain step=%d pixel=%s preview=%d error=%.1fcm"),
             Run->Step, *(Pixel / Size).ToString(), int32(Result), FVector::Dist(Hit.ImpactPoint, Target));
         if (!TestTrue(TEXT("客户端仅预览施工点"), Result == GH::Interaction::ESiteResult::Ready &&
@@ -1056,8 +1048,7 @@ bool FGHArrivalTest::RunTest(const FString&)
         {
             if (!View || !View->Camera.Active() || !View->Camera.OnSurface() || !View->HasKeyboardFocus() ||
                 !Pawn->GetCharacterMovement()->IsMovingOnGround()) return false;
-            for (auto* Other : TActorRange<AGHPlanetCharacter>(World))
-                if (Other->GetLocalRole() == ROLE_SimulatedProxy && Other->GetPlayerState()) Run->Remote = Other;
+            Run->Remote = GH::Planet::RemotePlayer(World);
             if (!Run->Remote.IsValid()) return false;
             Run->Local.Capture(*Pawn);
             Run->Scene = Planet.Scene();
@@ -1282,7 +1273,7 @@ bool FGHContinuousPlacementTest::RunTest(const FString&)
         ++Next.Revision;
         using EStatus = FPlacementSequence::EStatus;
         FPlacementSequence Sequence;
-        const FObjectKey Character(AGHPlanetCharacter::StaticClass());
+        const FObjectKey Character(AGHExplorerCharacter::StaticClass());
         const FObjectKey Other(APlayerController::StaticClass());
         FGHBuildReply Reply;
         Reply.Operation = 7;
@@ -1373,6 +1364,13 @@ bool FGHContinuousPlacementTest::RunTest(const FString&)
         Sequence.Poll(Reply, INDEX_NONE, INDEX_NONE, 39., Other);
         TestTrue(TEXT("无需追平版本的拒绝可立即显示"),
             !Sequence.Pending() && Sequence.Status(13, Other) == EStatus::Finished && Sequence.Result() == EPlacement::Invalid);
+        Sequence.Await(14, 42., Character);
+        const auto& Worker = *GetDefault<AGHPlanetCharacter>();
+        if (!TestNull(TEXT("轻装角色不安装施工组件"), Worker.Construction())) return false;
+        Sequence.Update(Worker, nullptr);
+        TestTrue(TEXT("换到无施工组件的角色立即释放等待，不查询上一角色的回执"),
+            !Sequence.Pending() && Sequence.Status(14, Character) == EStatus::Replaced &&
+            !FPlacementSequence::InCoverage(Worker, First));
         First.Pattern = EGHBuildPattern::Span;
         First.SeamsCm = {100.};
         Next = First;
@@ -1776,7 +1774,7 @@ bool FGHBrushTargetTest::RunTest(const FString&)
             {
                 Run->Point.Y = Y;
                 if (PC->DeprojectScreenPositionToWorld(Size.X*Run->Point.X,Size.Y*Y,Run->Eye,Run->Aim) &&
-                    Pawn->TerrainTool().TraceBrush(ETool::Dig,Run->Eye,Run->Aim,Hit) == GH::Interaction::ESiteResult::Ready &&
+                    Pawn->TerrainTool()->TraceBrush(ETool::Dig,Run->Eye,Run->Aim,Hit) == GH::Interaction::ESiteResult::Ready &&
                     FVector::Dist(Pawn->GetActorLocation(),Hit.ImpactPoint) > 380.) { bFound = true; break; }
             }
             if (!TestTrue(TEXT("可见斜坡空手点击"),bFound && PointAtHome(Run->Point,true))) return true;
@@ -1787,7 +1785,7 @@ bool FGHBrushTargetTest::RunTest(const FString&)
             if (!TestTrue(TEXT("空手无施工请求"), !State->Planet().Revision() && Pawn->GetToolFeedback().IsEmpty())) return true;
             FGHTerrainRequest Request(*State, FTerrainBrush(ETool::Dig, 3), Run->Eye, Run->Aim, Run->P);
             Request.InventoryRevision = Bag->GetSnapshot().Revision;
-            Pawn->TerrainTool().SubmitTerrain(Request);
+            Pawn->TerrainTool()->SubmitTerrain(Request);
         }
         else if (Run->Step == 3)
         {
@@ -1812,7 +1810,7 @@ bool FGHBrushTargetTest::RunTest(const FString&)
             Wheel(1,true);
             FGHTerrainRequest Request(*State, FTerrainBrush(ETool::Dig, 255), Run->Eye, Run->Aim, Run->P);
             Request.InventoryRevision = Bag->GetSnapshot().Revision;
-            Pawn->TerrainTool().SubmitTerrain(Request);
+            Pawn->TerrainTool()->SubmitTerrain(Request);
             View->Camera.Elevation = -35;
             if (!TestTrue(TEXT("使用钻机时恢复环视"),ClickButton("ResumeLook") && View->IsMouseLook())) return true;
         }
@@ -1832,7 +1830,7 @@ bool FGHBrushTargetTest::RunTest(const FString&)
                 const FVector Shoulder = Pawn->GetActorLocation() + Up*25. + Up.Cross(View->Camera.Forward())*50.;
                 FHitResult Plain;
                 if (!TestTrue(TEXT("原肩高视线命中地面"),
-                    Pawn->TerrainTool().TraceBrush(ETool::Dig,Shoulder-Aim*View->Camera.DefaultDistance,Aim,Plain) == GH::Interaction::ESiteResult::Ready)) return true;
+                    Pawn->TerrainTool()->TraceBrush(ETool::Dig,Shoulder-Aim*View->Camera.DefaultDistance,Aim,Plain) == GH::Interaction::ESiteResult::Ready)) return true;
                 const double Base = (Plain.ImpactPoint-Pawn->GetActorLocation()).Dot(View->Camera.Forward());
                 UE_LOG(LogTemp,Display,TEXT("WorkAim pitch=35 original=%.1fcm current=%.1fcm arm=%.2f"),
                     Base,Reach,View->Camera.ArmFraction);
@@ -2036,10 +2034,8 @@ bool FGHWorkPoseTest::RunTest(const FString&)
         if (!Local || !Local->GetPlayerState() || !Bag || !Bag->GetSnapshot().Revision ||
             !View || !State || !State->Planet().Structures().IsReady() || World->GetNetMode() != NM_Client ||
             !Local->GetCharacterMovement()->IsMovingOnGround()) return false;
-        AGHPlanetCharacter* Remote = nullptr;
-        for (auto* P : TActorRange<AGHPlanetCharacter>(World))
-            if (P->GetLocalRole() == ROLE_SimulatedProxy) Remote = P;
-        if (!Run->Step && (!Remote || !Remote->GetPlayerState())) return false;
+        auto* Remote = GH::Planet::RemotePlayer(World);
+        if (!Run->Step && !Remote) return false;
         const bool bDriver = Run->Step || Local->GetPlayerState()->GetPlayerId() < Remote->GetPlayerState()->GetPlayerId();
         auto* Pawn = bDriver ? Local : Remote;
         auto* Mesh = Pawn->GetMesh();
@@ -2120,8 +2116,8 @@ bool FGHWorkPoseTest::RunTest(const FString&)
                 Intent.Spec.Material = 1;
                 Intent.Spec.Shape = EGHShape::Cube;
                 if (PC->DeprojectScreenPositionToWorld(X*Size.X,(.32 + I*.016)*Size.Y,Intent.Eye,Intent.Aim) &&
-                    Pawn->Construction().PreviewStock(Intent,Plan,Request) == EPlacement::Ready &&
-                    Pawn->Construction().SubmitBuild(Request))
+                    Pawn->Construction()->PreviewStock(Intent,Plan,Request) == EPlacement::Ready &&
+                    Pawn->Construction()->SubmitBuild(Request))
                 {
                     ++Run->Step;
                     return false;
@@ -2131,7 +2127,7 @@ bool FGHWorkPoseTest::RunTest(const FString&)
         }
         case 5:
             if (!Run->bPlace || Age < .7f) break;
-            TestTrue(TEXT("服务端确认放置"),Pawn->Construction().GetBuildReply().Result == EPlacement::Ready);
+            TestTrue(TEXT("服务端确认放置"),Pawn->Construction()->GetBuildReply().Result == EPlacement::Ready);
             // 开包本身保留建造预览，换到钻机后两端才结束搬运动作。
             Key(EKeys::Tab);
             Key(EKeys::Seven);

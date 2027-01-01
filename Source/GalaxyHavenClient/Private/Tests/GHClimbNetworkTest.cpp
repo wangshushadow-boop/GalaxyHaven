@@ -1,13 +1,13 @@
 #include "Planet/GHPlanetCharacter.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Tests/PlanetNetworkChecks.h"
 #include "Animation/GHPoseTypes.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
-#include "EngineUtils.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
@@ -110,10 +110,8 @@ bool FGHClimbNetworkTest::RunTest(const FString&)
         const auto View = PlanetView();
         if (!State || !Local || !Local->GetPlayerState() || Local->GetLocalRole()!=ROLE_AutonomousProxy ||
             !View || !View->HasKeyboardFocus() || !View->IsMouseLook()) return false;
-        AGHPlanetCharacter* Other = nullptr;
-        for (auto* P : TActorRange<AGHPlanetCharacter>(World))
-            if (P->GetLocalRole()==ROLE_SimulatedProxy) Other = P;
-        if (!Other || !Other->GetPlayerState()) return false;
+        auto* Other = GH::Planet::RemotePlayer(World);
+        if (!Other) return false;
         const bool bDriver = Local->GetPlayerState()->GetPlayerId() < Other->GetPlayerState()->GetPlayerId();
         auto* Pawn = bDriver ? Local : Other;
         const auto* Move = Pawn->GetCharacterMovement();
@@ -204,16 +202,16 @@ bool FGHClimbNetworkTest::RunTest(const FString&)
             Intent.Eye = Pawn->GetActorLocation()+Facing.GetAxisX()*240.+Up*200.;
             Intent.Aim = -Up;
             FConstructionPlan Plan;
-            if (Pawn->Construction().PreviewStock(Intent,Plan,Request,nullptr,nullptr,&Facing)!=EPlacement::Ready)
+            if (Pawn->Construction()->PreviewStock(Intent,Plan,Request,nullptr,nullptr,&Facing)!=EPlacement::Ready)
                 return Fail(TEXT("未能预览竖直方材"));
-            Run->Operation = Pawn->Construction().SubmitBuild(Request);
+            Run->Operation = Pawn->Construction()->SubmitBuild(Request);
             if (!Run->Operation) return Fail(TEXT("未能提交施工请求"));
             Run->Step = EStep::Build;
             break;
         }
         case EStep::Build:
         {
-            const auto& Reply = Pawn->Construction().GetBuildReply();
+            const auto& Reply = Pawn->Construction()->GetBuildReply();
             if (Reply.Operation!=Run->Operation) return false;
             if (Reply.Result!=EPlacement::Ready) return Fail(TEXT("专服拒绝施工"));
             if (Parts.IsEmpty() || !Parts[0].Active()) return false;

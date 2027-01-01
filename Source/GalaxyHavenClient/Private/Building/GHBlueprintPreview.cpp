@@ -58,13 +58,13 @@ namespace GH::Building
         const auto* Controller = State ? Pawn.GetController() : nullptr;
         const auto* Bag = Controller ? Controller->FindComponentByClass<UGHInventoryComponent>() : nullptr;
         const auto* Settings = State ? UGHPlayerSettings::For(World) : nullptr;
-        if (!State || !State->Planet().Structures().IsReady() || !Bag || !Settings)
+        if (!Pawn.Construction() || !State || !State->Planet().Structures().IsReady() || !Bag || !Settings)
         {
             Invalidate();
             return false;
         }
 
-        const auto Area = Pawn.Construction().GetBuildArea();
+        const auto Area = Pawn.Construction()->GetBuildArea();
         const FContext Next{Pawn.GetUniqueID(),Pawn.GetActorLocation(),Area.Center,Area.RadiusCm,State->Planet().Structures().Revision(),
             State->Planet().Revision(),Bag->GetSnapshot().Revision,PlacementVersion(*World),State->Planet().LocalCoverage(),Detail,bLocked,
             Settings->On(Options::EId::Grid),Settings->On(Options::EId::Guides),Settings->Get(Options::EId::Opacity)};
