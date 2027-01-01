@@ -61,7 +61,7 @@ namespace GH::DebugTests
         const auto* Store = World->GetSubsystem<UGHDebugTuning>();
         const auto* Inventory = PC.FindComponentByClass<UGHInventoryComponent>();
         if (!Store || !Inventory) return false;
-        if (!Store->UsesProjectFile(P::FreeDepth) || Store->UsesProjectFile(BuyMetalPrice->Id) ||
+        if (!Store->UsesProjectFile(P::Reach) || Store->UsesProjectFile(BuyMetalPrice->Id) ||
             Store->PracticeEnabled()) return false;
         int32 Checked = 0;
         for (const auto& D : Debug::Definitions())
@@ -148,12 +148,12 @@ namespace GH::DebugTests
                 if (Debug::Read(World,BuyMetalPrice->Id)!=Debug::Read(nullptr,BuyMetalPrice->Id))
                     return Fail(TEXT("重启后金属买价没有采用业务表默认值"));
                 const auto Settings = Tuning(*World);
-                if (Settings.SnapDepthCm!=450 || Settings.FreeDepthCm!=260 ||
+                if (Settings.ContactSkinCm!=.75 || Debug::Read(World,P::Reach)!=21000 ||
                     Settings.SnapEnterCm!=18 || Settings.SnapExitCm!=22 || State->GetChart().Generation.DiameterM!=210 ||
                     Debug::Read(World,P::BuildPixels)!=7.) return Fail(TEXT("重启后未读取保存的本机和专服配置"));
                 if (Camera->GetCameraComponent()->FieldOfView != 103.f) return false;
                 if (!CheckSources(Test,*PC,*State,true)) return Fail(TEXT("关闭调试后基线与玩法不一致"));
-                UE_LOG(LogTemp,Display,TEXT("NetworkTuningRestart OK depth=260/450 snap=18/22 diameter=210 fov=103"));
+                UE_LOG(LogTemp,Display,TEXT("NetworkTuningRestart OK skin=0.75 reach=21000 snap=18/22 diameter=210 fov=103"));
                 return true;
             }
             if (!Service || !Service->SessionId()) return false;
@@ -198,7 +198,7 @@ namespace GH::DebugTests
                     Slate.ProcessKeyDownEvent(FKeyEvent(EKeys::F10,FModifierKeysState(),0,false,0,0));
                     if (!Sub->GetPanel()) return Fail(TEXT("按 F10 未打开调参窗口"));
                     const auto Info = [&Sub](P Id) { return Sub->GetPanel()->ParameterInfo(Id).ToString(); };
-                    if (!Info(P::FreeDepth).Contains(TEXT("项目设置 INI")) ||
+                    if (!Info(P::Reach).Contains(TEXT("项目设置 INI")) ||
                         !Info(BuyMetalPrice->Id).Contains(TEXT("业务 CSV")) ||
                         !Info(P::BaseFov).Contains(TEXT("本机")) ||
                         !Info(P::MoveWalk).Contains(TEXT("全服 · 角色")) ||
@@ -232,15 +232,15 @@ namespace GH::DebugTests
                     Panel->Edit(P::InspectShot,1);
                     if (Store->Get(P::BaseFov)!=103 || Store->Get(P::BuildPixels)!=7.)
                         return Fail(TEXT("本地参数没有即时生效"));
-                    Panel->BeginDrag(P::SnapDepth);
-                    for (int32 N : {380,420,500,450}) Panel->Edit(P::SnapDepth,N);
+                    Panel->BeginDrag(P::Skin);
+                    for (double N : {.6,.7,.8,.75}) Panel->Edit(P::Skin,N);
                     Panel->EndDrag();
                     ++Phase;
                     return false;
                 }
                 else if (Phase==2)
                 {
-                    if (Store->Get(P::SnapDepth)!=450) return false;
+                    if (Store->Get(P::Skin)!=.75) return false;
                     Panel->Edit(P::SnapEnter,18);
                     ++Phase;
                     return false;
@@ -251,7 +251,7 @@ namespace GH::DebugTests
                     Save->SimulateClick();
                     FString Text;
                     if (Store->Get(P::SnapEnter)!=10 || !FFileHelper::LoadFileToString(Text,*Path) ||
-                        Text.Contains(TEXT("Building.SnapDepthCm="))) return Fail(TEXT("无效草稿被保存或改变了生效值"));
+                        Text.Contains(TEXT("Building.ContactSkinCm="))) return Fail(TEXT("无效草稿被保存或改变了生效值"));
                     Panel->Edit(P::SnapExit,22);
                     ++Phase;
                     return false;
@@ -308,7 +308,7 @@ namespace GH::DebugTests
                 if (Store->Get(Price.Id)!=Original || Store->HasOverride(Price.Id))
                     return Fail(TEXT("恢复后未同步 CSV 原值或仍残留覆盖标记"));
                 UE_LOG(LogTemp,Display,TEXT("DebugSave CSV key=%s default=%.0f reset=1 writer=%d"), Price.Key, Original, bWriter);
-                if (Building::Tuning(*World).SnapDepthCm!=450 || Building::Tuning(*World).FreeDepthCm!=260 ||
+                if (Building::Tuning(*World).ContactSkinCm!=.75 || Debug::Read(World,P::Reach)!=21000 ||
                     Building::Tuning(*World).SnapEnterCm!=18 || Building::Tuning(*World).SnapExitCm!=22 ||
                     State->GetChart().Generation.DiameterM!=Store->Baseline(P::NewDiameter)) return Fail(TEXT("本次选位或下局参数生效时机错误"));
                 Sub->Close();
@@ -404,7 +404,7 @@ namespace GH::DebugTests
                 TArray<FGHDebugChange> Edits{{P::SnapEnter,14},{P::SnapExit,20}};
                 if (Case == TEXT("DebugPlacement"))
                     Edits.Append({{P::ShellRadiusCm,60},{P::ShellDamage,22},{P::ShellInterval,.75},
-                        {P::FreeDepth,250},{P::SnapDepth,425},{P::Skin,.75},{P::Reach,1180}});
+                        {P::Skin,.75},{P::Reach,1180}});
                 if (Case == TEXT("DebugDomains")) { Id=BuyMetalPrice->Id; Expected=18; Edits={{Id,Expected}}; }
                 if (Case == TEXT("DebugCombat"))
                 {
@@ -577,10 +577,9 @@ namespace GH::DebugTests
                     if (Case == TEXT("DebugPlacement") && (Store->Get(P::ShellRadiusCm)!=60 || Store->Get(P::ShellDamage)!=22 ||
                         Store->Get(P::ShellInterval)!=.75 || Store->Revision(P::ShellDamage)!=1))
                         return Fail(TEXT("炮击参数未整批同步"));
-                    if (Case == TEXT("DebugPlacement") && (Settings.FreeDepthCm!=250 || Settings.SnapDepthCm!=425 ||
-                        Settings.ContactSkinCm!=.75 ||
+                    if (Case == TEXT("DebugPlacement") && (Settings.ContactSkinCm!=.75 ||
                         Debug::Read(World,P::Reach)!=1180))
-                        return Fail(TEXT("探深、接触容差、坡度或施工射程未整批同步"));
+                        return Fail(TEXT("接触容差或施工射程未整批同步"));
                     if (Case == TEXT("DebugPlacement") && bWriter)
                     {
                         const auto* Book = PC->FindComponentByClass<UGHBlueprintComponent>();

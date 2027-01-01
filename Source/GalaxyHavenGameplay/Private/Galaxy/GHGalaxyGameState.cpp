@@ -90,14 +90,10 @@ void AGHGalaxyGameState::ConfigureRules(UGHDebugTuning& Store)
 {
     using P = EGHParam;
     auto Placement = BuildSettings;
-    Placement.FreeDepthCm = Store.Configured(P::FreeDepth, Placement.FreeDepthCm);
-    Placement.SnapDepthCm = Store.Configured(P::SnapDepth, Placement.SnapDepthCm);
     Placement.ContactSkinCm = Store.Configured(P::Skin, Placement.ContactSkinCm);
     Placement.SnapEnterCm = Store.Configured(P::SnapEnter, Placement.SnapEnterCm);
     Placement.SnapExitCm = Store.Configured(P::SnapExit, Placement.SnapExitCm);
     Placement.Normalize();
-    Store.SetBaseline(P::FreeDepth, Placement.FreeDepthCm);
-    Store.SetBaseline(P::SnapDepth, Placement.SnapDepthCm);
     Store.SetBaseline(P::Skin, Placement.ContactSkinCm);
     Store.SetBaseline(P::SnapEnter, Placement.SnapEnterCm);
     Store.SetBaseline(P::SnapExit, Placement.SnapExitCm);

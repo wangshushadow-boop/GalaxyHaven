@@ -194,7 +194,7 @@ flowchart LR
 
 1. **导入**　[workspace.py](../Scripts/workspace.py) 先检查参数键、业务引用和索引。[导入器](../Source/GalaxyHavenGameplay/Private/Data/GHImportDataCommandlet.cpp)构造并验证候选表与跨表约束。`data --check` 用于只读比对，`data` 写入变化资产。CSV 和对应 DataTable 一起维护。
 2. **发布**　专服启动时加载目录并发布有效版本。目录加载失败时保留基础场景，相关操作仍须通过目录校验。[公开目录限制](../Source/GalaxyHavenGameplay/Private/Data/GHCatalogLimits.h)为每份 128 项。[营地主面板](../Source/GalaxyHavenClient/Private/UI/Journey/GHCampPanel.cpp)组合独立的任务、技能、工位、方材和商品控件，[目录组件](../Source/GalaxyHavenClient/Private/UI/Journey/GHCampEntries.cpp)每页 16 项，界面分页不能当作网络分片。
-3. **调参**　[Data](../Source/GalaxyHavenGameplay/Private/Data/GHDataTables.cpp)读取默认值，[Tuning](../Source/GalaxyHavenGameplay/Private/Debug/GHDebugTuning.cpp)持有本世界有效值。GameState 向普通客户端同步公共规则。[F10 调试会话](../Source/GalaxyHavenGameplay/Private/Debug/GHDebugComponent.cpp)另有授权、完整快照、补丁、回执和断档恢复。只有[允许保存的项目设置](../Source/GalaxyHavenGameplay/Private/Debug/GHProjectTuning.cpp)可写回，本机画面和改键归 Client。`FreeDepthCm`、`SnapDepthCm`、`SnapExitCm` 仍参与[建造参数](../Source/GalaxyHavenGameplay/Private/Building/GHBuildTuning.cpp)读取和同步，不能仅凭预览中的引用次数删除。
+3. **调参**　[Data](../Source/GalaxyHavenGameplay/Private/Data/GHDataTables.cpp)读取默认值，[Tuning](../Source/GalaxyHavenGameplay/Private/Debug/GHDebugTuning.cpp)持有本世界有效值。GameState 向普通客户端同步公共规则。[F10 调试会话](../Source/GalaxyHavenGameplay/Private/Debug/GHDebugComponent.cpp)另有授权、完整快照、补丁、回执和断档恢复。只有[允许保存的项目设置](../Source/GalaxyHavenGameplay/Private/Debug/GHProjectTuning.cpp)可写回，本机画面和改键归 Client。`SnapEnterCm` 与 `SnapExitCm` 仍参与[建造参数](../Source/GalaxyHavenGameplay/Private/Building/GHBuildTuning.cpp)读取和同步。
 
 <a id="rules"></a>
 <a id="lock"></a>

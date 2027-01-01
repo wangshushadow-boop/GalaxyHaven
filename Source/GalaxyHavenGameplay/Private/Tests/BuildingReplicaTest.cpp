@@ -292,13 +292,9 @@ bool FGHBuildingReplicaTest::RunTest(const FString&)
     FGHBuildTuning Settings;
     Settings.SnapExitCm = -1;
     Settings.ContactSkinCm = std::numeric_limits<double>::quiet_NaN();
-    Settings.FreeDepthCm = 999.;
-    Settings.SnapDepthCm = 20.;
     Settings.Normalize();
     TestTrue(TEXT("配置边界和非有限值归一化"), Settings.SnapExitCm == Settings.SnapEnterCm &&
         Settings.ContactSkinCm == FGHBuildTuning{}.ContactSkinCm);
-    TestTrue(TEXT("拼接探深不得小于独立探深，二者都不超过八米"),
-        Settings.FreeDepthCm == 800. && Settings.SnapDepthCm == 800.);
     return true;
 }
 #endif

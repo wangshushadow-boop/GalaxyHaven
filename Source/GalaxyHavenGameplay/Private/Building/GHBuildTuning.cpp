@@ -10,9 +10,7 @@ void FGHBuildTuning::Normalize()
     {
         Value = FMath::Clamp(FMath::IsFinite(Value) ? Value : Fallback, Low, High);
     };
-    // 允许调试时关掉对齐或内嵌。脱离距离不可小于进入距离。
-    Bound(FreeDepthCm, Defaults.FreeDepthCm, 40., 800.);
-    Bound(SnapDepthCm, Defaults.SnapDepthCm, FreeDepthCm, 800.);
+    // 允许调试时关掉对齐。脱离距离不可小于进入距离。
     Bound(ContactSkinCm, Defaults.ContactSkinCm, 0., 1.);
     Bound(SnapEnterCm, Defaults.SnapEnterCm, 0., 50.);
     Bound(SnapExitCm, Defaults.SnapExitCm, SnapEnterCm, 75.);
@@ -42,8 +40,6 @@ FGHBuildTuning GH::Building::Tuning(const UWorld& World)
     FGHBuildTuning Settings;
     if (const auto* Store = World.GetSubsystem<UGHDebugTuning>())
     {
-        Settings.FreeDepthCm = Store->Get(EGHParam::FreeDepth);
-        Settings.SnapDepthCm = Store->Get(EGHParam::SnapDepth);
         Settings.ContactSkinCm = Store->Get(EGHParam::Skin);
         Settings.SnapEnterCm = Store->Get(EGHParam::SnapEnter);
         Settings.SnapExitCm = Store->Get(EGHParam::SnapExit);

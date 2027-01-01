@@ -2,34 +2,6 @@
   "version": 1,
   "parameters": [
     {
-      "id": "FreeDepth",
-      "key": "Building.FreeDepthCm",
-      "label": "独立探深",
-      "domain": "Placement",
-      "unit": "cm",
-      "policy": "下次选位",
-      "definition": "GHBuildParams.inl",
-      "scenario": "DebugPlacement",
-      "consumers": [
-        "GalaxyHavenGameplay/Private/Building/GHBuildTuning.cpp",
-        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
-      ]
-    },
-    {
-      "id": "SnapDepth",
-      "key": "Building.SnapDepthCm",
-      "label": "拼接探深",
-      "domain": "Placement",
-      "unit": "cm",
-      "policy": "下次选位",
-      "definition": "GHBuildParams.inl",
-      "scenario": "DebugPlacement",
-      "consumers": [
-        "GalaxyHavenGameplay/Private/Building/GHBuildTuning.cpp",
-        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
-      ]
-    },
-    {
       "id": "Skin",
       "key": "Building.ContactSkinCm",
       "label": "接触容差",

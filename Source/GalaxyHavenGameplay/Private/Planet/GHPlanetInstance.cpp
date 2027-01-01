@@ -43,8 +43,8 @@ void UGHPlanetInstance::Initialize(const FGHGalaxyChart& Chart, TSharedPtr<GH::P
     if (FParse::Param(FCommandLine::Get(), TEXT("GHTraceBuildSync")))
     {
         const auto T = GH::Building::Tuning(*GetWorld());
-        UE_LOG(LogTemp, Display, TEXT("GalaxyHaven placement tuning depth=%.2f,%.2f skin=%.2f snap=%.2f,%.2f"),
-            T.FreeDepthCm, T.SnapDepthCm, T.ContactSkinCm, T.SnapEnterCm, T.SnapExitCm);
+        UE_LOG(LogTemp, Display, TEXT("GalaxyHaven placement tuning skin=%.2f snap=%.2f,%.2f"),
+            T.ContactSkinCm, T.SnapEnterCm, T.SnapExitCm);
     }
 #endif
     ActiveNode = Node;

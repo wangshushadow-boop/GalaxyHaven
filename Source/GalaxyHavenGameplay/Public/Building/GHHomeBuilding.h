@@ -98,12 +98,6 @@ struct GALAXYHAVENGAMEPLAY_API FGHBuildTuning
     GENERATED_BODY()
 
     UPROPERTY()
-    double FreeDepthCm = GH::Defaults::FreeDepth;
-
-    UPROPERTY()
-    double SnapDepthCm = GH::Defaults::SnapDepth;
-
-    UPROPERTY()
     double ContactSkinCm = GH::Defaults::Skin;
 
     UPROPERTY()
