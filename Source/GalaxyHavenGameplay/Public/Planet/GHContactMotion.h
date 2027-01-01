@@ -26,4 +26,13 @@ namespace GH::Planet
         UPrimitiveComponent* PrepareStep(AActor& Owner, double Seconds);
     };
     void ApplyGravity(UPrimitiveComponent& Body);
+    // 地形尚未就绪时忽略物理复制。岩块和残件都走这一步，再交给引擎同步。
+    inline bool AcceptReplicatedMotion(AActor& Actor, FContactMotion& Motion, bool bReady)
+    {
+        if (!bReady) return false;
+        if (Motion.Held && Actor.GetReplicatedMovement().bRepPhysics) return false;
+        Motion.Held.Reset();
+        Actor.SyncReplicatedPhysicsSimulation();
+        return true;
+    }
 }

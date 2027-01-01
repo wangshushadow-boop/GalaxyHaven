@@ -58,10 +58,8 @@ bool AGHFallenRock::IsNetRelevantFor(const AActor* RealViewer, const AActor*, co
 
 void AGHFallenRock::OnRep_ReplicatedMovement()
 {
-    if (!Rock) return;
-    if (Motion.Held && GetReplicatedMovement().bRepPhysics) return;
-    Motion.Held.Reset();
-    SyncReplicatedPhysicsSimulation();
+    // 岩块没有睡眠降频。它的数量少，且分裂后要立刻把新姿态交给客户端。
+    if (!GH::Planet::AcceptReplicatedMotion(*this, Motion, Rock.IsValid())) return;
     Super::OnRep_ReplicatedMovement();
 }
 

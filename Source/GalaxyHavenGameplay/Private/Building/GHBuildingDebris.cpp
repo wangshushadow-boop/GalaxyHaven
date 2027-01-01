@@ -61,10 +61,7 @@ void AGHBuildingDebris::OnRep_Release()
 
 void AGHBuildingDebris::OnRep_ReplicatedMovement()
 {
-    if (!bActive) return;
-    if (Motion.Held && GetReplicatedMovement().bRepPhysics) return;
-    Motion.Held.Reset();
-    SyncReplicatedPhysicsSimulation();
+    if (!GH::Planet::AcceptReplicatedMotion(*this, Motion, bActive)) return;
     Super::OnRep_ReplicatedMovement();
 }
 
@@ -223,6 +220,7 @@ void AGHBuildingDebris::Tick(float DeltaSeconds)
         auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
         if (State && State->Planet().Structures().SplitDebris(*this, Speed, PendingPoint)) return;
     }
+    // 残件比岩块多，睡眠时降到 1 Hz，唤醒后回到 12 Hz。岩块保持默认频率，不走这套切换。
     // 客户端按相同球形重力模拟，专服在睡眠和唤醒的切换帧立即同步根刚体。
     auto* Body = Motion.PrepareStep(*this, DeltaSeconds);
     const float Frequency = Body ? MovingHz : SleepingHz;
