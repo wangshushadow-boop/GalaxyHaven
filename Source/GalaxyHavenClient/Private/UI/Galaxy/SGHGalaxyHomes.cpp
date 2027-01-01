@@ -73,7 +73,7 @@ TSharedRef<SWidget> SGHGalaxyMap::HomeOptions(const FString& Id)
             return Session.IsValid() ? FText::Format(INVTEXT("余额  {0} 星币"), Session->State().Wallet.Balance) : FText();
         })
     ];
-    // 切换星位或收到新报价会重建详情，旧按钮不能拿另一份报价扣款。
+    // 切换角色或报价时重建详情，旧确认不能转给新角色。
     const auto Choice = MakeShared<FString>();
     const auto Confirm = MakeShared<TOptional<A>>();
     const auto Offer = [&](A Command, const FString& Caption, bool bConfirm = false)
@@ -85,15 +85,17 @@ TSharedRef<SWidget> SGHGalaxyMap::HomeOptions(const FString& Id)
         const auto Tag = FName(*(TEXT("Home") + StaticEnum<A>()->GetNameStringByValue(int64(Command))));
         Stack->AddSlot().AutoHeight().Padding(0, 3)
         [
-            ActionButton(Tag, Label, [Homes, Id, Revision = View->Revision, Choice, Confirm, Command, bConfirm]
+            ActionButton(Tag, Label, [Homes, Id, Actor = Viewer, Revision = View->Revision,
+                Journal = JournalRevision, Session, Choice, Confirm, Command, bConfirm]
             {
                 const auto* Current = Homes.IsValid() ? Homes->Find(Id) : nullptr;
-                if (!Current || Current->Revision != Revision) return FReply::Handled();
+                if (!Current || Current->Revision != Revision || !Actor.Resolve(Homes->GetOwner()) ||
+                    !Session.IsValid() || Journal != Session->State().Revision) return FReply::Handled();
                 if (bConfirm && (!Confirm->IsSet() || Confirm->GetValue() != Command)) *Confirm = Command;
                 else
                 {
                     Confirm->Reset();
-                    Homes->Request(Id, Command, *Choice);
+                    Homes->Request(Actor, Id, Command, *Choice);
                 }
                 return FReply::Handled();
             })
@@ -147,7 +149,7 @@ TSharedRef<SWidget> SGHGalaxyMap::HomeOptions(const FString& Id)
     Stack->AddSlot().AutoHeight().Padding(0, 6)
     [
         SNew(STextBlock).ColorAndOpacity(Cyan).AutoWrapText(true)
-            .Text_Lambda([Homes]{ return Homes.IsValid() ? Homes->Feedback : FText(); })
+            .Text_Lambda([Homes]{ return Homes.IsValid() ? Homes->Status() : FText(); })
     ];
     return Stack;
 }

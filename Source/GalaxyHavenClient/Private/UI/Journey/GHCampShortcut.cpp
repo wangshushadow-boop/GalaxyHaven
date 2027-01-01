@@ -45,7 +45,6 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampShortcut()
             .Text_Lambda([this,Journal]{
                 if (!Journal.IsValid() || !Walker.IsValid() || !Preferences->On(GH::Options::EId::Quest)) return FText::GetEmpty();
                 const auto& State = Journal->State();
-                const auto& Reply = Journal->Last();
                 const auto* Beast = IsValid(State.Camp) ? State.Camp->Beast.Get() : nullptr;
                 const bool Riding = Walker->Mount().IsMounted();
                 const bool Bow = Walker->HeldItem() == EGHHeldItem::Bow;
@@ -78,8 +77,8 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampShortcut()
                 if (const uint8 Combo = View.ActiveCombo())
                     Hint += FString::Printf(TEXT("    连击 %d / %d"), Combo, GH::Melee::LightSteps(View.Frame.bSword));
                 if (View.bHasBuffer) Hint += TEXT("    已预输入");
-                if (Reply.Id && Reply.Id == Journal->LastRequest().Id && Reply.Result != EGHResult::Success &&
-                    GH::Camp::ShowActionFailure(Reply.Action))
+                const auto* Reply = Journal->Feedback();
+                if (Reply && Reply->Result != EGHResult::Success && GH::Camp::ShowActionFailure(Reply->Action))
                     Hint += TEXT("\n") + GH::Camp::ReplyText(*Journal.Get()).ToString();
                 return Preferences->Hint(FText::FromString(Hint));
             })

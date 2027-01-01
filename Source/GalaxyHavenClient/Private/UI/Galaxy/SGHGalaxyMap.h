@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Action/GHActorIntent.h"
 #include "Widgets/SCompoundWidget.h"
 
 struct FGHChartPlanet;
@@ -24,6 +25,7 @@ private:
     void UpdateDetails();
     TSharedRef<SWidget> HomeOptions(const FString& Id);
     TSharedRef<SWidget> PortOptions(const FString& Target);
+    FGHActorIntent Viewer;
     int32 JournalRevision = -1;
     int32 InventoryRevision = -1;
     FReply EnterSelected();

@@ -205,6 +205,6 @@ void UGHJourney::Respond(const FGHJourneyRequest& Request, TOptional<EGHResult> 
 void UGHJourney::ClientReceipt_Implementation(FGHReceipt Receipt)
 {
     Input.Resolve(Receipt, GetOwner());
-    // 预测按请求号独立收尾。代工可以晚到，但不能覆盖更新的提示。同号允许重放。
+    // 预测按请求号独立收尾。晚到的代工不能覆盖更新的业务回执，同号允许重放。
     if (Receipt.Id >= Reply.Id) Reply = Receipt;
 }

@@ -41,9 +41,9 @@ TSharedRef<SWidget> SGHGalaxyMap::PortOptions(const FString& Target)
     const auto Operate = [&](FName Tag, const FString& Text, A Action, int32 Item = INDEX_NONE, int32 Count = 0)
     {
         Stack->AddSlot().AutoHeight().Padding(0, 2)[ActionButton(Tag, FText::FromString(Text),
-            [Travel, Action, Target, Item, Count]
+            [Travel, Actor = Viewer, Action, Target, Item, Count]
             {
-                if (Travel.IsValid()) Travel->Port(Action, Target, Item, Count);
+                if (Travel.IsValid() && Actor.Resolve(Travel->GetOwner())) Travel->Port(Action, Target, Item, Count);
                 return FReply::Handled();
             })];
     };
@@ -66,8 +66,8 @@ TSharedRef<SWidget> SGHGalaxyMap::PortOptions(const FString& Target)
     {
         const auto Fly = [&](FName Tag, FText Label, EGHRoute Route)
         {
-            Stack->AddSlot().AutoHeight()[ActionButton(Tag, Label, [Travel, Target, Route]{
-                if (Travel.IsValid()) Travel->Visit(Target, Route);
+            Stack->AddSlot().AutoHeight()[ActionButton(Tag, Label, [Travel, Actor = Viewer, Target, Route]{
+                if (Travel.IsValid() && Actor.Resolve(Travel->GetOwner())) Travel->Visit(Target, Route);
                 return FReply::Handled();
             })];
         };

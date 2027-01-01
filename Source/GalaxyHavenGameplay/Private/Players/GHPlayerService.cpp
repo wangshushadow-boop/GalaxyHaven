@@ -13,12 +13,18 @@ FGHAssetVersion AGHInventoryPlayerController::AssetVersion() const
     return {Session->State(), Inventory->GetSnapshot()};
 }
 
-bool AGHInventoryPlayerController::AtService(const FGHActorIntent& Actor) const
+const AGHPlanetCharacter* AGHInventoryPlayerController::ResolveOperator(const FGHActorIntent& Actor) const
 {
     const auto* Walker = Actor.Resolve(this);
     const auto* Travel = FindComponentByClass<UGHPlanetTravel>();
-    if (!Session->IsBound() || bWriteFailed || !Travel || Travel->IsBoarding() ||
-        !Walker || Walker->Health() <= 0) return false;
+    return Session->IsBound() && !bWriteFailed && Travel && !Travel->IsBoarding() &&
+        Walker && Walker->Health() > 0 ? Walker : nullptr;
+}
+
+bool AGHInventoryPlayerController::AtService(const FGHActorIntent& Actor) const
+{
+    const auto* Walker = ResolveOperator(Actor);
+    if (!Walker) return false;
     const auto* Station = AGHFieldStation::StationAt(*GetWorld(), EGHStationSite::Service);
     return IsValid(Station) && Station == Session->State().Camp.Get() && Station->InReach(*Walker);
 }

@@ -43,6 +43,7 @@ private:
     void PublishSettlement(FGHCharacterRecord&& Saved);
     void PublishSettlement(FGHInventorySnapshot&& Bag, const FGHJournal& Journal);
     FGHAssetVersion AssetVersion() const;
+    const AGHPlanetCharacter* ResolveOperator(const FGHActorIntent& Actor) const;
     bool AtService(const FGHActorIntent& Actor) const;
     bool CanCommitService(const FGHActorIntent& Actor, FGHAssetVersion Expected) const;
     FGHAssetVersion SavedAssets;

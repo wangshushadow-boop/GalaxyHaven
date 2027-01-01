@@ -12,6 +12,7 @@
 #include "Misc/AutomationTest.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Tests/AutomationCommon.h"
+#include "UI/Journey/GHCampWidgets.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHWorkOrderNetworkTest, "GalaxyHaven.Network.WorkOrder",
     EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
@@ -24,6 +25,7 @@ bool FGHWorkOrderNetworkTest::RunTest(const FString&)
         int32 Request = 0;
         int32 Dispatch = 0;
         FGHReceipt Canceled;
+        TWeakObjectPtr<AGHPlanetCharacter> Peer;
         int32 Owner = INDEX_NONE;
         int32 Wood = 0;
         int32 Inventory = 0;
@@ -62,6 +64,7 @@ bool FGHWorkOrderNetworkTest::RunTest(const FString&)
                 const int32 Peer = Other->GetPlayerState()->GetPlayerId();
                 if (Id < 0 || Peer < 0 || Id == Peer) continue;
                 Run->Owner = FMath::Min(Id, Peer);
+                Run->Peer = Other;
                 Run->bFirst = Id < Peer;
                 Run->Wood = Bag.Quantity(Wood);
                 Run->Inventory = Bag.Revision;
@@ -100,7 +103,38 @@ bool FGHWorkOrderNetworkTest::RunTest(const FString&)
             // 让上次被撤销的工单回执最后抵达，不得覆盖同号重放或恢复等待。
             Session->ClientReceipt_Implementation(Run->Canceled);
             TestTrue(TEXT("晚到旧回执不覆盖已确认的新工单"), !Session->AwaitingReceipt() &&
-                Session->Last().Id == Run->Request && Session->Last().Result == EGHResult::Success && Session->Last().bReplay);
+                Session->Feedback() == &Reply && Reply.Id == Run->Request && Reply.Result == EGHResult::Success && Reply.bReplay);
+
+            // 模拟最后一次操作来自旧角色、上一条生命或同人同命的上一次接管。
+            TGuardValue<FGHMotionInput> RestoreInput(Session->Input, FGHMotionInput{});
+            TGuardValue<FGHJourneyRequest> RestoreSent(Session->Sent, FGHJourneyRequest{});
+            TGuardValue<FGHReceipt> RestoreReply(Session->Reply, FGHReceipt{});
+            const auto Idle = GH::Camp::ReplyText(*Session);
+            auto& Sent = Session->Sent;
+            Sent.Action = EGHAction::Guard;
+            Sent.Id = Run->Request;
+            Sent.Motion.Capture(*Local);
+            auto Other = Sent.Motion, PreviousLife = Sent.Motion, PreviousControl = Sent.Motion;
+            Other.Source = Run->Peer;
+            PreviousLife.Life = PreviousLife.Life == 1 ? 2 : 1;
+            PreviousControl.Control = PreviousControl.Control == 1 ? 2 : 1;
+            FGHReceipt Failure;
+            Failure.Action = Sent.Action;
+            Failure.Result = EGHResult::Blocked;
+            for (const auto& Old : {Other, PreviousLife, PreviousControl})
+            {
+                Failure.Id = ++Sent.Id;
+                TestTrue(TEXT("仅当前操作等待确认"), Session->AwaitingReceipt() && !Session->Feedback());
+                Session->ClientReceipt_Implementation(Failure);
+                TestTrue(TEXT("当前失败正常提示"), Session->Feedback() == &Reply && !GH::Camp::ReplyText(*Session).EqualTo(Idle));
+                TGuardValue<FGHMotionIntent> RestoreMotion(Sent.Motion, Old);
+                TestTrue(TEXT("已缓存的旧提示立即失效"), !Session->Feedback() && GH::Camp::ReplyText(*Session).EqualTo(Idle));
+                Failure.Id = ++Sent.Id;
+                TestFalse(TEXT("旧操作不阻塞新角色"), Session->AwaitingReceipt());
+                Session->ClientReceipt_Implementation(Failure);
+                TestTrue(TEXT("迟到回执保留业务序号但不恢复提示"), Reply.Id == Failure.Id &&
+                    !Session->Feedback() && GH::Camp::ReplyText(*Session).EqualTo(Idle));
+            }
             return true;
         }
         if (!TestTrue(TEXT("玩家只连接营地，不替工人发出生产请求"),

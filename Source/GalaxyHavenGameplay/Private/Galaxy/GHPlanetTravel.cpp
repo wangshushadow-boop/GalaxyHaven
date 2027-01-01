@@ -97,9 +97,8 @@ void UGHPlanetTravel::ScheduleDeparture(const FGHActorIntent& Intent, const FStr
 bool UGHPlanetTravel::AtPort(const FGHActorIntent& Intent, bool bRequireGround) const
 {
     const auto* PC = Cast<AGHInventoryPlayerController>(GetOwner());
-    const auto* Pawn = Intent.Resolve(PC);
-    return Pawn && PC->Session->IsBound() && !PC->bWriteFailed &&
-        Pawn->Health() > 0 && !Pawn->IsPiloting() && !Pawn->AntiGravity().Active() &&
+    const auto* Pawn = PC ? PC->ResolveOperator(Intent) : nullptr;
+    return Pawn && !Pawn->IsPiloting() && !Pawn->AntiGravity().Active() &&
         (!bRequireGround || Pawn->GetCharacterMovement()->IsMovingOnGround()) &&
         Pawn->Actions().Allows(EGHMotion::Interact) && AGHFieldStation::AtPort(*Pawn);
 }

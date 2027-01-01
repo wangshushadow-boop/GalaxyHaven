@@ -118,15 +118,15 @@ namespace GH::Camp
 
     FText ReplyText(const UGHJourney& Journal)
     {
-        const auto& Reply = Journal.Last();
         const auto& Request = Journal.LastRequest();
         if (Journal.AwaitingReceipt()) return FText::Format(INVTEXT("{0}    ·    等待确认"),Label(Request.Action,Journal,Request.DefinitionId));
-        if (!Reply.Id) return INVTEXT("请靠近公共服务站进行交易和交单");
-        const bool bWork = Reply.Action == A::StartRecipe || Reply.Action == A::Collect;
-        const auto Message = bWork && Reply.Result != EGHResult::Success ?
-            Interaction::Failure(Production::WorkVerb(Reply.Action), Reply.Result) :
-            FText::FromString(ResultName(Reply.Result, Reply.Action));
-        return FText::Format(INVTEXT("{0}    ·    {1}"), Label(Reply.Action, Journal, Reply.DefinitionId), Message);
+        const auto* Reply = Journal.Feedback();
+        if (!Reply) return INVTEXT("请靠近公共服务站进行交易和交单");
+        const bool bWork = Reply->Action == A::StartRecipe || Reply->Action == A::Collect;
+        const auto Message = bWork && Reply->Result != EGHResult::Success ?
+            Interaction::Failure(Production::WorkVerb(Reply->Action), Reply->Result) :
+            FText::FromString(ResultName(Reply->Result, Reply->Action));
+        return FText::Format(INVTEXT("{0}    ·    {1}"), Label(Reply->Action, Journal, Reply->DefinitionId), Message);
     }
 
     bool ShowActionFailure(A Command)

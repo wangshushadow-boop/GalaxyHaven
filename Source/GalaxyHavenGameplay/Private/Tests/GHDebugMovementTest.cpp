@@ -2,6 +2,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
 #include "Serialization/BitReader.h"
@@ -57,7 +58,11 @@ bool FGHDebugMovementTest::RunTest(const FString&)
     Peer->Receive(Old);
     TestEqual(TEXT("晚加入且旧快照不回退"), Peer->Revision(P::Sprint), 2);
     TestEqual(TEXT("本机基线隔离"), Peer->Baseline(P::BaseFov), 100.);
-    auto* Movement = NewObject<UGHPlanetMovement>();
+    auto* Player = World->SpawnActor<APlayerController>();
+    auto* Pawn = World->SpawnActor<AGHPlanetCharacter>();
+    if (!TestTrue(TEXT("移动回包测试角色"), Player && Pawn)) return false;
+    Player->Possess(Pawn);
+    auto* Movement = CastChecked<UGHPlanetMovement>(Pawn->GetCharacterMovement());
     // 新步、待发步与重传步不能互相借用控制代次或生命代次。
     FGHNetworkMoves Sent, Received;
     Sent.Inputs[0].Epoch = {128, 2};
@@ -72,6 +77,35 @@ bool FGHDebugMovementTest::RunTest(const FString&)
     for (int32 I = 0; I < 3; ++I)
         TestTrue(TEXT("不同代次的移动步逐个还原"), Received.Inputs[I].Serialize(*Movement, Reader, nullptr, Types[I]) &&
             Received.Inputs[I].Epoch == Sent.Inputs[I].Epoch);
+
+    const FGHActionEpoch Before(*Pawn);
+    Player->UnPossess();
+    Player->Possess(Pawn);
+    const FGHActionEpoch Current(*Pawn), OtherLife(Current.Control, Current.Life + 1);
+    if (!TestTrue(TEXT("同人重控只换控制代次"), Before.Control != Current.Control && Before.Life == Current.Life))
+        return false;
+    FGHMoveResponse Queued, Decoded;
+    FGHTravelStep Wall;
+    Wall.SetClimb(FVector::ForwardVector);
+    for (const bool bAck : {false, true})
+    for (const auto Source : {Before, OtherLife, Current})
+    {
+        auto& Pending = Queued.ClientAdjustment;
+        Pending.TimeStamp = 1.f;
+        Pending.bAckGoodMove = bAck;
+        const bool bClimb = Source != Current;
+        Queued.Capture(Pending, 1.f, Source, bClimb ? Wall : Step);
+        Queued.Capture(Pending, 2.f, Current, Step);
+        FBitWriter Out(4096);
+        if (!TestTrue(TEXT("移动回包写入"), Queued.Serialize(*Movement, Out, nullptr))) return false;
+        FBitReader In(Out.GetData(), Out.GetNumBits());
+        if (!TestTrue(TEXT("移动回包还原"), Decoded.Serialize(*Movement, In, nullptr))) return false;
+        TestTrue(TEXT("延迟确认和校正仅接受原控制期与原生命"), Decoded.IsGoodMove() == bAck &&
+            Decoded.Epoch == Source && Decoded.Epoch.Matches(*Pawn) == (Source == Current));
+        if (!bAck)
+            TestTrue(TEXT("校正携带原步攀附方向，离墙清零"), Decoded.Inward.Equals(
+                bClimb ? FVector::ForwardVector : FVector::ZeroVector, 1.e-4));
+    }
 
     const auto Latest = MakeShared<FGHMoveRules>(Peer);
     Movement->UseSnapshot(Latest);

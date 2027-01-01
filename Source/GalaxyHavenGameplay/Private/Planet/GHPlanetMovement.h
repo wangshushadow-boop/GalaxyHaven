@@ -45,10 +45,12 @@ struct FGHNetworkMoves final : FCharacterNetworkMoveDataContainer
     }
 };
 
-// 攀附和自由落体共用 MOVE_Falling。位置校正附带朝墙方向，零向量表示未攀附。
+// 确认和校正都属于原移动步。攀附和自由落体共用 MOVE_Falling，校正另带朝墙方向。
 struct FGHMoveResponse final : FCharacterMoveResponseDataContainer
 {
+    FGHActionEpoch Epoch;
     FVector_NetQuantizeNormal Inward = FVector::ZeroVector;
+    void Capture(const FClientAdjustment& Pending, float TimeStamp, FGHActionEpoch Source, const FGHTravelStep& Step);
     virtual bool Serialize(UCharacterMovementComponent& Movement, FArchive& Ar, UPackageMap* Map) override;
 };
 
@@ -74,6 +76,7 @@ public:
     virtual void MoveAutonomous(float TimeStamp, float Delta, uint8 Flags, const FVector& Accel) override;
     virtual void ServerMoveHandleClientError(float TimeStamp, float Delta, const FVector& Accel,
         const FVector& Location, FMovementBaseInterfaceData* Base, FName Bone, uint8 ClientMode) override;
+    virtual void ClientHandleMoveResponse(const FCharacterMoveResponseDataContainer& MoveResponse) override;
     virtual void OnClientCorrectionReceived(FNetworkPredictionData_Client_Character& ClientData, float TimeStamp,
         FVector Location, FVector NewVelocity, FMovementBaseInterfaceData* Base, FName Bone, bool bHasBase,
         bool bRelative, uint8 ServerMode, FVector Gravity) override;
@@ -94,6 +97,7 @@ public:
 
 private:
     FGHNetworkMoves Moves;
+    FGHActionEpoch ProcessingEpoch;
     FGHMoveResponse Response;
     void UpdateClimb(AGHPlanetCharacter& Pawn, bool bWasClimbing);
     bool EnsureSweep(FVector From, FVector To, double ExtraCm) const;

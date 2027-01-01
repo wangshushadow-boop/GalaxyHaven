@@ -177,9 +177,8 @@ void FGHNetworkMove::ClientFillNetworkMoveData(const FSavedMove_Character& Saved
     Epoch = static_cast<const FPlanetMove&>(Saved).Epoch;
 }
 
-bool FGHNetworkMove::Serialize(UCharacterMovementComponent& Movement, FArchive& Ar, UPackageMap* Map, ENetworkMoveType Type)
+static bool SerializeEpoch(FArchive& Ar, FGHActionEpoch& Epoch)
 {
-    if (!FCharacterNetworkMoveData::Serialize(Movement, Ar, Map, Type)) return false;
     uint32 Life = uint32(Epoch.Life);
     Ar.SerializeIntPacked(Epoch.Control);
     Ar.SerializeIntPacked(Life);
@@ -187,9 +186,23 @@ bool FGHNetworkMove::Serialize(UCharacterMovementComponent& Movement, FArchive& 
     return !Ar.IsError();
 }
 
+bool FGHNetworkMove::Serialize(UCharacterMovementComponent& Movement, FArchive& Ar, UPackageMap* Map, ENetworkMoveType Type)
+{
+    return FCharacterNetworkMoveData::Serialize(Movement, Ar, Map, Type) && SerializeEpoch(Ar, Epoch);
+}
+
+void FGHMoveResponse::Capture(const FClientAdjustment& Pending, float TimeStamp, FGHActionEpoch Source,
+    const FGHTravelStep& Step)
+{
+    // UE 可能延后发送。未生成新调整的移动步不能覆盖待发包的代次和攀附方向。
+    if (Pending.TimeStamp != TimeStamp) return;
+    Epoch = Source;
+    Inward = Step.ClimbDirection();
+}
+
 bool FGHMoveResponse::Serialize(UCharacterMovementComponent& Movement, FArchive& Ar, UPackageMap* Map)
 {
-    if (!FCharacterMoveResponseDataContainer::Serialize(Movement, Ar, Map)) return false;
+    if (!FCharacterMoveResponseDataContainer::Serialize(Movement, Ar, Map) || !SerializeEpoch(Ar, Epoch)) return false;
     if (IsCorrection())
         NetSerializeOptionalValue(Ar.IsSaving(), Ar, Inward, FVector_NetQuantizeNormal(ForceInitToZero), Map);
     return !Ar.IsError();
@@ -293,7 +306,10 @@ void UGHPlanetMovement::ServerMove_PerformMovement(const FCharacterNetworkMoveDa
     if (!Pawn) return;
     for (const auto& Input : Moves.Inputs)
         if (&Input == &MoveData && Input.Epoch.Matches(*Pawn))
+        {
+            TGuardValue<FGHActionEpoch> Guard(ProcessingEpoch, Input.Epoch);
             return Super::ServerMove_PerformMovement(MoveData);
+        }
 }
 
 void UGHPlanetMovement::MoveAutonomous(float TimeStamp, float Delta, uint8 Flags, const FVector& Accel)
@@ -314,10 +330,18 @@ void UGHPlanetMovement::MoveAutonomous(float TimeStamp, float Delta, uint8 Flags
 void UGHPlanetMovement::ServerMoveHandleClientError(float TimeStamp, float Delta, const FVector& Accel,
     const FVector& Location, FMovementBaseInterfaceData* Base, FName Bone, uint8 ClientMode)
 {
+    const auto* Pawn = Cast<AGHPlanetCharacter>(CharacterOwner);
+    if (!Pawn || !ProcessingEpoch.Matches(*Pawn)) return;
     Super::ServerMoveHandleClientError(TimeStamp, Delta, Accel, Location, Base, Bone, ClientMode);
-    // UE 可能延后发送校正，方向必须与待发位置来自同一个移动步。
-    const auto& Pending = GetPredictionData_Server_Character()->PendingAdjustment;
-    if (!Pending.bAckGoodMove && Pending.TimeStamp == TimeStamp) Response.Inward = Step.ClimbDirection();
+    Response.Capture(GetPredictionData_Server_Character()->PendingAdjustment, TimeStamp, ProcessingEpoch, Step);
+}
+
+void UGHPlanetMovement::ClientHandleMoveResponse(const FCharacterMoveResponseDataContainer& MoveResponse)
+{
+    // 必须先于 UE 确认预测步、修正位置及根运动。同一时间戳可能已属于新控制期或新生命。
+    const auto* Pawn = Cast<AGHPlanetCharacter>(CharacterOwner);
+    if (&MoveResponse != &Response || !Pawn || !Response.Epoch.Matches(*Pawn)) return;
+    Super::ClientHandleMoveResponse(MoveResponse);
 }
 
 void UGHPlanetMovement::OnClientCorrectionReceived(FNetworkPredictionData_Client_Character& ClientData,
@@ -347,6 +371,7 @@ void UGHPlanetMovement::ResetPredictionData_Server()
 {
     // UE 换控制器时会重置已核准的移动时钟，旧角色的在途快照不能沿用。
     Previous.Reset();
+    Response.Epoch = {};
     Super::ResetPredictionData_Server();
 }
 

@@ -43,7 +43,7 @@ void SGHGalaxyMap::Tick(const FGeometry&, double, float)
         if (!Canvas->HasSelection()) return;
         const auto* Session = Player->FindComponentByClass<UGHPlayerSession>();
         const auto* Inventory = Player->FindComponentByClass<UGHInventoryComponent>();
-        if ((Session && JournalRevision != Session->State().Revision) ||
+        if (Viewer != FGHActorIntent::From(Player.Get()) || (Session && JournalRevision != Session->State().Revision) ||
             (Inventory && InventoryRevision != Inventory->GetSnapshot().Revision)) UpdateDetails();
         return;
     }
@@ -192,7 +192,10 @@ FReply SGHGalaxyMap::EnterSelected()
 {
     if (!Player.IsValid() || !Canvas->HasSelection()) return FReply::Handled();
     if (Canvas->IsActiveSelected()) VisitHome(Player->GetNetMode() == NM_Client);
-    else if (auto* Travel = Player->FindComponentByClass<UGHPlanetTravel>()) Travel->Visit(Canvas->Selected().Id);
+    else if (Viewer.Resolve(Player.Get()))
+    {
+        if (auto* Travel = Player->FindComponentByClass<UGHPlanetTravel>()) Travel->Visit(Canvas->Selected().Id);
+    }
     return FReply::Handled();
 }
 
@@ -206,6 +209,7 @@ void SGHGalaxyMap::UpdateDetails()
 {
     using namespace GH::UIStyle;
     if (!Player.IsValid() || !Canvas->HasSelection()) return;
+    Viewer = FGHActorIntent::From(Player.Get());
     const auto& P = Canvas->Selected();
     const bool bCenter = P.Previous == INDEX_NONE;
     const auto* State = Player->GetWorld()->GetGameState<AGHGalaxyGameState>();

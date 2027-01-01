@@ -1,7 +1,9 @@
 #include "Economy/GHCommerce.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Containers/Ticker.h"
 #include "Engine/Engine.h"
+#include "UObject/UObjectGlobals.h"
 #include "Engine/World.h"
 #include "Facility/GHFieldStation.h"
 #include "Galaxy/GHGalaxyGameState.h"
@@ -28,7 +30,9 @@ bool FGHFarmAuthorityTest::RunTest(const FString&)
     struct FRun
     {
         double Start = FPlatformTime::Seconds();
-        bool bRequested = false;
+        enum class ELease { Start, Pending, Retry, Sent } Lease = ELease::Start;
+        int64 Deed = 0;
+        int32 Journal = 0;
         FGHActorIntent Departure;
         FGHProductionOrder Manual;
         FGHAssetVersion BeforeWork;
@@ -38,6 +42,7 @@ bool FGHFarmAuthorityTest::RunTest(const FString&)
     const auto Run = MakeShared<FRun>();
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Run]
     {
+        if (HasAnyErrors()) return true;
         if (FPlatformTime::Seconds() - Run->Start > 150.)
         {
             AddError(TEXT("正式家园农场测试超时"));
@@ -96,16 +101,90 @@ bool FGHFarmAuthorityTest::RunTest(const FString&)
             auto* Travel = PC->FindComponentByClass<UGHPlanetTravel>();
             const auto* Site = Home ? Home->Find(HomeId) : nullptr;
             if (!TestTrue(TEXT("主星可办理正式家园租约"), Site && Travel && Slot->Current == Host->Entry)) return true;
-            if (!Run->bRequested)
+            using ELease = FRun::ELease;
+            if (Run->Lease == ELease::Start)
             {
                 auto Wallet = Log.Wallet;
                 Wallet.Balance = int64(Site->Rent) + FGHFarmTerms::Current().HirePrice;
                 Session->CommitWallet(Wallet);
-                Home->ServerRequest(HomeId, EGHHomeAction::Rent, TEXT("Home"), Site->Revision, Log.Revision);
-                Run->bRequested = true;
+                Run->Balance = Wallet.Balance;
+                Run->Deed = Site->Revision;
+                Run->Journal = Log.Revision;
+                Run->Lease = ELease::Pending;
+                Home->ServerRequest(Before, HomeId, EGHHomeAction::Rent, TEXT("Home"), Run->Deed, Run->Journal);
+                PC->UnPossess();
+                PC->Possess(Pawn);
+                const FGHActorIntent Current(*Pawn);
+                if (!TestTrue(TEXT("产权请求排队后同命重控"), Current.Resolve(PC) == Pawn &&
+                    Before.Life == Current.Life && !Before.Resolve(PC))) return true;
+
+                Home->Requester = Current;
+                Home->ClientResult_Implementation(Current, INVTEXT("当前"));
+                Home->ClientResult_Implementation(Before, INVTEXT("过期"));
+                TestTrue(TEXT("旧产权回执不能覆盖当前提示"), Home->Status().EqualTo(INVTEXT("当前")));
+
+                // 与产权回调同一队列，等旧请求执行完再检查。开星也必须放在世界遍历之外。
+                FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateWeakLambda(Home,
+                    [this, Run, Home, Host, PC, Session, Current, HomeId](float)
+                    {
+                        auto* Walker = Current.Resolve(PC);
+                        if (!TestNotNull(TEXT("当前角色仍在线"), Walker)) return false;
+                        const auto Rent = [&](const FGHActorIntent& Who, uint32 Binding)
+                        {
+                            Home->Resolve(Who, Binding, HomeId, EGHHomeAction::Rent, TEXT("Home"), Run->Deed, Run->Journal);
+                        };
+                        const uint32 Binding = Session->BindingId();
+                        auto OldLife = Current, Missing = Current;
+                        --OldLife.Life;
+                        Missing.Source.Reset();
+                        Rent(OldLife, Binding);
+                        Rent(Missing, Binding);
+                        FGHSessionSnapshot Saved;
+                        Session->ReleasePlayer(Saved);
+                        Session->RestorePlayer(MoveTemp(Saved));
+                        Rent(Current, Binding);
+                        const auto* Deed = Host->Homes.Find(HomeId);
+                        if (!TestTrue(TEXT("旧控制、旧生命、空角色与旧会话不能开星或扣款"),
+                            !Host->Worlds.Contains(HomeId) && Deed && Deed->Revision == Run->Deed &&
+                            Session->BindingId() != Binding && Session->State().Revision == Run->Journal &&
+                            Session->State().Wallet.Balance == Run->Balance)) return false;
+
+                        auto& Loaded = FCoreUObjectDelegates::PostLoadMapWithWorld;
+                        const auto Handle = Loaded.AddLambda([&](UWorld* Opened)
+                        {
+                            if (Opened && Host->Worlds.FindRef(HomeId).Get() == Opened)
+                            {
+                                PC->UnPossess();
+                                PC->Possess(Walker);
+                            }
+                        });
+                        Rent(Current, Session->BindingId());
+                        Loaded.Remove(Handle);
+                        TestTrue(TEXT("开星中换控撤销临时世界，已缓存提示同步失效"),
+                            !Current.Resolve(PC) && Host->FailedHomes.Contains(HomeId) && Home->Status().IsEmpty());
+                        Run->Lease = ELease::Retry;
+                        return false;
+                    }));
+                return false;
+            }
+            if (Run->Lease == ELease::Pending || Host->FailedHomes.Contains(HomeId)) return false;
+            if (Run->Lease == ELease::Retry)
+            {
+                if (!TestTrue(TEXT("撤销后原报价仍有效，产权、余额和角色版本不变"),
+                    Site->bFree && Site->Revision == Run->Deed && !Host->Worlds.Contains(HomeId) &&
+                    Log.Wallet.Balance == Run->Balance && Log.Revision == Run->Journal)) return true;
+                Home->ServerRequest(Before, HomeId, EGHHomeAction::Rent, TEXT("Home"), Run->Deed, Run->Journal);
+                Run->Lease = ELease::Sent;
                 return false;
             }
             if (!Site->bOwner || !Site->bCanVisit) return false;
+            // 退租不会开星或扣款，仍须拒绝开星时失效的操作者，哪怕报价已更新。
+            Home->Resolve(Home->Requester, Session->BindingId(), HomeId, EGHHomeAction::Release,
+                FString(), Site->Revision, Log.Revision);
+            Site = Home->Find(HomeId);
+            if (!TestTrue(TEXT("新接管只签约一次，旧角色不能退租"), Site && Site->bCanVisit &&
+                Site->Revision == Run->Deed + 1 && Log.Wallet.Balance == Run->Balance - Site->Rent &&
+                Log.Revision == Run->Journal + 1)) return true;
             FGHFlightPlan Plan;
             Plan.ToRevision = Site->Revision;
             Plan.Quantity = GH::Transit::Payload(Stock, Log);
