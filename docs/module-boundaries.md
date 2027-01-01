@@ -2,7 +2,7 @@
 
 本文面向专用服务器和联网客户端。第 1 至 4 节按当前源码说明职责、提交顺序与依赖。第 5 节给出扩展条件，第 6 节列出验收计划。
 
-**核心判断**　保留现有四个 UE 模块。专服决定共享世界发生了什么，玩家会话保存个人权益，角色执行当次行动。建造、库存、工单各自维护自己的状态，发起操作的一方负责协调必须同时成功的写入。新增玩法时先确定写入方、提交时机和失败后的结果，再决定是否需要新接口。
+**核心判断**　运行时保留 Gameplay、Client 与 Server 模块，编辑器命令放在仅 Editor 目标加载的 GalaxyHavenEditor。专服决定共享世界发生了什么，玩家会话保存个人权益，角色执行当次行动。建造、库存、工单各自维护自己的状态，发起操作的一方负责协调必须同时成功的写入。新增玩法时先确定写入方、提交时机和失败后的结果，再决定是否需要新接口。
 
 [共享世界](#world) · [数据归属](#owners) · [提交与恢复](#flows) · [配置与依赖](#content) · [模块扩展边界](#changes) · [性能与扩展条件](#dispatch) · [待办与验收](#next)
 
@@ -51,17 +51,20 @@ flowchart TD
     M["GalaxyHaven 入口"] --> G["GalaxyHavenGameplay 共享玩法"]
     C["GalaxyHavenClient 交互与表现"] --> G
     S["GalaxyHavenServer 裁决与专服模拟"] --> G
+    E["GalaxyHavenEditor 导入与状态树"] --> G
     G --> GT["GameTools 独立 C++20 规则"]
     G --> UE["Unreal Engine"]
     M --> UE
     C --> UE
     S --> UE
+    E --> UE
 ```
 
 | 工程边界 | 职责与调用方向 |
 |---|---|
 | [GalaxyHaven](../Source/GalaxyHaven/GalaxyHaven.Build.cs) | 引导和装配。[Game](../Source/GalaxyHaven.Target.cs) 和 [Editor](../Source/GalaxyHavenEditor.Target.cs) 装配两端。[Client](../Source/GalaxyHavenClient.Target.cs) 与 [Server](../Source/GalaxyHavenServer.Target.cs) 各自排除对端专属模块。 |
-| [Gameplay](../Source/GalaxyHavenGameplay/GalaxyHavenGameplay.Build.cs) | 承载共享规则、UE 组件、网络数据、地形碰撞、移动和 GameTools 接入。组件负责收发请求、维护回执和同步现场。共享代码不能反向引用 Client 或 Server。 |
+| [Gameplay](../Source/GalaxyHavenGameplay/GalaxyHavenGameplay.Build.cs) | 承载共享规则、UE 组件、网络数据、地形碰撞、移动和 GameTools 接入。组件负责收发请求、维护回执和同步现场。共享代码不能反向引用 Client、Server 或 Editor。 |
+| [Editor](../Source/GalaxyHavenEditor/GalaxyHavenEditor.Build.cs) | 仅 Editor 目标加载。负责 CSV 导入、星球空地图和野兽、训练兽状态树生成，依赖 Gameplay 的公开数据和 StateTree 运行时类型。 |
 | [Server](../Source/GalaxyHavenServer/Private/GalaxyHavenServerModule.cpp) | 负责建造、地形和营地的裁决与提交，管理落地交接、角色存档、训练兽击败和调参授权。简单格位操作仍由库存组件负责。 |
 | [Client](../Source/GalaxyHavenClient/GalaxyHavenClient.Build.cs) | 解释输入、组织预览和预测、显示回执及复制结果，负责相机、面板、渲染、动画与本机偏好。客户端预演不授予施工或扣费权限。 |
 | [GameTools](../../GameTools/README.md) 与 UE | 前者用普通数据计算候选、数值或拒绝原因。后者管理对象、复制、移动校正、Chaos、GAS 和 StateTree。游戏定义物品编号、抽样时机、联网规则与交付条件。 |
@@ -192,7 +195,7 @@ flowchart LR
 | 技能、委托和生物 | [Combat](../GameData/Combat/) 两表定义技能与效果。[World](../GameData/World/) 中四表关联委托、怪物与掉落，另有一张[星球模板表](../GameData/World/PlanetTemplates.csv)决定生成参数。专服下发公开目录，[抽样权重](../Source/GalaxyHavenGameplay/Public/Rewards/GHLootTable.h)留在专服。接单锁定目标和报酬。 |
 | 业务数值 | [Business.csv](../GameData/Tuning/Business.csv) 有 76 个业务键。[调参索引](../Tests/debug_parameter_catalog.json)还包含非业务参数，运行 `python Tests/check_debug_catalog.py` 核对数量和引用。默认值装载与当前世界的运行时覆盖分开。 |
 
-1. **导入**　[workspace.py](../Scripts/workspace.py) 先检查参数键、业务引用和索引。[导入器](../Source/GalaxyHavenGameplay/Private/Data/GHImportDataCommandlet.cpp)构造并验证候选表与跨表约束。`data --check` 用于只读比对，`data` 写入变化资产。CSV 和对应 DataTable 一起维护。
+1. **导入**　[workspace.py](../Scripts/workspace.py) 先检查参数键、业务引用和索引。[导入器](../Source/GalaxyHavenEditor/Private/GHImportDataCommandlet.cpp)构造并验证候选表与跨表约束。`data --check` 用于只读比对，`data` 写入变化资产。CSV 和对应 DataTable 一起维护。
 2. **发布**　专服启动时加载目录并发布有效版本。目录加载失败时保留基础场景，相关操作仍须通过目录校验。[公开目录限制](../Source/GalaxyHavenGameplay/Private/Data/GHCatalogLimits.h)为每份 128 项。[营地主面板](../Source/GalaxyHavenClient/Private/UI/Journey/GHCampPanel.cpp)组合独立的任务、技能、工位、方材和商品控件，[目录组件](../Source/GalaxyHavenClient/Private/UI/Journey/GHCampEntries.cpp)每页 16 项，界面分页不能当作网络分片。
 3. **调参**　[Data](../Source/GalaxyHavenGameplay/Private/Data/GHDataTables.cpp)读取默认值，[Tuning](../Source/GalaxyHavenGameplay/Private/Debug/GHDebugTuning.cpp)持有本世界有效值。GameState 向普通客户端同步公共规则。[F10 调试会话](../Source/GalaxyHavenGameplay/Private/Debug/GHDebugComponent.cpp)另有授权、完整快照、补丁、回执和断档恢复。只有[允许保存的项目设置](../Source/GalaxyHavenGameplay/Private/Debug/GHProjectTuning.cpp)可写回，本机画面和改键归 Client。`FreeDepthCm`、`SnapDepthCm`、`SnapExitCm` 仍参与[建造参数](../Source/GalaxyHavenGameplay/Private/Building/GHBuildTuning.cpp)读取和同步，不能仅凭预览中的引用次数删除。
 

@@ -18,7 +18,7 @@ namespace GH::AI
 
 // 每只野兽独立持有执行数据，树只在一次战术选择期间运行。
 UCLASS()
-class UGHWildBrain final : public UObject
+class GALAXYHAVENGAMEPLAY_API UGHWildBrain final : public UObject
 {
     GENERATED_BODY()
 public:
@@ -41,7 +41,7 @@ private:
 };
 
 UCLASS(meta = (DisplayName = "野兽战术"))
-class UGHWildSchema final : public UStateTreeSchema
+class GALAXYHAVENGAMEPLAY_API UGHWildSchema final : public UStateTreeSchema
 {
     GENERATED_BODY()
 public:
@@ -53,7 +53,7 @@ public:
 
 // 条件、评分和任务只读取分支配置。生命比例、行动资格和结果都留在本次选择的 Owner 上。
 USTRUCT()
-struct FGHWildBranchData
+struct GALAXYHAVENGAMEPLAY_API FGHWildBranchData
 {
     GENERATED_BODY()
     UPROPERTY(EditAnywhere, Category = "AI")
@@ -61,7 +61,7 @@ struct FGHWildBranchData
 };
 
 USTRUCT(meta = (DisplayName = "战术可用"))
-struct FGHWildAllowed : public FStateTreeConditionBase
+struct GALAXYHAVENGAMEPLAY_API FGHWildAllowed : public FStateTreeConditionBase
 {
     GENERATED_BODY()
     using FInstanceDataType = FGHWildBranchData;
@@ -70,7 +70,7 @@ struct FGHWildAllowed : public FStateTreeConditionBase
 };
 
 USTRUCT(meta = (DisplayName = "按生命比例评分"))
-struct FGHWildUtility : public FStateTreeConsiderationBase
+struct GALAXYHAVENGAMEPLAY_API FGHWildUtility : public FStateTreeConsiderationBase
 {
     GENERATED_BODY()
     using FInstanceDataType = FGHWildBranchData;
@@ -79,7 +79,7 @@ struct FGHWildUtility : public FStateTreeConsiderationBase
 };
 
 USTRUCT(meta = (DisplayName = "输出野兽战术"))
-struct FGHWildChoiceTask : public FStateTreeTaskBase
+struct GALAXYHAVENGAMEPLAY_API FGHWildChoiceTask : public FStateTreeTaskBase
 {
     GENERATED_BODY()
     FGHWildChoiceTask() { bShouldCallTick = false; }

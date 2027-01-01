@@ -17,7 +17,7 @@ SOURCE = ROOT / "Source"
 sys.path.insert(0, str(ROOT / "Scripts"))
 import workspace
 sys.path.insert(0, str(ROOT / "Tests"))
-from module_boundaries import PLAY, CLIENT, SERVER, ToolsBoundaryTest, build_violations, game_violations, tools_violations
+from module_boundaries import PLAY, CLIENT, SERVER, EDITOR, ToolsBoundaryTest, build_violations, game_violations, tools_violations
 
 
 class BoundaryTest(unittest.TestCase):
@@ -79,9 +79,13 @@ class BoundaryTest(unittest.TestCase):
             write(SERVER, "Private/Tests/Example.inl",
                   '/* #include "GHMenu.h" */\n#include "../../../GalaxyHavenClient/Private/New.h"\n'
                   'class GALAXYHAVENCLIENT_API FBad;\n#include <gametools/math/grid.hpp>')
+            write(PLAY, "Private/UsesEditor.cpp", '#include "GHImportDataCommandlet.h"\nLoadModule(TEXT("GalaxyHavenEditor"));')
+            write(EDITOR, "Private/GHImportDataCommandlet.h")
+            write(CLIENT, "Private/UsesEditor.cpp", 'LoadObject<UClass>(nullptr, TEXT("/Script/GalaxyHavenEditor.GHImportData"));')
             errors = game_violations(root)
-            self.assertEqual(len(errors), 7, errors)
-            for key in ("GHCommon.h:1", "GHCommon.h:2", "GHMenu.h:2", "GHHost.h:2", "Example.inl:2", "Example.inl:3", "Example.inl:4"):
+            self.assertEqual(len(errors), 10, errors)
+            for key in ("GHCommon.h:1", "GHCommon.h:2", "GHMenu.h:2", "GHHost.h:2", "Example.inl:2", "Example.inl:3",
+                        "Example.inl:4", "UsesEditor.cpp:1", "UsesEditor.cpp:2"):
                 self.assertTrue(any(key in error for error in errors), key)
 
 
@@ -107,13 +111,16 @@ class LayoutTest(unittest.TestCase):
         project = json.loads((ROOT / "GalaxyHaven.uproject").read_text())
         modules = {m["Name"]: m for m in project["Modules"]}
         shared = {"GalaxyHaven", "GalaxyHavenGameplay"}
-        client, server = "GalaxyHavenClient", "GalaxyHavenServer"
-        self.assertEqual(set(modules), shared | {client, server})
+        client, server, editor = "GalaxyHavenClient", "GalaxyHavenServer", "GalaxyHavenEditor"
+        self.assertEqual(set(modules), shared | {client, server, editor})
+        self.assertEqual(modules[editor]["Type"], "Editor")
         for name in modules:
             self.assertTrue((SOURCE / name / (name + ".Build.cs")).is_file())
         for kind in ("Client", "Server", "Editor", "Game"):
             expected = shared | ({client} if kind == "Client" else
                                  {server} if kind == "Server" else {server, client})
+            if kind == "Editor":
+                expected.add(editor)
             enabled = {n for n, m in modules.items() if kind in m.get("TargetAllowList", [kind])}
             self.assertEqual(enabled, expected)
             suffix = "" if kind == "Game" else kind

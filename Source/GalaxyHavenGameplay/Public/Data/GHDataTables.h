@@ -21,27 +21,27 @@ namespace GH::Data
         }
     };
 
-    void RegisterItems(FRegistry& Registry);
-    void RegisterOffers(FRegistry& Registry);
-    void RegisterProgression(FRegistry& Registry);
-    void RegisterPlanets(FRegistry& Registry);
-    FString ValidateProgression();
-    FString ValidateProjectCapacity(const FString& Settings);
-    FString ValidateStoredCapacity();
+    GALAXYHAVENGAMEPLAY_API void RegisterItems(FRegistry& Registry);
+    GALAXYHAVENGAMEPLAY_API void RegisterOffers(FRegistry& Registry);
+    GALAXYHAVENGAMEPLAY_API void RegisterProgression(FRegistry& Registry);
+    GALAXYHAVENGAMEPLAY_API void RegisterPlanets(FRegistry& Registry);
+    GALAXYHAVENGAMEPLAY_API FString ValidateProgression();
+    GALAXYHAVENGAMEPLAY_API FString ValidateProjectCapacity(const FString& Settings);
+    GALAXYHAVENGAMEPLAY_API FString ValidateStoredCapacity();
     // 正式表只解析一次，编辑器导入期间改用本批候选基线。
-    const TArray<double>& ParameterDefaults();
+    GALAXYHAVENGAMEPLAY_API const TArray<double>& ParameterDefaults();
 
-    FString PackageName(const FString& Path);
-    UDataTable* FindTable(const TCHAR* Path);
+    GALAXYHAVENGAMEPLAY_API FString PackageName(const FString& Path);
+    GALAXYHAVENGAMEPLAY_API UDataTable* FindTable(const TCHAR* Path);
 
 #if WITH_EDITOR || WITH_DEV_AUTOMATION_TESTS
-    FString ParseCSV(const FString& Text, UScriptStruct* Type, UDataTable& Out);
-    FString ImportCSV(const FString& File, UScriptStruct* Type, UDataTable& Out);
+    GALAXYHAVENGAMEPLAY_API FString ParseCSV(const FString& Text, UScriptStruct* Type, UDataTable& Out);
+    GALAXYHAVENGAMEPLAY_API FString ImportCSV(const FString& File, UScriptStruct* Type, UDataTable& Out);
 #endif
 #if WITH_EDITOR
     using FCandidates = TMap<FString, TStrongObjectPtr<UDataTable>>;
-    FString ValidateItems(TFunctionRef<FString()> CheckReferences);
-    FString ValidateCandidates(const FCandidates& Tables);
+    GALAXYHAVENGAMEPLAY_API FString ValidateItems(TFunctionRef<FString()> CheckReferences);
+    GALAXYHAVENGAMEPLAY_API FString ValidateCandidates(const FCandidates& Tables);
 #endif
 
 #if WITH_DEV_AUTOMATION_TESTS

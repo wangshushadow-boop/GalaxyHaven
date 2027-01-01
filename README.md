@@ -730,7 +730,7 @@ Guard=(StaminaCost=8)
 MultiHit=(Power=25)
 ```
 
-修改[生成规则](Source/GalaxyHavenGameplay/Private/Combat/GHBuildTrainingTreeCommandlet.cpp)后，先构建 Editor，再在游戏根目录运行以下 PowerShell 命令重建资产。它会覆盖同名状态树，日常运行直接加载已有资产。
+修改[生成规则](Source/GalaxyHavenEditor/Private/GHBuildTrainingTreeCommandlet.cpp)后，先构建 Editor，再在游戏根目录运行以下 PowerShell 命令重建资产。它会覆盖同名状态树，日常运行直接加载已有资产。
 
 ```powershell
 & "$env:UE_ROOT/Engine/Binaries/Win64/UnrealEditor-Cmd.exe" "$PWD/GalaxyHaven.uproject" -run=GHBuildTrainingTree -unattended -nullrhi -nosound -nop4 -NoLiveCoding

@@ -1,7 +1,6 @@
-#include "Data/GHImportDataCommandlet.h"
+#include "GHImportDataCommandlet.h"
 
-#if WITH_EDITOR
-#include "AI/GHBuildWildTreeCommandlet.h"
+#include "GHBuildWildTreeCommandlet.h"
 #include "Data/GHDataTables.h"
 #include "Data/GHBusinessDefaults.h"
 #include "HAL/FileManager.h"
@@ -126,11 +125,9 @@ namespace GH::Data
         return {};
     }
 }
-#endif
 
 int32 UGHImportDataCommandlet::Main(const FString& Params)
 {
-#if WITH_EDITOR
     using namespace GH::Data;
     const bool CheckOnly = FParse::Param(*Params, TEXT("CheckOnly"));
     FCandidates Tables;
@@ -158,7 +155,4 @@ int32 UGHImportDataCommandlet::Main(const FString& Params)
     UE_LOG(LogTemp, Display, TEXT("DataTables OK tables=%d rows=%d saved=%d check=%d"),
         Tables.Num(), Rows, Changed, CheckOnly);
     return 0;
-#else
-    return 1;
-#endif
 }
