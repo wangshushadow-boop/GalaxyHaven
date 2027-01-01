@@ -15,7 +15,7 @@ namespace GH::Building
     class SBuildSurface : public SCompoundWidget
     {
     public:
-        virtual bool CanBuild() const = 0;
+        virtual bool CanPlace() const = 0;
         virtual FReply SelectAction(EGHBuildAction Action, bool bKeepBagOpen) = 0;
         virtual FReply UseChoice(const Pack::FBinding& Choice) = 0;
         virtual FReply SelectUnavailable(FText Reason) = 0;

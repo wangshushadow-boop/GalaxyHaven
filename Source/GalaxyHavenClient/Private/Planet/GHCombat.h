@@ -15,6 +15,7 @@ namespace GH::Planet
     // 地表战斗输入：近战按压、弓、剑格挡、锁定目标和瞄准。只通过视图查询镜头、模式与指针状态。
     struct FCombat
     {
+        static constexpr double FocusRangeCm = 1600.;
         explicit FCombat(SGHPlanetView& InView) : View(InView) {}
         ~FCombat();
         FCombat(const FCombat&) = delete;

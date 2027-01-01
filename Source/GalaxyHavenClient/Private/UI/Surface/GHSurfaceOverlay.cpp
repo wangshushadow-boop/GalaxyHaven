@@ -153,7 +153,7 @@ void SGHPlanetView::DrawWildlife(const FGHCameraProjection& Projection, const FG
     {
         const FVector P = Beast->GetActorLocation();
         // 保留近处威胁的标签，远处仅显示实际出箭射线首先碰到的野兽。
-        if (Beast != Selected && FVector::DistSquared(P, Walker->GetActorLocation()) > FMath::Square(1600.)) continue;
+        if (Beast != Selected && FVector::DistSquared(P, Walker->GetActorLocation()) > FMath::Square(GH::Planet::FCombat::FocusRangeCm)) continue;
         FVector2f Center;
         if (!Projection.Project(P + Beast->GetActorUpVector() * LabelHeightCm, Center)) continue;
         {

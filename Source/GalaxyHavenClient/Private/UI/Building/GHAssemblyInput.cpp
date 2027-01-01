@@ -33,7 +33,7 @@ namespace GH::Building
     bool SBlueprintPanel::PrepareDesign(const FBlueprintDesign& Design, const FString& Name, EPrepare How)
     {
         auto* Component = Service();
-        if (!Component || !View->CanBuild() ||
+        if (!Component || !View->CanPlace() ||
             !Session.Register(*Component,*Placements,Design,How)) return false;
         ShowSet(Design,Name);
         Hint.Reset();

@@ -13,12 +13,10 @@ using GH::Planet::FCombat;
 namespace
 {
     // 索敌沿用近处威胁的显示范围，不扩大近战授权距离。
-    constexpr double FocusRangeCm = 1600.;
-
     bool FocusVisible(const AGHPlanetCharacter& Pawn, const AActor& Actor)
     {
         const auto Position = Actor.GetActorLocation();
-        if (FVector::DistSquared(Position,Pawn.GetActorLocation()) > FMath::Square(FocusRangeCm)) return false;
+        if (FVector::DistSquared(Position,Pawn.GetActorLocation()) > FMath::Square(FCombat::FocusRangeCm)) return false;
         FCollisionQueryParams Query(SCENE_QUERY_STAT(CombatFocus),true,&Pawn);
         Query.AddIgnoredActor(&Actor);
         const auto Eye = GH::Combat::PlayerEye(Pawn.GetActorLocation(),Pawn.GetActorUpVector());
@@ -139,7 +137,7 @@ bool FCombat::CycleTarget()
     {
         const FVector Offset = Actor->GetActorLocation() - Walker()->GetActorLocation();
         const double Distance = Offset.Size();
-        const double Score = View.Camera.Forward().Dot(Offset.GetSafeNormal()) - Distance/FocusRangeCm;
+        const double Score = View.Camera.Forward().Dot(Offset.GetSafeNormal()) - Distance/FCombat::FocusRangeCm;
         if (Score > BestScore)
         {
             BestScore = Score;

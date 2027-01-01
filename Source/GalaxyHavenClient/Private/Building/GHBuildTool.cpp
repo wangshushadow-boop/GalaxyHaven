@@ -60,7 +60,7 @@ void SGHPlanetView::SetBuildAction(TOptional<EGHBuildAction> Action, TOptional<F
 
 FReply SGHPlanetView::SelectAction(EGHBuildAction Action, bool bKeepBagOpen)
 {
-    if (!CanBuild()) return FReply::Handled();
+    if (!CanPlace()) return FReply::Handled();
     SetBuildAction(Action);
     if (bKeepBagOpen) return FReply::Handled();
     if (Modes.BagOpen()) return CloseForTool(UsesLookCamera());
@@ -70,7 +70,7 @@ FReply SGHPlanetView::SelectAction(EGHBuildAction Action, bool bKeepBagOpen)
 
 FReply SGHPlanetView::ControlWinch(EGHBuildAction Action)
 {
-    if (!CanBuild() || Modes.Action() != EGHBuildAction::Winch) return FReply::Handled();
+    if (!CanPlace() || Modes.Action() != EGHBuildAction::Winch) return FReply::Handled();
     const auto& Winch = Walker->WinchTool().State();
     if (Winch.A.Id && (Action == EGHBuildAction::Release || Winch.B.Id))
     {
@@ -217,7 +217,7 @@ FReply SGHPlanetView::SampleConstruction()
     if (Piece.Kind != EPart::Module) return FReply::Handled();
     if (Blueprints && (!Piece.AssemblyPath.IsEmpty() || Piece.DesignShape().Edited()))
         return Blueprints->SampleGroup(Piece);
-    if (!CanBuild()) return FReply::Handled();
+    if (!CanPlace()) return FReply::Handled();
     UnlockPlacement();
     FGHPartSpec Stock;
     Stock.Shape = Piece.Spec.Shape;

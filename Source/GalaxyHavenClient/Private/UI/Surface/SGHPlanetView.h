@@ -76,7 +76,7 @@ private:
     bool CanUseEntry(GH::Pack::EEntry Entry) const;
     FReply UseEntry(GH::Pack::EEntry Entry, bool bKeepBagOpen = false, TOptional<FGHPartSpec> Fixed = {});
     bool HasBuildAccess() const;
-    bool CanBuild() const override;
+    bool CanPlace() const override;
     FReply UseChoice(const GH::Pack::FBinding& Choice) override;
     FReply SelectUnavailable(FText Reason) override;
     FReply SwitchBlueprintMode(bool bEntering) override;
