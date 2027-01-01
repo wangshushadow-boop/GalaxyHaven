@@ -102,7 +102,7 @@ namespace GH::Building
         case EEvent::Registered:
             Notice = Result == EPlacement::Ready ? FString() :
                 BuildText::String(TEXT("登记失败，请返回后重试   ·   "),TEXT("Registration failed. Go back and retry   ·   ")) +
-                    BuildText::Reason(Result).ToString();
+                    BuildText::Reason(Result, EGHBuildAction::Blueprint).ToString();
             NextUpdate = 0;
             break;
         case EEvent::Timeout:
@@ -121,7 +121,7 @@ namespace GH::Building
             break;
         case EEvent::Finished:
             Notice = Result == EPlacement::Ready ? BuildText::String(TEXT("本次施工已完成"),TEXT("Placement complete")) :
-                BuildText::String(TEXT("施工失败   ·   "),TEXT("Rejected   ·   ")) + BuildText::Reason(Result).ToString();
+                BuildText::String(TEXT("施工失败   ·   "),TEXT("Rejected   ·   ")) + BuildText::Reason(Result, EGHBuildAction::Blueprint).ToString();
             break;
         }
     }
@@ -282,10 +282,8 @@ namespace GH::Building
                 Hint += BuildText::String(TEXT("   已跳过完全重合的组合"),TEXT("   Fully overlapping sets skipped"));
             if (Plan.bRisk) Hint += BuildText::String(TEXT("   拆改后可能坍塌"),TEXT("   Changes may cause collapse"));
         }
-        else if (Check == EPlacement::NoChange && !Session.RefitId())
-            Hint += BuildText::String(TEXT("   ·   组合已完全重合，无需重复放置"),
-                TEXT("   ·   All pieces are already in place"));
-        else Hint += TEXT("   ·   ") + BuildText::Reason(Check).ToString();
+        else Hint += TEXT("   ·   ") + (Session.RefitId() ? BuildText::Reason(Check) :
+            BuildText::Reason(Check, EGHBuildAction::Blueprint)).ToString();
 
         using EDecision = FBlueprintSession::EDecision;
         switch (Session.Resolve(Request,Check,Probe == EProbe::Confirm,*Placements,*Walker.Get()))

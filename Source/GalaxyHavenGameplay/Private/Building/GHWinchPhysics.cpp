@@ -117,7 +117,7 @@ EPlacement UGHWinchComponent::Preview(FVector Eye, FVector Aim, FGHBuildRequest&
     {
         if (!Group->IsActiveGroup() || WorldState->Planet().Scene()->FindDebris(Group->GetGroupId()) != Group)
             return EPlacement::Stale;
-        if (Group->FromFire()) return EPlacement::Blocked;
+        if (Group->FromFire()) return EPlacement::BurntDebris;
         // 同一碰撞组件可能包含多件构件，按每个成员的实际局部形状定位。
         for (const auto& Member : Group->GetMembers())
         {

@@ -18,14 +18,14 @@ bool FGHDebugStructureTest::RunTest(const FString&)
 {
     using namespace GH::Building;
     using P = EGHParam;
-    const FString Settings = TEXT("[Tuning]\nBuilding.FreeDepthCm=260\nBuilding.MovePixels=7\n");
+    const FString Settings = TEXT("[Tuning]\nBuilding.ContactSkinCm=0.75\nBuilding.MovePixels=7\n");
     TestTrue(TEXT("合法的建造设置可以载入"),
-        GH::Data::ValidateProjectCapacity(Settings + TEXT("Building.SnapDepthCm=450\n")).IsEmpty());
+        GH::Data::ValidateProjectCapacity(Settings + TEXT("Building.ReachCm=1500\n")).IsEmpty());
     TestTrue(TEXT("分件转角与其他未知键一样拒绝整份设置"),
         !GH::Data::ValidateProjectCapacity(Settings + TEXT("Building.DecorTurnDeg=60\n")).IsEmpty() &&
         !GH::Data::ValidateProjectCapacity(Settings + TEXT("Building.Unknown=60\n")).IsEmpty());
-    TestTrue(TEXT("拒绝越界的探深"),
-        !GH::Data::ValidateProjectCapacity(Settings + TEXT("Building.SnapDepthCm=0\n")).IsEmpty());
+    TestTrue(TEXT("拒绝越界的施工半径"),
+        !GH::Data::ValidateProjectCapacity(Settings + TEXT("Building.ReachCm=0\n")).IsEmpty());
     auto* World = UWorld::CreateWorld(EWorldType::Game, false);
     ON_SCOPE_EXIT { World->DestroyWorld(false); };
     auto* State = World->SpawnActor<AGHGalaxyGameState>();
@@ -39,14 +39,14 @@ bool FGHDebugStructureTest::RunTest(const FString&)
         Batch.Changes = MoveTemp(Changes);
         return Store->Apply(Batch, false, bPreview);
     };
-    TestTrue(TEXT("非法接触容差与反向探深整批拒绝，不改变世界和版本"),
-        !Apply({{P::FreeDepth,440},{P::SnapDepth,410}}).Ok() &&
-        !Apply({{P::SnapDepth,450},{P::Skin,1.1}}).Ok() &&
-        Store->Get(P::FreeDepth) == 240. && Store->Get(P::SnapDepth) == 400. &&
+    TestTrue(TEXT("非法接触容差与反向吸附距离整批拒绝，不改变世界和版本"),
+        !Apply({{P::SnapEnter,16},{P::SnapExit,12}}).Ok() &&
+        !Apply({{P::SnapExit,22},{P::Skin,1.1}}).Ok() &&
+        Store->Get(P::SnapEnter) == 10. && Store->Get(P::SnapExit) == 15. &&
         Store->Get(P::Skin) == .5 && Store->Revision(P::SnapEnter) == 0);
-    TestTrue(TEXT("上下限合法，仅试算不修改容差与探深"),
-        Apply({{P::FreeDepth,40},{P::SnapDepth,800},{P::Skin,1}},true).Ok() &&
-        Store->Get(P::SnapDepth) == 400. && Store->Get(P::Skin) == .5 && Store->Revision(P::SnapEnter) == 0);
+    TestTrue(TEXT("上下限合法，仅试算不修改容差与吸附距离"),
+        Apply({{P::SnapEnter,0},{P::SnapExit,75},{P::Skin,1}},true).Ok() &&
+        Store->Get(P::SnapExit) == 15. && Store->Get(P::Skin) == .5 && Store->Revision(P::SnapEnter) == 0);
 
     auto& Pieces = State->Planet().Structures().HomePieces;
     Pieces.SetNum(2);

@@ -66,7 +66,7 @@ void FConstructionTarget::AimWinch(FVector Eye, FVector Aim)
     const auto Result = Pawn.WinchTool().Preview(Eye, Aim, Request);
     if (Result != EPlacement::Ready && Result != EPlacement::Miss)
     {
-        BrushHint = PlacementMessage(Result);
+        BrushHint = BuildText::Reason(Result);
         return Buildings.HidePreview();
     }
     BrushHint = Points ? LOCTEXT("WinchB","左键选择另一构件或残件上的 B 点  ·  X 取消")
@@ -110,13 +110,13 @@ void FConstructionTarget::AimBlast(FVector Eye, FVector Aim)
     if (Result != EPlacement::Ready)
     {
         BrushHint = Result == EPlacement::NoChange ? LOCTEXT("NoBlast","范围内没有可爆破的构件") :
-            Result == EPlacement::Miss ? LOCTEXT("AimBlast","瞄准静态建筑，查看球形爆破范围") : PlacementMessage(Result);
+            Result == EPlacement::Miss ? LOCTEXT("AimBlast","瞄准静态建筑，查看球形爆破范围") : BuildText::Reason(Result);
         return Buildings.HidePreview();
     }
     const auto* State = Pawn.GetWorld()->GetGameState<AGHGalaxyGameState>();
     if (!State || State->Planet().Structures().BlastRadius() <= 0.)
     {
-        BrushHint = PlacementMessage(EPlacement::Stale);
+        BrushHint = BuildText::Reason(EPlacement::Stale);
         return Buildings.HidePreview();
     }
     // 只列出直接命中的构件，连锁失支仍由专服裁决。

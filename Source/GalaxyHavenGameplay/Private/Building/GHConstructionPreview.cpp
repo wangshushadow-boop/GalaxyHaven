@@ -306,9 +306,7 @@ EPlacement UGHConstructionComponent::PreviewStock(const FGHBuildRequest& Intent,
             if (Status != EPlacement::Ready) return Status;
         }
         if (!Plan.Cost.HasCharge()) return EPlacement::Ready;
-        Status = Construction::PaymentStatus(Inventory->PrepareConstruction(Plan.Cost,Payment));
-        if (Hint && Status == EPlacement::Shortage) *Hint = INVTEXT("原料背包空间不足");
-        return Status;
+        return Construction::PaymentStatus(Inventory->PrepareConstruction(Plan.Cost,Payment));
     }
     const bool bSpan = Intent.Pattern == EGHBuildPattern::Span;
     R.Spec = Intent.Spec;

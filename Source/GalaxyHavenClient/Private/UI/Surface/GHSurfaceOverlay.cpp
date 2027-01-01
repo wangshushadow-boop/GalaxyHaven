@@ -57,7 +57,7 @@ static void DrawStationLabels(const APawn& Player, const UGHPlayerSettings& Sett
     };
     Label(EGHStationSite::Service, INVTEXT("J   任务 · 商店 · 技能"), Gold);
     Label(EGHStationSite::Port, INVTEXT("M   星港 · 免费航班"), Cyan);
-    Label(EGHStationSite::Training, INVTEXT("J   训练场"), Alert);
+    Label(EGHStationSite::Training, INVTEXT("训练场"), Alert);
 }
 
 int32 SGHPlanetView::OnPaint(const FPaintArgs& Args, const FGeometry& Geo, const FSlateRect& Clip,

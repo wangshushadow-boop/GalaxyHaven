@@ -1,4 +1,5 @@
 #include "Building/GHBlueprintPreview.h"
+#include "UI/Building/GHBuildText.h"
 #include "Camera/GHCamera.h"
 #include "Camera/GHCameraProjection.h"
 #include "Components/LineBatchComponent.h"
@@ -30,13 +31,8 @@ namespace GH::Building
         TArray<FString> Reasons;
         const auto AddReason = [&](EPlacement Reason)
         {
-            if (Reason == EPlacement::NoChange && Request.IsBlueprintAction())
-            {
-                Reasons.AddUnique(TEXT("组合已完全重合，无需重复放置"));
-                return;
-            }
             const auto& Detail = Reason == EPlacement::Occupied ? Plan.OccupiedHint : FText::GetEmpty();
-            Reasons.AddUnique(Detail.IsEmpty() ? PlacementMessage(Reason).ToString() : Detail.ToString());
+            Reasons.AddUnique(Detail.IsEmpty() ? BuildText::Reason(Reason, Request.Action).ToString() : Detail.ToString());
         };
         if (!Hint.IsEmpty()) Reasons.Add(Hint.ToString());
         else if (Result != EPlacement::Ready) AddReason(Result);

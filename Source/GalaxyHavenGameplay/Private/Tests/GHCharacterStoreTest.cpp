@@ -470,6 +470,13 @@ bool FGHCharacterStoreTest::RunTest(const FString&)
             if (!TestTrue(TEXT("产权、初始世界、运单和异星计时共同入库"),
                 World && GH::Home::CaptureWorld(*World, Initial) &&
                 GH::Home::Save.Execute(Host->Seed, 1, Record, GH::Home::FCommit{Deed, &Initial, true}))) return false;
+            TArray<uint8> Invalid, Original;
+            if (!TestTrue(TEXT("家园快照长度有界，空快照不能覆盖已提交的世界"),
+                GH::Home::ValidWorldSize(GH::Home::MaxWorldBytes) &&
+                !GH::Home::ValidWorldSize(GH::Home::MaxWorldBytes + 1) &&
+                !GH::Home::Save.Execute(Host->Seed, 1, Record, GH::Home::FCommit{Deed, &Invalid}) &&
+                GH::Home::LoadWorld.IsBound() && GH::Home::LoadWorld.Execute(Host->Seed, Deed, Original) &&
+                Original == Initial)) return false;
             auto& Planet = World->GetGameState<AGHGalaxyGameState>()->Planet();
             if (!TestTrue(TEXT("正常家园可原地续租"), Planet.Open() && Host->Open(Deed.Id) == World)) return false;
             Planet.Fail(INVTEXT("模拟站点故障"));

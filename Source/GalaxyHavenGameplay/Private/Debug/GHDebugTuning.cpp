@@ -182,8 +182,6 @@ FString UGHDebugTuning::ValidateRules(TConstArrayView<double> Candidate, const T
     using namespace GH::Debug;
     if (Candidate[uint16(P::SnapExit)] < Candidate[uint16(P::SnapEnter)])
         return TEXT("吸附退出距离不能小于进入距离");
-    if (Candidate[uint16(P::SnapDepth)] < Candidate[uint16(P::FreeDepth)])
-        return TEXT("拼接探深不能小于独立探深");
     if (Candidate[uint16(P::BaseFov)] <= Candidate[uint16(P::AimFov)])
         return TEXT("瞄准后的视野必须大于零");
     const auto V = [&](P Id) { return Candidate[uint16(Id)]; };

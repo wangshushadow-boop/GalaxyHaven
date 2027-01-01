@@ -74,8 +74,30 @@ namespace GH::Building::BuildText
         return Text;
     }
 
-    FText Reason(EPlacement Result)
+    FText Reason(EPlacement Result, EGHBuildAction Action)
     {
+        using A = EGHBuildAction;
+        if (Result == EPlacement::Ready)
+        {
+            switch (Action)
+            {
+            case A::Blueprint: return Label(TEXT("已放置组合"), TEXT("Design placed"));
+            case A::Block: return Label(TEXT("编辑完成"), TEXT("Edit complete"));
+            case A::Dismantle: return Label(TEXT("已拆除"), TEXT("Dismantled"));
+            case A::Clear: return Label(TEXT("已清理残件"), TEXT("Debris cleared"));
+            case A::StrikeJoint: return Label(TEXT("已命中接头"), TEXT("Joint hit"));
+            case A::Shorten: return Label(TEXT("已截短"), TEXT("Trimmed"));
+            case A::Blast: return Label(TEXT("已爆破"), TEXT("Detonated"));
+            case A::Winch: return Label(TEXT("已固定挂点"), TEXT("Anchor attached"));
+            case A::Reel: return Label(TEXT("已切换收绳状态"), TEXT("Reeling toggled"));
+            case A::Release: return Label(TEXT("已解除绞盘"), TEXT("Winch released"));
+            default: return Label(TEXT("已放置"), TEXT("Placed"));
+            }
+        }
+        if (Result == EPlacement::NoChange && Action == A::Blueprint)
+            return Label(TEXT("组合已完全重合，无需重复放置"), TEXT("This design is already in place"));
+        if (Result == EPlacement::Shortage && (Action == A::Dismantle || Action == A::Clear))
+            return Label(TEXT("原料背包空间不足"), TEXT("No space for returned materials"));
         if (!English()) return PlacementMessage(Result);
         switch (Result)
         {
@@ -84,7 +106,16 @@ namespace GH::Building::BuildText
         case EPlacement::NeedFloor: return INVTEXT("Aim at level ground or a solid surface");
         case EPlacement::NeedSupport: return INVTEXT("Add support under the new piece");
         case EPlacement::Miss: return INVTEXT("Aim at a visible surface");
-        case EPlacement::Blocked: return INVTEXT("Clear the obstruction");
+        case EPlacement::Obstructed: return INVTEXT("Move to a position with a clear line of sight");
+        case EPlacement::PlanetRestricted: return INVTEXT("Private construction is unavailable on public planets");
+        case EPlacement::BuildDenied: return INVTEXT("You need permission to build on this home planet");
+        case EPlacement::DismantleDenied: return INVTEXT("You need permission to modify or dismantle structures here");
+        case EPlacement::ActionLocked: return INVTEXT("Finish your current action or dismount before building");
+        case EPlacement::ProtectedZone: return INVTEXT("Build outside the spaceport protection zone");
+        case EPlacement::BurntDebris: return INVTEXT("The winch cannot attach to burnt debris");
+        case EPlacement::MillInUse: return INVTEXT("Collect the work order before modifying its support");
+        case EPlacement::Conflict: return INVTEXT("The site changed. Check the conflicting pieces");
+        case EPlacement::Cooldown: return INVTEXT("Wait before firing again");
         case EPlacement::Occupied: return INVTEXT("Occupied. Shift one grid step or select another face");
         case EPlacement::TooFar: return INVTEXT("Outside the build area");
         case EPlacement::Shortage: return INVTEXT("Insufficient materials");

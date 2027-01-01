@@ -42,7 +42,8 @@ public:
     UGHHomeComponent();
     UPROPERTY(ReplicatedUsing=OnRep_Homes) TArray<FGHHomeView> Homes;
     FSimpleMulticastDelegate OnHomesChanged;
-    FText Status() const { return Requester.Resolve(GetOwner()) ? Feedback : FText(); }
+    bool IsWaiting() const;
+    FText Status() const;
     const FGHHomeView* Find(const FString& Id) const;
     void Request(const FGHActorIntent& Actor, const FString& Id, EGHHomeAction Action, const FString& TemplateId);
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
@@ -51,15 +52,18 @@ private:
     friend class FGHFarmAuthorityTest;
     FGHActorIntent Requester;
     FText Feedback;
+    int32 LastRequest = 0;
+    double Deadline = 0.;
+    int32 BeginRequest(const FGHActorIntent& Actor);
     UFUNCTION()
     void OnRep_Homes() { OnHomesChanged.Broadcast(); }
-    void Resolve(const FGHActorIntent& Actor, uint32 Binding, const FString& Id, EGHHomeAction Action,
+    FText Resolve(const FGHActorIntent& Actor, uint32 Binding, const FString& Id, EGHHomeAction Action,
         const FString& TemplateId, int64 Revision, int32 Journal);
     UFUNCTION(Server, Reliable)
-    void ServerRequest(const FGHActorIntent& Actor, const FString& Id, EGHHomeAction Action,
+    void ServerRequest(const FGHActorIntent& Actor, int32 Serial, const FString& Id, EGHHomeAction Action,
         const FString& TemplateId, int64 Revision, int32 Journal);
     UFUNCTION(Client, Reliable)
-    void ClientResult(const FGHActorIntent& Actor, const FText& Result);
+    void ClientResult(const FGHActorIntent& Actor, int32 Serial, const FText& Result);
 };
 
 namespace GH::Home

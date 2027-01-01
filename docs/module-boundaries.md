@@ -104,7 +104,7 @@ flowchart TD
 - **切换面板或失焦**　[地表视图](../Source/GalaxyHavenClient/Private/UI/Surface/GHSurfaceInput.cpp)协调模式、指针捕获和取消。[按键映射](../Source/GalaxyHavenClient/Private/Planet/GHPlanetInput.cpp)记录按下时的绑定。关面板不能撤销专服已经收到的施工。
 - **返回星图**　释放地表相机、输入和临时表现。联机角色与碰撞继续存在。[根布局](../Source/GalaxyHavenClient/Private/UI/SGHRootLayout.cpp)保留快捷栏和背包界面状态，重进时[重新装配外观](../Source/GalaxyHavenClient/Private/Planet/GHPlanetActors.cpp)。
 - **断线与空服**　同一专服进程内，每个玩家槽只有一个在线所有者。按凭据恢复库存、日志和待领队列。离线暂停工单，重连复核设施后续计时或按原阶段结算。游标、动作输入和回执随旧连接释放。仍有连接在分页时不能关闭场景。空服关闭前把活动残件的位姿、速度、角速度和休眠状态保存到组首件，同进程重开时恢复。
-- **正式家园**　[产权规则](../Source/GalaxyHavenGameplay/Private/Home/GHHomeRules.cpp)按稳定角色名判定访问、建拆和管理权限。星位按银河种子与编号隔离。签约使用航班的开星入口，先验证地形，后扣款。重启直接按存档重建获选候选，加载范围单独同步。[专服事务](../Source/GalaxyHavenServer/Private/Players/GHHomeStore.cpp)校验产权版本，将角色与产权变更或世界快照一起写入。星球实例统一跟踪地形、建筑和设施变更，纯角色操作不重复写世界。主星在启动、定时检查和权限判定时推进租约。自然到期先用独立 SQLite 连接将原产权版本和截止时间写入同一银河的到期记录库，再封存主库。每个星位只保留最近一次到期记录。重启时先匹配版本和截止时间，再开放访问。待封存租约继续冻结并重试，旧记录不影响重租。退租随角色事务封存。封存后只允许主人回收，原截止时间保留用于生产结算。回收等待双向航班与连接退出，保留递增版本，旧请求不能改变新租户的权益。
+- **正式家园**　[产权规则](../Source/GalaxyHavenGameplay/Private/Home/GHHomeRules.cpp)按稳定角色名判定访问、建拆和管理权限。星位按银河种子与编号隔离。签约使用航班的开星入口，先验证地形，后扣款。重启直接按存档重建获选候选，加载范围单独同步。[专服事务](../Source/GalaxyHavenServer/Private/Players/GHHomeStore.cpp)校验产权版本，将角色与产权变更或世界快照一起写入。每星[完整快照](../Source/GalaxyHavenGameplay/Public/Home/GHHomeStore.h)上限为 64 MiB，读写与序列化共用同一上限。超限保留上次完整存档，不截断数据。星球实例统一跟踪地形、建筑和设施变更，纯角色操作不重复写世界。主星在启动、定时检查和权限判定时推进租约。自然到期先用独立 SQLite 连接将原产权版本和截止时间写入同一银河的到期记录库，再封存主库。每个星位只保留最近一次到期记录。重启时先匹配版本和截止时间，再开放访问。待封存租约继续冻结并重试，旧记录不影响重租。退租随角色事务封存。封存后只允许主人回收，原截止时间保留用于生产结算。回收等待双向航班与连接退出，保留递增版本，旧请求不能改变新租户的权益。
 - **专服进程退出**　正式家园保留地表种子和版本、地形编辑、建筑与设施。箱内物资和工单按角色和星位恢复。租约、农场与市场使用[专服日历](../Source/GalaxyHavenServer/Private/Players/GHServerCalendar.cpp)保存的开机计时原点，和启动时的 UTC 对齐。异常退出又丢失开机时间依据时，旧租约冻结，未售挂单下架。普通加工暂停，农工离线最多补算 5 分钟。H1 开发场景不保存世界。
 
 <a id="flows"></a>
@@ -170,7 +170,7 @@ flowchart LR
 | 操作 | 拒绝、重放与恢复规则 |
 |---|---|
 | 施工 | 建造与地形在各自的[回执窗口](../Source/GalaxyHavenGameplay/Public/Interaction/GHEditHistory.h)内独立连续编号，保留最近 64 笔。相同请求重放首次结果，不重复结算。同号异内容、跳号和过期号均拒绝。地形冷却拒绝也占号，同一人重新控制角色时保留冷却。建造超时可按原号查询。 |
-| 放置反馈 | [FPlacementSequence](../Source/GalaxyHavenClient/Private/Building/GHPlacementSequence.h) 统一等待普通放置和蓝图放置。成功或过期均须建筑追平，回执库存版本非零时还要等库存。蓝图登记、炮击反馈与场景显示就绪各有条件。 |
+| 放置反馈 | 预览与回执共用提示，区分权限不足、动作冲突、遮挡、保护区和绞盘目标等拒绝原因。[FPlacementSequence](../Source/GalaxyHavenClient/Private/Building/GHPlacementSequence.h) 统一等待普通放置和蓝图放置。成功或过期均须建筑追平，回执库存版本非零时还要等库存。蓝图登记、炮击反馈与场景显示就绪各有条件。 |
 | 营地会话 | 请求号递增，缓存最近 32 份请求与回执。同号同内容返回原业务结果，动作校正始终取最新权威帧。窗口外旧请求过期，不能再次触发攻击。 |
 | 库存 | `Revision` 管数量、建材、箱内库存等，`Layout.Version` 管格位和实例。移动格位可以只改布局，纯建材或小数回收可以只改库存。需要两者的操作分别核对。 |
 | 交易、委托和工单 | [JournalMatches](../Source/GalaxyHavenServer/Private/Players/GHPlayerTransactions.cpp) 只核对相关的钱包、委托、掉落或设施变更。商品、配方、设施分别维护目录与报价版本，接取和学习使用已核实的目录版本。领取核对工单编号、阶段及设施，沿用开工快照。无关的完工不能阻塞合法松键。 |
@@ -194,7 +194,7 @@ flowchart LR
 
 1. **导入**　[workspace.py](../Scripts/workspace.py) 先检查参数键、业务引用和索引。[导入器](../Source/GalaxyHavenGameplay/Private/Data/GHImportDataCommandlet.cpp)构造并验证候选表与跨表约束。`data --check` 用于只读比对，`data` 写入变化资产。CSV 和对应 DataTable 一起维护。
 2. **发布**　专服启动时加载目录并发布有效版本。目录加载失败时保留基础场景，相关操作仍须通过目录校验。[公开目录限制](../Source/GalaxyHavenGameplay/Private/Data/GHCatalogLimits.h)为每份 128 项。[营地主面板](../Source/GalaxyHavenClient/Private/UI/Journey/GHCampPanel.cpp)组合独立的任务、技能、工位、方材和商品控件，[目录组件](../Source/GalaxyHavenClient/Private/UI/Journey/GHCampEntries.cpp)每页 16 项，界面分页不能当作网络分片。
-3. **调参**　[Data](../Source/GalaxyHavenGameplay/Private/Data/GHDataTables.cpp)读取默认值，[Tuning](../Source/GalaxyHavenGameplay/Private/Debug/GHDebugTuning.cpp)持有本世界有效值。GameState 向普通客户端同步公共规则。[F10 调试会话](../Source/GalaxyHavenGameplay/Private/Debug/GHDebugComponent.cpp)另有授权、完整快照、补丁、回执和断档恢复。只有[允许保存的项目设置](../Source/GalaxyHavenGameplay/Private/Debug/GHProjectTuning.cpp)可写回，本机画面和改键归 Client。`FreeDepthCm`、`SnapDepthCm`、`SnapExitCm` 仍参与[建造参数](../Source/GalaxyHavenGameplay/Private/Building/GHBuildTuning.cpp)读取和同步，不能仅凭预览中的引用次数删除。
+3. **调参**　[Data](../Source/GalaxyHavenGameplay/Private/Data/GHDataTables.cpp)读取默认值，[Tuning](../Source/GalaxyHavenGameplay/Private/Debug/GHDebugTuning.cpp)持有本世界有效值。GameState 向普通客户端同步公共规则。[F10 调试会话](../Source/GalaxyHavenGameplay/Private/Debug/GHDebugComponent.cpp)另有授权、完整快照、补丁、回执和断档恢复。只有[允许保存的项目设置](../Source/GalaxyHavenGameplay/Private/Debug/GHProjectTuning.cpp)可写回，本机画面和改键归 Client。[建造参数](../Source/GalaxyHavenGameplay/Private/Building/GHBuildTuning.cpp)保留接触容差和吸附进入、退出距离，选位规则变更时在途请求需要重新预览。
 
 <a id="rules"></a>
 <a id="lock"></a>

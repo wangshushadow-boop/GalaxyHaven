@@ -1,6 +1,5 @@
 #include "UI/Surface/SGHPlanetView.h"
 #include "Home/GHHome.h"
-#include "Planet/GHPlanetCatalog.h"
 #include "UI/Building/GHBuildText.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "UI/Building/SGHBlueprintPanel.h"
@@ -12,8 +11,8 @@
 
 bool SGHPlanetView::HasBuildAccess() const
 {
-    return Walker.IsValid() && Walker->IsLocallyControlled() && GH::Planet::CanBuild(*Walker->GetWorld()) &&
-        GH::Home::Allowed(*Walker.Get(), EGHHomeRight::Build);
+    return Walker.IsValid() && Walker->IsLocallyControlled() &&
+        GH::Building::CheckBuildAccess(*Walker.Get(), EGHBuildAction::Place) == GH::Building::EPlacement::Ready;
 }
 
 bool SGHPlanetView::CanBuild() const

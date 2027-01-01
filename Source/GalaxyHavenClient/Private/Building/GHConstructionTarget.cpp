@@ -27,7 +27,9 @@ void FConstructionTarget::AimPart(EGHBuildAction Action, FVector Eye, FVector Ai
             return PreviewStock(Request,Start);
         if (Result != EPlacement::Ready || Target.GroupId || Target.Kind != EPart::Module)
         {
-            BrushHint = BuildText::Label(TEXT("请选择单根已安装的方材"),TEXT("Choose a single installed piece"));
+            BrushHint = Result == EPlacement::Ready || Result == EPlacement::Miss ?
+                BuildText::Label(TEXT("请选择单根已安装的方材"), TEXT("Choose a single installed piece")) :
+                BuildText::Reason(Result, Action);
             return Clear();
         }
         Tool.MeasureTrim(Target,Hit.Revision);
@@ -140,7 +142,7 @@ void FConstructionTarget::PreviewStock(const FGHBuildRequest& Input, FGHBuildReq
             BrushHint = BuildText::Reason(Result);
             return;
         }
-        BrushHint = Hint.IsEmpty() ? BuildText::Reason(Result) : Hint;
+        BrushHint = Hint.IsEmpty() ? BuildText::Reason(Result, Intent.Action) : Hint;
         if (Result == EPlacement::Shortage && bSpan)
         {
             // 混合库存可覆盖跨距时仅接收分段草稿。没有通过完整报价就不允许确认。

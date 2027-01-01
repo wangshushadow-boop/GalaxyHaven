@@ -328,10 +328,7 @@ bool UGHBuildingState::SerializeStructures(FArchive& Ar)
     if (bCommitting || !IsReady() || HomePieces.Num() != Buildings.Num()) return false;
     if (Ar.IsSaving())
     {
-        auto Batch = EncodeBuildings(INDEX_NONE, BuildRevision, Buildings, {});
-        int32 Count = Batch->Packets.Num();
-        Ar << BuildRevision << Count;
-        for (auto& Packet : Batch->Packets) Ar << Packet.Bytes;
+        if (!SaveBuildings(Ar, BuildRevision, Buildings)) return false;
     }
     else
     {
@@ -342,6 +339,7 @@ bool UGHBuildingState::SerializeStructures(FArchive& Ar)
         for (int32 I = 0; I < Count; ++I)
         {
             TArray<uint8> Packet;
+            TGuardValue<int64> PacketLimit(Ar.ArMaxSerializeSize, MaxPacketBytes);
             Ar << Packet;
             const auto Expected = I + 1 == Count ? EPage::Complete : EPage::More;
             if (Ar.IsError() || DecodeBuildings(Inbox, INDEX_NONE, Revision, Packet, {}) != Expected) return false;

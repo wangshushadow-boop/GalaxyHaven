@@ -207,7 +207,7 @@ FReply SGHPlanetView::SampleConstruction()
     const auto Area = Walker->Construction().GetBuildArea();
     if (!State || !State->Planet().Structures().IsReady() || !AimRay(AimPoint(), Eye, Aim)) return FReply::Handled();
     const auto Ray = Walker->Construction().TracePlacement(Eye,Aim,Hit);
-    if (Ray == EPlacement::Pending) return SelectUnavailable(BuildText::Reason(EPlacement::Pending));
+    if (Ray == EPlacement::Pending || Ray == EPlacement::Obstructed) return SelectUnavailable(BuildText::Reason(Ray));
     if (Ray != EPlacement::Ready && Ray != EPlacement::TooFar) return FReply::Handled();
     const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent());
     if (!Box || !State->Planet().Structures().Pieces().IsValidIndex(Box->PieceIndex)) return FReply::Handled();

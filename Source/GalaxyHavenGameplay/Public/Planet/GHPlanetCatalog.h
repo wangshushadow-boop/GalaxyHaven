@@ -16,6 +16,7 @@ namespace GH::Planet
         return CrossesProtected(World, PointCm, PointCm, MarginCm);
     }
     inline bool IsHome(EGHPlanetRole Site) { return Site == EGHPlanetRole::Home || Site == EGHPlanetRole::TestHome; }
+    inline bool CanTrain(EGHPlanetRole Site) { return Site == EGHPlanetRole::Resource || Site == EGHPlanetRole::TestHome; }
     inline bool CanBuild(const UWorld& World) { return IsHome(Role(World)); }
 }
 

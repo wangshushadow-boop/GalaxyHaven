@@ -67,8 +67,14 @@ bool FGHPlanetProtectionTest::RunTest(const FString&)
         for (auto Action : {EGHBuildAction::Place, EGHBuildAction::Blast, EGHBuildAction::Block, EGHBuildAction::Blueprint})
         {
             Build.Action = Action;
-            TestTrue(TEXT("直接请求施工被拒绝"), FGHBuildAuthority::Decide(*Pawn, Build, Piece) == GH::Building::EPlacement::Blocked);
+            TestTrue(TEXT("公共星球返回禁建原因，不误报动作冲突或遮挡"),
+                FGHBuildAuthority::Decide(*Pawn, Build, Piece) == GH::Building::EPlacement::PlanetRestricted);
         }
+        Build.Action = EGHBuildAction::Release;
+        Build.WinchSerial = Pawn->WinchTool().State().Serial;
+        TestTrue(TEXT("解除绞盘不受禁建影响，空绞盘仍按无效请求处理"),
+            FGHBuildAuthority::Decide(*Pawn, Build, Piece) == GH::Building::EPlacement::Invalid &&
+            !Piece && Bag->GetSnapshot().Revision == Stock);
         FGHJourneyRequest Attack;
         Attack.Action = EGHAction::Charge;
         Attack.Id = 1;

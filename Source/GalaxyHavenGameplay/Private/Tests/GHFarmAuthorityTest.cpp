@@ -112,17 +112,26 @@ bool FGHFarmAuthorityTest::RunTest(const FString&)
                 Run->Deed = Site->Revision;
                 Run->Journal = Log.Revision;
                 Run->Lease = ELease::Pending;
-                Home->ServerRequest(Before, HomeId, EGHHomeAction::Rent, TEXT("Home"), Run->Deed, Run->Journal);
+                Home->ServerRequest(Before, 1, HomeId, EGHHomeAction::Rent, TEXT("Home"), Run->Deed, Run->Journal);
                 PC->UnPossess();
                 PC->Possess(Pawn);
                 const FGHActorIntent Current(*Pawn);
                 if (!TestTrue(TEXT("产权请求排队后同命重控"), Current.Resolve(PC) == Pawn &&
                     Before.Life == Current.Life && !Before.Resolve(PC))) return true;
 
-                Home->Requester = Current;
-                Home->ClientResult_Implementation(Current, INVTEXT("当前"));
-                Home->ClientResult_Implementation(Before, INVTEXT("过期"));
-                TestTrue(TEXT("旧产权回执不能覆盖当前提示"), Home->Status().EqualTo(INVTEXT("当前")));
+                const int32 First = Home->BeginRequest(Current);
+                TestTrue(TEXT("产权申请等待中禁止连点"), First && Home->IsWaiting() && !Home->BeginRequest(Current));
+                Home->Deadline = FPlatformTime::Seconds() - 1.;
+                Home->ClientResult_Implementation(Current, First, INVTEXT("迟到"));
+                TestTrue(TEXT("超时停止等待，不能把迟到回执当成当前结果"),
+                    !Home->IsWaiting() && Home->Status().ToString().Contains(TEXT("超时")));
+                const int32 Retry = Home->BeginRequest(Current);
+                Home->ClientResult_Implementation(Current, First, INVTEXT("旧请求"));
+                Home->ClientResult_Implementation(Before, Retry, INVTEXT("旧角色"));
+                TestTrue(TEXT("旧请求或旧角色不能结束新等待"), Retry > First && Home->IsWaiting());
+                Home->ClientResult_Implementation(Current, Retry, INVTEXT("当前"));
+                Home->ClientResult_Implementation(Current, Retry, INVTEXT("重复"));
+                TestTrue(TEXT("产权回执只生效一次"), !Home->IsWaiting() && Home->Status().EqualTo(INVTEXT("当前")));
 
                 // 与产权回调同一队列，等旧请求执行完再检查。开星也必须放在世界遍历之外。
                 FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateWeakLambda(Home,
@@ -132,18 +141,18 @@ bool FGHFarmAuthorityTest::RunTest(const FString&)
                         if (!TestNotNull(TEXT("当前角色仍在线"), Walker)) return false;
                         const auto Rent = [&](const FGHActorIntent& Who, uint32 Binding)
                         {
-                            Home->Resolve(Who, Binding, HomeId, EGHHomeAction::Rent, TEXT("Home"), Run->Deed, Run->Journal);
+                            return Home->Resolve(Who, Binding, HomeId, EGHHomeAction::Rent, TEXT("Home"), Run->Deed, Run->Journal);
                         };
                         const uint32 Binding = Session->BindingId();
                         auto OldLife = Current, Missing = Current;
                         --OldLife.Life;
                         Missing.Source.Reset();
-                        Rent(OldLife, Binding);
-                        Rent(Missing, Binding);
+                        TestFalse(TEXT("旧生命拒绝有回执"), Rent(OldLife, Binding).IsEmpty());
+                        TestFalse(TEXT("空角色拒绝有回执"), Rent(Missing, Binding).IsEmpty());
                         FGHSessionSnapshot Saved;
                         Session->ReleasePlayer(Saved);
                         Session->RestorePlayer(MoveTemp(Saved));
-                        Rent(Current, Binding);
+                        TestFalse(TEXT("旧会话拒绝有回执"), Rent(Current, Binding).IsEmpty());
                         const auto* Deed = Host->Homes.Find(HomeId);
                         if (!TestTrue(TEXT("旧控制、旧生命、空角色与旧会话不能开星或扣款"),
                             !Host->Worlds.Contains(HomeId) && Deed && Deed->Revision == Run->Deed &&
@@ -159,10 +168,12 @@ bool FGHFarmAuthorityTest::RunTest(const FString&)
                                 PC->Possess(Walker);
                             }
                         });
-                        Rent(Current, Session->BindingId());
+                        Home->BeginRequest(Current);
+                        const auto Denied = Rent(Current, Session->BindingId());
                         Loaded.Remove(Handle);
-                        TestTrue(TEXT("开星中换控撤销临时世界，已缓存提示同步失效"),
-                            !Current.Resolve(PC) && Host->FailedHomes.Contains(HomeId) && Home->Status().IsEmpty());
+                        TestTrue(TEXT("开星中换控撤销临时世界，等待和提示同步失效"),
+                            !Current.Resolve(PC) && Host->FailedHomes.Contains(HomeId) && !Denied.IsEmpty() &&
+                            !Home->IsWaiting() && Home->Status().IsEmpty());
                         Run->Lease = ELease::Retry;
                         return false;
                     }));
@@ -174,7 +185,8 @@ bool FGHFarmAuthorityTest::RunTest(const FString&)
                 if (!TestTrue(TEXT("撤销后原报价仍有效，产权、余额和角色版本不变"),
                     Site->bFree && Site->Revision == Run->Deed && !Host->Worlds.Contains(HomeId) &&
                     Log.Wallet.Balance == Run->Balance && Log.Revision == Run->Journal)) return true;
-                Home->ServerRequest(Before, HomeId, EGHHomeAction::Rent, TEXT("Home"), Run->Deed, Run->Journal);
+                Home->ServerRequest(Before, Home->LastRequest + 1, HomeId, EGHHomeAction::Rent,
+                    TEXT("Home"), Run->Deed, Run->Journal);
                 Run->Lease = ELease::Sent;
                 return false;
             }

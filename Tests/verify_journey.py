@@ -121,11 +121,11 @@ def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traff
         tuning = secrets.token_hex(16).upper()
         path = ROOT / "Saved/Automation" / tuning / "DefaultTuning.ini"
         path.parent.mkdir(parents=True)
-        path.write_bytes(b"[Tuning]\nBuilding.FreeDepthCm=260\n")
+        path.write_bytes(b"[Tuning]\nBuilding.ContactSkinCm=0.75\n")
         if not run_session(editor, case, *args, tuning=tuning):
             return False
-        expected = ["[Tuning]", "Building.FreeDepthCm=260", "Building.MovePixels=7",
-                    "Building.SnapDepthCm=450", "Building.SnapEnterCm=18", "Building.SnapExitCm=22",
+        expected = ["[Tuning]", "Building.ContactSkinCm=0.75", "Building.MovePixels=7",
+                    "Building.ReachCm=1500", "Building.SnapEnterCm=18", "Building.SnapExitCm=22",
                     "Camera.BaseFovDeg=103", "World.DiameterM=210"]
         if path.read_text(encoding="utf-8").splitlines() != expected:
             print("写入配置不符", path, path.read_text(encoding="utf-8"))

@@ -103,9 +103,7 @@ namespace GH::Camp
         const auto* Pawn = PC ? PC->GetPawn() : nullptr;
         if (!Pawn) return false;
         if (Command != A::Hunt) return Camp->InRange(*Pawn);
-        const auto* Site = Role == EGHPlanetRole::Resource ? AGHFieldStation::StationAt(*World, EGHStationSite::Training) : Camp;
-        return Site && Site->InRange(*Pawn) && !Planet::Protected(*World, Pawn->GetActorLocation()) &&
-            Journal->State().Quest.CanSummon();
+        return Journal->State().Quest.CanSummon() && AGHFieldStation::AtTraining(*Pawn);
     }
 
     int32 CatalogVersion(A Command, const AGHGalaxyGameState* Game)

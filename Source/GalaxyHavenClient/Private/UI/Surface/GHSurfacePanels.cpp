@@ -7,6 +7,7 @@
 #include "Facility/GHFieldStation.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "UI/Building/SGHBlueprintPanel.h"
+#include "UI/Building/GHBuildText.h"
 #include "UI/Inventory/SGHFieldPack.h"
 #include "UI/Inventory/SGHHotbar.h"
 #include "UI/Settings/SGHSettingsMenu.h"
@@ -166,10 +167,11 @@ FReply SGHPlanetView::ToggleConstruction()
 {
     if (!CanSwitchPanel() || !Walker.IsValid() || !Blueprints || EntryDrag().Active()) return FReply::Handled();
     if (BlueprintActive() && !Blueprints->Quick()) return Blueprints->Exit();
-    if (!HasBuildAccess())
+    if (!Walker->IsLocallyControlled()) return FReply::Handled();
+    const auto Access = GH::Building::CheckBuildAccess(*Walker.Get(), EGHBuildAction::Place);
+    if (Access != GH::Building::EPlacement::Ready)
     {
-        Walker->ShowToolFeedback(false, GH::Planet::CanBuild(*Walker->GetWorld()) ?
-            INVTEXT("访客需要协作权限才能建造") : INVTEXT("公共星球不开放私人建造"), 1.5);
+        Walker->ShowToolFeedback(false, GH::Building::BuildText::Reason(Access), 1.5);
         return FReply::Handled();
     }
     return Blueprints->Open();

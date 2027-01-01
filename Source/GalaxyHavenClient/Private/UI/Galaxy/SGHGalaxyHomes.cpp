@@ -24,6 +24,15 @@ TSharedRef<SWidget> SGHGalaxyMap::HomeOptions(const FString& Id)
     const auto* Site = GetDefault<UGHPlanetCatalog>()->Find(Id);
     const bool bHub = GH::Planet::Role(*Player->GetWorld()) == EGHPlanetRole::Hub;
     if (!bHub) Note(TEXT("请返回中央主星办理租购、授权或转乘家园航班。"), Gold);
+    else if (Homes.IsValid())
+    {
+        Stack->AddSlot().AutoHeight().Padding(0, 6)
+        [
+            SNew(STextBlock).ColorAndOpacity(Cyan).AutoWrapText(true)
+                .Text_Lambda([Homes]{ return Homes.IsValid() ? Homes->Status() : FText(); })
+        ];
+        Stack->SetEnabled(TAttribute<bool>::CreateLambda([Homes]{ return Homes.IsValid() && !Homes->IsWaiting(); }));
+    }
     if (!View || !Site)
     {
         if (bHub) Note(TEXT("正在同步家园报价…"));
@@ -89,7 +98,7 @@ TSharedRef<SWidget> SGHGalaxyMap::HomeOptions(const FString& Id)
                 Journal = JournalRevision, Session, Choice, Confirm, Command, bConfirm]
             {
                 const auto* Current = Homes.IsValid() ? Homes->Find(Id) : nullptr;
-                if (!Current || Current->Revision != Revision || !Actor.Resolve(Homes->GetOwner()) ||
+                if (!Current || Homes->IsWaiting() || Current->Revision != Revision || !Actor.Resolve(Homes->GetOwner()) ||
                     !Session.IsValid() || Journal != Session->State().Revision) return FReply::Handled();
                 if (bConfirm && (!Confirm->IsSet() || Confirm->GetValue() != Command)) *Confirm = Command;
                 else
@@ -146,10 +155,5 @@ TSharedRef<SWidget> SGHGalaxyMap::HomeOptions(const FString& Id)
         if (View->Access != EGHHomeAccess::Builder) Offer(A::Collaborate, TEXT("设为协作者"));
         if (View->Access != EGHHomeAccess::None) Offer(A::Revoke, TEXT("撤销访问权限"));
     }
-    Stack->AddSlot().AutoHeight().Padding(0, 6)
-    [
-        SNew(STextBlock).ColorAndOpacity(Cyan).AutoWrapText(true)
-            .Text_Lambda([Homes]{ return Homes.IsValid() ? Homes->Status() : FText(); })
-    ];
     return Stack;
 }

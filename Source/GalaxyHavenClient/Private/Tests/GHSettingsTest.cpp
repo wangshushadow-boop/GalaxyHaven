@@ -151,6 +151,8 @@ bool FGHSettingsTest::RunTest(const FString&)
             TestTrue(TEXT("动态提示"),Settings->Hint(INVTEXT("W 前进")).ToString().StartsWith(Settings->Label(EKeys::W).ToString()));
             for (const TCHAR* Suffix : {TEXT("靠左"), TEXT("装填中"), TEXT("靠右")})
                 TestEqual(TEXT("提示末字不能被当作鼠标按键"),Settings->Hint(FText::FromString(Suffix),true).ToString(),FString(Suffix));
+            TestTrue(TEXT("两端战斗反馈独立，重启后保留快捷键设置"),
+                Settings->ComfortScale() == (Run->bSecond ? 0.f : .3f) && !Settings->Modified(EId::Shake));
             TestTrue(TEXT("独立 HUD 偏好"),Settings->On(EId::FPS)==Run->bSecond);
             TestTrue(TEXT("切换和施放位移技能独立绑定"),
                 Settings->Resolve(EKeys::Z,{}) == EKeys::Z && Settings->Resolve(EKeys::L,{}) == EKeys::L);
@@ -188,6 +190,15 @@ bool FGHSettingsTest::RunTest(const FString&)
                         GH::Debug::Def(D.Source).Local() && Settings->Get(D.Id)==GH::Debug::Read(World,D.Source));
                 TestFalse(TEXT("拒绝越界值"),Settings->Set(D.Id,D.Max+D.Step));
             }
+            TestEqual(TEXT("战斗反馈初始全开"), Settings->ComfortScale(), 1.f);
+            Tap(EKeys::F9);
+            TestEqual(TEXT("快捷键与设置共用减弱档"), Settings->ComfortScale(), .3f);
+            Tap(EKeys::F9);
+            TestEqual(TEXT("关闭闪光和镜震"), Settings->ComfortScale(), 0.f);
+            Tap(EKeys::F9);
+            TestEqual(TEXT("恢复战斗反馈"), Settings->ComfortScale(), 1.f);
+            Settings->Set(EId::CombatFeedback, Run->bSecond ? 1 : 0);
+            Tap(EKeys::F9);
             if (View->IsMouseLook())
             {
                 Tap(EKeys::Escape);

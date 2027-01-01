@@ -43,8 +43,8 @@ void UGHPlanetInstance::Initialize(const FGHGalaxyChart& Chart, TSharedPtr<GH::P
     if (FParse::Param(FCommandLine::Get(), TEXT("GHTraceBuildSync")))
     {
         const auto T = GH::Building::Tuning(*GetWorld());
-        UE_LOG(LogTemp, Display, TEXT("GalaxyHaven placement tuning depth=%.2f,%.2f skin=%.2f snap=%.2f,%.2f"),
-            T.FreeDepthCm, T.SnapDepthCm, T.ContactSkinCm, T.SnapEnterCm, T.SnapExitCm);
+        UE_LOG(LogTemp, Display, TEXT("GalaxyHaven placement tuning skin=%.2f snap=%.2f,%.2f"),
+            T.ContactSkinCm, T.SnapEnterCm, T.SnapExitCm);
     }
 #endif
     ActiveNode = Node;
@@ -121,12 +121,15 @@ TArray<FIntVector> UGHPlanetInstance::CommitBrush(const GH::Planet::FBrushPlan& 
             const auto& Sites = HomeTerrain->Landmarks();
             const double RadiusSq = FMath::Square(GH::Planet::SafeRadiusCm * .01);
             for (const auto& Change : Edit.Samples)
-                if (Role() == EGHPlanetRole::Hub || FVector::DistSquared(FVector(Change.Key), Sites.Plateau) <= RadiusSq ||
-                    Sites.InTrainingGround(FVector(Change.Key)))
+            {
+                const FVector Point(Change.Key);
+                if (Role() == EGHPlanetRole::Hub || FVector::DistSquared(Point, Sites.Plateau) <= RadiusSq ||
+                    Sites.InTrainingGround(Role(), Point, Point))
                 {
                     if (Feedback) *Feedback = INVTEXT("地形变化会影响保护区");
                     return false;
                 }
+            }
         }
         // 在扣料和修改权威状态前完成本批构网。失败不撤下旧碰撞，也不触发地基复核。
         bool bReady = HomeScene->RequireEdit(Edit.Keys);

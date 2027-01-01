@@ -1,6 +1,7 @@
 #include "Planet/GHBrushInput.h"
 #include "Planet/GHPlanetCatalog.h"
 #include "Building/GHBuildingDebris.h"
+#include "UI/Building/GHBuildText.h"
 #include "Camera/GHCamera.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
@@ -174,7 +175,7 @@ void FBrushInput::Preview(AGHPlanetCharacter& Pawn, FVector Eye, FVector Aim,
             BrushHit->bIdleCut = bDrillHeld && Status == EPlacement::NoChange;
             BrushHint = BrushHit->bIdleCut ? INVTEXT("拖动继续开孔") :
                 Status == EPlacement::MillInUse ? INVTEXT("请先完成支撑上的生产工单") :
-                GH::Building::PlacementMessage(Status);
+                GH::Building::BuildText::Reason(Status);
             return;
         }
         BrushHint = INVTEXT("开孔");

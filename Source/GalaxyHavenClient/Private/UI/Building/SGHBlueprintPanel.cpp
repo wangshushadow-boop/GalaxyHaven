@@ -367,7 +367,7 @@ namespace GH::Building
         const auto Result = AssemblyDraft ? EPlacement::Ready : Selected.Read(Selection,State());
         const auto& Draft = AssemblyDraft ? AssemblyDraft->Design : Selection;
         Hint = Result == EPlacement::Ready ? Summary(Draft.Parts) :
-            FString::Printf(TEXT("已勾选 %d 件   ·   %s"), Selected.Ids.Num(), *PlacementMessage(Result).ToString());
+            FString::Printf(TEXT("已勾选 %d 件   ·   %s"), Selected.Ids.Num(), *BuildText::Reason(Result).ToString());
         if (bChooseTarget)
         {
             for (const auto& Item : Entries)

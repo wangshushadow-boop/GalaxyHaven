@@ -2,6 +2,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Building/GHBuildValidation.h"
+#include "Building/GHBuildPreview.h"
 #include "Building/GHPartShape.h"
 #include "Building/GHSupportIndex.h"
 #include "Misc/AutomationTest.h"
@@ -12,6 +13,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHConstructionTest, "GalaxyHaven.GameTools.Con
 bool FGHConstructionTest::RunTest(const FString&)
 {
     using namespace GH::Building;
+    TestTrue(TEXT("被阻挡的射线只报告视线遮挡"),
+        PlacementFromTrace(GH::Interaction::ESiteResult::Blocked) == EPlacement::Obstructed);
     const auto Cube = [](int32 Id,int32 X,int32 Y,int32 Z)
     {
         FPiece P;

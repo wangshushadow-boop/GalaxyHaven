@@ -55,6 +55,10 @@ public:
         AGHPlanetCharacter&, const FGHBuildRequest&, int32&);
     static FBuildDecision BuildAuthority;
 
+    // 回执只传结果和动作。客户端沿用预览的语言和提示规则。
+    DECLARE_DELEGATE_RetVal_TwoParams(FText, FBuildMessage, GH::Building::EPlacement, EGHBuildAction);
+    static FBuildMessage BuildMessage;
+
 private:
     AGHPlanetCharacter& Character() const;
     TOptional<FVector> BuildCenter;

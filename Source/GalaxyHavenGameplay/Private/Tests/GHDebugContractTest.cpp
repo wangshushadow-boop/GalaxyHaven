@@ -60,24 +60,18 @@ bool FGHDebugContractTest::RunTest(const FString&)
         TestTrue(TEXT("12厘米进入"),Store->Get(P::SnapEnter)>=12.);
         TestEqual(TEXT("旧基版拒绝"),Store->Apply(Batch,false).Status,FString(TEXT("Stale")));
         Batch.Base = Store->Revision(P::SnapExit);
-        Batch.Changes = {{P::SnapEnter,21},{P::SnapExit,18}};
-        TestFalse(TEXT("退出距离太短"),Store->Apply(Batch,false).Ok());
-        TestEqual(TEXT("拒绝不写"),Store->Get(P::SnapExit),20.);
-        TestEqual(TEXT("拒绝不升版"),Store->Revision(P::SnapEnter),Batch.Base);
-        const auto Depth = Store->Get(P::FreeDepth);
-        const auto JoinedDepth = Store->Get(P::SnapDepth);
         const auto Reach = Store->Get(P::Reach);
-        Batch.Changes = {{P::FreeDepth,430},{P::SnapDepth,425},{P::Reach,1180}};
-        TestEqual(TEXT("拼接探深小于独立探深时整批拒绝"),Store->Apply(Batch,false).Status,FString(TEXT("Invalid")));
-        TestTrue(TEXT("拒绝不改任一探深、施工射程或选位版本"),Store->Get(P::FreeDepth)==Depth &&
-            Store->Get(P::SnapDepth)==JoinedDepth && Store->Get(P::Reach)==Reach && Store->Revision(P::FreeDepth)==Batch.Base);
+        Batch.Changes = {{P::SnapEnter,21},{P::SnapExit,18},{P::Reach,1180}};
+        TestEqual(TEXT("退出距离太短时整批拒绝"),Store->Apply(Batch,false).Status,FString(TEXT("Invalid")));
+        TestTrue(TEXT("拒绝不改吸附距离、施工射程或选位版本"),Store->Get(P::SnapEnter)==14. &&
+            Store->Get(P::SnapExit)==20. && Store->Get(P::Reach)==Reach && Store->Revision(P::Reach)==Batch.Base);
         const TArray<FGHDebugChange> Patch{{P::SnapEnter,11},{P::SnapExit,13}};
         TArray<P> Notified;
         const auto Handle = Store->Changed.AddLambda([&](P Id)
         {
             Notified.Add(Id);
             TestTrue(TEXT("补丁通知时整组已生效"), Store->Get(P::SnapEnter)==11. && Store->Get(P::SnapExit)==13. &&
-                Store->Revision(P::FreeDepth)==2);
+                Store->Revision(P::Reach)==2);
         });
         TestFalse(TEXT("跳版要补全"),Store->ReceivePatch(3,Patch));
         TestTrue(TEXT("按序生效"),Store->ReceivePatch(2,Patch));
@@ -85,7 +79,7 @@ bool FGHDebugContractTest::RunTest(const FString&)
         Store->Changed.Remove(Handle);
         TestTrue(TEXT("仅有效补丁触发一次有序通知"),Notified.Num()==2 && Notified[0]==P::SnapEnter && Notified[1]==P::SnapExit);
         TestEqual(TEXT("保留新版"),Store->Get(P::SnapExit),13.);
-        TestEqual(TEXT("同域版本"),Store->Revision(P::FreeDepth),2);
+        TestEqual(TEXT("同域版本"),Store->Revision(P::Reach),2);
         auto Published = Store->Snapshot(0);
         const auto Handshake = Store->Snapshot(17);
         TestTrue(TEXT("普通局和调试会话共享公共规则"), Published.Session==0 && Handshake.Session==17 &&

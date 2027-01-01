@@ -27,7 +27,7 @@ namespace GH::Building
         switch (Result)
         {
         case ESiteResult::Ready: return EPlacement::Ready;
-        case ESiteResult::Blocked: return EPlacement::Blocked;
+        case ESiteResult::Blocked: return EPlacement::Obstructed;
         case ESiteResult::Pending: return EPlacement::Pending;
         case ESiteResult::TooFar: return EPlacement::TooFar;
         default: return EPlacement::Miss;

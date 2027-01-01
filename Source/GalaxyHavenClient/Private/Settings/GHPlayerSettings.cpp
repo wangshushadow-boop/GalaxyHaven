@@ -214,6 +214,24 @@ double UGHPlayerSettings::Get(GH::Options::EId Id) const
     return GH::Debug::Read(GetWorld(),D.Source);
 }
 
+// 战斗反馈同时调节闪光与镜震，保留玩家单独设定的镜头震动强度。
+float UGHPlayerSettings::ComfortScale() const
+{
+    const int32 Level = int32(Get(GH::Options::EId::CombatFeedback));
+    return Level == 0 ? 1.f : Level == 1 ? .3f : 0.f;
+}
+
+FText UGHPlayerSettings::CycleComfort()
+{
+    constexpr auto Id = GH::Options::EId::CombatFeedback;
+    const int32 Level = (int32(Get(Id)) + 1) % 3;
+    if (!Set(Id, Level))
+        return English() ? INVTEXT("Combat feedback changed but could not be saved") : INVTEXT("战斗反馈已调整，设置未能保存");
+    if (Level == 1) return English() ? INVTEXT("Combat shake and flashes reduced") : INVTEXT("战斗镜震与闪光已减弱");
+    if (Level == 2) return English() ? INVTEXT("Combat shake and flashes off") : INVTEXT("战斗镜震与闪光已关闭");
+    return English() ? INVTEXT("Combat shake and flashes restored") : INVTEXT("战斗镜震与闪光已恢复");
+}
+
 bool UGHPlayerSettings::Modified(GH::Options::EId Id) const
 {
     return Overrides[int32(Id)].IsSet();

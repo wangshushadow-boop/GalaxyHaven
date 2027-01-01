@@ -18,7 +18,13 @@ FText GH::Building::PlacementMessage(EPlacement Result)
     case EPlacement::Limit: return NSLOCTEXT("GHBuilding", "Limit", "组合或批量数量超过上限");
     case EPlacement::Miss: return NSLOCTEXT("GHBuilding", "Miss", "请瞄准地表或已有构件");
     case EPlacement::TooFar: return NSLOCTEXT("GHBuilding", "Range", "超出施工范围，请调整位置");
-    case EPlacement::Blocked: return NSLOCTEXT("GHBuilding", "Blocked", "视线被挡住了");
+    case EPlacement::Obstructed: return NSLOCTEXT("GHBuilding", "Obstructed", "视线被挡住了，请调整位置");
+    case EPlacement::PlanetRestricted: return NSLOCTEXT("GHBuilding", "PlanetRestricted", "公共星球不开放私人建造");
+    case EPlacement::BuildDenied: return NSLOCTEXT("GHBuilding", "BuildDenied", "需要家园建造权限");
+    case EPlacement::DismantleDenied: return NSLOCTEXT("GHBuilding", "DismantleDenied", "需要家园拆改权限");
+    case EPlacement::ActionLocked: return NSLOCTEXT("GHBuilding", "ActionLocked", "当前动作无法施工，请先停止动作或下车");
+    case EPlacement::ProtectedZone: return NSLOCTEXT("GHBuilding", "ProtectedZone", "请在星港保护区外建造");
+    case EPlacement::BurntDebris: return NSLOCTEXT("GHBuilding", "BurntDebris", "绞盘无法挂接火烧残件");
     case EPlacement::NeedFloor: return NSLOCTEXT("GHBuilding", "Floor", "请选择有效接面");
     case EPlacement::NeedSupport: return NSLOCTEXT("GHBuilding", "Support", "缺少可承重的支点");
     case EPlacement::Buried: return NSLOCTEXT("GHBuilding", "Buried", "方材完全埋入地形，请调整位置");
@@ -32,36 +38,6 @@ FText GH::Building::PlacementMessage(EPlacement Result)
     case EPlacement::Stale: return NSLOCTEXT("GHBuilding", "Stale", "现场已变化，请重新瞄准");
     case EPlacement::Pending: return NSLOCTEXT("GHBuilding", "Pending", "施工区域正在加载，请稍后再试");
     default: return NSLOCTEXT("GHBuilding", "Invalid", "无效的建造请求");
-    }
-}
-
-namespace
-{
-    FText BuildFeedback(EGHBuildAction Action, GH::Building::EPlacement Result)
-    {
-        using namespace GH::Building;
-        if (Result == EPlacement::NoChange && Action == EGHBuildAction::Blueprint)
-            return INVTEXT("组合已完全重合，无需重复放置");
-        if (Result == EPlacement::Blocked && (Action == EGHBuildAction::Place || Action == EGHBuildAction::Blueprint ||
-            Action == EGHBuildAction::Shorten || Action == EGHBuildAction::Dismantle || Action == EGHBuildAction::Clear))
-            return INVTEXT("当前动作无法施工，请先停止动作或下车");
-        if (Result == EPlacement::Shortage && (Action == EGHBuildAction::Dismantle || Action == EGHBuildAction::Clear))
-            return INVTEXT("原料背包空间不足");
-        if (Result != EPlacement::Ready) return PlacementMessage(Result);
-        switch (Action)
-        {
-        case EGHBuildAction::Blueprint: return NSLOCTEXT("GHBuilding", "BlueprintDone", "已放置组合");
-        case EGHBuildAction::Block: return NSLOCTEXT("GHBuilding", "BlockDone", "编辑完成");
-        case EGHBuildAction::Dismantle: return NSLOCTEXT("GHBuilding", "Removed", "已拆除");
-        case EGHBuildAction::Clear: return NSLOCTEXT("GHBuilding", "Cleared", "已清理残件");
-        case EGHBuildAction::StrikeJoint: return NSLOCTEXT("GHBuilding", "JointHit", "已命中接头");
-        case EGHBuildAction::Shorten: return INVTEXT("已截短");
-        case EGHBuildAction::Blast: return NSLOCTEXT("GHBuilding", "Blasted", "已爆破");
-        case EGHBuildAction::Winch: return NSLOCTEXT("GHBuilding", "Hooked", "已固定挂点");
-        case EGHBuildAction::Reel: return NSLOCTEXT("GHBuilding", "Reel", "已切换收绳状态");
-        case EGHBuildAction::Release: return NSLOCTEXT("GHBuilding", "Release", "已解除绞盘");
-        default: return PlacementMessage(Result);
-        }
     }
 }
 
@@ -180,10 +156,9 @@ void UGHConstructionComponent::ServerBuild_Implementation(const FGHActionEpoch& 
             Pawn.Hands().ShowGesture(EGHWorkGesture::Place);
         History.Record(Request, Reply);
     }
-    UE_LOG(LogTemp, Display, TEXT("GalaxyHaven building decision player=%s op=%d target=%d kind=%d expected=%d terrain=%d result=%d id=%d rev=%d replay=%d action=%d reason=\"%s\""),
+    UE_LOG(LogTemp, Display, TEXT("GalaxyHaven building decision player=%s op=%d target=%d kind=%d expected=%d terrain=%d result=%d id=%d rev=%d replay=%d action=%d"),
         *GetOwner()->GetName(), Operation, Request.TargetId, Request.Kind, Request.Revision, Request.TerrainRevision,
-        int32(Reply.Result), Reply.PieceId, Reply.Revision, Reply.bReplay, int32(Reply.Action),
-        *BuildFeedback(Reply.Action,Reply.Result).ToString());
+        int32(Reply.Result), Reply.PieceId, Reply.Revision, Reply.bReplay, int32(Reply.Action));
     ClientBuildResult(Epoch, Operation, Reply.PieceId, Reply.Revision, uint8(Reply.Result), Reply.bReplay, Reply.Action, Reply.InventoryRevision);
 }
 
@@ -201,7 +176,7 @@ void UGHConstructionComponent::ClientBuildResult_Implementation(const FGHActionE
     }
 #endif
     LastBuildReply = {Operation, PieceId, Revision, Status, bReplay, Action, InventoryRevision};
-    const auto Feedback = BuildFeedback(Action, Status);
+    const FText Feedback = BuildMessage.IsBound() ? BuildMessage.Execute(Status, Action) : FText::GetEmpty();
     if (!bReplay) Character().ShowToolFeedback(Status == GH::Building::EPlacement::Ready, Feedback, 2.5);
     UE_LOG(LogTemp, Display, TEXT("GalaxyHaven building reply op=%d result=%d id=%d rev=%d replay=%d action=%d reason=\"%s\""),
         Operation, Result, PieceId, Revision, bReplay, int32(Action), *Feedback.ToString());

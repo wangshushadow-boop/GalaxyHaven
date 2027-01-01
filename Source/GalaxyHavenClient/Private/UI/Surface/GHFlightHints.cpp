@@ -183,9 +183,8 @@ FText SGHPlanetView::BuildFeedback() const
         using namespace GH::Building;
         const auto& Reply = Walker->Construction().GetBuildReply();
         if (Reply.Action != Modes.Action() || !Reply.Operation) return Tip;
-        if (Walker->WasToolRejected()) return BuildText::Reason(Reply.Result);
-        return Tip.IsEmpty() ? BuildText::Label(TEXT("已放置"),TEXT("Placed")) :
-            FText::Format(BuildText::Label(TEXT("已放置    ·    下一件  {0}"),TEXT("Placed    ·    Next  {0}")),Tip);
+        if (Walker->WasToolRejected() || Tip.IsEmpty()) return Feedback;
+        return FText::Format(BuildText::Label(TEXT("{0}    ·    下一件  {1}"),TEXT("{0}    ·    Next  {1}")), Feedback, Tip);
     }
     // 爆破和敲击接头只展示当前工具的回执。
     if ((Modes.Action() == EGHBuildAction::Blast || Modes.Action() == EGHBuildAction::StrikeJoint) &&

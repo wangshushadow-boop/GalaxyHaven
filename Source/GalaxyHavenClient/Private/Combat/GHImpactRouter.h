@@ -63,8 +63,6 @@ public:
     FOnImpactShake OnImpactShake;
     DECLARE_MULTICAST_DELEGATE_TwoParams(FOnTargetReaction, AActor&, const FGHTargetReaction&);
     FOnTargetReaction OnTargetReaction;
-    float ComfortScale() const;
-    FText CycleComfort();
     struct FAimHints
     {
         bool bArrow = false, bFirearm = false, bTooFar = false;
@@ -193,7 +191,6 @@ private:
     const FSample* SelectedSample() const;
     float ClosestGap(const FSample& Sample, int32& Offset) const;
     FGHImpactStats Counts;
-    int32 Comfort = 0;
     int64 LastSeq = 0, LastAge = 0;
     int32 LastDamage = 0;
 

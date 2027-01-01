@@ -2,6 +2,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Abilities/GHSkillCatalog.h"
+#include "Components/BoxComponent.h"
 #include "Data/GHOfferCatalog.h"
 #include "EngineUtils.h"
 #include "Facility/GHFieldStation.h"
@@ -9,6 +10,7 @@
 #include "GHJourneyTest.h"
 #include "Journey/GHCampView.h"
 #include "Quest/GHQuestCatalog.h"
+#include "Settings/GHPlayerSettings.h"
 #include "Tests/GHCampTest.h"
 #include "Tests/GHMeleeApproach.h"
 #include "Tests/GHSlateTest.h"
@@ -152,11 +154,17 @@ namespace GH::JourneyTests
                     ReturnAt = Now + .7;
                 }
                 if (Now < ReturnAt) return false;
+                auto* Prefs = UGHPlayerSettings::For(World);
+                if (!Prefs || !Prefs->Set(Options::EId::CombatFeedback, bFirst ? 1 : 2, false))
+                    return Fail(TEXT("未能设置返航前的战斗反馈"));
                 return Depart(TEXT("C"));
             }
             if (Id == TEXT("C") && ((bFirst && Step == 15) || (!bFirst && Step == 21)))
             {
                 if (!Peer) return false;
+                const auto* Prefs = UGHPlayerSettings::For(World);
+                if (!Prefs || Prefs->ComfortScale() != (bFirst ? .3f : 0.f))
+                    return Fail(TEXT("换星后丢失或串用战斗反馈偏好"));
                 if (FVector::Dist(Pawn->GetActorLocation(), Peer->GetActorLocation()) < 100.)
                     return Fail(TEXT("两人同时返港落点重叠"));
                 if (bFirst)
@@ -244,7 +252,30 @@ namespace GH::JourneyTests
                 case 11:
                     if (!ApproachMarker(*Pawn, Sites.Training, 200.) || !AGHFieldStation::AtTraining(*Pawn)) return false;
                     return Send(*Journey, Action::Open, 12);
-                case 12: return Order(Action::Hunt, Quests::DefaultQuest);
+                case 12:
+                {
+                    const auto* Field = AGHFieldStation::StationAt(*World, EGHStationSite::Training);
+                    if (!Field || !IsValid(Log.Camp) || !AGHFieldStation::AtTraining(*Pawn)) return false;
+                    const auto CanSummon = [&] { return Camp::CanCommand(Journey, Action::Hunt, nullptr, Quests::DefaultQuest); };
+                    if (!CanSummon()) return Fail(TEXT("无遮挡时训练场召唤按钮不可用"));
+                    // 仅遮挡本端视线，站位不变。撤掉遮挡后通过真实按钮发起召唤。
+                    auto* Wall = NewObject<UBoxComponent>(Game);
+                    Wall->SetBoxExtent(FVector(30.));
+                    Wall->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+                    Wall->SetCollisionResponseToAllChannels(ECR_Ignore);
+                    Wall->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+                    Wall->SetWorldLocation((Pawn->GetActorLocation() + Pawn->GetActorUpVector() * 50. +
+                        Field->GetActorLocation() + Field->GetActorUpVector() * 95.) * .5);
+                    Wall->RegisterComponent();
+                    const bool bBlocked = Field->InRange(*Pawn) && !AGHFieldStation::AtTraining(*Pawn) && !CanSummon();
+                    Wall->DestroyComponent();
+                    if (!bBlocked) return Fail(TEXT("训练场遮挡时召唤按钮仍可用"));
+                    const auto Before = Journey->LastRequest().Id;
+                    if (!Camp::ClickQuest(Camp::Entries(Journey, Action::Accept), Quests::DefaultQuest) ||
+                        Journey->LastRequest().Id <= Before || Journey->LastRequest().Action != Action::Hunt)
+                        return Fail(TEXT("移除遮挡后未能通过委托按钮召唤"));
+                    return Wait(*Journey, Journey->LastRequest().Id, 13);
+                }
                 case 13:
                 {
                     if (Hunt.Stage == EGHQuest::Ready) { ++Step; return false; }

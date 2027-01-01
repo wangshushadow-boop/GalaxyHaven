@@ -4,6 +4,8 @@
 
 namespace GH::Building
 {
+    inline constexpr int32 MaxPacketBytes = 48 * 1024;
+
     struct FBuildingPacket
     {
         int32 Offset = 0;
@@ -23,6 +25,7 @@ namespace GH::Building
     TSharedRef<FBuildingBatch> EncodeBuildings(int32 Base, int32 Revision,
         TArrayView<FGHPlacedPart> Records, TConstArrayView<FGHPlacedPart> Previous,
         uint32 CoverageCRC = 0);
+    bool SaveBuildings(FArchive& Ar, int32 Revision, TArrayView<FGHPlacedPart> Records);
     EPage DecodeBuildings(FInbox& Inbox, int32 Base, int32 Revision,
         const TArray<uint8>& Packet, TConstArrayView<FGHPlacedPart> Previous);
 }

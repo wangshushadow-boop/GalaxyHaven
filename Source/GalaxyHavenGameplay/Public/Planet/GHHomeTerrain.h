@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Inventory/GHMaterials.h"
 #include "Planet/GHEnvironment.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "Planet/GHPlanetFrame.h"
 #include "Planet/GHPlanetGeneration.h"
 #include "Planet/GHResourceRoutes.h"
@@ -61,10 +62,12 @@ namespace GH::Planet
         FVector Training = FVector::ZeroVector, Pass = FVector::ZeroVector;
         FVector Mouth = FVector::ZeroVector, Mine = FVector::ZeroVector;
 
-        // 固定靶场的五米交互区保留地面与净空，不计入战斗安全区。
-        bool InTrainingGround(FVector PointM, double MarginM = 0.) const
+        // 家园也生成步道转角，但只有资源星在这里设置训练场。笔刷和坍塌采样共用此规则。
+        bool InTrainingGround(EGHPlanetRole Role, FVector FromM, FVector ToM, double MarginM = 0.) const
         {
-            return FVector::DistSquared(PointM, Training) <= FMath::Square(5. + MarginM);
+            if (Role != EGHPlanetRole::Resource) return false;
+            const FVector Nearest = FromM == ToM ? FromM : FMath::ClosestPointOnSegment(Training, FromM, ToM);
+            return FVector::DistSquared(Nearest, Training) <= FMath::Square(5. + MarginM);
         }
 
         FVector OrbitFocus() const { return Mouth.IsZero() ? Plateau : Mouth; }

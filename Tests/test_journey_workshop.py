@@ -45,7 +45,7 @@ LOGS = {
 
 for name, first in (("Server", 1), ("Client1", 1), ("Client2", 2), ("Client1Return", 3)):
     LOGS[name].extend(["GalaxyHaven home ready: radius=120m chunks=12 crc=abcd mesh=def0",
-                       "GalaxyHaven placement tuning depth=2,3"])
+                       "GalaxyHaven placement tuning skin=0.50 snap=10.00,15.00"])
     LOGS[name].extend(f"GalaxyHaven building state rev={r} parts={7 if r == 1 else 14} crc=abc{r} pose=def{r}"
                       for r in range(first, 4))
 

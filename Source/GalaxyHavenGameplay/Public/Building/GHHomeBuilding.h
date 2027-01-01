@@ -98,12 +98,6 @@ struct GALAXYHAVENGAMEPLAY_API FGHBuildTuning
     GENERATED_BODY()
 
     UPROPERTY()
-    double FreeDepthCm = GH::Defaults::FreeDepth;
-
-    UPROPERTY()
-    double SnapDepthCm = GH::Defaults::SnapDepth;
-
-    UPROPERTY()
     double ContactSkinCm = GH::Defaults::Skin;
 
     UPROPERTY()
@@ -305,7 +299,12 @@ namespace GH::Building
     // 只读试算。仅当移除指定下标后其余构件都能保持固定时允许拆除。
     GALAXYHAVENGAMEPLAY_API bool CanRemoveWithoutCollapse(const TArray<FPiece>& Pieces, int32 Index, FLoadRules Rules);
 
-    enum class EPlacement : uint8 { Ready, Miss, TooFar, Blocked, NeedFloor, NeedSupport, Buried, Occupied, Overload, Stale, Invalid, Shortage, Undamaged, Cooldown, BrokenJoint, NeedPost, NoChange, Limit, Conflict, MillInUse, Pending };
+    enum class EPlacement : uint8
+    {
+        Ready, Miss, TooFar, Obstructed, NeedFloor, NeedSupport, Buried, Occupied, Overload, Stale, Invalid,
+        Shortage, Undamaged, Cooldown, BrokenJoint, NeedPost, NoChange, Limit, Conflict, MillInUse, Pending,
+        PlanetRestricted, BuildDenied, DismantleDenied, ActionLocked, ProtectedZone, BurntDebris
+    };
 
     struct FStructureEdit
     {

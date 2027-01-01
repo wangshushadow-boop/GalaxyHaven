@@ -21,10 +21,7 @@ namespace GH::Building
             const auto& Planet = State->Planet();
             const FVector Center = Planet.Frame().ToWorld(Planet.Terrain()->Landmarks().Plateau);
             if (Part.WorldBounds().ComputeSquaredDistanceToPoint(Center) <= FMath::Square(GH::Planet::SafeRadiusCm))
-            {
-                if (Hint) *Hint = INVTEXT("请在星港保护区外建造");
-                return EPlacement::Blocked;
-            }
+                return EPlacement::ProtectedZone;
         }
         if (auto* Scene = State ? State->Planet().Scene() : nullptr; Scene && !Module::EnsurePart(Scene,Part))
             return EPlacement::Pending;

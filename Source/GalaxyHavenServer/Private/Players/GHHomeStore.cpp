@@ -83,8 +83,7 @@ namespace
         {
             const auto& Bytes = *Change.World;
             const int32 Index = Change.bAcquire ? 8 : 3;
-            if (Bytes.IsEmpty() || Site.Owner.IsEmpty() ||
-                !Save.SetBindingValueByIndex(Index, TConstArrayView<uint8>(Bytes), false) ||
+            if (!Save.SetBindingValueByIndex(Index, TConstArrayView<uint8>(Bytes), false) ||
                 !Save.SetBindingValueByIndex(Index + 1, int32(FCrc::MemCrc32(Bytes.GetData(), Bytes.Num())))) return false;
         }
         return Save.Execute();
@@ -145,10 +144,15 @@ bool FGHCharacterStore::ReadWorld(uint32 Seed, const GH::Home::FDeed& Site, TArr
     const int64 Now = ServerSeconds();
     if (!Galaxy || *Galaxy != Seed || !Now || Site.Owner.IsEmpty() || Site.bFrozen || Site.Expired(Now) ||
         !NotExpired(Expiries, Site.Id, Site.Revision) ||
-        !GH::Sql::Prepare(Query, Database, TEXT("SELECT crc,world FROM Homes WHERE id=?1 AND revision=?2 AND owner=?3 AND sealed=0 AND frozen=0"),
-            Site.Id, Site.Revision, Site.Owner) || Query.Step(nullptr) != Step::Row) return false;
-    return GH::Sql::Read(Query, CRC, Out) &&
-        !Out.IsEmpty() && uint32(CRC) == FCrc::MemCrc32(Out.GetData(), Out.Num());
+        !GH::Sql::Prepare(Query, Database,
+            TEXT("SELECT crc,world FROM Homes WHERE id=?1 AND revision=?2 AND owner=?3 AND sealed=0 AND frozen=0 ")
+            TEXT("AND typeof(crc)='integer' AND typeof(world)='blob' AND length(world) BETWEEN 1 AND ?4"),
+            Site.Id, Site.Revision, Site.Owner, GH::Home::MaxWorldBytes) || Query.Step(nullptr) != Step::Row) return false;
+    TArray<uint8> Bytes;
+    if (!GH::Sql::Read(Query, CRC, Bytes) || !GH::Home::ValidWorldSize(Bytes.Num()) ||
+        uint32(CRC) != FCrc::MemCrc32(Bytes.GetData(), Bytes.Num())) return false;
+    Out = MoveTemp(Bytes);
+    return true;
 }
 
 bool FGHCharacterStore::CommitHome(uint32 Seed, int32 Slot, FGHCharacterRecord& Record, const GH::Home::FCommit& Change)
@@ -156,6 +160,7 @@ bool FGHCharacterStore::CommitHome(uint32 Seed, int32 Slot, FGHCharacterRecord& 
     // 撤离快照可以继续保存。过期前的续租、转购和授权请求不能覆盖待封存的产权。
     const auto& Site = Change.Site;
     if (!Galaxy || *Galaxy != Seed || Site.Revision <= 0) return false;
+    if (Change.World && (Site.Owner.IsEmpty() || !GH::Home::ValidWorldSize(Change.World->Num()))) return false;
     if (!Change.World && !Site.Owner.IsEmpty() && !NotExpired(Expiries, Site.Id, Site.Revision - 1)) return false;
     return CommitChange(Seed, Slot, &Record, [&]{ return StoreChange(Database, Change, ServerSeconds()); });
 }

@@ -15,5 +15,5 @@ namespace GH::Building::BuildText
     FText Material(uint8 Code);
     const TCHAR* Ingredient(int32 Index);
     FString Quote(const FConstructionCost& Cost, double UsedCm = 0., const FGHInventorySnapshot* Bag = nullptr);
-    FText Reason(EPlacement Result);
+    FText Reason(EPlacement Result, EGHBuildAction Action = EGHBuildAction::Place);
 }

@@ -3,6 +3,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Building/GHBuildingReplica.h"
 #include "Building/GHBuildingWire.h"
+#include "Home/GHHomeWorld.h"
 #include "Misc/AutomationTest.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHBuildingSyncTest, "GalaxyHaven.GameTools.BuildingPages",
@@ -98,6 +99,21 @@ bool FGHBuildingSyncTest::RunTest(const FString&)
             Part.Contacts = 0;
             Part.LocalCm.Z = 30;
         }
+    }
+    {
+        const auto Batch = EncodeBuildings(INDEX_NONE, Count, Outgoing, {});
+        TArray<uint8> Expected, Saved, Partial;
+        FMemoryWriter Baseline(Expected);
+        int32 Revision = Count, Packets = Batch->Packets.Num();
+        Baseline << Revision << Packets;
+        for (auto& Packet : Batch->Packets) Baseline << Packet.Bytes;
+        GH::Home::FWorldWriter Full(Saved), Short(Partial);
+        Full.ArMaxSerializeSize = Expected.Num();
+        Short.ArMaxSerializeSize = Expected.Num() - 1;
+        TestTrue(TEXT("刚好写满的家园建筑与整批联网数据逐字节一致"),
+            SaveBuildings(Full, Count, Outgoing) && Full.Tell() == Expected.Num() && Saved == Expected);
+        TestTrue(TEXT("少一字节时停止打包且不会扩容到上限外"),
+            !SaveBuildings(Short, Count, Outgoing) && Short.IsError() && Partial.Num() < Expected.Num());
     }
     int32 End = 0, Word = 0;
     while (End < Count)

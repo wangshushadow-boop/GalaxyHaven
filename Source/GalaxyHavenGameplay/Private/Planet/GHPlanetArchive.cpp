@@ -28,6 +28,10 @@ bool UGHPlanetInstance::SerializeChanges(FArchive& Ar)
     int32 Count = Field.Changes.Num();
     Ar << TerrainRevision << Count;
     if (Ar.IsError() || TerrainRevision < 0 || Count < 0) return false;
+    // 每个格点按三个坐标、密度和回填材料编码。超预算时在遍历、建索引和打包建筑前终止。
+    constexpr int64 SampleBytes = 3 * sizeof(int32) + sizeof(float) + sizeof(uint8);
+    const int64 Limit = Ar.IsLoading() ? Ar.TotalSize() : Ar.GetMaxSerializeSize();
+    if (Limit > 0 && Count * SampleBytes > Limit - Ar.Tell()) return false;
     if (Ar.IsSaving())
     {
         for (auto& [Key, Value] : Field.Changes)

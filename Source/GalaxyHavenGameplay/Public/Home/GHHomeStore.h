@@ -6,6 +6,10 @@ struct FGHCharacterRecord;
 
 namespace GH::Home
 {
+    // 单星完整快照共用预算，包含地形改动、碎岩、建筑分包和设施。
+    inline constexpr int32 MaxWorldBytes = 64 * 1024 * 1024;
+    constexpr bool ValidWorldSize(int64 Size) { return Size > 0 && Size <= MaxWorldBytes; }
+
     // 产权随银河和星位持久保存。引用稳定角色名，不把本次登录槽位写入档案。
     struct FDeed
     {

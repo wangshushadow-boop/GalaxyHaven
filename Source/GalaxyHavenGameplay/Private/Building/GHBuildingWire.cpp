@@ -10,7 +10,6 @@ namespace GH::Building
     {
         // 小页共用一次确认。双层几何超出常规页时独占一页，仍受同一包长限制。
         constexpr int32 BundleBytes = 8192;
-        constexpr int32 MaxPacketBytes = 48*1024;
         // 每页绑定整批目标编号与修订的摘要。零长度表示原文。
         constexpr uint16 WireFormat = 2;
         constexpr int32 HeaderBytes = 2*sizeof(uint16) + sizeof(uint32);
@@ -138,11 +137,9 @@ namespace GH::Building
         }
     }
 
-    TSharedRef<FBuildingBatch> EncodeBuildings(int32 Base, int32 Revision,
-        TArrayView<FGHPlacedPart> Records, TConstArrayView<FGHPlacedPart> Previous, uint32 CoverageCRC)
+    static bool EncodePackets(int32 Base, int32 Revision, TArrayView<FGHPlacedPart> Records,
+        TConstArrayView<FGHPlacedPart> Previous, uint32 CoverageCRC, auto Emit)
     {
-        auto Batch = MakeShared<FBuildingBatch>();
-        Batch->Total = Records.Num();
         int32 Limit = PageSize;
 #if WITH_DEV_AUTOMATION_TESTS
         FParse::Value(FCommandLine::Get(),TEXT("GHBuildPageSize="),Limit);
@@ -151,7 +148,7 @@ namespace GH::Building
         int32 Offset = 0, Word = 0;
         do
         {
-            auto& Packet = Batch->Packets.AddDefaulted_GetRef();
+            FBuildingPacket Packet;
             Packet.Offset = Offset;
             TArray<uint8> Raw;
             FMemoryWriter Writer(Raw);
@@ -191,8 +188,42 @@ namespace GH::Building
                 Packet.Bytes.SetNum(HeaderBytes);
                 Packet.Bytes.Append(Raw);
             }
+            if (!Emit(MoveTemp(Packet))) return false;
         } while (Offset < Records.Num());
+        return true;
+    }
+
+    TSharedRef<FBuildingBatch> EncodeBuildings(int32 Base, int32 Revision,
+        TArrayView<FGHPlacedPart> Records, TConstArrayView<FGHPlacedPart> Previous, uint32 CoverageCRC)
+    {
+        auto Batch = MakeShared<FBuildingBatch>();
+        Batch->Total = Records.Num();
+        EncodePackets(Base, Revision, Records, Previous, CoverageCRC, [&](FBuildingPacket&& Packet)
+        {
+            Batch->Packets.Add(MoveTemp(Packet));
+            return true;
+        });
         return Batch;
+    }
+
+    // 世界存档只暂存一包，写完回填包数。超出存档预算即停，避免额外构造整星的网络批次。
+    bool SaveBuildings(FArchive& Ar, int32 Revision, TArrayView<FGHPlacedPart> Records)
+    {
+        Ar << Revision;
+        const int64 Header = Ar.Tell();
+        int32 Count = 0;
+        Ar << Count;
+        if (Ar.IsError() || !EncodePackets(INDEX_NONE, Revision, Records, {}, 0, [&](FBuildingPacket&& Packet)
+        {
+            Ar << Packet.Bytes;
+            ++Count;
+            return !Ar.IsError();
+        })) return false;
+        const int64 End = Ar.Tell();
+        Ar.Seek(Header);
+        Ar << Count;
+        Ar.Seek(End);
+        return !Ar.IsError();
     }
 
     EPage DecodeBuildings(FInbox& Inbox, int32 Base, int32 Revision,

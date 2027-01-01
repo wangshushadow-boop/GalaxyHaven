@@ -5,6 +5,17 @@
 #include "Planet/GHPlanetCharacter.h"
 
 UGHConstructionComponent::FBuildDecision UGHConstructionComponent::BuildAuthority;
+UGHConstructionComponent::FBuildMessage UGHConstructionComponent::BuildMessage;
+
+GH::Building::EPlacement GH::Building::CheckBuildAccess(const AActor& Actor, EGHBuildAction Action)
+{
+    const auto* World = Actor.GetWorld();
+    if (!World) return EPlacement::Stale;
+    if (!Planet::CanBuild(*World)) return EPlacement::PlanetRestricted;
+    const bool bBuild = Action == EGHBuildAction::Place || Action == EGHBuildAction::Blueprint;
+    if (Home::Allowed(Actor, bBuild ? EGHHomeRight::Build : EGHHomeRight::Dismantle)) return EPlacement::Ready;
+    return bBuild ? EPlacement::BuildDenied : EPlacement::DismantleDenied;
+}
 
 UGHConstructionComponent::UGHConstructionComponent()
 {
@@ -41,7 +52,7 @@ void UGHConstructionComponent::SetBuildMode(bool bActive)
 void UGHConstructionComponent::ServerSetBuildMode_Implementation(const FGHActionEpoch& Epoch, bool bActive, uint32 Session)
 {
     if (GetNetMode() != NM_DedicatedServer || !Epoch.Matches(Character())) return;
-    if (!bActive || !GH::Planet::CanBuild(*GetWorld()) || !GH::Home::Allowed(*GetOwner(), EGHHomeRight::Build))
+    if (!bActive || GH::Building::CheckBuildAccess(*GetOwner(), EGHBuildAction::Place) != GH::Building::EPlacement::Ready)
     {
         BuildCenter.Reset();
         return;

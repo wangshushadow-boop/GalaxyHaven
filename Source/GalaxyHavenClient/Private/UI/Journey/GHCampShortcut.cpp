@@ -53,17 +53,18 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampShortcut()
                 const auto& World = *Walker->GetWorld();
                 const auto* Port = AGHFieldStation::StationAt(World, EGHStationSite::Port);
                 const auto* Service = AGHFieldStation::StationAt(World, EGHStationSite::Service);
-                const auto* Field = AGHFieldStation::StationAt(World, EGHStationSite::Training);
+                const auto Role = GH::Planet::Role(World);
                 FString Hint = Riding ? TEXT("独轮车    H  下车") :
                     Port && Port->InRange(*Walker.Get()) ? TEXT("M  选择目的地 · 免费乘航班") :
-                    Field && Field->InRange(*Walker.Get()) ? TEXT("J  训练场 · 召唤讨伐目标") :
+                    Role == EGHPlanetRole::Resource && AGHFieldStation::AtTraining(*Walker.Get()) ?
+                        (State.Quest.CanSummon() ? TEXT("J  训练场 · 召唤讨伐目标") : TEXT("J  训练场")) :
                     Service && Service->InRange(*Walker.Get()) ? TEXT("J  打开服务站    H  骑乘") :
                     Port ? TEXT("星港 ") + GH::Camp::Distance(*Walker.Get(), *Port) + TEXT("    M  查看星图") : FString();
                 const auto& Guide = State.Quest.Get(GH::Quests::FirstVoyage);
                 if (Guide.Stage == EGHQuest::Active)
                     Hint += FString::Printf(TEXT("\n%s  %d/%d    资源星野外 · 钻机伐木"), *Guide.Label, Guide.Progress, Guide.Target);
                 else if (Guide.Stage == EGHQuest::Ready) Hint += TEXT("\n第一次远行已完成 · 回 C 服务站交单");
-                else if (!Guide.Id && GH::Planet::Role(World) == EGHPlanetRole::Hub && Service)
+                else if (!Guide.Id && Role == EGHPlanetRole::Hub && Service)
                     Hint += TEXT("\nJ  任务中心 ") + GH::Camp::Distance(*Walker.Get(), *Service) + TEXT("    接取「第一次远行」");
                 if (IsValid(Beast))
                 {

@@ -80,7 +80,7 @@ bool AGHFieldStation::AtTraining(const APawn& Player)
 {
     const auto& World = *Player.GetWorld();
     const auto Role = GH::Planet::Role(World);
-    if (Role == EGHPlanetRole::Hub || GH::Planet::Protected(World, Player.GetActorLocation())) return false;
+    if (!GH::Planet::CanTrain(Role) || GH::Planet::Protected(World, Player.GetActorLocation())) return false;
     const auto* Site = StationAt(World, Role == EGHPlanetRole::Resource ? EGHStationSite::Training : EGHStationSite::Service);
     return Site && Site->InReach(Player);
 }

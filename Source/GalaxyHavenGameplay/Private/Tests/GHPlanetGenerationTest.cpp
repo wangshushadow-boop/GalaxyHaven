@@ -375,6 +375,14 @@ bool FGHPlanetEcologyTest::RunTest(const FString&)
         TestTrue(TEXT("湿润模板河湖俱全，干旱模板无河湖"), bLake == (Config.RunoffPercent > 0) && bRiver == bLake);
         TestTrue(TEXT("湿润和干旱样板均有土层减薄和坡脚堆积"), bThinner && bThicker);
         const auto& Landmarks = Field->Landmarks();
+        const auto Target = Landmarks.Training;
+        const auto Span = FVector::ForwardVector * 7.;
+        TestTrue(TEXT("只有资源星保护训练场，笔刷穿越与坍塌采样适用同一规则"),
+            Landmarks.InTrainingGround(EGHPlanetRole::Resource, Target, Target) &&
+            Landmarks.InTrainingGround(EGHPlanetRole::Resource, Target - Span, Target + Span) &&
+            !Landmarks.InTrainingGround(EGHPlanetRole::Home, Target, Target) &&
+            !Landmarks.InTrainingGround(EGHPlanetRole::Home, Target - Span, Target + Span, 2.) &&
+            !Landmarks.InTrainingGround(EGHPlanetRole::TestHome, Target, Target));
         for (const FVector& Protected : {Landmarks.Plateau, Landmarks.Pass, Landmarks.Mouth, Landmarks.Mine})
         {
             const auto Env = Field->Environment(Protected);

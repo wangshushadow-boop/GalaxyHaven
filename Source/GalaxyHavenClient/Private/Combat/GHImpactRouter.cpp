@@ -77,19 +77,6 @@ float UGHImpactRouter::Value(EGHParam Id) const
     return float(GH::Debug::Read(GetWorld(),Id));
 }
 
-float UGHImpactRouter::ComfortScale() const
-{
-    return Comfort == 0 ? 1.f : Comfort == 1 ? .3f : 0.f;
-}
-
-FText UGHImpactRouter::CycleComfort()
-{
-    Comfort = (Comfort+1)%3;
-    if (Comfort == 1) return INVTEXT("战斗镜震与闪光已减弱");
-    if (Comfort == 2) return INVTEXT("战斗镜震与闪光已关闭");
-    return INVTEXT("战斗镜震与闪光已恢复");
-}
-
 FString UGHImpactRouter::Summary() const
 {
     auto Text = FString::Printf(TEXT("命中 %d（自己 %d） 挥空 %d 收到 %d 去重 %d 过期 %d 换代 %d\n"

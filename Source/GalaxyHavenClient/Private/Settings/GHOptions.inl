@@ -3,6 +3,7 @@ GH_OPTION(Language, Game, "界面语言", "Language", 0, 1, 1, 0, Invalid, "简�
 GH_OPTION(Fov, Game, "地表视野", "Field of view", 45, 140, 1, NullOpt, BaseFov)
 GH_OPTION(Follow, Game, "镜头跟随速度", "Camera follow speed", .1, 60, .1, NullOpt, ZoomSpeed)
 GH_OPTION(Shake, Game, "镜头震动", "Camera shake", 0, 1, .05, NullOpt, ShakeScale)
+GH_OPTION(CombatFeedback, Game, "战斗镜震与闪光", "Combat shake and flashes", 0, 2, 1, 0, Invalid, "正常|减弱|关闭", "Normal|Reduced|Off")
 GH_OPTION(AimToggle, Game, "瞄准方式", "Aim mode", 0, 1, 1, 0, Invalid, "按住|切换", "Hold|Toggle")
 GH_OPTION(SprintToggle, Game, "快跑方式", "Sprint mode", 0, 1, 1, 0, Invalid, "按住|切换", "Hold|Toggle")
 GH_OPTION(AutoRun, Game, "双击前进自动奔跑", "Double tap to auto-run", 0, 1, 1, 0, Invalid)
