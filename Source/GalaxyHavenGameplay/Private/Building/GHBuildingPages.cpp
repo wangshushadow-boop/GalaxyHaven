@@ -62,6 +62,7 @@ namespace
 
     uint32 ContactHeader(const FGHPlacedPart& P, uint32 CRC)
     {
+        static_assert(int32(GH::Building::FPieceState::EField::Count) == 21);
         const int32 Fields[] = {P.Id,P.FloorId,P.HostId,P.LinkId,int32(P.Kind),P.Revision,P.GroupId,P.bRemoved,
             P.LocalCm.X,P.LocalCm.Y,P.LocalCm.Z,P.Rotation,int32(P.Spec.Shape),P.Spec.Material,
             P.Spec.Finish,P.Contacts,P.ModuleDamage};

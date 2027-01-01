@@ -23,11 +23,33 @@ namespace GH::Building
 
     bool SameRecord(const FGHPlacedPart& A, const FGHPlacedPart& B, double FloorTolerance)
     {
-        return A.Id == B.Id && A.Revision == B.Revision && A.Rotation == B.Rotation &&
-            A.FloorId == B.FloorId && A.Floor.Equals(B.Floor,FloorTolerance) && SameLocalState(A,B) &&
-            A.bRemoved == B.bRemoved && A.GroupId == B.GroupId && A.Contacts == B.Contacts &&
-            A.SameGeometry(B) && A.AssemblyPath == B.AssemblyPath &&
-            A.BrokenSupports == B.BrokenSupports && A.BrokenFaces == B.BrokenFaces;
+        if (A.Revision != B.Revision || !SameLocalState(A, B)) return false;
+        bool bSame = true;
+        A.VisitFields([&](FPieceState::EField Field, const auto&)
+        {
+            switch (Field)
+            {
+            case FPieceState::EField::Kind: case FPieceState::EField::Spec:
+            case FPieceState::EField::Drill: case FPieceState::EField::Undamaged:
+                bSame &= A.SameGeometry(B); break;
+            case FPieceState::EField::Id: bSame &= A.Id == B.Id; break;
+            case FPieceState::EField::FloorId: bSame &= A.FloorId == B.FloorId; break;
+            case FPieceState::EField::Floor: bSame &= A.Floor.Equals(B.Floor, FloorTolerance); break;
+            case FPieceState::EField::Rotation: bSame &= A.Rotation == B.Rotation; break;
+            case FPieceState::EField::HostId: case FPieceState::EField::LinkId:
+            case FPieceState::EField::ExtraSupports: case FPieceState::EField::Twist:
+            case FPieceState::EField::SubCm: case FPieceState::EField::LocalCm:
+            case FPieceState::EField::ModuleDamage: break;
+            case FPieceState::EField::Contacts: bSame &= A.Contacts == B.Contacts; break;
+            case FPieceState::EField::GroupId: bSame &= A.GroupId == B.GroupId; break;
+            case FPieceState::EField::BrokenSupports: bSame &= A.BrokenSupports == B.BrokenSupports; break;
+            case FPieceState::EField::BrokenFaces: bSame &= A.BrokenFaces == B.BrokenFaces; break;
+            case FPieceState::EField::AssemblyPath: bSame &= A.AssemblyPath == B.AssemblyPath; break;
+            case FPieceState::EField::Removed: bSame &= A.bRemoved == B.bRemoved; break;
+            case FPieceState::EField::Count: break;
+            }
+        });
+        return bSame;
     }
 
     namespace

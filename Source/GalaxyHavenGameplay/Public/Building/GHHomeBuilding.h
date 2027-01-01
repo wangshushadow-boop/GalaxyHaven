@@ -221,6 +221,27 @@ namespace GH::Building
         TArray<int32> AssemblyPath;
         bool bRemoved = false;
 
+        // 新增持久字段时必须同时加入这里，并更新相等比较、分页摘要和差量编码。
+        enum class EField : uint8
+        {
+            Kind, Spec, Drill, Undamaged, Id, FloorId, Floor, Rotation, HostId, LinkId, ExtraSupports,
+            Twist, SubCm, LocalCm, Contacts, GroupId, BrokenSupports, BrokenFaces, ModuleDamage,
+            AssemblyPath, Removed, Count
+        };
+        template<typename F>
+        void VisitFields(F&& Visit) const
+        {
+            Visit(EField::Kind, Kind); Visit(EField::Spec, Spec); Visit(EField::Drill, Drill);
+            Visit(EField::Undamaged, Undamaged); Visit(EField::Id, Id); Visit(EField::FloorId, FloorId);
+            Visit(EField::Floor, Floor); Visit(EField::Rotation, Rotation); Visit(EField::HostId, HostId);
+            Visit(EField::LinkId, LinkId); Visit(EField::ExtraSupports, ExtraSupports); Visit(EField::Twist, Twist);
+            Visit(EField::SubCm, SubCm); Visit(EField::LocalCm, LocalCm); Visit(EField::Contacts, Contacts);
+            Visit(EField::GroupId, GroupId); Visit(EField::BrokenSupports, BrokenSupports);
+            Visit(EField::BrokenFaces, BrokenFaces); Visit(EField::ModuleDamage, ModuleDamage);
+            Visit(EField::AssemblyPath, AssemblyPath); Visit(EField::Removed, bRemoved);
+        }
+        static_assert(int32(EField::Count) == 21);
+
         int32 SupportCount() const
         {
             return !ExtraSupports.IsEmpty() ? ExtraSupports.Num()+2 : LinkId ? 2 : int32(HostId != 0);

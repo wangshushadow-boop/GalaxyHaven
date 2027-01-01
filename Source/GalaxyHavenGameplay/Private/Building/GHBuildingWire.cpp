@@ -80,6 +80,7 @@ namespace GH::Building
                     return true;
                 };
                 if (Ar.IsLoading()) P.Kind = EPart::Module;
+                static_assert(int32(FPieceState::EField::Count) == 21);
                 Field(P.Revision,Page.Revision);
                 Field(P.FloorId,Ref.FloorId);
                 if (Changed(P.Floor.GetLocation()!=Ref.Floor.GetLocation() ||
