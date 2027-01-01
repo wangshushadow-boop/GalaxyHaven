@@ -1,6 +1,7 @@
 #include "Planet/GHWildlife.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Tests/GHPlanetTestStage.h"
 #include "Components/BoxComponent.h"
 #include "Debug/GHDebug.h"
 #include "Engine/Engine.h"
@@ -70,9 +71,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHWildPopulationTest, "GalaxyHaven.Server.Wild
 
 bool FGHWildPopulationTest::RunTest(const FString&)
 {
-    UWorld* World = nullptr;
-    for (const auto& C : GEngine->GetWorldContexts())
-        if (C.World() && C.World()->GetNetMode() == NM_DedicatedServer) World = C.World();
+    UWorld* World = GH::PlanetTests::FindServerWorld();
     auto* Game = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
     if (!TestTrue(TEXT("空服加载实际地表"), Game && Game->Planet().Terrain() &&
         !Game->Planet().Scene() && Game->Planet().Open())) return false;

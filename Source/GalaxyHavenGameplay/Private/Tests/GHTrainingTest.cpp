@@ -32,15 +32,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHTrainingTest, "GalaxyHaven.Server.TrainingFi
 bool FGHTrainingTest::RunTest(const FString&)
 {
     using GH::Skills::DefaultDash;
-    UWorld* World = nullptr;
-    for (const auto& Context : GEngine->GetWorldContexts())
-    {
-        if (Context.World() && Context.World()->GetNetMode() == NM_DedicatedServer)
-        {
-            World = Context.World();
-            break;
-        }
-    }
+    UWorld* World = GH::PlanetTests::FindServerWorld();
     if (!TestNotNull(TEXT("需要专用服世界"), World)) return false;
 
     // 普攻三段、重击两端和穿卸护甲，分别检查存活、刚好击倒、溢出和已倒地。

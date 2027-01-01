@@ -1,6 +1,7 @@
 #include "AI/GHWorkBoard.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Tests/GHPlanetTestStage.h"
 #include "AI/GHWorkApproach.h"
 #include "Engine/Engine.h"
 #include "EngineUtils.h"
@@ -97,9 +98,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHWorkBoardTest, "GalaxyHaven.Server.WorkBoard
 bool FGHWorkBoardTest::RunTest(const FString&)
 {
     using namespace GH::WorkTests;
-    UWorld* World = nullptr;
-    for (const auto& Context : GEngine->GetWorldContexts())
-        if (Context.World() && Context.World()->GetNetMode() == NM_DedicatedServer) World = Context.World();
+    UWorld* World = GH::PlanetTests::FindServerWorld();
     if (!TestTrue(TEXT("在线锯木工单场景"), World && FParse::Param(FCommandLine::Get(), TEXT("GHWorkOrder"))))
         return false;
 

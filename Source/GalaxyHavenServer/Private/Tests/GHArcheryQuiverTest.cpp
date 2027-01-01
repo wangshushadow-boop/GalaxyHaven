@@ -1,6 +1,7 @@
 #include "Planet/GHPlanetCharacter.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Tests/GHPlanetTestStage.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
@@ -13,9 +14,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHArcheryQuiverTest, "GalaxyHaven.Server.Arche
 
 bool FGHArcheryQuiverTest::RunTest(const FString&)
 {
-    UWorld* World = nullptr;
-    for (const auto& Context : GEngine->GetWorldContexts())
-        if (Context.World() && Context.World()->GetNetMode()==NM_DedicatedServer) World = Context.World();
+    UWorld* World = GH::PlanetTests::FindServerWorld();
     if (!TestNotNull(TEXT("箭袋专服"),World)) return false;
 
     struct FRun

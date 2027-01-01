@@ -27,13 +27,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHMeleeContactTest, "GalaxyHaven.Server.MeleeC
 
 bool FGHMeleeContactTest::RunTest(const FString&)
 {
-    UWorld* World = nullptr;
-    for (const auto& Context : GEngine->GetWorldContexts())
-        if (Context.World() && Context.World()->GetNetMode() == NM_DedicatedServer)
-        {
-            World = Context.World();
-            break;
-        }
+    UWorld* World = GH::PlanetTests::FindServerWorld();
     if (!TestNotNull(TEXT("需要专用服世界"), World)) return false;
 
     using namespace GH::Melee;

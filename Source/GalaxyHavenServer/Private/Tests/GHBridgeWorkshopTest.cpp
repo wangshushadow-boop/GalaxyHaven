@@ -1,6 +1,7 @@
 #include "Galaxy/GHGalaxyGameState.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Tests/GHPlanetTestStage.h"
 #include "Building/GHBlockMaterial.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
@@ -106,9 +107,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHBridgeWorkshopTest, "GalaxyHaven.Server.Brid
 bool FGHBridgeWorkshopTest::RunTest(const FString&)
 {
     using namespace GH::BridgeWorkshop;
-    UWorld* World = nullptr;
-    for (const auto& Context : GEngine->GetWorldContexts())
-        if (Context.World() && Context.World()->GetNetMode() == NM_DedicatedServer) World = Context.World();
+    UWorld* World = GH::PlanetTests::FindServerWorld();
     if (!TestTrue(TEXT("需要全物品、野外和平的专服"), World &&
         FParse::Param(FCommandLine::Get(), TEXT("GHAllItems")) &&
         FParse::Param(FCommandLine::Get(), TEXT("GHWildPeace")))) return false;

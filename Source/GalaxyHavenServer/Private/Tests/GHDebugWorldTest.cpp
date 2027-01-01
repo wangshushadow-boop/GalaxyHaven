@@ -20,9 +20,7 @@ bool FGHDebugWorldTest::RunTest(const FString&)
 {
     using P = EGHParam;
     using namespace GH::Planet;
-    UWorld* World = nullptr;
-    for (const auto& Context : GEngine->GetWorldContexts())
-        if (Context.World() && Context.World()->GetNetMode() == NM_DedicatedServer) World = Context.World();
+    UWorld* World = GH::PlanetTests::FindServerWorld();
     if (!TestNotNull(TEXT("专用服"), World)) return false;
     auto* AI = World->GetSubsystem<UGHWildlife>();
     auto* Store = World->GetSubsystem<UGHDebugTuning>();
@@ -84,14 +82,7 @@ bool FGHDebugWorldTest::RunTest(const FString&)
         Controller->Possess(Player);
         TestEqual(TEXT("角色出生生命取自世界"), Player->Health(), int32(Store->Get(P::HealthLimit)));
         TestEqual(TEXT("角色出生体力取自世界"), Player->Stamina(), int32(Store->Get(P::StaminaLimit)));
-        auto* Ground = NewObject<UBoxComponent>(Floor);
-        Ground->InitBoxExtent(FVector(3000,3000,10));
-        Ground->SetWorldLocation(Origin - FVector(0,0,100));
-        Ground->SetCollisionObjectType(ECC_WorldStatic);
-        Ground->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
-        Ground->SetCollisionResponseToAllChannels(ECR_Block);
-        Ground->ComponentTags.Add(TEXT("HomeSurface"));
-        Ground->RegisterComponent();
+        GH::PlanetTests::AddFloor(*Floor, Origin, FVector(3000,3000,10), 100.);
         UGHWildlife::FWalker Walker;
         Walker.Beast = Beast;
         Walker.Home = Beast->GetActorLocation();

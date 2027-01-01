@@ -24,9 +24,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHWildFightTest, "GalaxyHaven.Server.WildFight
 bool FGHWildFightTest::RunTest(const FString&)
 {
     using P = EGHWildPhase;
-    UWorld* World = nullptr;
-    for (const auto& Context : GEngine->GetWorldContexts())
-        if (Context.World() && Context.World()->GetNetMode() == NM_DedicatedServer) World = Context.World();
+    UWorld* World = GH::PlanetTests::FindServerWorld();
     if (!TestNotNull(TEXT("专用服世界"), World)) return false;
     auto* AI = World->GetSubsystem<UGHWildlife>();
     if (!TestNotNull(TEXT("野怪服务"), AI)) return false;
@@ -54,20 +52,8 @@ bool FGHWildFightTest::RunTest(const FString&)
         TestTrue(TEXT("两种野兽分别锁定生命与伤害"), Beast->MonsterId() == 6101 && Beast->HealthLimit() == 80 &&
             Other->HealthLimit() == 120 && Counter.Power == 16 && !Counter.Practice);
         Other->SetPhase(P::Roam);
-        const auto Box = [Stage](FVector Point, FVector Extent)
-        {
-            auto* Shape = NewObject<UBoxComponent>(Stage);
-            Shape->InitBoxExtent(Extent);
-            Shape->SetWorldLocation(Point);
-            Shape->SetCollisionObjectType(ECC_WorldStatic);
-            Shape->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
-            Shape->SetCollisionResponseToAllChannels(ECR_Block);
-            Shape->RegisterComponent();
-            return Shape;
-        };
-        auto* Floor = Box(Origin - FVector(0,0,100), FVector(3000,3000,10));
-        Floor->ComponentTags.Add(TEXT("HomeSurface"));
-        auto* Wall = Box(Origin + FVector(100,0,0), FVector(8,150,140));
+        auto* Floor = GH::PlanetTests::AddFloor(*Stage, Origin, FVector(3000,3000,10), 100.);
+        auto* Wall = GH::PlanetTests::AddBox(*Stage, Origin + FVector(100,0,0), FVector(8,150,140));
         UGHWildlife::FWalker Walker;
         Walker.Beast = Beast;
         Walker.Home = Beast->GetActorLocation();
@@ -275,7 +261,7 @@ bool FGHWildFightTest::RunTest(const FString&)
         TestFalse(TEXT("保护期间不能连控"),Beast->StaggerEnd()>0.);
         Beast->Push.GuardUntil=0.;
         Beast->SetActorLocation(Walker.Home);
-        auto* Stop = Box(Walker.Home + FVector(100,0,0), FVector(8,100,140));
+        auto* Stop = GH::PlanetTests::AddBox(*Stage, Walker.Home + FVector(100,0,0), FVector(8,100,140));
         Beast->TryApplyMeleeReaction(*Player,Force);
         AI->AdvancePush(Walker,Start+1.);
         TestTrue(TEXT("击退遇墙停在可行点"),FVector::Dist(Walker.Home,Beast->GetActorLocation())<50.);
@@ -340,7 +326,7 @@ bool FGHWildFightTest::RunTest(const FString&)
                 !Other->Target() && !Other->StaggerEnd() && Second->Health() == Before);
 
             // 透明围栏挡住射手方向的全部步进，另一侧有可见的近身玩家。
-            auto* Fence = Box(Bottom - FVector(0,65,0), FVector(250,4,140));
+            auto* Fence = GH::PlanetTests::AddBox(*Stage, Bottom - FVector(0,65,0), FVector(250,4,140));
             Fence->SetCollisionResponseToChannel(ECC_Visibility, ECR_Ignore);
             if (!Hit(*Other, 1, EGHImpactSource::Arrow)) return false;
             AI->Simulate(Probe, Candidates);
@@ -564,7 +550,7 @@ bool FGHWildFightTest::RunTest(const FString&)
         Floor->SetWorldLocationAndRotation(Origin - FVector(0,0,90. + 10./FMath::Cos(FMath::DegreesToRadians(40.))),
             FRotator(0,0,40));
         Player->SetActorLocation(Origin + FVector(450,0,0));
-        auto* Cover = Box(Origin + FVector(80,0,0), FVector(5,60,120));
+        auto* Cover = GH::PlanetTests::AddBox(*Stage, Origin + FVector(80,0,0), FVector(5,60,120));
         PitTick();
         TestTrue(TEXT("坑壁遮挡时不会穿墙索敌"), Other->Phase() == P::Return && !Other->Target());
         Cover->SetCollisionEnabled(ECollisionEnabled::NoCollision);

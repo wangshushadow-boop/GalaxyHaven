@@ -2,6 +2,7 @@
 #include "Facility/GHFieldStation.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Tests/GHPlanetTestStage.h"
 #include "Building/GHPartShape.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
@@ -84,13 +85,7 @@ bool FGHProductionPoseTest::RunTest(const FString&)
     TestTrue(TEXT("真实钻孔后足迹不完整"),Base.CutLocal(FVector(-10,0,0),10.) && !Covered());
     TestEqual(TEXT("拒绝不覆盖已有成员记录"),Supports.Num(),7);
 
-    UWorld* World = nullptr;
-    for (const auto& Context : GEngine->GetWorldContexts())
-        if (Context.World() && Context.World()->GetNetMode() == NM_DedicatedServer)
-        {
-            World = Context.World();
-            break;
-        }
+    UWorld* World = GH::PlanetTests::FindServerWorld();
     if (!TestNotNull(TEXT("需要专用服世界"), World)) return false;
     auto* Camp = World->SpawnActor<AGHFieldStation>();
     auto* First = World->SpawnActor<AActor>();
