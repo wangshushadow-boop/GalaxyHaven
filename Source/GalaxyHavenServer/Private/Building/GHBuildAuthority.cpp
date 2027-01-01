@@ -281,7 +281,7 @@ EPlacement FGHBuildAuthority::CommitPlacement(FConstructionPlan& Plan, FGHStockP
     return EPlacement::Ready;
 }
 
-void FGHBuildAuthority::Handle(UGHConstructionComponent& Build, const FGHActionEpoch& Epoch,
+TOptional<FGHBuildReply> FGHBuildAuthority::Handle(UGHConstructionComponent& Build, const FGHActionEpoch& Epoch,
     const FGHBuildRequest& Request, int32 Operation)
 {
     auto& Pawn = Build.Character();
@@ -319,7 +319,7 @@ void FGHBuildAuthority::Handle(UGHConstructionComponent& Build, const FGHActionE
         else
         {
             const auto Result = Submit(Pawn, Request, Reply.PieceId);
-            if (!Result || !Epoch.Matches(Pawn)) return;
+            if (!Result || !Epoch.Matches(Pawn)) return {};
             Reply.Result = *Result;
         }
         Reply.Revision = State ? State->Planet().Structures().Revision() : 0;
@@ -340,5 +340,5 @@ void FGHBuildAuthority::Handle(UGHConstructionComponent& Build, const FGHActionE
     UE_LOG(LogTemp, Display, TEXT("GalaxyHaven building decision player=%s op=%d target=%d kind=%d expected=%d terrain=%d result=%d id=%d rev=%d replay=%d action=%d"),
         *Pawn.GetName(), Operation, Request.TargetId, Request.Kind, Request.Revision, Request.TerrainRevision,
         int32(Reply.Result), Reply.PieceId, Reply.Revision, Reply.bReplay, int32(Reply.Action));
-    Build.ClientBuildResult(Epoch, Operation, Reply.PieceId, Reply.Revision, uint8(Reply.Result), Reply.bReplay, Reply.Action, Reply.InventoryRevision);
+    return Reply;
 }

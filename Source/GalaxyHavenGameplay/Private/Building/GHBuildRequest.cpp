@@ -61,7 +61,27 @@ void UGHConstructionComponent::ServerBuild_Implementation(const FGHActionEpoch& 
             uint8(GH::Building::EPlacement::Invalid), false, Request.Action, 0);
         return;
     }
-    BuildHandle.Execute(*this, Epoch, Request, Operation);
+#if WITH_DEV_AUTOMATION_TESTS
+    const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
+    const auto* Inventory = GH::Building::Baseline::Enabled() ? UGHInventoryComponent::ForPlayer(Pawn) : nullptr;
+    GH::Building::Baseline::FSample Sample;
+    if (Inventory) Sample.BeforeStock = GH::Building::Baseline::InventoryDigest(Inventory->GetSnapshot());
+    const int32 SceneCount = State ? State->Planet().Structures().Pieces().Num() : 0;
+    const double Start = FPlatformTime::Seconds();
+#endif
+    const auto Reply = BuildHandle.Execute(*this, Epoch, Request, Operation);
+#if WITH_DEV_AUTOMATION_TESTS
+    const double Duration = FPlatformTime::Seconds()-Start;
+    if (Inventory) Sample.AfterStock = GH::Building::Baseline::InventoryDigest(Inventory->GetSnapshot());
+    Sample.Finish(TEXT("authority"),int32(Request.Action),int32(Request.Pattern),
+        State ? State->Planet().Structures().Revision() : 0,Reply ? int32(Reply->Result) : -1,SceneCount,Duration);
+    if (State && FParse::Param(FCommandLine::Get(), TEXT("GHTraceBuildSync")))
+        UE_LOG(LogTemp, Display, TEXT("StockPerf authority rev=%d action=%d result=%d elapsed_ms=%.4f"),
+            State->Planet().Structures().Revision(),int32(Request.Action),Reply ? int32(Reply->Result) : -1,1000.*Duration);
+#endif
+    if (Reply)
+        ClientBuildResult(Epoch, Operation, Reply->PieceId, Reply->Revision, uint8(Reply->Result), Reply->bReplay,
+            Reply->Action, Reply->InventoryRevision);
 }
 
 void UGHConstructionComponent::ClientBuildResult_Implementation(const FGHActionEpoch& Epoch, int32 Operation, int32 PieceId, int32 Revision,
