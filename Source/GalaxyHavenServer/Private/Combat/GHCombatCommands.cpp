@@ -1,6 +1,6 @@
 #include "Action/GHMotionCommands.h"
 #include "Planet/GHPlanetCatalog.h"
-#include "Journey/GHJourneyHandlers.h"
+#include "Action/GHJourneyCommands.h"
 #include "Combat/GHMonsterCatalog.h"
 #include "Combat/GHTrainingBeast.h"
 #include "Planet/GHPlanetCharacter.h"

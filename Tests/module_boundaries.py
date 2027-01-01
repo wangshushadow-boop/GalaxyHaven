@@ -1,4 +1,5 @@
 """检查 UE 模块依赖和 GameTools 公开接口，不依赖引擎或编译产物。"""
+from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 import posixpath
 import re
@@ -58,7 +59,10 @@ def game_violations(source):
     for path in files:
         owner, scope, *parts = path.relative_to(source).parts
         for key in (path.name, "/".join(parts)):
-            headers.setdefault(key.lower(), set()).add((owner, scope))
+            domains = headers.setdefault(key.lower(), {}).setdefault((owner, scope), set())
+            if len(parts) > 1:
+                domains.add(parts[0])
+    server = TopologicalSorter()
     errors = []
     for path in sorted(files):
         file = path.relative_to(source)
@@ -72,13 +76,18 @@ def game_violations(source):
                 target = posixpath.normpath(include[1].replace("\\", "/")).lower()
                 parts = target.split("/")
                 owner = next((MODULES[t] for t in parts if t in MODULES), None)
-                candidates = headers.get(target) or headers.get(parts[-1], set())
+                candidates = headers.get(target) or headers.get(parts[-1], {})
                 if not owner and len(candidates) == 1:
                     owner = next(iter(candidates))[0]
                 private = (owner, "Private") in candidates or "private" in parts
                 if owner and ((owner != module and owner not in allowed) or
                               (private and (scope == "Public" or owner != module))):
                     errors.append(f"{file}:{line} 禁止引用 {owner} 的 {include[1]}")
+                # 按头文件实际归属检查专服业务目录，排除同目录引用及无法消歧的短文件名。
+                if module == owner == SERVER and scope == "Private" and len(file.parts) > 3:
+                    domains = candidates.get((SERVER, scope), set())
+                    if len(domains) == 1 and file.parts[2] not in domains:
+                        server.add(file.parts[2], *domains)
                 continue
             for ref in re.finditer(r'\b(\w+)_API\b', _LITERAL.sub('', row)):
                 owner = MODULES.get(ref[1].lower())
@@ -95,6 +104,10 @@ def game_violations(source):
                 if owner and owner != module and owner not in allowed:
                     line = code.count('\n', 0, literal.start()) + 1
                     errors.append(f"{file}:{line} 禁止按名称引用 {owner}")
+    try:
+        server.prepare()
+    except CycleError as cycle:
+        errors.append("专服目录循环依赖 " + " → ".join(reversed(cycle.args[1])))
     return errors
 
 

@@ -3,7 +3,9 @@
 #include "GameFramework/PlayerController.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Journey/GHCampView.h"
-#include "Journey/GHJourney.h"
+#include "Journey/GHCampActions.h"
+#include "Widgets/Layout/SBox.h"
+#include "Widgets/SNullWidget.h"
 #include "Facility/GHFieldStation.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "UI/Building/SGHBlueprintPanel.h"
@@ -74,6 +76,7 @@ void SGHPlanetView::DismissPanel()
         ResetEntryDrag();
         if (Hotbar) Hotbar->Model().CancelPending();
     }
+    if (Modes.CampOpen()) CampPanel->SetContent(SNullWidget::NullWidget);
     Modes.ClosePanel();
 }
 
@@ -128,7 +131,9 @@ FReply SGHPlanetView::OpenCamp(EGHHubService Service)
 {
     if (!CanSwitchPanel() || Modes.PanelOpen() || !Player.IsValid()) return FReply::Handled();
     auto* Journey = Player->FindComponentByClass<UGHJourney>();
-    if (!Journey || !Walker.IsValid()) return FReply::Handled();
+    if (!Journey || !Walker.IsValid() || !WalkerEpoch.Matches(*Walker.Get())) return FReply::Handled();
+    const GH::Camp::FVisit Visit{Journey, FGHActorIntent(*Walker.Get())};
+    if (!Visit.Resolve()) return FReply::Handled();
     if (!AGHFieldStation::Nearby(*Walker.Get()))
     {
         Walker->ShowToolFeedback(false, GH::Planet::Role(*Walker->GetWorld()) == EGHPlanetRole::Resource ?
@@ -137,8 +142,9 @@ FReply SGHPlanetView::OpenCamp(EGHHubService Service)
     }
     CampService = Service;
     CampPage = ECampPage::Services;
+    CampPanel->SetContent(BuildCampPanel(Visit));
     OpenPanel(FSurfaceInteraction::EPanel::Camp);
-    if (!IsValid(Journey->State().Camp)) Journey->Send(EGHAction::Open);
+    if (!IsValid(Journey->State().Camp) && Visit.Resolve()) Journey->Send(EGHAction::Open);
     return MouseLook(false, true);
 }
 

@@ -6,7 +6,6 @@
 #include "GameFramework/Controller.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "Settings/GHRuleDefaults.h"
-#include "Journey/GHJourneyService.h"
 #include "Planet/GHPlanetCharacter.h"
 
 UGHWorkApproach::UGHWorkApproach()
@@ -16,28 +15,33 @@ UGHWorkApproach::UGHWorkApproach()
     PrimaryComponentTick.bAllowTickOnDedicatedServer = true;
 }
 
-bool UGHWorkApproach::Start(const FWorkTicket& Work, UGHJourney& Journey, const FGHJourneyRequest& Request)
+UGHWorkApproach* UGHWorkApproach::Start(const FWorkTicket& Work)
 {
     auto* Worker = Work.Worker.Get();
-    auto* Owner = Cast<AController>(Journey.GetOwner());
-    if (!Worker || !Work.bDispatched || !Work.Employer.Resolve(Owner)) return false;
+    if (!Worker || !Work.bDispatched) return nullptr;
     auto* Walk = NewObject<UGHWorkApproach>(Worker);
     Walk->Ticket = Work;
-    Walk->Recipient = &Journey;
     Walk->Origin = Worker->GetActorLocation();
     Walk->RegisterComponent();
-    auto* Session = Work.Session.Get();
-    if (!IsValid(Walk) || !Walk->IsRegistered() || !Session || Session != Journey.BoundSession() ||
-        Work.Binding != Session->BindingId() || !Journey.DeferWork(Request)) return false;
-    Walk->RequestId = Request.Id;
-    Owner->OnPossessedPawnChanged.AddDynamic(Walk, &ThisClass::OnEmployerChanged);
+    auto* Employer = Work.Employer.Player();
+    if (!IsValid(Walk) || !Walk->IsRegistered() || !Employer || !Work.Worker.IsValid() || Worker->GetController())
+        return nullptr;
+    Employer->GetController()->OnPossessedPawnChanged.AddDynamic(Walk, &ThisClass::OnEmployerChanged);
     Worker->GetCharacterMovement()->AddTickPrerequisiteComponent(Walk);
-    return true;
+    return Walk;
+}
+
+bool UGHWorkApproach::Finish(AGHPlanetCharacter* Arrived)
+{
+    // 到站回调可以同步销毁工人。先取走委托，EndPlay 不能再发第二次中断。
+    auto Complete = MoveTemp(OnFinished);
+    OnFinished.Unbind();
+    return Complete.IsBound() && Complete.Execute(Ticket, Arrived);
 }
 
 void UGHWorkApproach::OnEmployerChanged(APawn* OldPawn, APawn* NewPawn)
 {
-    if (!RequestId || OldPawn != Ticket.Employer.Source.Get() || OldPawn == NewPawn) return;
+    if (!OnFinished.IsBound() || OldPawn != Ticket.Employer.Actor.Source.Get() || OldPawn == NewPawn) return;
     if (auto* Worker = Ticket.Worker.Get(); Worker && !Worker->GetController()) Worker->Destroy();
 }
 
@@ -56,20 +60,19 @@ void UGHWorkApproach::TickComponent(float Delta, ELevelTick Type, FActorComponen
     }
 
     // 清障后由雇主重新发起。按原授权到期，不在途中反复申请或改换目标。
-    auto* World = GetWorld();
-    auto* Site = Ticket.Station.Get();
-    auto* System = World->GetSubsystem<UGHWorkSubsystem>();
+    auto* Board = bReturning ? nullptr : FGHWorkBoard::Find(GetWorld());
+    const bool bActive = bReturning ? Worker->Health() > 0 && FGHActionEpoch(*Worker) == Ticket.WorkerEpoch :
+        OnFinished.IsBound() && Board && Board->IsApproaching(Ticket);
     Elapsed += Delta;
-    if (Elapsed >= 4.f || Worker->Health() <= 0 || FGHActionEpoch(*Worker) != Ticket.WorkerEpoch || (RequestId &&
-        (!Site || !Recipient.IsValid() || !System || !System->Board().IsApproaching(Ticket))))
+    if (Elapsed >= 4.f || !bActive)
     {
         Worker->Destroy();
         return;
     }
 
-    // 先完成开工手势，再走回出发处。库存提交可能同步销毁工人，提交期间禁用撤销回调。
-    if (!RequestId && Elapsed < GH::Defaults::AnimOperateMs / 1000.f) return;
-    const FVector Goal = RequestId ? FGHWorkSlots::WorkPoint(*Site) : Origin;
+    // 先完成开工手势，再走回出发处。
+    if (bReturning && Elapsed < GH::Defaults::AnimOperateMs / 1000.f) return;
+    const FVector Goal = bReturning ? Origin : FGHWorkSlots::WorkPoint(*Ticket.Station.Get());
     const FVector Direction = FGHWorkSlots::ApproachDelta(*Worker, Goal);
     if (!Direction.IsZero())
     {
@@ -78,28 +81,20 @@ void UGHWorkApproach::TickComponent(float Delta, ELevelTick Type, FActorComponen
     }
     if (!Move->IsMovingOnGround()) return;
     Move->StopMovementImmediately();
-    if (!RequestId)
+    if (!bReturning)
     {
-        Worker->Destroy();
-        return;
+        bReturning = true;
+        Elapsed = 0.f;
+        if (Finish(Worker)) return;
     }
-
-    const auto Id = RequestId;
-    RequestId = 0;
-    const auto Result = FGHProductionService::PerformWork(Ticket.JobId, *Worker);
-    if (auto* Journey = Recipient.Get()) FGHJourneyService::FinishWork(*Journey, Ticket, Id, Result);
-    if (Result == EGHResult::Success) Elapsed = 0.f;
-    else if (IsValid(Worker) && !Worker->GetController()) Worker->Destroy();
+    if (IsValid(Worker) && !Worker->GetController()) Worker->Destroy();
 }
 
 void UGHWorkApproach::EndPlay(const EEndPlayReason::Type Reason)
 {
-    if (auto* Journey = Recipient.Get())
-    {
-        if (auto* Controller = Cast<AController>(Journey->GetOwner()))
-            Controller->OnPossessedPawnChanged.RemoveDynamic(this, &ThisClass::OnEmployerChanged);
-        if (RequestId && (Reason == EEndPlayReason::Destroyed || Reason == EEndPlayReason::RemovedFromWorld))
-            FGHJourneyService::FinishWork(*Journey, Ticket, RequestId, EGHResult::Stale);
-    }
+    if (auto* Session = Ticket.Employer.Session.Get())
+        if (auto* Owner = Cast<AController>(Session->GetOwner()))
+            Owner->OnPossessedPawnChanged.RemoveDynamic(this, &ThisClass::OnEmployerChanged);
+    if (Reason == EEndPlayReason::Destroyed || Reason == EEndPlayReason::RemovedFromWorld) Finish(nullptr);
     Super::EndPlay(Reason);
 }

@@ -1,4 +1,4 @@
-#include "Players/GHPlayerTransactions.h"
+#include "Action/GHPlayerTransactions.h"
 #include "Inventory/GHInventoryComponent.h"
 
 EGHResult GH::Inventory::Equip(UGHPlayerSession& Session, const GH::Journey::Server::FContext& C)

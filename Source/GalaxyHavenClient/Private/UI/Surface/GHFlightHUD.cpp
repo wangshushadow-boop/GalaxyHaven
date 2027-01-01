@@ -547,7 +547,11 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home,
             ]
         ]
         + SOverlay::Slot()[Pack->DragLayer()]
-        + SOverlay::Slot()[BuildCampPanel()]
+        + SOverlay::Slot()
+        [
+            SAssignNew(CampPanel,SBox)
+            .Visibility_Lambda([this]{ return Modes.CampOpen() ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed; })
+        ]
         + SOverlay::Slot()[Catalog]
         + SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Bottom).Padding(20,0,20,132)
         [

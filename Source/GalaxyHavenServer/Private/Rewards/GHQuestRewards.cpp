@@ -24,14 +24,14 @@ namespace
     }
 }
 
-AGHPlanetCharacter* FGHQuestRewards::FindRecipient(const FGHCombatSource& Source, const UWorld* World)
+AGHPlanetCharacter* FGHQuestRewards::FindRecipient(const FGHActorAuthority& Source, const UWorld* World)
 {
-    auto* Player = Source.Recipient();
+    auto* Player = Source.Player();
     return Player && Player->Health() > 0 && GH::Players::FindOnlineSession(Player, World) == Source.Session.Get() ?
         Player : nullptr;
 }
 
-void FGHQuestRewards::Defeated(AGHTrainingBeast& Beast, const TArray<FGHCombatSource>& Players)
+void FGHQuestRewards::Defeated(AGHTrainingBeast& Beast, const TArray<FGHActorAuthority>& Players)
 {
     const auto* Game = Beast.GetWorld()->GetGameState<AGHGalaxyGameState>();
     if (!Game || !Beast.HasAuthority() || Beast.Health() > 0) return;

@@ -1,5 +1,4 @@
 #include "Galaxy/GHPlanetTravel.h"
-#include "Containers/Ticker.h"
 #include "Engine/World.h"
 #include "Facility/GHFieldStation.h"
 #include "Galaxy/GHGalaxyGameState.h"
@@ -26,41 +25,46 @@ void UGHPlanetTravel::Port(EGHPortAction Action, const FString& Target, int32 Ma
     const auto* Homes = PC ? PC->FindComponentByClass<UGHHomeComponent>() : nullptr;
     if (!Game || !Homes) return;
     const auto* Site = Homes->Find(Game->GetChart().Generation.PlanetId);
-    Pending = FGHActorIntent::From(PC);
-    if (!IsBoarding()) return;
+    Requester = FGHActorIntent::From(PC);
+    if (!Requester.Resolve(PC)) return;
+    bWaiting = true;
     ReadyAt = 0.;
     Feedback = {};
-    ServerPort(Pending, Action, Target, Material, Quantity, PC->AssetVersion(), Site ? Site->Revision : 0);
+    ServerPort(Requester, Action, Target, Material, Quantity, PC->AssetVersion(), Site ? Site->Revision : 0);
 }
 
 void UGHPlanetTravel::ServerPort_Implementation(const FGHActorIntent& Intent, EGHPortAction Action, const FString& Target, int32 Material,
     int32 Quantity, const FGHAssetVersion& Assets, int64 Deed)
 {
-    if (IsBoarding() || !Intent.Resolve(GetOwner())) return;
+    auto* PC = Cast<AGHInventoryPlayerController>(GetOwner());
+    if (!PC || IsBoarding() || !Intent.Resolve(PC)) return;
+    const FGHActorAuthority Authority(Intent, *PC->Session);
+    if (!Authority.BoundSession()) return ClientResult(Intent, INVTEXT("会话已变化，请重新办理。"));
     if (Action != EGHPortAction::BuildGate)
-        return ResolvePort(Intent, Action, Target, Material, Quantity, Assets, Deed);
+        return ResolvePort(Authority, Action, Target, Material, Quantity, Assets, Deed);
 
-    // 建门可能新开世界。离开网络分发后再校验连接、位置和各项版本，不跨帧持有候选数据。
-    Pending = Intent;
-    FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateWeakLambda(this,
-        [this, Intent, Target, Assets, Deed](float)
-        {
-            if (Pending != Intent || !IsBoarding()) return false;
-            Pending = {};
-            ResolvePort(Intent, EGHPortAction::BuildGate, Target, INDEX_NONE, 0, Assets, Deed);
-            return false;
-        }));
+    Queue(Authority, 0, [this, Target, Assets, Deed](const FGHActorAuthority& Original)
+    {
+        ResolvePort(Original, EGHPortAction::BuildGate, Target, INDEX_NONE, 0, Assets, Deed);
+    });
 }
 
-void UGHPlanetTravel::ResolvePort(const FGHActorIntent& Intent, EGHPortAction Action, const FString& Target, int32 Material,
+void UGHPlanetTravel::ResolvePort(const FGHActorAuthority& Authority, EGHPortAction Action, const FString& Target, int32 Material,
     int32 Quantity, FGHAssetVersion Assets, int64 Deed)
 {
+    const auto& Intent = Authority.Actor;
     using namespace GH::Transit;
     using A = EGHPortAction;
     auto* PC = Cast<AGHInventoryPlayerController>(GetOwner());
     auto* Host = PC && GetWorld() ? FGHGalaxyHost::For(*GetWorld()) : nullptr;
-    const auto* Slot = Host ? Host->ActiveSlot(*PC, GetWorld()->GetGameState<AGHGalaxyGameState>()) : nullptr;
-    if (!Slot || GetNetMode() != NM_DedicatedServer || !AtPort(Intent, true) ||
+    const int32 Id = PC ? PC->AuthenticatedSlot() : INDEX_NONE;
+    const auto ActiveSlot = [&]() -> const FGHPlayerSlot*
+    {
+        return Host && IsValid(PC) && PC->AuthenticatedSlot() == Id && AtPort(Authority, true)
+            ? Host->ActiveSlot(*PC, GetWorld()->GetGameState<AGHGalaxyGameState>()) : nullptr;
+    };
+    const auto* Slot = ActiveSlot();
+    if (!Slot || GetNetMode() != NM_DedicatedServer ||
         !GH::Home::Allowed(*PC, EGHHomeRight::Visit) || !FGHCharacterRecord::Write.IsBound())
         return ClientResult(Intent, INVTEXT("请在正式星港降落后办理。"));
 
@@ -72,7 +76,10 @@ void UGHPlanetTravel::ResolvePort(const FGHActorIntent& Intent, EGHPortAction Ac
     auto& Ship = Next.Ship;
     int32 Price = 0;
     GH::Inventory::FAmounts Delta{};
-    GH::Home::FDeed* Site = nullptr;
+    const auto FindSite = [&]
+    {
+        return Host->Homes.Sites.FindByPredicate([&](const auto& Row){ return Row.Id == Slot->Current; });
+    };
     GH::Home::FDeed Changed;
     switch (Action)
     {
@@ -98,7 +105,8 @@ void UGHPlanetTravel::ResolvePort(const FGHActorIntent& Intent, EGHPortAction Ac
         break;
     case A::BuildGate:
     case A::RemoveGate:
-        Site = Host->Homes.Sites.FindByPredicate([&](const auto& Row){ return Row.Id == Slot->Current; });
+    {
+        const auto* Site = FindSite();
         if (!Site || Site->Revision != Deed || Deed >= MAX_int64 - 1 || !GH::Home::Save.IsBound() ||
             !GH::Home::Allowed(*PC, EGHHomeRight::Manage) || Site->Gate.IsEmpty() != (Action == A::BuildGate))
             return ClientResult(Intent, INVTEXT("请由产权人在当前家园星港管理虫洞。"));
@@ -113,6 +121,7 @@ void UGHPlanetTravel::ResolvePort(const FGHActorIntent& Intent, EGHPortAction Ac
         }
         else Changed.Gate.Reset();
         break;
+    }
     default: return ClientResult(Intent, INVTEXT("无效星港操作。"));
     }
 
@@ -121,31 +130,35 @@ void UGHPlanetTravel::ResolvePort(const FGHActorIntent& Intent, EGHPortAction Ac
     const auto Result = Live.PlanSettlement(Candidate, -Price, Delta, Balance);
     if (Result == EGHResult::Funds) return ClientResult(Intent, INVTEXT("余额不足。"));
     if (Result != EGHResult::Success) return ClientResult(Intent, INVTEXT("请检查材料、背包容量和工单预留。"));
-    if (Action == A::BuildGate && !Host->PrepareGateTarget(PC->AuthenticatedSlot(), Target))
-        return ClientResult(Intent, INVTEXT("目标公共星港未就绪，未扣费。"));
     Next.SettleBalance(Balance, PC->Session->PlayedMs());
-    if (Site)
+    if (Action == A::BuildGate || Action == A::RemoveGate)
     {
-        // 开星可能触发同步回调，不能用换控前的快照覆盖新业务。
-        if (!AtPort(Intent, true) || PC->AssetVersion() != Assets)
-            return ClientResult(Intent, INVTEXT("角色或资产已变化，未扣费。"));
-        // 先提交之前的地表改动。新产权与建造扣料在同一事务内写入，失败不发布。
-        if (!PC->SaveCharacter()) return ClientResult(Intent, INVTEXT("家园保存失败。"));
-        // 开星和保存期间可能跨过租约到期时刻，不能用旧产权覆盖封存。
-        if (!GH::Home::Allowed(*PC, EGHHomeRight::Manage) || Site->Revision != Deed ||
-            !Intent.Resolve(PC) || PC->AssetVersion() != Assets)
-            return ClientResult(Intent, INVTEXT("家园产权已变化，未扣费。"));
+        // 开星、保存都会运行回调，重新取槽位和产权，不能跨回调沿用容器中的指针。
+        const auto Recheck = [&]() -> GH::Home::FDeed*
+        {
+            Slot = ActiveSlot();
+            if (!Slot || Slot->Current != Changed.Id || PC->AssetVersion() != Assets ||
+                !GH::Home::Allowed(*PC, EGHHomeRight::Manage)) return nullptr;
+            auto* Site = FindSite();
+            return Site && Site->Revision == Deed ? Site : nullptr;
+        };
+        if (Action == A::BuildGate && !Host->PrepareGateTarget(Id, Target))
+            return ClientResult(Intent, INVTEXT("目标公共星港未就绪，未扣费。"));
+        if (!Recheck() || !PC->SaveCharacter()) return ClientResult(Intent, INVTEXT("家园状态已变化或保存失败。"));
+        auto* Site = Recheck();
+        if (!Site) return ClientResult(Intent, INVTEXT("家园产权已变化，未扣费。"));
         auto Record = Slot->Capture(*PC->Session, Candidate, PC->Inventory->Ammunition(), Next);
-        if (!GH::Home::Save.Execute(Host->Seed, PC->AuthenticatedSlot(), Record, GH::Home::FCommit{Changed}))
+        if (!GH::Home::Save.IsBound() || !GH::Home::Save.Execute(Host->Seed, Id, Record, GH::Home::FCommit{Changed}))
             return ClientResult(Intent, INVTEXT("虫洞保存失败，未扣费。"));
         *Site = MoveTemp(Changed);
-        PC->PublishSettlement(MoveTemp(Record));
+        if (Authority.BoundSession()) PC->PublishSettlement(MoveTemp(Record));
         Host->RefreshHomes();
     }
     else
     {
-        if (!PC->WriteCharacter(Candidate, Next, true)) return ClientResult(Intent, INVTEXT("星港保存失败，未扣费。"));
-        PC->PublishSettlement(MoveTemp(Candidate), Next);
+        if (!Authority.Player() || PC->AssetVersion() != Assets || !PC->WriteCharacter(Candidate, Next, true))
+            return ClientResult(Intent, INVTEXT("星港保存失败，未扣费。"));
+        if (Authority.BoundSession()) PC->PublishSettlement(MoveTemp(Candidate), Next);
     }
     ClientResult(Intent, INVTEXT("星港操作已完成。"));
 }

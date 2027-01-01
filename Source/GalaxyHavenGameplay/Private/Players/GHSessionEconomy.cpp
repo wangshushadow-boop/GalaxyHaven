@@ -1,4 +1,5 @@
 #include "Players/GHCharacterRecord.h"
+#include "Action/GHActorIntent.h"
 #include "Galaxy/GHServerTime.h"
 #include "Galaxy/GHPlayerIdentity.h"
 #include "Home/GHHome.h"
@@ -15,17 +16,20 @@ void UGHPlayerSession::PublishSettlement(const FGHJournal& Saved)
     Journal.Revision = Saved.Revision;
 }
 
-bool UGHPlayerSession::BurnFuel(int32 Amount)
+bool UGHPlayerSession::BurnFuel(const FGHActorAuthority& Authority)
 {
-    if (!bBound || GetNetMode() != NM_DedicatedServer || !FGHCharacterRecord::Write.IsBound() || !Journal.CanAdvance() ||
-        !Journal.Ship.bOwned || Amount <= 0 || Amount > Journal.Ship.Fuel) return false;
+    if (Authority.BoundSession() != this || !Authority.Player() || GetNetMode() != NM_DedicatedServer ||
+        !FGHCharacterRecord::Write.IsBound() || !Journal.CanAdvance() || !Journal.Ship.bOwned || Journal.Ship.Fuel <= 0)
+        return false;
     const auto* Inventory = GetOwner()->FindComponentByClass<UGHInventoryComponent>();
     auto Next = Journal;
-    Next.Ship.Fuel -= Amount;
+    --Next.Ship.Fuel;
     ++Next.Revision;
     if (!Inventory || !GH::Players::SaveCandidate(GetOwner(), Inventory->GetSnapshot(), Next)) return false;
+    // 持久化成功后，账本只属于原会话。起飞和续航另要求原角色仍有效。
+    if (!Authority.BoundSession()) return false;
     PublishSettlement(Next);
-    return true;
+    return Authority.Player() != nullptr;
 }
 
 // 仅换掉已提交的待领物资。保留本地尚未发奖的战斗凭据与去重序号。
@@ -38,10 +42,11 @@ void UGHPlayerSession::PublishRewards(FGHCharacterRecord& Saved)
 }
 
 // 同一时刻先用旧库存结清到期批次，再存取，最后才允许新原料或腾出的空间触发复工。
-EGHResult UGHPlayerSession::CommitTransfer(UGHInventoryComponent& Inventory,
+EGHResult UGHPlayerSession::CommitTransfer(UGHInventoryComponent& Inventory, const FGHActorAuthority& Author,
     TFunctionRef<EGHResult(FGHInventorySnapshot&)> Transfer)
 {
-    if (!bBound || GetNetMode() != NM_DedicatedServer || Inventory.GetOwner() != GetOwner()) return EGHResult::NotReady;
+    if (Author.BoundSession() != this || GetNetMode() != NM_DedicatedServer || Inventory.GetOwner() != GetOwner())
+        return EGHResult::NotReady;
     const int64 Now = GH::Time::Now();
     if (!GH::Home::Allowed(*GetOwner(), EGHHomeRight::Manage, Now)) return EGHResult::Blocked;
     const auto& Current = Inventory.GetSnapshot();
@@ -69,7 +74,7 @@ EGHResult UGHPlayerSession::CommitTransfer(UGHInventoryComponent& Inventory,
             InventoryChanged();
         }
         bFarmRetry = false;
-    });
+    }, GH::Inventory::EGrant::Materials, nullptr, [&]{ return GH::Home::AuthorizedPlayer(Author, EGHHomeRight::Manage) != nullptr; });
 }
 
 // 租期检查、批次推进和流水记录使用同一时刻。零表示没有经营权限。

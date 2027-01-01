@@ -5,6 +5,7 @@
 #include "GHJourneyTest.h"
 #include "Tests/AutomationCommon.h"
 #include "Tests/GHCampTest.h"
+#include "Quest/GHQuestCatalog.h"
 #include "UI/Journey/GHCampWidgets.h"
 
 namespace GH::JourneyTests
@@ -29,6 +30,7 @@ namespace GH::JourneyTests
 
             constexpr int32 Freight = 5011, Apprentice = 5014, Carpenter = 5015;
             const auto& Here = Game->GetChart().Generation.PlanetId;
+            const Camp::FVisit Visit{Journey, FGHActorIntent(*Pawn)};
             const auto& Sites = Game->Planet().Terrain()->Landmarks();
             const int32 Wood = Stock.Quantity(Inventory::Wood), Planks = Stock.Quantity(Inventory::Plank);
             const auto& Shipment = Log.Quest.Get(Freight);
@@ -43,7 +45,15 @@ namespace GH::JourneyTests
             };
             const auto Click = [&](int32 Id, int32 Next)
             {
-                if (!Camp::ClickQuest(Camp::Entries(Journey, Action::Accept), Id)) return Fail(TEXT("委托入口未开放"));
+                const auto& Catalog = Game->Catalogs().Quests();
+                if (const auto* Offer = Catalog.Find(Id))
+                {
+                    auto Old = Visit;
+                    ++Old.Actor.Life;
+                    if (!Camp::RejectsStaleClick(Camp::QuestRow(Old, *Offer, Catalog.Version), Camp::QuestTag(Id), *Journey))
+                        return Fail(TEXT("复活后旧委托仍能接取或交单"));
+                }
+                if (!Camp::ClickQuest(Camp::Entries(Visit, Action::Accept), Id)) return Fail(TEXT("委托入口未开放"));
                 return Wait(*Journey, Journey->LastRequest().Id, Next);
             };
 
@@ -85,7 +95,7 @@ namespace GH::JourneyTests
             case 8: case 17: return Resend(*Journey, Journey->LastRequest(), Step + 1, EExpect::Replay);
             case 9: return Wait(*Journey, Journey->SendDefinition(Action::Accept, Freight), 10, EExpect::Refusal);
             case 10: case 13:
-                if (Camp::ClickQuest(Camp::Entries(Journey, Action::Accept), Freight)) return Fail(TEXT("异地交货按钮可用"));
+                if (Camp::ClickQuest(Camp::Entries(Visit, Action::Accept), Freight)) return Fail(TEXT("异地交货按钮可用"));
                 return Wait(*Journey, Journey->SendDefinition(Action::TurnIn, Freight), Step + 1, EExpect::Blocked);
             case 11: return Fly(TEXT("C"));
             case 14: return Fly(TEXT("B1"));

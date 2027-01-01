@@ -13,6 +13,7 @@
 #include "Galaxy/GHTransit.h"
 #include "GHPlayerSession.generated.h"
 
+struct FGHActorAuthority;
 struct FGHInventoryReservation;
 struct FGHInventorySnapshot;
 struct FGHCharacterRecord;
@@ -78,7 +79,7 @@ public:
     bool CommitReward(const FGHRewardQueue::FDefeat& Event, const TOptional<FGHRewardDrop>& Drop);
 
     // 仅在专服完成校验和规划后提交。一次操作只发布一次版本。
-    bool BurnFuel(int32 Amount);
+    bool BurnFuel(const FGHActorAuthority& Authority);
     void CommitWallet(const FGHWallet& Wallet);
     void PublishSettlement(const FGHJournal& Saved);
     void PublishRewards(FGHCharacterRecord& Saved);
@@ -110,7 +111,8 @@ private:
     void AdvanceFarm(UGHInventoryComponent& Inventory, bool bStockChanged);
     int64 AuthorizedFarmTime(const UGHInventoryComponent& Inventory) const;
     FString ApplyFarm(UGHInventoryComponent& Inventory, TOptional<EGHFarmAction> Action, int64 Now);
-    EGHResult CommitTransfer(UGHInventoryComponent& Inventory, TFunctionRef<EGHResult(FGHInventorySnapshot&)> Transfer);
+    EGHResult CommitTransfer(UGHInventoryComponent& Inventory, const FGHActorAuthority& Author,
+        TFunctionRef<EGHResult(FGHInventorySnapshot&)> Transfer);
     EGHResult CommitHarvest(const FGHInventorySnapshot& Before, const FGHInventorySnapshot& Next);
     double JoinedAt = 0.;
     uint32 Binding = 0;

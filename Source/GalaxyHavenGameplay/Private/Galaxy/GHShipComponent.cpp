@@ -34,14 +34,15 @@ void UGHShipComponent::ClientNotice_Implementation(const FGHActorIntent& Intent,
 
 void UGHShipComponent::ServerPilot_Implementation(const FGHActorIntent& Intent, bool bLaunch, int32 Revision)
 {
-    auto* Pilot = Intent.Resolve(GetOwner());
-    if (GetNetMode() != NM_DedicatedServer || !Pilot || Pilot->IsPiloting() == bLaunch) return;
     auto* Session = GetOwner()->FindComponentByClass<UGHPlayerSession>();
-    if (!Session || !Session->IsBound()) return;
+    if (!Session || GetNetMode() != NM_DedicatedServer) return;
+    const FGHActorAuthority Authority(Intent, *Session);
+    auto* Pilot = Authority.Player();
+    if (!Pilot || Pilot->IsPiloting() == bLaunch) return;
     if (!bLaunch)
     {
         // 允许本次航程中因扣油过期的日志，拒绝上一次起飞的迟到请求。
-        if (Revision >= LaunchRevision && Revision <= Session->State().Revision)
+        if (Authority == Flight && Revision >= LaunchRevision && Revision <= Session->State().Revision)
             Pilot->SetShipPhase(EGHShipPhase::Landing);
         return;
     }
@@ -64,25 +65,36 @@ void UGHShipComponent::ServerPilot_Implementation(const FGHActorIntent& Intent, 
         return ClientNotice(Intent, INVTEXT("上方空间不足，无法起飞"));
 
     // 先持久化下一段航程的燃油。悬停、没有移动包也按同一专服时钟计费。
-    if (!Intent.Resolve(GetOwner()) || Revision != Session->State().Revision) return;
-    if (!Session->BurnFuel(1)) return ClientNotice(Intent, INVTEXT("燃油结算失败，未起飞"));
-    if (!Intent.Resolve(GetOwner())) return;
+    if (!Authority.Player() || Revision != Session->State().Revision) return;
+    if (!Session->BurnFuel(Authority))
+    {
+        if (Authority.Player()) ClientNotice(Intent, INVTEXT("燃油结算失败，未起飞"));
+        return;
+    }
+    Flight = Authority;
     LaunchRevision = Session->State().Revision;
     Pilot->SetShipPhase(EGHShipPhase::Flying);
-    const auto Renew = FTimerDelegate::CreateUObject(this, &ThisClass::ContinueFlight, Intent);
+    if (!Intent.Resolve(GetOwner()) || Pilot->ShipPhase != EGHShipPhase::Flying) return;
+    const auto Renew = FTimerDelegate::CreateUObject(this, &ThisClass::ContinueFlight, Flight, LaunchRevision);
     GetWorld()->GetTimerManager().SetTimer(Pilot->ShipTimer, Renew, 10.f, true);
 }
 
-void UGHShipComponent::ContinueFlight(FGHActorIntent Intent)
+void UGHShipComponent::ContinueFlight(FGHActorAuthority Authority, int32 Revision)
 {
-    auto* Pilot = Intent.Resolve(GetOwner());
-    if (!Pilot || Pilot->ShipPhase != EGHShipPhase::Flying) return;
-    auto* Session = GetOwner()->FindComponentByClass<UGHPlayerSession>();
-    if (Pilot->Health() > 0 && Pilot->GetCharacterMovement()->IsFlying() &&
-        GH::Home::Allowed(*Pilot, EGHHomeRight::Visit) && Session && Intent.Resolve(GetOwner()) && Session->BurnFuel(1)) return;
-    if (!Intent.Resolve(GetOwner())) return;
+    // 换绑后只允许结束原航程，不能从新会话扣油，也不能迫降后续航程。
+    const auto Active = [&]
+    {
+        auto* Pawn = Authority.Actor.Resolve(GetOwner());
+        return Pawn && Pawn->ShipPhase == EGHShipPhase::Flying && Authority == Flight && Revision == LaunchRevision ? Pawn : nullptr;
+    };
+    auto* Pilot = Active();
+    if (!Pilot) return;
+    auto* Session = Authority.BoundSession();
+    if (Session && Pilot->Health() > 0 && Pilot->GetCharacterMovement()->IsFlying() &&
+        GH::Home::Allowed(*Pilot, EGHHomeRight::Visit) && Session->BurnFuel(Authority)) return;
+    if (!Active()) return;
     Pilot->SetShipPhase(EGHShipPhase::Landing);
-    ClientNotice(Intent, INVTEXT("燃油不足或无法续航，正在自动降落"));
+    if (Authority.Player()) ClientNotice(Authority.Actor, INVTEXT("燃油不足或无法续航，正在自动降落"));
 }
 
 void AGHPlanetCharacter::SetShipPhase(EGHShipPhase Next)

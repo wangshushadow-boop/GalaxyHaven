@@ -6,7 +6,7 @@
 
 class AGHPlanetCharacter;
 class AGHTrainingBeast;
-struct FGHCombatSource;
+struct FGHActorAuthority;
 
 // Encounter 标识单只怪物的生命。Serial 是同一来源内所有受益者共享的击败序号。
 struct FDefeatEvent
@@ -26,13 +26,13 @@ struct FDefeatEligibility
 class FGHQuestRewards
 {
 public:
-    static void Defeated(AGHTrainingBeast& Beast, const TArray<FGHCombatSource>& Players);
+    static void Defeated(AGHTrainingBeast& Beast, const TArray<FGHActorAuthority>& Players);
     static void Retry(UGHPlayerSession& Session);
 
 private:
     friend class FGHQuestRewardsTest;
     friend class FGHFieldHunt;
-    static AGHPlanetCharacter* FindRecipient(const FGHCombatSource& Source, const UWorld* World);
+    static AGHPlanetCharacter* FindRecipient(const FGHActorAuthority& Source, const UWorld* World);
     static bool Settle(UGHPlayerSession& Session, const FGHLootCatalog& Loot, EGHMonsterSite Site);
     static bool GrantDefeat(UGHPlayerSession& Session, const FGHMonsterCatalog& Monsters, const FGHLootCatalog& Loot,
         const FDefeatEvent& Event, int32 PlayerId, FDefeatEligibility Eligibility, uint64 Seed);

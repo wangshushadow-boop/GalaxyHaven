@@ -21,23 +21,24 @@ namespace GH::Camp
     FString Distance(const AGHPlanetCharacter& Character, const AGHFieldStation& Station);
 
     FString MonsterName(const UWorld* World, int32 Id);
-    TSharedRef<SWidget> Entries(TWeakObjectPtr<UGHJourney> Journal, EGHAction Command, TSharedPtr<FWorkPreview> Preview = {});
-    void AddWorkOrders(SVerticalBox& Rows, TWeakObjectPtr<UGHJourney> Journal);
+    TSharedRef<SWidget> Entries(const FVisit& Visit, EGHAction Command, TSharedPtr<FWorkPreview> Preview = {});
+    void AddWorkOrders(SVerticalBox& Rows, const FVisit& Visit);
     TSharedRef<SWidget> EntryButton(const FEntryAction& Entry, const FText& Text, TAttribute<FText> Tip,
         TFunction<bool()> Enabled, TFunction<void()> Submit);
+    FName PageTag(EGHAction Command, int32 Step);
     FName DefinitionTag(EGHAction Command, int32 Id);
     FName EquipmentTag(int32 Id);
     TSharedRef<SWidget> OfferRow(FEntryAction Choice, const FGHOffer& Entry,
         const TOptional<Inventory::FAmounts>& Held, TSharedPtr<FWorkPreview> Preview);
-    TSharedRef<SWidget> CommercePanel(TWeakObjectPtr<UGHCommerceComponent> Trade, bool bHome);
-    TSharedRef<SWidget> StockBench(TWeakObjectPtr<UGHJourney> Journal, TWeakObjectPtr<UGHInventoryComponent> Bag);
+    TSharedRef<SWidget> CommercePanel(TWeakObjectPtr<UGHCommerceComponent> Trade, const FGHActorIntent& Actor, bool bHome);
+    TSharedRef<SWidget> StockBench(const FVisit& Visit, TWeakObjectPtr<UGHInventoryComponent> Bag);
     FText Vitals(const AGHPlanetCharacter& Character, const FGHJournal& Journal, bool bCompact = false);
     FString UnlockHint(const UGHJourney& Journal, int32 RequiredQuest);
     FName SkillTag(EGHAction Command, int32 Id);
-    TSharedRef<SWidget> SkillRow(TWeakObjectPtr<UGHJourney> Owner, const FGHSkillDefinition& Skill, int32 Version);
+    TSharedRef<SWidget> SkillRow(const FVisit& Visit, const FGHSkillDefinition& Skill, int32 Version);
     FName QuestTag(int32 Id);
     FText QuestAction(EGHAction Command, const UGHJourney& Journal, int32 Id);
     FText QuestSummary(TWeakObjectPtr<UGHJourney> Owner);
     FText EncounterHint(TWeakObjectPtr<UGHJourney> Owner);
-    TSharedRef<SWidget> QuestRow(TWeakObjectPtr<UGHJourney> Owner, const FGHQuestDefinition& Offer, int32 Version);
+    TSharedRef<SWidget> QuestRow(const FVisit& Visit, const FGHQuestDefinition& Offer, int32 Version);
 }

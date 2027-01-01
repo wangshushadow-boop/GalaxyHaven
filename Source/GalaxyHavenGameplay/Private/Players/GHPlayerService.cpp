@@ -13,25 +13,25 @@ FGHAssetVersion AGHInventoryPlayerController::AssetVersion() const
     return {Session->State(), Inventory->GetSnapshot()};
 }
 
-const AGHPlanetCharacter* AGHInventoryPlayerController::ResolveOperator(const FGHActorIntent& Actor) const
+const AGHPlanetCharacter* AGHInventoryPlayerController::ResolveOperator(const FGHActorAuthority& Authority) const
 {
-    const auto* Walker = Actor.Resolve(this);
+    const auto* Walker = Authority.Player();
+    if (!Walker || Authority.Session.Get() != Session.Get() || bWriteFailed || Walker->Health() <= 0) return nullptr;
     const auto* Travel = FindComponentByClass<UGHPlanetTravel>();
-    return Session->IsBound() && !bWriteFailed && Travel && !Travel->IsBoarding() &&
-        Walker && Walker->Health() > 0 ? Walker : nullptr;
+    return Travel && !Travel->IsBoarding() ? Walker : nullptr;
 }
 
-bool AGHInventoryPlayerController::AtService(const FGHActorIntent& Actor) const
+bool AGHInventoryPlayerController::AtService(const FGHActorAuthority& Authority) const
 {
-    const auto* Walker = ResolveOperator(Actor);
+    const auto* Walker = ResolveOperator(Authority);
     if (!Walker) return false;
     const auto* Station = AGHFieldStation::StationAt(*GetWorld(), EGHStationSite::Service);
     return IsValid(Station) && Station == Session->State().Camp.Get() && Station->InReach(*Walker);
 }
 
 // 刷新服务站只读面板不要求资产版本和动作空闲。
-bool AGHInventoryPlayerController::CanCommitService(const FGHActorIntent& Actor, FGHAssetVersion Expected) const
+bool AGHInventoryPlayerController::CanCommitService(const FGHActorAuthority& Authority, FGHAssetVersion Expected) const
 {
-    const auto* Walker = Actor.Resolve(this);
+    const auto* Walker = ResolveOperator(Authority);
     return Walker && Expected == AssetVersion() && Walker->Actions().Allows(EGHMotion::Interact);
 }

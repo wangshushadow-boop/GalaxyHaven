@@ -31,6 +31,7 @@
 #include "Serialization/MemoryReader.h"
 #include "Serialization/MemoryWriter.h"
 #include "Planet/GHPlanetCharacter.h"
+#include "Players/GHPlayerSession.h"
 #include "Building/GHBuildingSync.h"
 #include "Planet/GHHomeLayout.h"
 #include "Planet/GHLandform.h"
@@ -101,7 +102,8 @@ namespace GH::Building
             FAmounts Delta{};
             Delta[Stone] = Count;
             FText Error;
-            return Bag.ApplyMaterials(Delta,Stock.Revision,Error);
+            const auto Author = FGHActorAuthority::From(Bag.GetOwner());
+            return Bag.ApplyMaterials(Delta, Stock.Revision, Error, EGrant::Materials, [&]{ return Author.Player() != nullptr; });
         };
         const int32 First = Layout.FreeSlot();
         if (!Test.TestTrue(TEXT("准备一堆满额原石"), First != INDEX_NONE && !Stock.Quantity(Stone) && AddStone(Limit))) return false;
@@ -133,6 +135,15 @@ namespace GH::Building
         };
         const FGHActorIntent Original(*Pawn);
         if (!Test.TestTrue(TEXT("丢包生成中重控同一角色，撤销实体"), InterruptDrop(Rebind) && !Original.Matches(*Pawn))) return false;
+        const FGHActorAuthority Author(*Pawn);
+        if (!Test.TestTrue(TEXT("丢包生成时同角色重新绑定会话，撤销实体且不扣包裹"),
+            InterruptDrop([&]
+            {
+                auto* Session = Author.BoundSession();
+                FGHSessionSnapshot Saved;
+                Session->ReleasePlayer(Saved);
+                Session->RestorePlayer(MoveTemp(Saved));
+            }) && Author.Actor.Resolve(Controller) == Pawn && !Author.Player())) return false;
         Bag.ServerDrop(Original, Middle, 2, Before, true);
         if (!Test.TestTrue(TEXT("旧丢弃请求不能扣料"), Layout.Version == Before && Stock.Quantity(Stone) == Limit)) return false;
         if (!Test.TestTrue(TEXT("延迟生成时布局改变，撤销包裹且保留移堆结果"),
@@ -188,9 +199,11 @@ namespace GH::Building
         const double Damage = Tuning->Baseline(EGHParam::ShotDamage);
         ON_SCOPE_EXIT { Tuning->SetBaseline(EGHParam::ShotDamage, Damage); };
         Tuning->SetBaseline(EGHParam::ShotDamage, Block::MaxHP(Target.Spec.Material, World) + Block::DamageReduction(Target.Spec.Material));
-        for (bool bShoot : {false, true})
+        enum class EInterrupt { Repossess, Rebind, Replace };
+        for (auto Mode : {EInterrupt::Repossess, EInterrupt::Rebind, EInterrupt::Replace})
         {
-            const FGHActorIntent Original(*Pawn);
+            const bool bShoot = Mode != EInterrupt::Repossess;
+            const FGHActorAuthority Original(*Pawn);
             FGHBuildRequest Request;
             FPiece Preview;
             auto& Build = Pawn->Construction();
@@ -198,26 +211,36 @@ namespace GH::Building
             const auto Status = bShoot ? Build.PreviewBlock(Eye, Aim, Block::ETool::Shoot, Preview, Request) :
                 Build.PreviewDismantle(Eye, Aim, Preview, Request);
             if (!Test.TestTrue(TEXT("命中承重地脚"), Status == EPlacement::Ready && Request.TargetId == Target.Id)) return false;
-            auto* Next = bShoot ? &Peer : Owner;
+            auto* Next = Mode == EInterrupt::Replace ? &Peer : Owner;
             TWeakObjectPtr<AActor> Pending;
             const auto Hook = World->AddOnActorPreSpawnInitialization(FOnActorSpawned::FDelegate::CreateLambda(
                 [&](AActor* Actor)
                 {
                     if (!Actor->IsA<AGHBuildingDebris>() || !Pending.IsExplicitlyNull()) return;
                     Pending = Actor;
+                    if (Mode == EInterrupt::Rebind)
+                    {
+                        auto* Session = Owner->FindComponentByClass<UGHPlayerSession>();
+                        FGHSessionSnapshot Saved;
+                        Session->ReleasePlayer(Saved);
+                        Session->RestorePlayer(MoveTemp(Saved));
+                        return;
+                    }
                     Owner->UnPossess();
                     Next->Possess(Pawn);
                 }));
             int32 Piece = 0;
-            const auto Result = UGHConstructionComponent::BuildAuthority.Execute(*Pawn, Request, Piece);
+            const auto Result = UGHConstructionComponent::BuildAuthority.Execute(Original, Request, Piece);
             World->RemoveOnActorPreSpawnInitialization(Hook);
             const bool bRolledBack = Result && *Result == EPlacement::Stale && !Piece && !Pending.IsExplicitlyNull() &&
-                !Pending.IsValid() && !Original.Matches(*Pawn) && Next->GetPawn() == Pawn &&
+                !Pending.IsValid() && !Original.Player() && Next->GetPawn() == Pawn &&
+                Original.Actor.Matches(*Pawn) == (Mode == EInterrupt::Rebind) &&
                 Buildings.Revision() == Revision && Buildings.Pieces()[Index].Body == Target.Body && Target.Body.IsValid() &&
                 FGHInventorySnapshot::StaticStruct()->CompareScriptStruct(&Before, &Bag.GetSnapshot(), 0);
             const bool bReady = !bShoot || EquipGun();
-            if (bShoot) Owner->Possess(Pawn);
-            if (!Test.TestTrue(bShoot ? TEXT("击毁中换人撤销残件，新操作者不继承冷却") :
+            if (Next != Owner) Owner->Possess(Pawn);
+            if (!Test.TestTrue(Mode == EInterrupt::Rebind ? TEXT("击毁时仅重绑会话也撤销残件和冷却") :
+                bShoot ? TEXT("击毁中换人撤销残件，新操作者不继承冷却") :
                 TEXT("拆除中同人重控不返料、不发布残件"), bRolledBack && bReady)) return false;
         }
         return true;
@@ -238,6 +261,7 @@ namespace GH::Building
         auto* Second = Peer->FindComponentByClass<UGHInventoryComponent>();
         if (!Test.TestNotNull(TEXT("第二名玩家背包"),Second)) return false;
         Second->RestorePlayer({});
+        Peer->FindComponentByClass<UGHPlayerSession>()->RestorePlayer({});
         const auto A = First.GetSnapshot(), B = Second->GetSnapshot();
         auto& Buildings = State.Planet().Structures();
         const int32 Revision = Buildings.Revision();
@@ -252,6 +276,8 @@ namespace GH::Building
         const FGHActorIntent Guest(*Other);
         if (!Test.TestTrue(TEXT("换控后双方各自有有效授权"), Builder.Resolve(First.GetOwner()) &&
             Guest.Resolve(Peer) && !Old.Resolve(First.GetOwner()))) return false;
+        const auto PayFirst = [&]{ return Builder.Resolve(First.GetOwner()) != nullptr; };
+        const auto PaySecond = [&]{ return Guest.Resolve(Peer) != nullptr; };
         const auto Remove = [&](TFunctionRef<bool()> Charge)
         {
             return Buildings.Dismantle(Target, Charge) == EPlacement::Ready;
@@ -275,17 +301,17 @@ namespace GH::Building
         if (!Test.TestTrue(TEXT("两名玩家预留返料，尚未写回库存"),
             First.PrepareConstruction(Quote,&Payment) == EChange::Success &&
             Second->PrepareConstruction(Quote,&Pending) == EChange::Success &&
-            !Second->CommitConstruction(MoveTemp(Payment), Guest) &&
-            !First.CommitConstruction(MoveTemp(Payment), Old) &&
+            !Second->CommitConstruction(MoveTemp(Payment), PaySecond) &&
+            !First.CommitConstruction(MoveTemp(Payment), [&]{ return Old.Resolve(First.GetOwner()) != nullptr; }) &&
             First.GetSnapshot().Revision == A.Revision && Second->GetSnapshot().Revision == B.Revision)) return false;
         if (!Test.TestTrue(TEXT("首个请求拆下原件并只结算一次"),
-            Remove([&]{ return First.CommitConstruction(MoveTemp(Payment), Builder); }) &&
+            Remove([&]{ return First.CommitConstruction(MoveTemp(Payment), PayFirst); }) &&
             State.Planet().Structures().Revision() == Revision+1 && State.Planet().Structures().Pieces()[Index].bRemoved &&
             First.GetSnapshot().Revision == A.Revision+1 && First.GetSnapshot().Stock == A.Stock &&
             First.GetSnapshot().Quantity(Stone) == A.Quantity(Stone)+1)) return false;
         int32 Attempts = 0;
         if (!Test.TestTrue(TEXT("另一名玩家的在途请求和首名重放都不能再次返料"),
-            !Remove([&]{ ++Attempts; return Second->CommitConstruction(MoveTemp(Pending), Guest); }) &&
+            !Remove([&]{ ++Attempts; return Second->CommitConstruction(MoveTemp(Pending), PaySecond); }) &&
             !Remove([&]{ ++Attempts; return false; }) &&
             !Attempts && State.Planet().Structures().Revision() == Revision+1 && First.GetSnapshot().Revision == A.Revision+1 &&
             FGHInventorySnapshot::StaticStruct()->CompareScriptStruct(&Second->GetSnapshot(),&B,0))) return false;
@@ -293,7 +319,7 @@ namespace GH::Building
         const auto Original = B.Layout.Materials();
         if (!Test.TestTrue(TEXT("仅改格位也使旧返料候选失效"),
             Second->GetSnapshot().Layout.Version == B.Layout.Version+1 &&
-            !Second->CommitConstruction(MoveTemp(Pending), Guest) &&
+            !Second->CommitConstruction(MoveTemp(Pending), PaySecond) &&
             Second->GetSnapshot().Revision == B.Revision && Original &&
             Second->GetSnapshot().Layout.Materials() == Original)) return false;
         UE_LOG(LogTemp,Display,TEXT("ServerStockDismantle OK full=0 players=2 success=1 stones=1 replay=0"));
@@ -397,7 +423,7 @@ namespace GH::Building
                 Bag.GetSnapshot().StockCount(2,EGHShape::Cube)==Before)) return false;
             if (!bCommit) return true;
             int32 First = 0;
-            const auto Receipt = UGHConstructionComponent::BuildAuthority.Execute(Pawn,Actual,First);
+            const auto Receipt = UGHConstructionComponent::BuildAuthority.Execute(FGHActorAuthority(Pawn), Actual, First);
             if (!Test.TestTrue(TEXT("专服只为成功落位的方材结算"),Receipt && *Receipt==EPlacement::Ready && First>0 &&
                 State.Planet().Structures().Revision()==Revision+1 && State.Planet().Structures().Pieces().Num()==Size+Added &&
                 Bag.GetSnapshot().Revision==InventoryVersion+1 &&
@@ -466,7 +492,7 @@ namespace GH::Building
             State.Planet().Structures().Pieces().Num()==Start && State.Planet().Structures().Revision()==Version &&
             Bag.GetSnapshot().Revision==StockRevision && Bag.GetSnapshot().StockCount(2,EGHShape::Rod4)==2)) return false;
         int32 First = 0;
-        const auto Placed = UGHConstructionComponent::BuildAuthority.Execute(Pawn,Actual,First);
+        const auto Placed = UGHConstructionComponent::BuildAuthority.Execute(FGHActorAuthority(Pawn), Actual, First);
         if (!Test.TestTrue(TEXT("正常施工只发布一次，按两根实扣"),
             Placed && *Placed==EPlacement::Ready &&
             First==Plan.Added[0].Id && State.Planet().Structures().Revision()==Version+1 &&
@@ -474,7 +500,7 @@ namespace GH::Building
             Bag.GetSnapshot().StockCount(2,EGHShape::Rod4)==0)) return false;
         const auto& Parts = State.Planet().Structures().Pieces();
         int32 Replay = 0;
-        const auto Repeated = UGHConstructionComponent::BuildAuthority.Execute(Pawn,Actual,Replay);
+        const auto Repeated = UGHConstructionComponent::BuildAuthority.Execute(FGHActorAuthority(Pawn), Actual, Replay);
         if (!Test.TestTrue(TEXT("重放施工请求不能再扣费或创建残件"),
             Repeated && *Repeated!=EPlacement::Ready &&
             !Replay && State.Planet().Structures().Revision()==Version+1 && Bag.GetSnapshot().Revision==StockRevision+1 &&
@@ -960,7 +986,7 @@ bool FGHHomeSceneTest::RunTest(const FString&)
             const auto Edit = [&](ETool ToolType, FVector Origin, FVector Direction, const FVector* Expected = nullptr)
             {
                 FText Feedback;
-                return Brush.Execute(Walker->TerrainTool(), ToolType, Origin, Direction, Expected, Feedback);
+                return Brush.Execute(FGHActorAuthority(*Walker), ToolType, Origin, Direction, Expected, Feedback);
             };
             TestTrue(TEXT("远端伪造视点无效"), !Edit(ETool::Dig, Eye + Up * 3000, Aim));
             if (TestTrue(TEXT("服务端独立命中地表"), Walker->TerrainTool().TraceBrush(ETool::Dig, Eye, Aim, Before) == GH::Interaction::ESiteResult::Ready))
@@ -1021,7 +1047,7 @@ bool FGHHomeSceneTest::RunTest(const FString&)
             if (!TestTrue(TEXT("权威入口已注册"), Authority.IsBound())) return true;
             const auto Build = [&](const FGHBuildRequest& Request, int32& PieceId)
             {
-                const auto Decision = Authority.Execute(*Walker, Request, PieceId);
+                const auto Decision = Authority.Execute(FGHActorAuthority(*Walker), Request, PieceId);
                 TestTrue(TEXT("施工应返回明确裁决"), Decision.IsSet());
                 return Decision ? *Decision : EPlacement::Invalid;
             };
@@ -1091,6 +1117,23 @@ bool FGHHomeSceneTest::RunTest(const FString&)
                         Remains.IsEmpty() && State->Planet().Structures().HomePieces.IsEmpty() && State->Planet().Structures().BuildRevision==Baseline &&
                         Bag->GetSnapshot().Revision==BagVersion && Bag->GetSnapshot().StockCount(1,EGHShape::Cube)==Initial+2)) return true;
                 }
+                // 测试星没有正式家园的授权。仅在查询预留时启用正式规则，验证暂存结束后仍会复查。
+                const auto Reservations = Bag->Reservations;
+                const auto Role = State->Planet().Role();
+                Bag->Reservations.BindLambda([&]
+                {
+                    State->Planet().SiteRole = EGHPlanetRole::Home;
+                    return FGHInventoryReservation{};
+                });
+                const auto Denied = Build(Quote, Id);
+                Bag->Reservations = Reservations;
+                const bool bChecked = State->Planet().Role() == EGHPlanetRole::Home;
+                State->Planet().SiteRole = Role;
+                TInlineComponentArray<UGHBuildingBox*> Remains;
+                Scene->GetComponents(Remains);
+                if (!TestTrue(TEXT("付款预留时失去建造权，不扣料且销毁已暂存碰撞"),
+                    bChecked && Denied == EPlacement::Stale && !Id && Remains.IsEmpty() &&
+                    State->Planet().Structures().Revision() == Baseline && Bag->GetSnapshot().Revision == BagVersion)) return true;
                 if (Build(Quote,Id)!=EPlacement::Ready) Id=0;
             }
             if (!TestTrue(TEXT("实扣一根且立即有碰撞"),Id && State->Planet().Structures().HomePieces.Num()==1 &&
@@ -1284,6 +1327,7 @@ bool FGHHomeSceneTest::RunTest(const FString&)
             {
                 GH::Planet::CheckPassage(*this, *State);
                 Visitor->FindComponentByClass<UGHInventoryComponent>()->RestorePlayer({});
+                Visitor->FindComponentByClass<UGHPlayerSession>()->RestorePlayer({});
                 auto* Walker = Reopened->Land(*Visitor);
                 if (TestNotNull(TEXT("重开后新玩家可以降落"), Walker))
                 {

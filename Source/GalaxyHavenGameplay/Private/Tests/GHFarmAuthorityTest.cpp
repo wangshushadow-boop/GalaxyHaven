@@ -15,6 +15,7 @@
 #include "Planet/GHGroundTransfer.h"
 #include "Planet/GHPlanetCatalog.h"
 #include "Planet/GHPlanetCharacter.h"
+#include "Planet/GHTerrainToolComponent.h"
 #include "Players/GHCharacterRecord.h"
 #include "Production/GHFarmRules.h"
 #include "Tests/AutomationCommon.h"
@@ -87,6 +88,31 @@ bool FGHFarmAuthorityTest::RunTest(const FString&)
                 }
                 return false;
             }
+            // 采集收益和地形共用同一次提交。预留期间的封存先于入包、任务进度和地表写入生效。
+            const auto& Planet = World->GetGameState<AGHGalaxyGameState>()->Planet();
+            auto* Deed = Host->Homes.Sites.FindByPredicate([&](const auto& Site){ return Site.Id == HomeId; });
+            const auto& Brush = UGHTerrainToolComponent::TestBrush;
+            if (!TestTrue(TEXT("可以在自有家园试挖"), Deed && !Deed->bSealPending && Brush.IsBound())) return true;
+            const auto Terrain = Planet.Revision(), Inventory = Stock.Revision, Journal = Log.Revision;
+            const auto Reservations = Bag->Reservations;
+            Bag->Reservations.BindLambda([&]
+            {
+                Deed->bSealPending = true;
+                return Log.PendingGrants();
+            });
+            const FVector Up = Pawn->GetActorUpVector();
+            const FVector Eye = Pawn->GetActorLocation() + Up * 45.;
+            const FVector Away = Pawn->GetActorLocation() - Planet.Frame().ToWorld(Planet.Terrain()->Landmarks().Plateau);
+            const FVector Aim = (FVector::VectorPlaneProject(Away, Up).GetSafeNormal() * 1.5 - Up).GetSafeNormal();
+            FText Feedback;
+            const bool bApplied = Brush.Execute(FGHActorAuthority(*Pawn), GH::Planet::ETool::Dig, Eye, Aim, nullptr, Feedback);
+            Bag->Reservations = Reservations;
+            const bool bSealed = Deed->bSealPending;
+            Deed->bSealPending = false;
+            if (!bApplied && !bSealed) return false; // 等待施工范围内的碰撞和网格就绪。
+            if (!TestTrue(TEXT("地形结算期间封存，原控制和库存仍有效也必须整笔撤销"),
+                !bApplied && bSealed && Before.Resolve(PC) == Pawn && Planet.Revision() == Terrain &&
+                Stock.Revision == Inventory && Log.Revision == Journal)) return true;
             Bag->ServerBuildChest(Before, Stock.Revision, Bag->ChestCost());
             auto Next = Stock;
             Next.Chest[GH::Inventory::Soil] = GH::Farm::BuildCost;
@@ -139,24 +165,24 @@ bool FGHFarmAuthorityTest::RunTest(const FString&)
                     {
                         auto* Walker = Current.Resolve(PC);
                         if (!TestNotNull(TEXT("当前角色仍在线"), Walker)) return false;
-                        const auto Rent = [&](const FGHActorIntent& Who, uint32 Binding)
+                        const auto Rent = [&](const FGHActorAuthority& Who)
                         {
-                            return Home->Resolve(Who, Binding, HomeId, EGHHomeAction::Rent, TEXT("Home"), Run->Deed, Run->Journal);
+                            return Home->Resolve(Who, HomeId, EGHHomeAction::Rent, TEXT("Home"), Run->Deed, Run->Journal);
                         };
-                        const uint32 Binding = Session->BindingId();
+                        const FGHActorAuthority Original(Current, *Session);
                         auto OldLife = Current, Missing = Current;
                         --OldLife.Life;
                         Missing.Source.Reset();
-                        TestFalse(TEXT("旧生命拒绝有回执"), Rent(OldLife, Binding).IsEmpty());
-                        TestFalse(TEXT("空角色拒绝有回执"), Rent(Missing, Binding).IsEmpty());
+                        TestFalse(TEXT("旧生命拒绝有回执"), Rent({OldLife, *Session}).IsEmpty());
+                        TestFalse(TEXT("空角色拒绝有回执"), Rent({Missing, *Session}).IsEmpty());
                         FGHSessionSnapshot Saved;
                         Session->ReleasePlayer(Saved);
                         Session->RestorePlayer(MoveTemp(Saved));
-                        TestFalse(TEXT("旧会话拒绝有回执"), Rent(Current, Binding).IsEmpty());
+                        TestFalse(TEXT("旧会话拒绝有回执"), Rent(Original).IsEmpty());
                         const auto* Deed = Host->Homes.Find(HomeId);
                         if (!TestTrue(TEXT("旧控制、旧生命、空角色与旧会话不能开星或扣款"),
                             !Host->Worlds.Contains(HomeId) && Deed && Deed->Revision == Run->Deed &&
-                            Session->BindingId() != Binding && Session->State().Revision == Run->Journal &&
+                            Session->BindingId() != Original.Binding && Session->State().Revision == Run->Journal &&
                             Session->State().Wallet.Balance == Run->Balance)) return false;
 
                         auto& Loaded = FCoreUObjectDelegates::PostLoadMapWithWorld;
@@ -169,7 +195,7 @@ bool FGHFarmAuthorityTest::RunTest(const FString&)
                             }
                         });
                         Home->BeginRequest(Current);
-                        const auto Denied = Rent(Current, Session->BindingId());
+                        const auto Denied = Rent({Current, *Session});
                         Loaded.Remove(Handle);
                         TestTrue(TEXT("开星中换控撤销临时世界，等待和提示同步失效"),
                             !Current.Resolve(PC) && Host->FailedHomes.Contains(HomeId) && !Denied.IsEmpty() &&
@@ -192,7 +218,7 @@ bool FGHFarmAuthorityTest::RunTest(const FString&)
             }
             if (!Site->bOwner || !Site->bCanVisit) return false;
             // 退租不会开星或扣款，仍须拒绝开星时失效的操作者，哪怕报价已更新。
-            Home->Resolve(Home->Requester, Session->BindingId(), HomeId, EGHHomeAction::Release,
+            Home->Resolve({Home->Requester, *Session}, HomeId, EGHHomeAction::Release,
                 FString(), Site->Revision, Log.Revision);
             Site = Home->Find(HomeId);
             if (!TestTrue(TEXT("新接管只签约一次，旧角色不能退租"), Site && Site->bCanVisit &&

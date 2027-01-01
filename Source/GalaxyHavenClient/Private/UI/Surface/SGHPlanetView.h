@@ -23,8 +23,10 @@
 namespace GH::Building { class SBlueprintPanel; struct FConstructionTarget; }
 namespace GH::Building::FreeBuildTest { struct FRun; }
 
+namespace GH::Camp { struct FVisit; }
 namespace GH::Pack { class SFieldPack; class SHotbar; }
 class SGHSettingsMenu;
+class SBox;
 class AGHPlanetCharacter;
 class UGHDistantPlanet;
 class UMaterialInterface;
@@ -164,7 +166,8 @@ private:
     FLinearColor StrokeColor() const;
     enum class ECampPage : uint8 { Services, Commerce, Coop };
     ECampPage CampPage = ECampPage::Services;
-    TSharedRef<SWidget> BuildCampPanel();
+    TSharedPtr<SBox> CampPanel;
+    TSharedRef<SWidget> BuildCampPanel(const GH::Camp::FVisit& Visit);
     TSharedRef<SWidget> BuildCampShortcut();
     EGHHubService CampService = EGHHubService::None;
     FReply ToggleCamp();

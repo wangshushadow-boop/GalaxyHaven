@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Quest/GHQuestCatalog.h"
-#include "Combat/GHCombatSource.h"
+#include "Action/GHActorIntent.h"
 
 class AGHWildBeast;
 class UGHWorldCatalogs;
@@ -11,7 +11,7 @@ class FGHFieldHunt
 {
     struct FContribution
     {
-        FGHCombatSource Source;
+        FGHActorAuthority Source;
         int32 Accepted;
         double LastHitTime;
         int64 Rescue; // 命中时锁定副本，新队伍不能继承旧伤害。
@@ -33,9 +33,9 @@ public:
     void Start(const TOptional<FGHFieldHuntRules>& SceneRules);
     void Stop() { Rules.Reset(); }
     bool TracksAssists() const { return Rules.IsSet(); }
-    void Record(FEncounter& Encounter, const AGHWildBeast& Beast, const FGHCombatSource& Player) const;
+    void Record(FEncounter& Encounter, const AGHWildBeast& Beast, const FGHActorAuthority& Player) const;
     void Prune(FEncounter& Encounter, const AGHWildBeast* Beast, double Now, TOptional<FVector> DefeatPoint = {}) const;
-    void Defeated(FEncounter& Encounter, const AGHWildBeast& Beast, const FGHCombatSource& Killer,
+    void Defeated(FEncounter& Encounter, const AGHWildBeast& Beast, const FGHActorAuthority& Killer,
         double DefeatTime, const UGHWorldCatalogs& Catalogs);
 
 private:

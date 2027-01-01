@@ -6,7 +6,6 @@
 #include "Production/GHProductionPlans.h"
 #include "Combat/GHTrainingBeast.h"
 #include "Engine/World.h"
-#include "GameFramework/PlayerController.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Data/GHOfferCatalog.h"
@@ -35,26 +34,27 @@ namespace GH::Camp
         AccessRevision = 0;
     }
 
-    EGHResult FWorkPreview::Check(const UGHJourney& Journal, A Command, int32 RecipeId)
+    EGHResult FWorkPreview::Check(const FVisit& Visit, A Command, int32 RecipeId)
     {
         using R = EGHResult;
+        const auto* Pawn = Visit.Resolve();
+        if (!Pawn) return R::Stale;
+        const auto& Journal = *Visit.Journal.Get();
         const auto& State = Journal.State();
         const auto& Site = Place(State);
         const auto Active = Production::IsOrderIdle(Site.Order.Stage) ? A::StartRecipe : A::Collect;
         if (Command != Active) return Command == A::Collect ? R::NotReady : R::Busy;
         if (!State.CanAdvance(Command)) return R::Stale;
-        const auto* Player = Cast<APlayerController>(Journal.GetOwner());
-        if (!Player) return R::NotReady;
         if (Frame != GFrameCounter || AccessRevision != State.Revision)
         {
             Frame = GFrameCounter;
             AccessRevision = State.Revision;
-            Access = Production::WorkOption(Player->GetPawn<AGHPlanetCharacter>(), State, Active, 0, Site.Id);
+            Access = Production::WorkOption(Pawn, State, Active, 0, Site.Id);
         }
         const auto* Station = Access.Selected<AGHFieldStation>();
         if (!Station || (Active == A::StartRecipe && !RecipeId)) return Access.Status();
 
-        const auto* Component = Player->FindComponentByClass<UGHInventoryComponent>();
+        const auto* Component = Journal.GetOwner()->FindComponentByClass<UGHInventoryComponent>();
         const auto* World = Journal.GetWorld();
         const auto* Game = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
         if (!Component || !Game) return R::NotReady;
@@ -76,9 +76,15 @@ namespace GH::Camp
             Inventory::InventoryResult(State.PendingGrants(&Candidate).Check(Bag)) : Result);
     }
 
-    bool CanCommand(TWeakObjectPtr<UGHJourney> Journal, A Command, FWorkPreview* Preview, int32 Id)
+    AGHPlanetCharacter* FVisit::Resolve() const
     {
-        if (!Journal.IsValid() || Journal->AwaitingReceipt()) return false;
+        return Journal.IsValid() ? Actor.Resolve(Journal->GetOwner()) : nullptr;
+    }
+
+    bool FVisit::CanCommand(A Command, FWorkPreview* Preview, int32 Id) const
+    {
+        const auto* Pawn = Resolve();
+        if (!Pawn || Journal->AwaitingReceipt()) return false;
         const auto* World = Journal->GetWorld();
         if (!World) return false;
         const auto Role = Planet::Role(*World);
@@ -92,16 +98,13 @@ namespace GH::Camp
         }
         if (Command == A::StartRecipe || Command == A::Collect)
             return Preview && (Command == A::Collect || Id > 0) &&
-                Preview->Check(*Journal.Get(), Command, Id) == EGHResult::Success;
+                Preview->Check(*this, Command, Id) == EGHResult::Success;
         if (Command == A::StockCraft) return Journal->State().CanAdvance(Command);
         if (Command == A::Dash || Command == A::Open || Command == A::BuildMill) return true;
         const auto* Camp = Journal->State().Camp.Get();
         if (!IsValid(Camp)) return false;
         if (Command == A::Guard || Command == A::MultiHit)
             return IsValid(Camp->Beast) && Camp->Beast->Health() > 0;
-        const auto* PC = Cast<APlayerController>(Journal->GetOwner());
-        const auto* Pawn = PC ? PC->GetPawn() : nullptr;
-        if (!Pawn) return false;
         if (Command != A::Hunt) return Camp->InRange(*Pawn);
         return Journal->State().Quest.CanSummon() && AGHFieldStation::AtTraining(*Pawn);
     }
@@ -119,7 +122,8 @@ namespace GH::Camp
 
     EGHResult FEntryAction::CheckAcceptance() const
     {
-        const auto* World = Journal.IsValid() ? Journal->GetWorld() : nullptr;
+        const auto Journal = Visit.Journal;
+        const auto* World = Visit.Resolve() ? Journal->GetWorld() : nullptr;
         const auto* Game = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
         if (!Game) return EGHResult::Stale;
         const auto Selected = Journey::SelectDefinition(*Game, A::Accept, Id, Version);
@@ -140,7 +144,8 @@ namespace GH::Camp
 
     bool FEntryAction::Enabled(FWorkPreview* Preview) const
     {
-        if (!CanCommand(Journal, Command, Preview, Id)) return false;
+        if (!Visit.CanCommand(Command, Preview, Id)) return false;
+        const auto Journal = Visit.Journal;
         if (Command == A::Accept) return CheckAcceptance() == EGHResult::Success;
         if (Command == A::BuildMill && !Journal->State().CanAdvance(Command)) return false;
         const auto* World = Journal->GetWorld();
@@ -158,6 +163,7 @@ namespace GH::Camp
     void FEntryAction::Submit(FWorkPreview* Preview) const
     {
         if (!Enabled(Preview)) return;
+        const auto Journal = Visit.Journal;
         if (Command == A::StartRecipe) Journal->SendWork(Preview->Place(Journal->State()).Id, Id);
         else Journal->SendDefinition(Command, Id);
     }

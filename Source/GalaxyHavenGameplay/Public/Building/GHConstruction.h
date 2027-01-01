@@ -4,9 +4,12 @@
 #include "Inventory/GHStock.h"
 #include "Math/Interval.h"
 
+enum class EGHHomeRight : uint8;
+
 namespace GH::Building
 {
     // 建造与拆改使用不同的家园权限。客户端仅作提示，专服按实际操作复核。
+    GALAXYHAVENGAMEPLAY_API EGHHomeRight BuildRight(EGHBuildAction Action);
     GALAXYHAVENGAMEPLAY_API EPlacement CheckBuildAccess(const AActor& Actor, EGHBuildAction Action);
 
     namespace Construction

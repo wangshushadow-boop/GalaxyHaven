@@ -405,7 +405,7 @@ bool FGHMeleeContactTest::RunTest(const FString&)
         const int64 ImpactsBeforeDeath = Moves.ImpactSequence;
         int32 Deaths = 0, Contributions = 0;
         const auto Handle = AGHTrainingBeast::Defeated.AddLambda([&](AGHTrainingBeast& Target,
-            const TArray<FGHCombatSource>& Participants)
+            const TArray<FGHActorAuthority>& Participants)
         {
             if (&Target != Training) return;
             ++Deaths;

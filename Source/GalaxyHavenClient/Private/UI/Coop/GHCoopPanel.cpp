@@ -39,19 +39,21 @@ namespace GH::Coop
         SLATE_BEGIN_ARGS(SCoopPanel) {}
         SLATE_END_ARGS()
 
-        void Construct(const FArguments&, TWeakObjectPtr<UGHCoopComponent> InOwner)
+        void Construct(const FArguments&, TWeakObjectPtr<UGHCoopComponent> InOwner, const FGHActorIntent& InActor)
         {
             Owner = InOwner;
+            Actor = InActor;
             Inventory = Owner->GetOwner()->FindComponentByClass<UGHInventoryComponent>();
             Session = Owner->GetOwner()->FindComponentByClass<UGHPlayerSession>();
-            const auto Tab = [InOwner](EGHCoopTopic Topic, const TCHAR* Label)
+            const auto Refresh = [InOwner, InActor](EGHCoopTopic Topic)
+            {
+                if (InOwner.IsValid() && InActor.Resolve(InOwner->GetOwner())) InOwner->Request({Topic});
+                return FReply::Handled();
+            };
+            const auto Tab = [Refresh](EGHCoopTopic Topic, const TCHAR* Label)
             {
                 return ActionButton(FName(*FString::Printf(TEXT("CoopTab%d"), int32(Topic))), FText::FromString(Label),
-                    [InOwner, Topic]
-                    {
-                        if (InOwner.IsValid()) InOwner->Request({Topic});
-                        return FReply::Handled();
-                    }, Cyan);
+                    [Refresh, Topic]{ return Refresh(Topic); }, Cyan);
             };
             ChildSlot
             [
@@ -65,10 +67,9 @@ namespace GH::Coop
                         + SHorizontalBox::Slot().Padding(3)[Tab(EGHCoopTopic::Expedition, TEXT("双人救援"))]
                         + SHorizontalBox::Slot().Padding(3)[Tab(EGHCoopTopic::Guild, TEXT("公会与联盟"))]
                         + SHorizontalBox::Slot().Padding(3)[Tab(EGHCoopTopic::Frontier, TEXT("F1 边境争夺"))]
-                        + SHorizontalBox::Slot().AutoWidth().Padding(3)[ActionButton("CoopRefresh", INVTEXT("刷新"), [InOwner]
+                        + SHorizontalBox::Slot().AutoWidth().Padding(3)[ActionButton("CoopRefresh", INVTEXT("刷新"), [InOwner,Refresh]
                         {
-                            if (InOwner.IsValid()) InOwner->Request({InOwner->Current});
-                            return FReply::Handled();
+                            return InOwner.IsValid() ? Refresh(InOwner->Current) : FReply::Handled();
                         })]
                     ]
                     + SVerticalBox::Slot()
@@ -82,7 +83,7 @@ namespace GH::Coop
 
         virtual void Tick(const FGeometry&, double, float) override
         {
-            if (!Owner.IsValid() || !Inventory.IsValid() || !Session.IsValid() || Owner->IsWaiting()) return;
+            if (!Owner.IsValid() || !Actor.Resolve(Owner->GetOwner()) || !Inventory.IsValid() || !Session.IsValid() || Owner->IsWaiting()) return;
             if (Owner->bStale || (NextRefresh && Serial == Owner->Serial && Owner->Now() >= NextRefresh))
             {
                 NextRefresh = 0;
@@ -108,7 +109,7 @@ namespace GH::Coop
             C.bHub = Game->Planet().Role() == EGHPlanetRole::Hub;
             C.bResource = Game->Planet().Role() == EGHPlanetRole::Resource;
             C.bShip = Log.Ship.bOwned;
-            FPanel P{C, Bag, Current, Body.ToSharedRef(), Owner, NextRefresh};
+            FPanel P{C, Bag, Current, Body.ToSharedRef(), Owner, Actor, NextRefresh};
             const auto& S = Owner->View;
             switch (Topic)
             {
@@ -120,6 +121,7 @@ namespace GH::Coop
 
     private:
         TWeakObjectPtr<UGHCoopComponent> Owner;
+        FGHActorIntent Actor;
         TWeakObjectPtr<UGHInventoryComponent> Inventory;
         TWeakObjectPtr<UGHPlayerSession> Session;
         TSharedPtr<SVerticalBox> Body;
@@ -130,9 +132,9 @@ namespace GH::Coop
         int64 NextRefresh = 0;
     };
 
-    TSharedRef<SWidget> CoopPanel(TWeakObjectPtr<UGHCoopComponent> Owner)
+    TSharedRef<SWidget> CoopPanel(TWeakObjectPtr<UGHCoopComponent> Owner, const FGHActorIntent& Actor)
     {
         if (!Owner.IsValid()) return SNullWidget::NullWidget;
-        return SNew(SCoopPanel, Owner);
+        return SNew(SCoopPanel, Owner, Actor);
     }
 }

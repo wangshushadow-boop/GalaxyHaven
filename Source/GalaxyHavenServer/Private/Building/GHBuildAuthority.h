@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Action/GHActorIntent.h"
+#include "Action/GHSiteEdit.h"
 #include "Building/GHConstruction.h"
 
 class UGHBlueprintComponent;
@@ -13,13 +13,15 @@ class AGHPlanetCharacter;
 class FGHBuildAuthority
 {
 public:
-    static TOptional<GH::Building::EPlacement> Submit(AGHPlanetCharacter& Player, const FGHBuildRequest& Request, int32& PieceId);
-    static GH::Building::EPlacement Decide(AGHPlanetCharacter& Player, const FGHBuildRequest& Request, int32& PieceId);
+    static TOptional<GH::Building::EPlacement> Submit(const FGHActorAuthority& Builder, const FGHBuildRequest& Request, int32& PieceId);
 
 private:
     using EPlacement = GH::Building::EPlacement;
-    FGHBuildAuthority(AGHPlanetCharacter& InPlayer, AGHGalaxyGameState& InState, const FGHBuildRequest& InRequest)
-        : Player(InPlayer), State(InState), Request(InRequest), Builder(InPlayer) {}
+    FGHBuildAuthority(AGHPlanetCharacter& InPlayer, AGHGalaxyGameState& InState, const FGHBuildRequest& InRequest,
+        const FGHActorAuthority& Builder)
+        : Player(InPlayer), State(InState), Request(InRequest), Edit{Builder, GH::Building::BuildRight(Request.Action)} {}
+
+    EPlacement Decide(int32& PieceId) const;
 
     EPlacement StrikeJoint(int32& PieceId) const;
     EPlacement Blast(int32& PieceId) const;
@@ -31,5 +33,5 @@ private:
     AGHPlanetCharacter& Player;
     AGHGalaxyGameState& State;
     const FGHBuildRequest& Request;
-    const FGHActorIntent Builder;
+    const FGHSiteEdit Edit;
 };

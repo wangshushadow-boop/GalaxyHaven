@@ -1,6 +1,7 @@
 #include "Players/GHCharacterRecord.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Planet/GHPlanetCharacter.h"
 #include "Abilities/GHSkillCatalog.h"
 #include "Combat/GHRangedWeapons.h"
 #include "Coop/GHCoopComponent.h"
@@ -89,11 +90,16 @@ static bool DelayedFarmDeposit(FGHGalaxyHost& Host)
     Farm.Field.Output = 4;
     Session->RestorePlayer(MoveTemp(Saved));
 
+    auto* Pawn = PC->GetWorld()->SpawnActor<AGHPlanetCharacter>();
+    if (!Pawn) return false;
+    ON_SCOPE_EXIT { Pawn->Destroy(); };
+    PC->Possess(Pawn);
+    const FGHActorAuthority Author(*Pawn);
     auto& Transfer = Inventory->CommitTransfer;
     const auto& Live = Session->State().Production.Farm;
-    if (!Transfer.IsBound() || Transfer.Execute(*Inventory, [](FGHInventorySnapshot&){ return EGHResult::Stale; })
+    if (!Transfer.IsBound() || Transfer.Execute(*Inventory, Author, [](FGHInventorySnapshot&){ return EGHResult::Stale; })
         != EGHResult::Stale || Live.Field.Settled || Bag.Chest[Grain] || Bag.Revision != Revision) return false;
-    if (Transfer.Execute(*Inventory, [&](FGHInventorySnapshot& Next)
+    if (Transfer.Execute(*Inventory, Author, [&](FGHInventorySnapshot& Next)
     {
         ++Next.Chest[Seed];
         Held[Seed] = -1;

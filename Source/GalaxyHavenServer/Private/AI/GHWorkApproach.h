@@ -5,25 +5,26 @@
 #include "GHWorkApproach.generated.h"
 
 class APawn;
-class UGHJourney;
-struct FGHJourneyRequest;
 
-// 只存在于专服的临时农工身上。行走时不占工位、不持有库存，离场不影响已提交的生产。
+// 到站交回工人，中断时交回空指针。派发方决定是否让工人走回原处。
+DECLARE_DELEGATE_RetVal_TwoParams(bool, FGHApproachFinished, const FWorkTicket&, AGHPlanetCharacter*);
+
 UCLASS(Transient)
 class UGHWorkApproach final : public UActorComponent
 {
     GENERATED_BODY()
 public:
     UGHWorkApproach();
-    static bool Start(const FWorkTicket& Ticket, UGHJourney& Journey, const FGHJourneyRequest& Request);
+    static UGHWorkApproach* Start(const FWorkTicket& Ticket);
+    FGHApproachFinished OnFinished;
     virtual void TickComponent(float Delta, ELevelTick Type, FActorComponentTickFunction* Tick) override;
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 private:
     UFUNCTION() void OnEmployerChanged(APawn* OldPawn, APawn* NewPawn);
+    bool Finish(AGHPlanetCharacter* Arrived);
     FWorkTicket Ticket;
-    TWeakObjectPtr<UGHJourney> Recipient;
-    int32 RequestId = 0;
+    bool bReturning = false;
     FVector Origin = FVector::ZeroVector;
     float Elapsed = 0.f;
 };

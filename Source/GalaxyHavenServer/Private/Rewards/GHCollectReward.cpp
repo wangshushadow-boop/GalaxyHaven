@@ -1,4 +1,4 @@
-#include "Players/GHPlayerTransactions.h"
+#include "Action/GHPlayerTransactions.h"
 #include "Rewards/GHRewardQueue.h"
 
 EGHResult GH::Rewards::Collect(UGHPlayerSession& Session, const GH::Journey::Server::FContext& C)

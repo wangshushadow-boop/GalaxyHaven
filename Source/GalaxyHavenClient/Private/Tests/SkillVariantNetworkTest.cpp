@@ -17,6 +17,7 @@
 #include "Tests/AutomationCommon.h"
 #include "Tests/ArcheryInput.h"
 #include "Tests/GHCampTest.h"
+#include "UI/Journey/GHCampWidgets.h"
 #include "Tests/GHPoseReady.h"
 #include "Widgets/SViewport.h"
 
@@ -73,7 +74,7 @@ namespace GH::SkillVariantTests
             if (!Camp::ClickSkill(View.ToSharedRef(), Op, Id)) return false;
             const auto& Request = Session.LastRequest();
             const auto* Game = Session.GetWorld()->GetGameState<AGHGalaxyGameState>();
-            if (Request.Id != Previous + 1 || Request.Action != Op || Request.DefinitionId != Id ||
+            if (!Request.Motion.Resolve(Session.GetOwner()) || Request.Id != Previous + 1 || Request.Action != Op || Request.DefinitionId != Id ||
                 Request.CatalogVersion != Game->Catalogs().Skills().Version ||
                 Request.PriceVersion != int64(Offers::RulesVersion) + (Op == A::Learn ? Request.CatalogVersion : 0))
                 return Fail(TEXT("按钮未提交对应技能和版本"));
@@ -135,6 +136,23 @@ namespace GH::SkillVariantTests
             if (!IsValid(J.Camp)) return false;
             if (Step == 1)
             {
+                if (!Peer) return false;
+                const auto* Skill = Catalog.Find(LightStep);
+                if (!Skill) return Fail(TEXT("缺少轻步定义"));
+                // 只改原意图的一个维度，角色、目录、库存和余额的实时状态均保持不变。
+                FGHActorIntent Recontrolled(*Pawn), Respawned(*Pawn), Switched(*Pawn);
+                ++Recontrolled.Control;
+                ++Respawned.Life;
+                Switched.Source = Peer;
+                for (const auto& Old : {Recontrolled, Respawned, Switched})
+                {
+                    const Camp::FVisit Visit{Session, Old};
+                    const auto Row = Camp::SkillRow(Visit, *Skill, Catalog.Version);
+                    if (Visit.CanCommand(A::Open) ||
+                        !Camp::RejectsStaleClick(Row, Camp::SkillTag(A::Learn, LightStep), *Session) ||
+                        !Camp::RejectsStaleClick(Row, Camp::SkillTag(A::Dash, LightStep), *Session))
+                        return Fail(TEXT("旧角色的营地按钮仍能接入、学习或施放"));
+                }
                 if (!ArcheryInput::Tap(EKeys::J)) return Fail(TEXT("打开营地面板失败"));
                 ++Step;
                 return false;

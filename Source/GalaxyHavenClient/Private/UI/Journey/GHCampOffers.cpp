@@ -81,7 +81,7 @@ namespace GH::Camp
         const auto* Product = Entry.EquipmentProduct();
         if (!Product) return SNew(STextBlock).ColorAndOpacity(Muted).Text(Text);
         const TWeakObjectPtr<UGHInventoryComponent> Bag =
-            Choice.Journal->GetOwner()->FindComponentByClass<UGHInventoryComponent>();
+            Choice.Visit.Journal->GetOwner()->FindComponentByClass<UGHInventoryComponent>();
         // 配方行不缓存格号。整理、换装或复制更新后始终按该产物定位，优先选中已穿戴的实例。
         const auto Source = [Bag, Item = Product->Entry]
         {
@@ -91,13 +91,13 @@ namespace GH::Camp
         {
             if (!Bag.IsValid() || !Choice.Enabled()) return false;
             const auto& Snapshot = Bag->GetSnapshot();
-            const auto& Last = Choice.Journal->Last();
+            const auto& Last = Choice.Visit.Journal->Last();
             return Snapshot.Revision > 0 && Snapshot.Layout.Version > 0 &&
                 Snapshot.Layout.Version >= Last.Layout && Snapshot.Revision >= Last.Inventory;
         };
         const auto CanMake = [Ready, Source, Choice, Required = Entry.RequiredQuest]
         {
-            return Ready() && Source() == INDEX_NONE && Choice.Journal->State().Quest.Unlocks(Required);
+            return Ready() && Source() == INDEX_NONE && Choice.Visit.Journal->State().Quest.Unlocks(Required);
         };
         return SNew(SHorizontalBox)
             + SHorizontalBox::Slot()
@@ -109,7 +109,7 @@ namespace GH::Camp
                 .ButtonColorAndOpacity(Ink).ForegroundColor(Light)
                 .Text_Lambda([Source]{ return Pack::IsWearSlot(Source()) ? INVTEXT("卸下") : INVTEXT("穿戴"); })
                 .IsEnabled_Lambda([Ready, Source]{ return Ready() && Source() != INDEX_NONE; })
-                .OnClicked_Lambda([Ready, Source, Journal = Choice.Journal]
+                .OnClicked_Lambda([Ready, Source, Journal = Choice.Visit.Journal]
                 {
                     const int32 From = Source();
                     if (From != INDEX_NONE && Ready()) Journal->SendEquipment(From);
@@ -121,20 +121,20 @@ namespace GH::Camp
     TSharedRef<SWidget> OfferRow(FEntryAction Choice, const FGHOffer& Entry,
         const TOptional<Inventory::FAmounts>& Held, TSharedPtr<FWorkPreview> Preview)
     {
-        const auto Text = DefinitionText(Entry, *Choice.Journal.Get(), Held);
+        const auto Text = DefinitionText(Entry, *Choice.Visit.Journal.Get(), Held);
         if (Choice.Command == A::CraftRecipe) return CraftRow(Choice, Entry, Text);
         const bool Trade = Choice.Command == A::Trade;
         // 异星商品只展示每批收支和办理地点，客户端与专服仍各自复核交易资格。
         if (Trade && !Entry.PlanetId.IsEmpty() &&
-            !Offers::ResolveDefinition(Choice.Command, Entry.Id, Choice.Journal->GetWorld()))
+            !Offers::ResolveDefinition(Choice.Command, Entry.Id, Choice.Visit.Journal->GetWorld()))
             return SNew(SBox).Tag(DefinitionTag(Choice.Command, Entry.Id)).Padding(FMargin(4, 5))
                 .HAlign(HAlign_Center).VAlign(VAlign_Center)
                 [SNew(STextBlock).TextStyle(Action()).Text(Text).ColorAndOpacity(Muted)
                     .Justification(ETextJustify::Center).WrapTextAt(152.f)];
         const auto Tip = TAttribute<FText>::CreateLambda([Choice, Preview, Text]
         {
-            if (!Preview || !Choice.Journal.IsValid()) return Text;
-            const auto Status = Preview->Check(*Choice.Journal.Get(), Choice.Command, Choice.Id);
+            if (!Preview) return Text;
+            const auto Status = Preview->Check(Choice.Visit, Choice.Command, Choice.Id);
             if (Status == EGHResult::Success || Status == EGHResult::Invalid) return Text;
             return FText::Format(INVTEXT("{0}\n{1}"), Text, Interaction::Failure(Interaction::EVerb::StartWork, Status));
         });

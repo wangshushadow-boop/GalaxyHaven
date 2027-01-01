@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Combat/GHCombatSource.h"
+#include "Action/GHActorIntent.h"
 
 class AGHPlanetCharacter;
 
@@ -23,7 +23,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHArrowSource
     AGHPlanetCharacter* Get() const;
 
 private:
-    FGHCombatSource Shooter;
+    FGHActorAuthority Shooter;
     uint32 Session = 0; // 同一控制期也可单独取消飞行中的箭和持续伤害。
 };
 

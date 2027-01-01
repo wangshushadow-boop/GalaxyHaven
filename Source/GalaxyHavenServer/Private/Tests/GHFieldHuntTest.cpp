@@ -57,9 +57,9 @@ namespace
             return !Beast.Health();
         };
         const auto& J = Session.State();
-        TArray<FGHCombatSource> Credits;
+        TArray<FGHActorAuthority> Credits;
         {
-            const auto Hook = AGHTrainingBeast::Defeated.AddLambda([&](AGHTrainingBeast& Beast, const TArray<FGHCombatSource>& Members)
+            const auto Hook = AGHTrainingBeast::Defeated.AddLambda([&](AGHTrainingBeast& Beast, const TArray<FGHActorAuthority>& Members)
             {
                 if (&Beast == Camp->Beast) Credits = Members;
             });
@@ -103,7 +103,7 @@ namespace
         Session.ReleasePlayer(Offline);
         Session.RestorePlayer(MoveTemp(Offline));
         AGHTrainingBeast::Defeated.Broadcast(*Camp->Beast, Credits);
-        AGHTrainingBeast::Defeated.Broadcast(*Camp->Beast, TArray<FGHCombatSource>{FGHCombatSource(Pawn)});
+        AGHTrainingBeast::Defeated.Broadcast(*Camp->Beast, TArray<FGHActorAuthority>{FGHActorAuthority(Pawn)});
         if (!Test.TestTrue(TEXT("恢复会话补发一次，重放同次训练兽击败不再入队"),
             !Session.RewardQueue().HasDeferred() && J.Revision == 2 && J.Quest.Get(5001).Stage == EGHQuest::Ready &&
             J.Loot.Pending == 1 && J.Loot.TableId == 7001 && J.LootChanged == 2)) return false;
@@ -270,7 +270,7 @@ bool FGHFieldHuntTest::RunTest(const FString&)
                     Original.Actor.Life == Assist.Pawn->Actions().Life() && !Original.Actor.Current() &&
                     Original.Binding == Assist.Session->BindingId() && Hits.IsEmpty())) return true;
 
-                const FGHCombatSource Rebound(*Assist.Pawn);
+                const FGHActorAuthority Rebound(*Assist.Pawn);
                 const FGHArrowSource InFlight(*Assist.Pawn);
                 AI->FieldHunt.Record(Walker.Encounter, Wolf, Rebound);
                 if (!TestEqual(TEXT("重控后新命中可计入"), Hits.Num(), 1)) return true;
@@ -324,14 +324,14 @@ bool FGHFieldHuntTest::RunTest(const FString&)
             {
                 auto* Table = const_cast<FGHLootTable*>(Catalogs.Loot().Find(7101));
                 if (!TestNotNull(TEXT("野外掉落表"), Table)) return true;
-                const FGHCombatSource Original(*Killer.Pawn);
+                const FGHActorAuthority Original(*Killer.Pawn);
                 FGHFieldHunt::FEncounter Pending;
                 Pending.Open(Wolf.Encounter());
                 AI->FieldHunt.Record(Pending, Wolf, Original);
                 if (!TestEqual(TEXT("换控对照保留命中时的击杀者"), Pending.Contributions.Num(), 1)) return true;
                 TGuardValue<TArray<uint32>> Invalid(Table->Weights, TArray<uint32>{});
                 Hit(*Killer.Pawn, Wolf.Health());
-                AI->OnDefeated(Wolf, FGHCombatSource(*Assist.Pawn), World->GetTimeSeconds());
+                AI->OnDefeated(Wolf, FGHActorAuthority(*Assist.Pawn), World->GetTimeSeconds());
                 if (!TestTrue(TEXT("击败后抽取失败，改报击杀者不能顶替原奖励或重复发助攻"),
                     !Wolf.Health() && !Walker.Encounter.Generation && Walker.Encounter.Contributions.IsEmpty() &&
                     AI->FieldHunt.DefeatSerial == 1 && K.Revision == BeforeK && !K.Loot.Pending && !K.Quest.Get(5191).Progress &&
@@ -374,7 +374,7 @@ bool FGHFieldHuntTest::RunTest(const FString&)
                 K.LootChanged == K.Revision && A.LootChanged == AssistLoot && A.Loot.Pending == I &&
                 K.Loot.Pending == 1 && K.Loot.TableId == 7101 && K.Loot.Version > 0 && K.Loot.Amount == 1 &&
                 (K.Loot.Material == GH::Inventory::Wood || K.Loot.Material == GH::Inventory::Stone))) return true;
-            AI->OnDefeated(Wolf, FGHCombatSource(*Killer.Pawn), World->GetTimeSeconds());
+            AI->OnDefeated(Wolf, FGHActorAuthority(*Killer.Pawn), World->GetTimeSeconds());
             if (!TestTrue(TEXT("重复击败通知不再分配序号或改写个人日志"),
                 AI->FieldHunt.DefeatSerial == I + 1 && K.Revision == BeforeK + 1 && A.Revision == BeforeA + 1 &&
                 K.Quest.Get(5191).Progress == I + 1 && A.Quest.Get(5191).Progress == I + 1 && K.Loot.Pending == 1 && A.Loot.Pending == I)) return true;

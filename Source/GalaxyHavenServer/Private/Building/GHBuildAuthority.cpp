@@ -1,7 +1,5 @@
 #include "Building/GHBuildAuthority.h"
-#include "Planet/GHPlanetCatalog.h"
 #include "Algo/BinarySearch.h"
-#include "Galaxy/GHPlayerIdentity.h"
 #include "Interaction/GHSite.h"
 #include "Debug/GHDebug.h"
 #include "Inventory/GHInventoryComponent.h"
@@ -16,27 +14,23 @@
 
 using namespace GH::Building;
 
-TOptional<EPlacement> FGHBuildAuthority::Submit(AGHPlanetCharacter& Player, const FGHBuildRequest& Request, int32& PieceId)
+TOptional<EPlacement> FGHBuildAuthority::Submit(const FGHActorAuthority& Builder, const FGHBuildRequest& Request, int32& PieceId)
 {
-    // 场景通知可能换控，落盘仍归原操作者。失败时会话已关闭，不发布成功回执。
-    auto* Controller = Player.GetController();
-    const auto* Game = Player.GetWorld()->GetGameState<AGHGalaxyGameState>();
-    const auto Result = Decide(Player, Request, PieceId);
-    if (Result == EPlacement::Ready && Game && Game->Planet().Role() == EGHPlanetRole::Home &&
-        IsValid(Controller) && !GH::Players::CommitCharacter(Controller)) return {};
+    auto* Player = Builder.Player();
+    if (!Player || !Player->HasAuthority() || Player->GetNetMode() != NM_DedicatedServer) return EPlacement::Invalid;
+    auto* State = Player->GetWorld()->GetGameState<AGHGalaxyGameState>();
+    auto* Scene = State ? State->Planet().Scene() : nullptr;
+    if (!Scene || !Scene->IsReady() || Request.Eye.ContainsNaN() || Request.Hit.ContainsNaN() ||
+        Request.ExpectedFloor.ContainsNaN() || Request.Aim.ContainsNaN() || !Request.Aim.IsNormalized())
+        return EPlacement::Invalid;
+    const FGHBuildAuthority Operation(*Player, *State, Request, Builder);
+    const auto Result = Operation.Decide(PieceId);
+    if (Result == EPlacement::Ready && !Operation.Edit.Save(*State)) return {};
     return Result;
 }
 
-EPlacement FGHBuildAuthority::Decide(AGHPlanetCharacter& Player, const FGHBuildRequest& Request, int32& PieceId)
+EPlacement FGHBuildAuthority::Decide(int32& PieceId) const
 {
-    const auto* Controller = Cast<APlayerController>(Player.GetController());
-    auto* State = Player.GetWorld()->GetGameState<AGHGalaxyGameState>();
-    auto* Scene = State ? State->Planet().Scene() : nullptr;
-    if (!Player.HasAuthority() || Player.GetNetMode() != NM_DedicatedServer ||
-        !Controller || Controller->GetPawn() != &Player || !Scene || !Scene->IsReady() ||
-        Request.Eye.ContainsNaN() || Request.Hit.ContainsNaN() || Request.ExpectedFloor.ContainsNaN() ||
-        Request.Aim.ContainsNaN() || !Request.Aim.IsNormalized()) return EPlacement::Invalid;
-    const FGHBuildAuthority Operation(Player, *State, Request);
     const bool bBlueprint = Request.Action == EGHBuildAction::Blueprint;
     if (!Request.Grip.Valid() || (Request.Grip != FGHGrip{} && Request.Action != EGHBuildAction::Place && !bBlueprint))
         return EPlacement::Invalid;
@@ -49,33 +43,33 @@ EPlacement FGHBuildAuthority::Decide(AGHPlanetCharacter& Player, const FGHBuildR
     }
     // 收绳和解除只依赖本人当前的绞盘，避免其他玩家施工导致无法松绳。
     if (Request.Action == EGHBuildAction::Reel || Request.Action == EGHBuildAction::Release)
-        return Operation.UseWinch(PieceId);
+        return UseWinch(PieceId);
     // 旧火可能先烧断支撑。沿用下面的版本检查，拒绝基于旧结构的修复或施工。
-    State->Planet().Structures().AdvanceBurns();
-    if (!Operation.Builder.Matches(Player)) return EPlacement::Stale;
+    State.Planet().Structures().AdvanceBurns();
+    if (!Edit.Author.Player()) return EPlacement::Stale;
     if (Request.PlacementRevision != PlacementVersion(*Player.GetWorld())) return EPlacement::Stale;
-    if (State->Planet().Structures().Revision() == MAX_int32) return EPlacement::Invalid;
+    if (State.Planet().Structures().Revision() == MAX_int32) return EPlacement::Invalid;
     // 先检查射线和作用半径。各工具仍要复核真实命中，组合和跨距在提交前再检查全部构件。
-    const double Radius = Request.Action == EGHBuildAction::Blast ? State->Planet().Structures().BlastRadius() :
+    const double Radius = Request.Action == EGHBuildAction::Blast ? State.Planet().Structures().BlastRadius() :
         Request.Action == EGHBuildAction::Block ? GH::Debug::Read(Player.GetWorld(), EGHParam::ShellRadiusCm) : 0.;
     const FBox Bounds = (FBox(ForceInit) + Request.Eye + Request.Hit).ExpandBy(Radius + 2.);
-    if (!State->Planet().IsCurrentSite(Request.TerrainRevision, Request.Revision, Bounds)) return EPlacement::Stale;
+    if (!State.Planet().IsCurrentSite(Request.TerrainRevision, Request.Revision, Bounds)) return EPlacement::Stale;
     if (bBlueprint)
     {
-        auto* Blueprints = Controller->FindComponentByClass<UGHBlueprintComponent>();
-        return Blueprints ? Operation.Place(PieceId, Blueprints) : EPlacement::Invalid;
+        auto* Blueprints = Player.GetController()->FindComponentByClass<UGHBlueprintComponent>();
+        return Blueprints ? Place(PieceId, Blueprints) : EPlacement::Invalid;
     }
 
     switch (Request.Action)
     {
-    case EGHBuildAction::Winch: return Operation.UseWinch(PieceId);
-    case EGHBuildAction::Block: return Operation.EditBlock(PieceId);
-    case EGHBuildAction::StrikeJoint: return Operation.StrikeJoint(PieceId);
-    case EGHBuildAction::Blast: return Operation.Blast(PieceId);
+    case EGHBuildAction::Winch: return UseWinch(PieceId);
+    case EGHBuildAction::Block: return EditBlock(PieceId);
+    case EGHBuildAction::StrikeJoint: return StrikeJoint(PieceId);
+    case EGHBuildAction::Blast: return Blast(PieceId);
     case EGHBuildAction::Dismantle:
     case EGHBuildAction::Clear:
     case EGHBuildAction::Shorten:
-    case EGHBuildAction::Place: return Operation.Place(PieceId);
+    case EGHBuildAction::Place: return Place(PieceId);
     default: return EPlacement::Invalid;
     }
 }
@@ -105,7 +99,7 @@ EPlacement FGHBuildAuthority::EditBlock(int32& PieceId) const
     if (Tool == ETool::Repair)
     {
         auto* Bag = UGHInventoryComponent::ForPlayer(Player);
-        const auto Pay = [&] { return IsValid(Bag) && Bag->CommitConstruction(MoveTemp(Payment), Builder); };
+        const auto Pay = [&] { return IsValid(Bag) && Bag->CommitConstruction(MoveTemp(Payment), Edit); };
         const auto Status = Structures.CommitConstruction({.Updated = MakeArrayView(&Repaired, 1)}, Pay);
         if (Status != EPlacement::Ready) return Status;
     }
@@ -114,11 +108,10 @@ EPlacement FGHBuildAuthority::EditBlock(int32& PieceId) const
         const bool bShell = Tool == ETool::Shell;
         const double Radius = bShell ? GH::Debug::Read(World, EGHParam::ShellRadiusCm) : 0.;
         const int32 Power = int32(GH::Debug::Read(World, bShell ? EGHParam::ShellDamage : EGHParam::ShotDamage));
-        const auto Current = [this] { return Builder.Matches(Player); };
-        const auto Status = Structures.HitModules(TargetIndex, ImpactPoint, Power, Radius, Current);
+        const auto Status = Structures.HitModules(TargetIndex, ImpactPoint, Power, Radius, Edit);
         if (Status != EPlacement::Ready) return Status;
         // 结构提交后的通知也可能换人，不能覆盖新操作者的冷却。
-        if (Current()) Build.NextBlockShot = Now + GH::Debug::Read(World, bShell ? EGHParam::ShellInterval : EGHParam::ShotInterval);
+        if (Edit.Author.Player()) Build.NextBlockShot = Now + GH::Debug::Read(World, bShell ? EGHParam::ShellInterval : EGHParam::ShotInterval);
     }
     PieceId = Request.TargetId;
     return EPlacement::Ready;
@@ -147,7 +140,7 @@ EPlacement FGHBuildAuthority::UseWinch(int32& PieceId) const
     double Length = 0.;
     const auto Status = Tool.Preview(Request.Eye, Request.Aim, Actual, &Point, &Length);
     if (Status != EPlacement::Ready) return Status;
-    if (!Builder.Matches(Player) || Actual.WinchSerial != Request.WinchSerial ||
+    if (!Edit() || Actual.WinchSerial != Request.WinchSerial ||
         Actual.GroupId != Request.GroupId || Actual.Kind != Request.Kind ||
         !Request.SameHit(Actual, Actual.GroupId ? 15. : 1.)) return EPlacement::Stale;
     Tool.Attach(State, Point, Length);
@@ -165,8 +158,7 @@ EPlacement FGHBuildAuthority::StrikeJoint(int32& PieceId) const
     if (Result != EPlacement::Ready) return Result;
     if (!Request.SameHit(Actual) || Actual.LowerId != Request.LowerId ||
         Actual.Kind != Request.Kind || Actual.JointIndex != Request.JointIndex) return EPlacement::Stale;
-    const auto Status = State.Planet().Structures().BreakJoint(Actual.TargetId, Actual.LowerId, Actual.JointIndex,
-        [this] { return Builder.Matches(Player); });
+    const auto Status = State.Planet().Structures().BreakJoint(Actual.TargetId, Actual.LowerId, Actual.JointIndex, Edit);
     if (Status != EPlacement::Ready) return Status;
     PieceId = Actual.TargetId;
     return EPlacement::Ready;
@@ -180,7 +172,7 @@ EPlacement FGHBuildAuthority::Blast(int32& PieceId) const
     const auto Result = Player.Construction().PreviewBlast(Request.Eye, Request.Aim, Plan, Actual);
     if (Result != EPlacement::Ready) return Result;
     if (!Request.SameHit(Actual) || Actual.Kind != Request.Kind) return EPlacement::Stale;
-    const auto Status = State.Planet().Structures().Blast(Actual.Hit, [this] { return Builder.Matches(Player); });
+    const auto Status = State.Planet().Structures().Blast(Actual.Hit, Edit);
     if (Status != EPlacement::Ready) return Status;
     PieceId = Actual.TargetId;
     return EPlacement::Ready;
@@ -217,7 +209,7 @@ EPlacement FGHBuildAuthority::Place(int32& PieceId, const UGHBlueprintComponent*
 EPlacement FGHBuildAuthority::CommitPlacement(FConstructionPlan& Plan, FGHStockPayment&& Payment, int32& PieceId) const
 {
     auto* Controller = Player.GetController();
-    if (Builder.Resolve(Controller) != &Player || Player.GetWorld()->GetGameState<AGHGalaxyGameState>() != &State)
+    if (!Edit.Author.Player() || Player.GetWorld()->GetGameState<AGHGalaxyGameState>() != &State)
         return EPlacement::Stale;
     // 用实际占位申请缺失块，远景相机和客户端自报坐标不能扩大订阅范围。
     const auto& Pieces = State.Planet().Structures().Pieces();
@@ -243,8 +235,8 @@ EPlacement FGHBuildAuthority::CommitPlacement(FConstructionPlan& Plan, FGHStockP
     if (!Bag || Bag->GetSnapshot().Revision != Request.InventoryRevision) return EPlacement::Stale;
     const auto Pay = [&]()
     {
-        return Plan.Cost.HasCharge() ? IsValid(Bag) && Bag->CommitConstruction(MoveTemp(Payment), Builder)
-                                     : Builder.Matches(Player);
+        return Plan.Cost.HasCharge() ? IsValid(Bag) && Bag->CommitConstruction(MoveTemp(Payment), Edit)
+                                     : Edit();
     };
     if (Request.IsRemoval())
     {

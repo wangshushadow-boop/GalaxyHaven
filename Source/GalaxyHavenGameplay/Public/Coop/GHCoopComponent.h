@@ -2,7 +2,6 @@
 
 #include "Components/ActorComponent.h"
 #include "Action/GHActorIntent.h"
-#include "Combat/GHCombatSource.h"
 #include "Coop/GHExpedition.h"
 #include "Galaxy/GHServerTime.h"
 #include "Coop/GHGuild.h"
@@ -64,10 +63,10 @@ namespace GH::Coop
     // 击败凭据只从权威战斗结算产生，客户端没有对应 RPC。
     struct FRescueHit
     {
-        FGHCombatSource Player;
+        FGHActorAuthority Player;
         int64 EventId;
     };
-    GALAXYHAVENGAMEPLAY_API int64 ActiveEvent(const FGHCombatSource& Player);
+    GALAXYHAVENGAMEPLAY_API int64 ActiveEvent(const FGHActorAuthority& Player);
     GALAXYHAVENGAMEPLAY_API void CreditDefeat(const UWorld& World, TConstArrayView<FRescueHit> Hits);
 }
 

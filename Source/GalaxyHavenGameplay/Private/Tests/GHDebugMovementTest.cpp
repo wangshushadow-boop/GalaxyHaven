@@ -84,18 +84,31 @@ bool FGHDebugMovementTest::RunTest(const FString&)
     const FGHActionEpoch Current(*Pawn), OtherLife(Current.Control, Current.Life + 1);
     if (!TestTrue(TEXT("同人重控只换控制代次"), Before.Control != Current.Control && Before.Life == Current.Life))
         return false;
-    FGHMoveResponse Queued, Decoded;
+    FGHMoveResponse Queued;
+    auto& Decoded = Movement->Response;
+    auto* Prediction = static_cast<FNetworkPredictionData_Client_Character*>(Movement->GetPredictionData_Client());
+    Movement->Activate();
     FGHTravelStep Wall;
     Wall.SetClimb(FVector::ForwardVector);
     for (const bool bAck : {false, true})
     for (const auto Source : {Before, OtherLife, Current})
     {
+        // 同一时间戳在新控制期重新使用。旧包不得确认新步，也不能修正位置或攀附状态。
+        const float Stamp = bAck ? 2.f : 1.f;
         auto& Pending = Queued.ClientAdjustment;
-        Pending.TimeStamp = 1.f;
+        Pending.TimeStamp = Stamp;
+        if (Source == Before)
+        {
+            auto Move = Prediction->AllocateNewMove();
+            Move->TimeStamp = Stamp;
+            Prediction->SavedMoves.Add(Move);
+            Prediction->CurrentTimeStamp = Stamp;
+            Prediction->bUpdatePosition = false;
+        }
         Pending.bAckGoodMove = bAck;
         const bool bClimb = Source != Current;
-        Queued.Capture(Pending, 1.f, Source, bClimb ? Wall : Step);
-        Queued.Capture(Pending, 2.f, Current, Step);
+        Queued.Capture(Pending, Stamp, Source, bClimb ? Wall : Step);
+        Queued.Capture(Pending, Stamp + 1.f, Current, Step);
         FBitWriter Out(4096);
         if (!TestTrue(TEXT("移动回包写入"), Queued.Serialize(*Movement, Out, nullptr))) return false;
         FBitReader In(Out.GetData(), Out.GetNumBits());
@@ -105,6 +118,15 @@ bool FGHDebugMovementTest::RunTest(const FString&)
         if (!bAck)
             TestTrue(TEXT("校正携带原步攀附方向，离墙清零"), Decoded.Inward.Equals(
                 bClimb ? FVector::ForwardVector : FVector::ZeroVector, 1.e-4));
+        const auto Location = Pawn->GetActorLocation();
+        Movement->ClientHandleMoveResponse(Decoded);
+        if (Source == Current)
+            TestTrue(TEXT("当前确认与校正交给 UE 消费预测步"), Prediction->SavedMoves.IsEmpty() &&
+                Prediction->LastAckedMove.IsValid() && Prediction->LastAckedMove->TimeStamp == Stamp);
+        else
+            TestTrue(TEXT("旧回包不能确认、重放或校正当前角色"), Prediction->SavedMoves.Num() == 1 &&
+                !Prediction->bUpdatePosition && Pawn->GetActorLocation().Equals(Location) &&
+                Movement->Step.ClimbDirection().IsZero());
     }
 
     const auto Latest = MakeShared<FGHMoveRules>(Peer);

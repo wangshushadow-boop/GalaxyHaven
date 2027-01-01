@@ -5,6 +5,7 @@
 
 class AActor;
 class AGHPlanetCharacter;
+class UGHPlayerSession;
 
 // 角色组件的 RPC 已经由 UE 指定角色，仍需区分该角色的每次接管和复活。
 USTRUCT()
@@ -42,4 +43,25 @@ struct GALAXYHAVENGAMEPLAY_API FGHActorIntent : public FGHActionEpoch
     {
         return FGHActionEpoch::operator==(Other) && Source.HasSameIndexAndSerialNumber(Other.Source);
     }
+};
+
+// 只在服务端捕获一次。异步执行和提交均复核原会话，不能用回调时的绑定补签。
+struct GALAXYHAVENGAMEPLAY_API FGHActorAuthority
+{
+    FGHActorAuthority() = default;
+    FGHActorAuthority(const FGHActorIntent& Intent, UGHPlayerSession& Owner);
+    explicit FGHActorAuthority(AGHPlanetCharacter& Pawn);
+    static FGHActorAuthority From(const AActor* Controller);
+    UGHPlayerSession* BoundSession() const;
+    AGHPlanetCharacter* Player() const;
+    // 仅供允许无玩家会话的角色行为（如战斗）使用。
+    AGHPlanetCharacter* Current() const;
+    bool operator==(const FGHActorAuthority& Other) const
+    {
+        return Actor == Other.Actor && Binding == Other.Binding && Session.HasSameIndexAndSerialNumber(Other.Session);
+    }
+
+    FGHActorIntent Actor;
+    TWeakObjectPtr<UGHPlayerSession> Session;
+    uint32 Binding = 0;
 };

@@ -3,7 +3,8 @@
 #include "AI/GHWorkSlots.h"
 #include "Action/GHActorIntent.h"
 #include "Engine/TimerHandle.h"
-#include "Production/GHProductionService.h"
+#include "Production/GHProductionOrder.h"
+#include "Shared/GHAction.h"
 #include "Subsystems/WorldSubsystem.h"
 #include "GHWorkBoard.generated.h"
 
@@ -16,7 +17,7 @@ class UGHPlayerSession;
 struct FWorkTicket
 {
     uint64 JobId = 0;
-    TWeakObjectPtr<UGHPlayerSession> Session;
+    FGHActorAuthority Employer;
     TWeakObjectPtr<AGHPlanetCharacter> Worker;
     FGHActionEpoch WorkerEpoch;
     TWeakObjectPtr<AGHFieldStation> Station;
@@ -26,8 +27,6 @@ struct FWorkTicket
     int32 OrderId = 0;
     double ExpiresAt = 0.;
     int32 PlaceId = 0;
-    FGHActorIntent Employer;
-    uint32 Binding = 0;
     bool bDispatched = false;
     bool operator==(const FWorkTicket& Other) const;
 };
@@ -42,6 +41,18 @@ struct FWorkClaim
     bool operator==(const FWorkClaim& Other) const;
 };
 
+struct FWorkSnapshot
+{
+    int32 Journal = 0;
+    int32 Inventory = 0;
+    int32 Layout = 0;
+    int32 OrderId = 0;
+    EGHOrder OrderStage = EGHOrder::Idle;
+    int32 CatalogVersion = 0;
+    int64 PriceVersion = 0;
+    bool operator==(const FWorkSnapshot&) const = default;
+};
+
 struct FWorkAssignment
 {
     FWorkTicket Ticket;
@@ -53,7 +64,8 @@ struct FWorkAssignment
 class FGHWorkBoard
 {
 public:
-    TOptional<FWorkTicket> Authorize(UGHPlayerSession& Session, AGHPlanetCharacter& Worker,
+    static FGHWorkBoard* Find(UWorld* World);
+    TOptional<FWorkTicket> Authorize(const FGHActorAuthority& Employer, AGHPlanetCharacter& Worker,
         AGHFieldStation& Station, EGHAction Action, int32 DefinitionId, double LifetimeSeconds = 30.,
         int32 PlaceId = INDEX_NONE, const FWorkSnapshot* Dispatch = nullptr);
     bool IsApproaching(const FWorkTicket& Ticket) const;
@@ -62,10 +74,12 @@ public:
     TOptional<FWorkAssignment> TryClaim(uint64 JobId, AGHPlanetCharacter& Worker);
     bool TryOccupy(const FWorkClaim& Claim);
     bool Release(const FWorkClaim& Claim);
+    EGHResult Submit(const FWorkTicket& Ticket, const FWorkSnapshot& Snapshot, const FWorkClaim& Claim,
+        TFunctionRef<EGHResult()> Execute);
+    bool IsExecuting(const FWorkTicket& Ticket) const;
 
 private:
     friend class UGHWorkSubsystem;
-    friend class FGHProductionService;
     struct FJob
     {
         FWorkAssignment Work;
@@ -78,10 +92,6 @@ private:
     void FreeSlot(FJob& Job);
     void Sweep();
     void Reset();
-    // 已有回执或拒绝时直接返回结果。仅本次取得执行权时返回空，由生产服务回填结果。
-    TOptional<EGHResult> BeginSubmission(const FWorkTicket& Ticket, const FWorkSnapshot& Snapshot,
-        const FWorkClaim& Claim);
-    void FinishSubmission(uint64 JobId, EGHResult Result);
 
     TWeakObjectPtr<UWorld> World;
     FSimpleDelegate ActivityChanged;

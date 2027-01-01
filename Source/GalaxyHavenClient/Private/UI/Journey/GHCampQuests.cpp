@@ -76,14 +76,15 @@ namespace GH::Camp
         return INVTEXT("同场接单并参战，每人各计一次");
     }
 
-    TSharedRef<SWidget> QuestRow(TWeakObjectPtr<UGHJourney> Owner, const FGHQuestDefinition& Offer, int32 Version)
+    TSharedRef<SWidget> QuestRow(const FVisit& Visit, const FGHQuestDefinition& Offer, int32 Version)
     {
+        const auto Owner = Visit.Journal;
         const auto& Log = Owner->State().Quest;
         const auto& Quest = Log.Get(Offer.Id);
         const auto Stage = Quest.Stage;
         const bool bAccept = Stage == EGHQuest::Available;
         const auto Command = bAccept ? A::Accept : Stage == EGHQuest::Ready ? A::TurnIn : A::Hunt;
-        const FEntryAction Entry{Owner, Command, Offer.Id, Version};
+        const FEntryAction Entry{Visit, Command, Offer.Id, Version};
         const auto Role = Planet::Role(*Owner->GetWorld());
         const bool bLocal = Journey::StationAllows(Role, Command, Offer.Id);
         const FGHQuestTerms& Terms = bAccept ? static_cast<const FGHQuestTerms&>(Offer) : Quest;
@@ -125,14 +126,14 @@ namespace GH::Camp
             FText::Format(INVTEXT("{0}\n{1}"), Caption, FText::FromString(ResultName(Result, A::Accept)));
         const auto Enabled = [Entry, Stage, Result]
         {
-            if (Result != EGHResult::Success || !CanCommand(Entry.Journal, Entry.Command, nullptr, Entry.Id)) return false;
-            const auto& Current = Entry.Journal->State().Quest.Get(Entry.Id);
+            if (Result != EGHResult::Success || !Entry.Visit.CanCommand(Entry.Command, nullptr, Entry.Id)) return false;
+            const auto& Current = Entry.Visit.Journal->State().Quest.Get(Entry.Id);
             return Current.Stage == Stage && (Stage == EGHQuest::Available || Stage == EGHQuest::Ready || Current.CampHunt());
         };
         return EntryButton(Entry, Caption, Tip, Enabled, [Enabled, Entry]
         {
             if (Entry.Command == A::Accept) Entry.Submit();
-            else if (Enabled()) Entry.Journal->SendDefinition(Entry.Command, Entry.Id);
+            else if (Enabled()) Entry.Visit.Journal->SendDefinition(Entry.Command, Entry.Id);
         });
     }
 }

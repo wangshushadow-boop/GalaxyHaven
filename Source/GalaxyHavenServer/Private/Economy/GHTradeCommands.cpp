@@ -1,4 +1,4 @@
-#include "Players/GHPlayerTransactions.h"
+#include "Action/GHPlayerTransactions.h"
 #include "Economy/GHTradePlans.h"
 
 EGHResult GH::Economy::Trade(UGHPlayerSession& Session, const GH::Journey::Server::FContext& C)

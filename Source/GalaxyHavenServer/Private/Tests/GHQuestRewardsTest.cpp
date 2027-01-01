@@ -6,7 +6,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Quest/GHQuestCatalog.h"
 #include "Misc/AutomationTest.h"
-#include "Players/GHPlayerTransactions.h"
+#include "Action/GHPlayerTransactions.h"
 #include "Rewards/GHRewardDraw.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHQuestRewardsTest, "GalaxyHaven.Server.QuestRewards",

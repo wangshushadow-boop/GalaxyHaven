@@ -43,6 +43,12 @@ namespace GH::Home
         return Names.IsValidIndex(Slot) && Site && Site->Allows(Names[Slot], EGHHomeRight::Visit, GH::Time::Now());
     }
 
+    AGHPlanetCharacter* AuthorizedPlayer(const FGHActorAuthority& Author, EGHHomeRight Right)
+    {
+        auto* Pawn = Author.Player();
+        return Pawn && Allowed(*Pawn, Right) ? Pawn : nullptr;
+    }
+
     bool Allowed(const AActor& Actor, EGHHomeRight Right, TOptional<int64> At)
     {
         const auto* World = Actor.GetWorld();
@@ -187,18 +193,19 @@ void UGHHomeComponent::ServerRequest_Implementation(const FGHActorIntent& Actor,
     const auto* PC = Cast<AGHInventoryPlayerController>(GetOwner());
     if (GetNetMode() != NM_DedicatedServer || !PC || Serial <= LastRequest) return;
     LastRequest = Serial; // 同一连接的可靠请求只排队一次。
-    if (!PC->ResolveOperator(Actor)) return ClientResult(Actor, Serial, INVTEXT("当前无法办理家园申请。"));
+    const FGHActorAuthority Authority(Actor, *PC->Session);
+    if (!PC->ResolveOperator(Authority)) return ClientResult(Actor, Serial, INVTEXT("当前无法办理家园申请。"));
     // 离开网络分发再开星。会话绑定只取自收件时的专服，不能由客户端指定。
     FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateWeakLambda(this,
-        [this, Actor, Serial, Binding = PC->Session->BindingId(), Id, Action, TemplateId, Revision, Journal](float)
+        [this, Authority, Serial, Id, Action, TemplateId, Revision, Journal](float)
         {
-            const auto Result = Resolve(Actor, Binding, Id, Action, TemplateId, Revision, Journal);
-            if (IsValid(this) && IsRegistered()) ClientResult(Actor, Serial, Result);
+            const auto Result = Resolve(Authority, Id, Action, TemplateId, Revision, Journal);
+            if (IsValid(this) && IsRegistered()) ClientResult(Authority.Actor, Serial, Result);
             return false;
         }));
 }
 
-FText UGHHomeComponent::Resolve(const FGHActorIntent& Actor, uint32 Binding, const FString& Id,
+FText UGHHomeComponent::Resolve(const FGHActorAuthority& Authority, const FString& Id,
     EGHHomeAction Action, const FString& TemplateId, int64 Revision, int32 Journal)
 {
     using namespace GH::Home;
@@ -209,8 +216,7 @@ FText UGHHomeComponent::Resolve(const FGHActorIntent& Actor, uint32 Binding, con
     const int32 Index = PC->AuthenticatedSlot();
     const auto ActiveSlot = [&]() -> const FGHPlayerSlot*
     {
-        if (!IsValid(PC) || PC->Session->BindingId() != Binding || !PC->ResolveOperator(Actor) ||
-            PC->AuthenticatedSlot() != Index) return nullptr;
+        if (!IsValid(PC) || PC->AuthenticatedSlot() != Index || !PC->ResolveOperator(Authority)) return nullptr;
         const auto* Slot = Host->ActiveSlot(*PC, GetWorld()->GetGameState<AGHGalaxyGameState>());
         return Slot && Slot->Current == Host->Entry ? Slot : nullptr;
     };
@@ -287,15 +293,15 @@ FText UGHHomeComponent::Resolve(const FGHActorIntent& Actor, uint32 Binding, con
         return INVTEXT("产权与角色保存失败，未扣费。");
     }
     // 产权事务也写入了角色，按同一份已提交快照更新保存版本。
-    PC->MarkCharacterSaved(Record.Bag, Record.Journal);
     if (bNew) World->GetGameState<AGHGalaxyGameState>()->Planet().MarkSaved();
     *Site = MoveTemp(Next);
-    if (bPaid) PC->Session->PublishSettlement(Record.Journal);
-    if (bRecover)
+    if (auto* Original = Authority.BoundSession())
     {
-        Host->Players.FindChecked(Index).FinishRecovery(Id, *PC->Session, MoveTemp(Record));
-        Host->Retire(Id);
+        PC->MarkCharacterSaved(Record.Bag, Record.Journal);
+        if (bPaid) Original->PublishSettlement(Record.Journal);
+        if (bRecover) Host->Players.FindChecked(Index).FinishRecovery(Id, *Original, MoveTemp(Record));
     }
+    if (bRecover) Host->Retire(Id);
     Host->RefreshHomes();
     return FText::Format(bRecover ? INVTEXT("{0} 已回收，请在主星服务站领取物资和工单。") :
         INVTEXT("{0} 家园权益已更新。"), FText::FromString(Id));

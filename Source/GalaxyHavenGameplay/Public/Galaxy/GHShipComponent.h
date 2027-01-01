@@ -24,6 +24,7 @@ private:
     void ServerPilot(const FGHActorIntent& Intent, bool bLaunch, int32 Revision);
     UFUNCTION(Client, Reliable)
     void ClientNotice(const FGHActorIntent& Intent, const FText& Reason);
-    void ContinueFlight(FGHActorIntent Intent);
+    void ContinueFlight(FGHActorAuthority Authority, int32 Revision);
+    FGHActorAuthority Flight;
     int32 LaunchRevision = 0;
 };

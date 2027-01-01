@@ -3,7 +3,6 @@
 #include "Widgets/Input/SButton.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/Text/STextBlock.h"
-#include "GameFramework/PlayerController.h"
 #include "Abilities/GHSkillCatalog.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
@@ -57,21 +56,23 @@ namespace GH::Camp
         return Id == Skills::DefaultDash ? FName(Prefix) : FName(*FString::Printf(TEXT("%s%d"), Prefix, Id));
     }
 
-    TSharedRef<SWidget> SkillRow(TWeakObjectPtr<UGHJourney> Owner, const FGHSkillDefinition& Skill, int32 Version)
+    TSharedRef<SWidget> SkillRow(const FVisit& Visit, const FGHSkillDefinition& Skill, int32 Version)
     {
         auto Row = SNew(SHorizontalBox);
         for (A Op : {A::Learn, A::Dash})
         {
             if (!Skill.Supports(Op)) continue;
-            const FEntryAction Entry{Owner, Op, Skill.Id, Version};
+            const FEntryAction Entry{Visit, Op, Skill.Id, Version};
             Row->AddSlot().Padding(3, 2)
             [
                 SNew(SButton).Tag(SkillTag(Op, Skill.Id)).IsFocusable(false).HAlign(HAlign_Center)
                 .TextStyle(Action()).ButtonStyle(Button()).ContentPadding(FMargin(4, 3))
                 .ButtonColorAndOpacity(Ink).ForegroundColor(Light).IsEnabled_Lambda([Entry]{ return Entry.Enabled(); })
-                .Text_Lambda([Owner, Op, Skill]
+                .Text_Lambda([Visit, Op, Skill]
                 {
-                    if (!Owner.IsValid()) return FText::GetEmpty();
+                    const auto* Pawn = Visit.Resolve();
+                    if (!Pawn) return FText::GetEmpty();
+                    const auto Owner = Visit.Journal;
                     if (Op == A::Learn)
                     {
                         const FString Locked = UnlockHint(*Owner.Get(), Skill.RequiredQuest);
@@ -79,9 +80,7 @@ namespace GH::Camp
                         return FText::FromString(FString::Printf(TEXT("%s%s\n%d 星币"),
                             Owner->State().Skills.Knows(Skill.Id) ? TEXT("已学") : TEXT("学习"), *Skill.Label, Skill.LearnPrice));
                     }
-                    const auto* PC = Cast<APlayerController>(Owner->GetOwner());
-                    const auto* Pawn = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
-                    const FString Status = Pawn ? SkillStatus(*Pawn, Owner->State(), Skill) : FString();
+                    const FString Status = SkillStatus(*Pawn, Owner->State(), Skill);
                     const auto& Log = Owner->State().Quest;
                     return FText::FromString(FString::Printf(TEXT("施放  %s\n%d 体力  冷却 %g 秒"),
                         *Status, Skill.StaminaCost(Log), Skill.Cooldown(Log) / 1000.));

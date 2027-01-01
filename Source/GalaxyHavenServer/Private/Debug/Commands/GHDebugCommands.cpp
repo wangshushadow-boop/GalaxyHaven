@@ -32,6 +32,7 @@ namespace
     {
         using namespace GH::Building;
         const auto* State = Pawn.GetWorld()->GetGameState<AGHGalaxyGameState>();
+        const FGHActorAuthority Builder(Pawn);
         if (!State || !Pawn.Actions().Allows(EGHMotion::Tool)) return Result(TEXT("Busy"),TEXT("当前无法拆除"));
         const auto& Pieces = State->Planet().Structures().Pieces();
         const int32 Index = Pieces.IndexOfByPredicate([Id](const FPiece& Piece){return Piece.Id == Id && Piece.Fixed();});
@@ -47,7 +48,8 @@ namespace
         if (!CanRemoveWithoutCollapse(Pieces,Index,LoadRules(*Pawn.GetWorld())))
             return Result(TEXT("Invalid"),TEXT("目标承载其他构件，拒绝连锁拆除"));
         int32 RemovedId = 0;
-        if (FGHBuildAuthority::Decide(Pawn,Request,RemovedId) != EPlacement::Ready)
+        const auto Status = FGHBuildAuthority::Submit(Builder, Request, RemovedId);
+        if (!Status || *Status != EPlacement::Ready)
             return Result(TEXT("Busy"),TEXT("服务端拆除复核未通过"));
         return Result(TEXT("Applied"),TEXT("已拆除选定构件"));
     }
@@ -122,7 +124,9 @@ FGHDebugReply FGHDebugCommands::Run(APlayerController& Operator, const FGHDebugB
         GH::Inventory::FAmounts Changes{};
         Changes[Is(TEXT("GiveWood")) ? GH::Inventory::Wood : GH::Inventory::Metal] = int32(N);
         FText Error;
-        if (!Bag->ApplyMaterials(Changes,Bag->GetSnapshot().Revision,Error))
+        const FGHActorAuthority Author(*Pawn);
+        if (!Bag->ApplyMaterials(Changes, Bag->GetSnapshot().Revision, Error, GH::Inventory::EGrant::Materials,
+            [&]{ return Author.Player() == Pawn; }))
             return Result(TEXT("Invalid"),*Error.ToString());
         return Result(TEXT("Applied"),TEXT("指定玩家库存已调整"));
     }

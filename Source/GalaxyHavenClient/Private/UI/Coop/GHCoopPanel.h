@@ -8,7 +8,7 @@
 
 namespace GH::Coop
 {
-    // 构建本次快照的控件。回调只捕获弱引用与报价版本，不保留对库存或面板的引用。
+    // 构建本次快照的控件。回调只捕获弱引用、角色和报价版本，不保留对库存或面板的引用。
     struct FPanel
     {
         const FContext& C;
@@ -16,6 +16,7 @@ namespace GH::Coop
         FGHAssetVersion Assets;
         TSharedRef<SVerticalBox> Body;
         TWeakObjectPtr<UGHCoopComponent> Owner;
+        FGHActorIntent Actor;
         int64& NextRefresh;
 
         void Line(const FString& Text, FLinearColor Color = UIStyle::Light);
@@ -27,9 +28,9 @@ namespace GH::Coop
             const FGHCoopIntent Intent{Topic, Code, Material, Quantity, Owner->View.Revision, Assets};
             const auto Tag = FName(*FString::Printf(TEXT("Coop%d_%d_%d_%d"), int32(Topic), int32(Code), Material, Quantity));
             return UIStyle::ActionButton(Tag, FText::FromString(Text),
-                [Weak = Owner, Shown = Owner->Serial, Intent]
+                [Weak = Owner, Viewer = Actor, Shown = Owner->Serial, Intent]
                 {
-                    if (Weak.IsValid() && Shown == Weak->Serial) Weak->Request(Intent);
+                    if (Weak.IsValid() && Shown == Weak->Serial && Viewer.Resolve(Weak->GetOwner())) Weak->Request(Intent);
                     return FReply::Handled();
                 });
         }
@@ -42,5 +43,5 @@ namespace GH::Coop
     void ExpeditionPanel(FPanel& P, const FGHExpedition& State);
     void GuildPanel(FPanel& P, const FGHGuild& State, const FGHInventoryReservation& Pending);
     void FrontierPanel(FPanel& P, const FGHFrontier& State);
-    TSharedRef<SWidget> CoopPanel(TWeakObjectPtr<UGHCoopComponent> Owner);
+    TSharedRef<SWidget> CoopPanel(TWeakObjectPtr<UGHCoopComponent> Owner, const FGHActorIntent& Actor);
 }

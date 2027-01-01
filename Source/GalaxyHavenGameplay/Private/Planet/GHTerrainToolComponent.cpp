@@ -215,12 +215,14 @@ void UGHTerrainToolComponent::ServerEditTerrain_Implementation(const FGHActionEp
 {
     auto& Walker = Character();
     if (Walker.GetNetMode() != NM_DedicatedServer || !Epoch.Matches(Walker)) return;
+    const FGHActorAuthority Author(Walker);
+    if (!Author.Player()) return;
     if (const auto Previous = BeginEdit(Request, Operation))
         return ClientBrushResult(Epoch, *Previous);
-    auto Reply = Authority.IsBound() ? Authority.Execute(*this, Epoch, Request) :
+    auto Reply = Authority.IsBound() ? Authority.Execute(Author, Request) :
         FGHTerrainReply{false, INVTEXT("地形服务未就绪")};
     // 施工、结算或重生可能切换控制期，旧操作不能污染新会话的回执。
-    if (!Epoch.Matches(Walker)) return;
+    if (!Author.Player()) return;
     Reply.Operation = Operation;
     History.Record(Request, Reply);
     ClientBrushResult(Epoch, Reply);

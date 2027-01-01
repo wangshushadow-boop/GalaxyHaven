@@ -4,6 +4,7 @@
 #include "GHPlayerIdentity.generated.h"
 
 class AActor;
+struct FGHActorAuthority;
 struct FGHInventorySnapshot;
 struct FGHJournal;
 class UNetConnection;
@@ -29,7 +30,7 @@ namespace GH::Players
     // 采集尚未改变现场，候选写入失败时由调用方直接放弃本次操作。
     GALAXYHAVENGAMEPLAY_API bool SaveCandidate(AActor* Owner, const FGHInventorySnapshot& Bag, const FGHJournal& Journal);
     // 成功回执或公共物品交接前先保存角色。写入失败时关闭会话，下一次从已提交状态恢复。
-    GALAXYHAVENGAMEPLAY_API bool CommitCharacter(AActor* Owner);
+    GALAXYHAVENGAMEPLAY_API bool CommitCharacter(const FGHActorAuthority& Author);
     DECLARE_DELEGATE_RetVal_TwoParams(int32, FIdentify, const APlayerController&, const FString&);
     extern GALAXYHAVENGAMEPLAY_API FIdentify Identify;
 }

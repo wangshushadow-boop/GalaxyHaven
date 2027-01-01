@@ -8,7 +8,7 @@
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
 #include "Players/GHPlayerSession.h"
-#include "Players/GHPlayerTransactions.h"
+#include "Action/GHPlayerTransactions.h"
 #include "Players/GHProgressPlans.h"
 #include "Quest/GHQuestPlans.h"
 

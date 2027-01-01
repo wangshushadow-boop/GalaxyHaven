@@ -16,7 +16,7 @@ void FGHFieldHunt::Start(const TOptional<FGHFieldHuntRules>& SceneRules)
     LootSeed = (uint64(Seed.A) << 32) | Seed.B;
 }
 
-void FGHFieldHunt::Record(FEncounter& Encounter, const AGHWildBeast& Beast, const FGHCombatSource& Player) const
+void FGHFieldHunt::Record(FEncounter& Encounter, const AGHWildBeast& Beast, const FGHActorAuthority& Player) const
 {
     if (!Rules || !Encounter.Generation || Encounter.Generation != Beast.Encounter()) return;
     if (!FGHQuestRewards::FindRecipient(Player, Beast.GetWorld())) return;
@@ -57,7 +57,7 @@ void FGHFieldHunt::Prune(FEncounter& Encounter, const AGHWildBeast* Beast, doubl
     }, EAllowShrinking::No);
 }
 
-void FGHFieldHunt::Defeated(FEncounter& Encounter, const AGHWildBeast& Beast, const FGHCombatSource& Killer,
+void FGHFieldHunt::Defeated(FEncounter& Encounter, const AGHWildBeast& Beast, const FGHActorAuthority& Killer,
     double DefeatTime, const UGHWorldCatalogs& Catalogs)
 {
     if (!Encounter.Generation || Encounter.Generation != Beast.Encounter() || Beast.Health() != 0 ||
@@ -75,7 +75,7 @@ void FGHFieldHunt::Defeated(FEncounter& Encounter, const AGHWildBeast& Beast, co
     const FDefeatEvent Event{EGHMonsterSite::Field, Beast.MonsterId(), Beast.Encounter(), ++DefeatSerial};
 
     // 掉落与助攻共用命中时的归属。先合并击杀者自己的任务进度，救援写入后逐人复核。
-    const auto Grant = [&](const FGHCombatSource& Source, FDefeatEligibility Eligibility)
+    const auto Grant = [&](const FGHActorAuthority& Source, FDefeatEligibility Eligibility)
     {
         const auto* Player = FGHQuestRewards::FindRecipient(Source, Beast.GetWorld());
         if (!Player) return;

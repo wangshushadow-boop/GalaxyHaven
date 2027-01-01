@@ -119,7 +119,7 @@ namespace GH::FieldHuntTests
             if (Step == EStep::Summon)
             {
                 if (Quest.Stage != EGHQuest::Active || Quest.Progress || State.Loot.Pending ||
-                    Camp::CanCommand(Journal, EGHAction::Hunt)) return Fail(TEXT("接单后进度异常或召唤按钮可用"));
+                    Camp::FVisit{Journal, FGHActorIntent(*Local)}.CanCommand(EGHAction::Hunt)) return Fail(TEXT("接单后进度异常或召唤按钮可用"));
                 Accepted = State.Revision;
                 // 绕过面板发送请求，专服也必须拒绝。
                 return Wait(Journal->Send(EGHAction::Hunt), EStep::Rewards);

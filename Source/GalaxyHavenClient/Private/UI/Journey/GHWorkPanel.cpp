@@ -4,7 +4,6 @@
 #include "UI/GHUIStyle.h"
 #include "Engine/World.h"
 #include "GameFramework/GameStateBase.h"
-#include "GameFramework/PlayerController.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/SBoxPanel.h"
@@ -29,11 +28,13 @@ namespace GH::Camp
         default: return TEXT("可开工");
         }
     }
-    static TSharedRef<SWidget> WorkStatus(TWeakObjectPtr<UGHJourney> Journal, TSharedRef<FWorkPreview> Work)
+    static TSharedRef<SWidget> WorkStatus(const FVisit& Visit, TSharedRef<FWorkPreview> Work)
     {
-        const auto Text = [Journal,Work]
+        const auto Text = [Visit,Work]
         {
-            if (!Journal.IsValid()) return FText::GetEmpty();
+            const auto* Walker = Visit.Resolve();
+            if (!Walker) return FText::GetEmpty();
+            const auto Journal = Visit.Journal;
             const auto& State = Journal->State();
             const auto& Site = Work->Place(State);
             const auto* Target = Production::OrderStation(State, Site.Id);
@@ -44,14 +45,12 @@ namespace GH::Camp
                 Title = FString::Printf(TEXT("%s 工位 %d · 工单 %d"), *Site.Order.HomeId, Site.SourcePlaceId, Site.Order.Id);
             else if (Site.Id) Title += FString::Printf(TEXT(" #%d"), Site.Id);
             if (Site.bLost) Title += TEXT(" · 营地结算");
-            const auto* PC = Cast<APlayerController>(Journal->GetOwner());
-            const auto* Walker = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
-            if (Walker && IsValid(Target)) Title += TEXT("  ") + Distance(*Walker, *Target);
+            if (IsValid(Target)) Title += TEXT("  ") + Distance(*Walker, *Target);
             Title += TEXT("    ·    ") + OrderText(*Journal.Get(), Site.Order);
             if (Site.Order.Stage != EGHOrder::Running)
             {
                 const auto Command = Production::CanCollectOrder(Site.Order.Stage) ? EGHAction::Collect : EGHAction::StartRecipe;
-                const auto Status = Work->Check(*Journal.Get(), Command);
+                const auto Status = Work->Check(Visit, Command);
                 if (Status != EGHResult::Success)
                     Title += TEXT("    ·    ") + Interaction::Failure(Production::WorkVerb(Command), Status).ToString();
             }
@@ -61,11 +60,11 @@ namespace GH::Camp
             .Text_Lambda(Text).ToolTipText_Lambda(Text).OverflowPolicy(ETextOverflowPolicy::Ellipsis);
     }
 
-    void AddWorkOrders(SVerticalBox& Rows, TWeakObjectPtr<UGHJourney> Journal)
+    void AddWorkOrders(SVerticalBox& Rows, const FVisit& Visit)
     {
         const auto Work = MakeShared<FWorkPreview>();
-        Rows.AddSlot().VAlign(VAlign_Center)[WorkStatus(Journal, Work)];
-        Rows.AddSlot().AutoHeight()[Entries(Journal, EGHAction::StartRecipe, Work)];
+        Rows.AddSlot().VAlign(VAlign_Center)[WorkStatus(Visit, Work)];
+        Rows.AddSlot().AutoHeight()[Entries(Visit, EGHAction::StartRecipe, Work)];
 
         const auto Bar = SNew(SHorizontalBox);
         const auto Add = [&](FName Tag, FText Caption, auto Enabled, auto Click)
@@ -78,12 +77,12 @@ namespace GH::Camp
                 .IsEnabled_Lambda(Enabled).OnClicked_Lambda([Click]{ Click(); return FReply::Handled(); })
             ];
         };
-        Add("CampWorkplace", INVTEXT("切换工位"), [Journal]{
-            return Journal.IsValid() && Journal->State().Production.Places.ContainsByPredicate(
+        Add("CampWorkplace", INVTEXT("切换工位"), [Visit]{
+            return Visit.Resolve() && Visit.Journal->State().Production.Places.ContainsByPredicate(
                 [](const auto& Site){ return Site.Id && Site.Selectable(); });
-        }, [Journal,Work]{ if (Journal.IsValid()) Work->Cycle(Journal->State()); });
-        const auto CanCollect = [Journal,Work]{ return CanCommand(Journal, EGHAction::Collect, &Work.Get()); };
-        Add("CampCollect", INVTEXT("领取工单"), CanCollect, [Journal,Work,CanCollect]{
+        }, [Visit,Work]{ if (Visit.Resolve()) Work->Cycle(Visit.Journal->State()); });
+        const auto CanCollect = [Visit,Work]{ return Visit.CanCommand(EGHAction::Collect, &Work.Get()); };
+        Add("CampCollect", INVTEXT("领取工单"), CanCollect, [Journal = Visit.Journal,Work,CanCollect]{
             if (CanCollect()) Journal->SendWork(Work->Place(Journal->State()).Id, 0);
         });
         Rows.AddSlot().AutoHeight()[Bar];

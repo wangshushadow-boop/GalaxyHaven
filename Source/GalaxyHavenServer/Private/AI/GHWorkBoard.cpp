@@ -28,11 +28,11 @@ namespace
 // 回执可能比工人或设施活得更久。失效的弱引用仍须指向当时的同一实例。
 bool FWorkTicket::operator==(const FWorkTicket& Other) const
 {
-    return JobId == Other.JobId && Session.HasSameIndexAndSerialNumber(Other.Session) &&
+    return JobId == Other.JobId && Employer == Other.Employer &&
         Worker.HasSameIndexAndSerialNumber(Other.Worker) && WorkerEpoch == Other.WorkerEpoch &&
         Station.HasSameIndexAndSerialNumber(Other.Station) && Scene.HasSameIndexAndSerialNumber(Other.Scene) &&
         Action == Other.Action && DefinitionId == Other.DefinitionId && PlaceId == Other.PlaceId && OrderId == Other.OrderId &&
-        ExpiresAt == Other.ExpiresAt && Employer == Other.Employer && Binding == Other.Binding && bDispatched == Other.bDispatched;
+        ExpiresAt == Other.ExpiresAt && bDispatched == Other.bDispatched;
 }
 
 bool FWorkClaim::operator==(const FWorkClaim& Other) const
@@ -41,25 +41,30 @@ bool FWorkClaim::operator==(const FWorkClaim& Other) const
         WorkerLife == Other.WorkerLife && ExpiresAt == Other.ExpiresAt;
 }
 
+FGHWorkBoard* FGHWorkBoard::Find(UWorld* World)
+{
+    if (!World || World->GetNetMode() != NM_DedicatedServer) return nullptr;
+    auto* System = World->GetSubsystem<UGHWorkSubsystem>();
+    return System ? &System->Board() : nullptr;
+}
+
 bool FGHWorkBoard::IsAuthorized(const FWorkTicket& Ticket) const
 {
     const auto* Current = World.Get();
     const auto* State = Current ? Current->GetGameState<AGHGalaxyGameState>() : nullptr;
     auto* Station = Ticket.Station.Get();
-    const auto* Session = Ticket.Session.Get();
-    const auto* Employer = Session ? Ticket.Employer.Resolve(Session->GetOwner()) : nullptr;
+    const auto* Session = Ticket.Employer.Session.Get();
+    const auto* Employer = GH::Home::AuthorizedPlayer(Ticket.Employer, EGHHomeRight::Manage);
     if (!State || Current->GetTimeSeconds() >= Ticket.ExpiresAt ||
         !Ticket.Scene.IsValid() || State->Planet().Scene() != Ticket.Scene.Get() || !Ticket.Scene->IsReady() ||
-        Ticket.Scene->IsActorBeingDestroyed() || !Session || Session->BindingId() != Ticket.Binding ||
+        Ticket.Scene->IsActorBeingDestroyed() || !Employer || Employer->Health() <= 0 ||
         GH::Players::FindOnlineSession(Employer, Current) != Session ||
-        Employer->Health() <= 0 ||
         !IsLiveWorker(Ticket.Worker.Get(), Current, Ticket.WorkerEpoch) ||
         !Station || Station->IsActorBeingDestroyed() || Station->GetWorld() != Current || !Station->Serves(*Session))
         return false;
 
     const auto& J = Session->State();
-    if (Ticket.bDispatched && (!J.Production.Farm.bHired || !Station->InRange(*Employer) ||
-        !GH::Home::Allowed(*Employer, EGHHomeRight::Manage))) return false;
+    if (Ticket.bDispatched && (!J.Production.Farm.bHired || !Station->InRange(*Employer))) return false;
     const auto* Place = J.Production.Find(Ticket.PlaceId);
     if (!Place || !IsValid(J.Camp) || Place->Order.Id != Ticket.OrderId ||
         GH::Production::OrderStation(J, Ticket.PlaceId) != Station) return false;
@@ -68,27 +73,25 @@ bool FGHWorkBoard::IsAuthorized(const FWorkTicket& Ticket) const
     return Ticket.Action == EGHAction::StartRecipe && !Place->bLost && GH::Production::IsOrderIdle(Place->Order.Stage);
 }
 
-TOptional<FWorkTicket> FGHWorkBoard::Authorize(UGHPlayerSession& Session, AGHPlanetCharacter& Worker,
+TOptional<FWorkTicket> FGHWorkBoard::Authorize(const FGHActorAuthority& Employer, AGHPlanetCharacter& Worker,
     AGHFieldStation& Station, EGHAction Action, int32 DefinitionId, double LifetimeSeconds, int32 PlaceId,
     const FWorkSnapshot* Dispatch)
 {
     auto* Current = World.Get();
     auto* State = Current ? Current->GetGameState<AGHGalaxyGameState>() : nullptr;
-    if (!State || !IsValid(&Session) || !IsValid(&Worker) || !IsValid(&Station) || LastJob == MAX_uint64 ||
+    const auto* Session = Employer.BoundSession();
+    if (!State || !Session || !IsValid(&Worker) || !IsValid(&Station) || LastJob == MAX_uint64 ||
         DefinitionId <= 0 || !FMath::IsFinite(LifetimeSeconds) || LifetimeSeconds <= 0.) return {};
 
     const double Until = Current->GetTimeSeconds() + LifetimeSeconds;
-    const auto& Production = Session.State().Production;
+    const auto& Production = Session->State().Production;
     // 营地可同时办理本地工单和多台已损毁设施的退料，后者必须明确原工位。
     const auto* Place = PlaceId != INDEX_NONE ? Production.Find(PlaceId) :
         Station.FloorId ? Production.Owned(Station) : Production.Find(0);
-    const auto* PC = Cast<APlayerController>(Session.GetOwner());
-    auto* Employer = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
-    if (!Place || !IsValid(Employer) || (Dispatch && (Place->Id || Action != EGHAction::StartRecipe ||
+    if (!Place || (Dispatch && (Place->Id || Action != EGHAction::StartRecipe ||
         Dispatch->OrderId != Place->Order.Id || Dispatch->OrderStage != Place->Order.Stage))) return {};
-    FWorkTicket Ticket{LastJob + 1, &Session, &Worker, FGHActionEpoch(Worker), &Station,
-        State->Planet().Scene(), Action, DefinitionId, Place->Order.Id, Until, Place->Id,
-        FGHActorIntent(*Employer), Session.BindingId(), Dispatch != nullptr};
+    FWorkTicket Ticket{LastJob + 1, Employer, &Worker, FGHActionEpoch(Worker), &Station,
+        State->Planet().Scene(), Action, DefinitionId, Place->Order.Id, Until, Place->Id, Dispatch != nullptr};
     if (!FMath::IsFinite(Until) || !IsAuthorized(Ticket)) return {};
     if (Action == EGHAction::StartRecipe)
     {
@@ -107,14 +110,14 @@ TOptional<FWorkTicket> FGHWorkBoard::Authorize(UGHPlayerSession& Session, AGHPla
 bool FGHWorkBoard::IsApproaching(const FWorkTicket& Ticket) const
 {
     const auto* Job = Jobs.Find(Ticket.JobId);
-    return Job && Job->Work.Ticket == Ticket && !Job->Work.Claim.Serial && !Job->Receipt;
+    return Job && Job->Work.Ticket == Ticket && !Job->Work.Claim.Serial && !Job->Receipt && IsAuthorized(Ticket);
 }
 
 bool FGHWorkBoard::Revoke(UGHPlayerSession& Session, uint64 JobId)
 {
     Sweep();
     auto* Job = Jobs.Find(JobId);
-    if (!Job || Job->Work.Ticket.Session.Get() != &Session || Job->Receipt || Job->bExecuting) return false;
+    if (!Job || Job->Work.Ticket.Employer.BoundSession() != &Session || Job->Receipt || Job->bExecuting) return false;
     const auto Slot = Job->Slot;
     Jobs.Remove(JobId);
     if (Slot) Slots.Release(*Slot);
@@ -127,7 +130,7 @@ TOptional<FWorkTicket> FGHWorkBoard::Reassign(UGHPlayerSession& Session, uint64 
     Sweep();
     auto* Job = Jobs.Find(JobId);
     if (!Job || Job->Receipt || Job->bExecuting || Job->Work.Claim.Serial ||
-        Job->Work.Ticket.Session.Get() != &Session || Job->Work.Ticket.bDispatched || !IsValid(&Worker)) return {};
+        Job->Work.Ticket.Employer.BoundSession() != &Session || Job->Work.Ticket.bDispatched || !IsValid(&Worker)) return {};
     auto Ticket = Job->Work.Ticket;
     Ticket.Worker = &Worker;
     Ticket.WorkerEpoch = FGHActionEpoch(Worker);
@@ -153,8 +156,8 @@ TOptional<FWorkAssignment> FGHWorkBoard::TryClaim(uint64 JobId, AGHPlanetCharact
     }
     else
     {
-        const auto& Session = *Ticket.Session.Get();
-        const auto* Inventory = UGHInventoryComponent::ForPlayer(*Ticket.Employer.Source.Get());
+        const auto& Session = *Ticket.Employer.Session.Get();
+        const auto* Inventory = UGHInventoryComponent::ForPlayer(*Ticket.Employer.Actor.Source.Get());
         if (!Inventory) return {};
         const auto& Bag = Inventory->GetSnapshot();
         const auto& J = Session.State();
@@ -218,16 +221,22 @@ bool FGHWorkBoard::Release(const FWorkClaim& Claim)
     return true;
 }
 
-TOptional<EGHResult> FGHWorkBoard::BeginSubmission(const FWorkTicket& Ticket, const FWorkSnapshot& Snapshot,
-    const FWorkClaim& Claim)
+bool FGHWorkBoard::IsExecuting(const FWorkTicket& Ticket) const
+{
+    const auto* Job = Jobs.Find(Ticket.JobId);
+    return Job && Job->bExecuting && Job->Work.Ticket == Ticket && IsAuthorized(Ticket);
+}
+
+EGHResult FGHWorkBoard::Submit(const FWorkTicket& Ticket, const FWorkSnapshot& Snapshot, const FWorkClaim& Claim,
+    TFunctionRef<EGHResult()> Execute)
 {
     Sweep();
     auto* Job = Jobs.Find(Ticket.JobId);
     // 同号不同内容不能夺走真正持有者的工位，也不能读取之前的回执。
-    if (!Job || !Claim.Serial || !Ticket.Session.IsValid() || Ticket.Session->BindingId() != Ticket.Binding ||
-        Job->Work.Ticket != Ticket || Job->Work.Claim != Claim ||
-        Job->Work.Snapshot != Snapshot) return EGHResult::Stale;
-    if (Job->Receipt) return *Job->Receipt;
+    if (!Job || !Claim.Serial || !Ticket.Employer.BoundSession() || Job->Work.Ticket != Ticket ||
+        Job->Work.Claim != Claim || Job->Work.Snapshot != Snapshot) return EGHResult::Stale;
+    if (Job->Receipt)
+        return GH::Players::IsOnlineSession(Ticket.Employer.BoundSession(), World.Get()) ? *Job->Receipt : EGHResult::Stale;
     if (Job->bExecuting) return EGHResult::Busy;
     // Sweep 释放其他工位时会同步派发事件，解引用前再确认本次授权仍有效。
     if (!IsAuthorized(Ticket) || !Job->Slot || !Slots.IsOccupied(*Job->Slot, *Ticket.Station.Get(), *Claim.Worker.Get()))
@@ -237,24 +246,18 @@ TOptional<EGHResult> FGHWorkBoard::BeginSubmission(const FWorkTicket& Ticket, co
     }
     // 视线复核和库存提交都可能触发同步回调。先占有执行权，阻止重复提交或转交此票。
     Job->bExecuting = true;
-    if (Ticket.bDispatched && (!Ticket.Station->InReach(*Ticket.Employer.Source.Get()) || !IsAuthorized(Ticket) ||
-        !FGHWorkSlots::Arrived(*Ticket.Station.Get(), *Claim.Worker.Get())))
-    {
-        FinishSubmission(Ticket.JobId, EGHResult::Stale);
-        return EGHResult::Stale;
-    }
-    return {};
-}
+    const bool bReady = !Ticket.bDispatched || (Ticket.Station->InReach(*Ticket.Employer.Actor.Source.Get()) &&
+        IsExecuting(Ticket) && FGHWorkSlots::Arrived(*Ticket.Station.Get(), *Claim.Worker.Get()));
+    const auto Result = bReady ? Execute() : EGHResult::Stale;
 
-void FGHWorkBoard::FinishSubmission(uint64 JobId, EGHResult Result)
-{
     // 提交中的同步回调可能新建工单或重置场景，不能沿用先前的容器指针。
-    if (auto* Completed = Jobs.Find(JobId))
+    if (auto* Completed = Jobs.Find(Ticket.JobId))
     {
         Completed->Receipt = Result;
         Completed->bExecuting = false;
         FreeSlot(*Completed);
     }
+    return Result;
 }
 
 void FGHWorkBoard::Sweep()
@@ -267,11 +270,8 @@ void FGHWorkBoard::Sweep()
         auto& Job = It.Value();
         if (Job.bExecuting) continue;
         const auto& Ticket = Job.Work.Ticket;
-        // 已完成的任务保留原回执，不用新工单阶段重判已完成的操作。
-        const bool bExpired = Job.Receipt ?
-            Now >= Ticket.ExpiresAt || !GH::Players::IsOnlineSession(Ticket.Session.Get(), World.Get()) ||
-                Ticket.Session->BindingId() != Ticket.Binding :
-            !IsAuthorized(Ticket);
+        // 换控期间可能暂时没有角色。已提交回执随原绑定保留，读取时再验在线身份。
+        const bool bExpired = Job.Receipt ? Now >= Ticket.ExpiresAt || !Ticket.Employer.BoundSession() : !IsAuthorized(Ticket);
         if (bExpired)
         {
             if (Job.Slot) Released.Add(*Job.Slot);

@@ -139,13 +139,13 @@ FGHCounterInput AGHWildBeast::CounterInput() const
     return {AttackPower, {}};
 }
 
-void AGHWildBeast::NotifyDefeat(const FGHCombatSource& Killer, double DefeatTime)
+void AGHWildBeast::NotifyDefeat(const FGHActorAuthority& Killer, double DefeatTime)
 {
     SetPhase(EGHWildPhase::Down);
     Defeated.ExecuteIfBound(*this, Killer, DefeatTime);
 }
 
-void AGHWildBeast::RecordHit(const FGHCombatSource& Source, int32 Applied, bool bRanged)
+void AGHWildBeast::RecordHit(const FGHActorAuthority& Source, int32 Applied, bool bRanged)
 {
     auto* Character = Source.Current();
     if (!Character) return;

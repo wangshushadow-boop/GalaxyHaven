@@ -1,4 +1,4 @@
-#include "Players/GHPlayerTransactions.h"
+#include "Action/GHPlayerTransactions.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Data/GHOfferCatalog.h"
 #include "Production/GHProductionPlans.h"

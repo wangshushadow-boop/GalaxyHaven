@@ -40,14 +40,12 @@ namespace GH::Camp
         SLATE_BEGIN_ARGS(SCampCommerce) {}
         SLATE_END_ARGS()
 
-        void Construct(const FArguments&, TWeakObjectPtr<UGHCommerceComponent> Owner, bool bHome)
+        void Construct(const FArguments&, TWeakObjectPtr<UGHCommerceComponent> Owner, const FGHActorIntent& InActor, bool bHome)
         {
             Trade = Owner;
+            Actor = InActor;
             Bag = Trade->GetOwner()->FindComponentByClass<UGHInventoryComponent>();
             Session = Trade->GetOwner()->FindComponentByClass<UGHPlayerSession>();
-            Draft.Action = TradeAction::List;
-            Draft.Material = 0;
-            Draft.Quantity = Draft.UnitPrice = 1;
             ChildSlot
             [
                 SNew(SBorder).BorderImage(Frame()).Padding(16,12)
@@ -58,7 +56,7 @@ namespace GH::Camp
 
         virtual void Tick(const FGeometry&, double, float) override
         {
-            if (!Trade.IsValid()) return;
+            if (!Trade.IsValid() || !Actor.Resolve(Trade->GetOwner())) return;
             if (Orders && Version != Trade->Revision)
             {
                 Version = Trade->Revision;
@@ -94,6 +92,7 @@ namespace GH::Camp
 
     private:
         TWeakObjectPtr<UGHCommerceComponent> Trade;
+        FGHActorIntent Actor;
         TWeakObjectPtr<UGHInventoryComponent> Bag;
         TWeakObjectPtr<UGHPlayerSession> Session;
         TSharedPtr<STextBlock> FarmStatus;
@@ -101,7 +100,15 @@ namespace GH::Camp
         int64 ShownTime = 0;
         int64 NextArrival = 0;
         int32 Version = INDEX_NONE;
-        FGHCommerceRequest Draft;
+
+        auto Sender() const
+        {
+            return [Weak = Trade, Viewer = Actor](FGHCommerceRequest Intent)
+            {
+                if (Weak.IsValid() && Viewer.Resolve(Weak->GetOwner())) Weak->Request(Intent);
+                return FReply::Handled();
+            };
+        }
 
         bool CanManage() const
         {
@@ -137,19 +144,19 @@ namespace GH::Camp
                 for (const auto Op : Actions)
                 {
                     const auto ButtonTag = FName(*(TEXT("Farm") + StaticEnum<FarmAction>()->GetNameStringByValue(int64(Op))));
-                    const auto Label = TAttribute<FText>::CreateLambda([this,Op]{
-                        if (!Trade.IsValid() || !Trade->FarmTerms.HirePrice) return INVTEXT("同步中…");
-                        return FText::FromString(Trade->FarmTerms.Label(Op));
+                    const auto Label = TAttribute<FText>::CreateLambda([Weak = Trade,Op]{
+                        if (!Weak.IsValid() || !Weak->FarmTerms.HirePrice) return INVTEXT("同步中…");
+                        return FText::FromString(Weak->FarmTerms.Label(Op));
                     });
                     Buttons->AddSlot().Padding(2,3)
                     [
-                        ActionButton(ButtonTag, Label, [this,Op]
+                        ActionButton(ButtonTag, Label, [Weak = Trade, Send = Sender(), Op]
                         {
-                            if (!Trade.IsValid() || !Trade->FarmTerms.HirePrice) return FReply::Handled();
+                            if (!Weak.IsValid() || !Weak->FarmTerms.HirePrice) return FReply::Handled();
                             FGHCommerceRequest Intent;
                             Intent.Action = TradeAction::Farm;
                             Intent.FarmAction = Op;
-                            Intent.FarmTerms = Trade->FarmTerms;
+                            Intent.FarmTerms = Weak->FarmTerms;
                             return Send(Intent);
                         })
                     ];
@@ -166,32 +173,29 @@ namespace GH::Camp
             return SNew(SScrollBox) + SScrollBox::Slot()[Rows];
         }
 
-        FReply Send(FGHCommerceRequest Intent) const
-        {
-            if (Trade.IsValid()) Trade->Request(Intent);
-            return FReply::Handled();
-        }
-
-        static TSharedRef<SWidget> Number(FName InputTag, int32& Value, int32 Maximum)
-        {
-            return SNew(SSpinBox<int32>).Tag(InputTag).MinValue(1).MaxValue(Maximum).Delta(1)
-                .MinDesiredWidth(82).Justification(ETextJustify::Center).BroadcastValueChangesPerKey(true)
-                .Value_Lambda([&Value]{ return Value; })
-                .OnValueChanged_Lambda([&Value](int32 Next){ Value = Next; });
-        }
-
         TSharedRef<SWidget> MarketPanel()
         {
-            const auto Item = TAttribute<FText>::CreateLambda([this]
+            const auto Draft = MakeShared<FGHCommerceRequest>();
+            Draft->Action = TradeAction::List;
+            Draft->Material = 0;
+            Draft->Quantity = Draft->UnitPrice = 1;
+            const auto Number = [Draft](FName InputTag, int32 FGHCommerceRequest::*Field, int32 Maximum)
             {
-                const int32 Held = Bag.IsValid() ? Bag->GetSnapshot().Quantity(Draft.Material) : 0;
-                return FText::Format(INVTEXT("{0}    持有 {1}   ›"), FText::FromString(Inventory::MaterialName(Draft.Material)), Held);
+                return SNew(SSpinBox<int32>).Tag(InputTag).MinValue(1).MaxValue(Maximum).Delta(1)
+                    .MinDesiredWidth(82).Justification(ETextJustify::Center).BroadcastValueChangesPerKey(true)
+                    .Value_Lambda([Draft,Field]{ return Draft.Get().*Field; })
+                    .OnValueChanged_Lambda([Draft,Field](int32 Next){ Draft.Get().*Field = Next; });
+            };
+            const auto Item = TAttribute<FText>::CreateLambda([Weak = Bag, Draft]
+            {
+                const int32 Held = Weak.IsValid() ? Weak->GetSnapshot().Quantity(Draft->Material) : 0;
+                return FText::Format(INVTEXT("{0}    持有 {1}   ›"), FText::FromString(Inventory::MaterialName(Draft->Material)), Held);
             });
-            const auto List = ActionButton("MarketList", TAttribute<FText>::CreateLambda([this]{
-                return FText::Format(INVTEXT("挂售    共 {0} 星币"), int64(Draft.Quantity) * Draft.UnitPrice);
-            }), [this]{ return Send(Draft); }, Cyan);
-            List->SetEnabled(TAttribute<bool>::CreateLambda([this]{
-                return Bag.IsValid() && Bag->GetSnapshot().Quantity(Draft.Material) >= Draft.Quantity;
+            const auto List = ActionButton("MarketList", TAttribute<FText>::CreateLambda([Draft]{
+                return FText::Format(INVTEXT("挂售    共 {0} 星币"), int64(Draft->Quantity) * Draft->UnitPrice);
+            }), [Draft, Send = Sender()]{ return Send(*Draft); }, Cyan);
+            List->SetEnabled(TAttribute<bool>::CreateLambda([Weak = Bag, Draft]{
+                return Weak.IsValid() && Weak->GetSnapshot().Quantity(Draft->Material) >= Draft->Quantity;
             }));
 
             return SNew(SVerticalBox)
@@ -199,7 +203,7 @@ namespace GH::Camp
                 [
                     SNew(SHorizontalBox)
                     + SHorizontalBox::Slot().VAlign(VAlign_Center)[MakeCaption(INVTEXT("星际市场    ·    本站收购与玩家挂单"),16,Cyan)]
-                    + SHorizontalBox::Slot().AutoWidth()[ActionButton("MarketRefresh", INVTEXT("刷新报价"), [this]{ return Send({}); })]
+                    + SHorizontalBox::Slot().AutoWidth()[ActionButton("MarketRefresh", INVTEXT("刷新报价"), [Send = Sender()]{ return Send({}); })]
                 ]
                 + SVerticalBox::Slot().AutoHeight().Padding(0,8)
                 [
@@ -209,15 +213,15 @@ namespace GH::Camp
                 + SVerticalBox::Slot().AutoHeight().Padding(0,4,0,12)
                 [
                     SNew(SHorizontalBox)
-                    + SHorizontalBox::Slot()[ActionButton("MarketItem", Item, [this]{
-                        Draft.Material = (Draft.Material + 1) % FMath::Max(1,Inventory::MaterialCount());
-                        Draft.Quantity = 1;
+                    + SHorizontalBox::Slot()[ActionButton("MarketItem", Item, [Draft]{
+                        Draft->Material = (Draft->Material + 1) % FMath::Max(1,Inventory::MaterialCount());
+                        Draft->Quantity = 1;
                         return FReply::Handled();
                     })]
                     + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(10,0)[MakeCaption(INVTEXT("数量"))]
-                    + SHorizontalBox::Slot().AutoWidth()[Number("MarketQuantity", Draft.Quantity, Commerce::MaxQuantity)]
+                    + SHorizontalBox::Slot().AutoWidth()[Number("MarketQuantity", &FGHCommerceRequest::Quantity, Commerce::MaxQuantity)]
                     + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(10,0)[MakeCaption(INVTEXT("单价"))]
-                    + SHorizontalBox::Slot().AutoWidth()[Number("MarketPrice", Draft.UnitPrice, Commerce::MaxUnitPrice)]
+                    + SHorizontalBox::Slot().AutoWidth()[Number("MarketPrice", &FGHCommerceRequest::UnitPrice, Commerce::MaxUnitPrice)]
                     + SHorizontalBox::Slot().Padding(12,0,0,0)[List]
                 ]
                 + SVerticalBox::Slot().AutoHeight()[Divider()]
@@ -244,7 +248,7 @@ namespace GH::Camp
                         *Terms.Origin, *Terms.Destination, Terms.Fee, Terms.Seconds);
                 else Summary += FString::Printf(TEXT("    提货站 %s"), Row.bMine ? *Terms.Destination : *Terms.Origin);
             }
-            const auto Quote = [this,Row]{ return Trade.IsValid() ? OrderIntent(Row, Trade->Now()) : FGHCommerceRequest{}; };
+            const auto Quote = [Weak = Trade, Row]{ return Weak.IsValid() ? OrderIntent(Row, Weak->Now()) : FGHCommerceRequest{}; };
             const auto Label = TAttribute<FText>::CreateLambda([Quote,Row]{
                 switch (Quote().Action)
                 {
@@ -262,10 +266,9 @@ namespace GH::Camp
                 }
             });
             auto Submit = ActionButton(FName(*FString::Printf(TEXT("MarketOrder%lld"),Row.Id)), Label,
-                [this,Quote,Shown = Version]{
+                [Weak = Trade, Send = Sender(), Quote, Shown = Version]{
                     const auto Intent = Quote();
-                    if (Intent.Action != TradeAction::Refresh && Shown == Version && Trade.IsValid() &&
-                        Version == Trade->Revision) return Send(Intent);
+                    if (Intent.Action != TradeAction::Refresh && Weak.IsValid() && Shown == Weak->Revision) return Send(Intent);
                     return FReply::Handled();
                 });
             Submit->SetEnabled(TAttribute<bool>::CreateLambda([Quote]{return Quote().Action != TradeAction::Refresh;}));
@@ -273,11 +276,11 @@ namespace GH::Camp
                 + SHorizontalBox::Slot().VAlign(VAlign_Center)[MakeCaption(FText::FromString(Summary),12,Light,false)]
                 + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(10,0)
                 [
-                    SNew(STextBlock).ColorAndOpacity(Gold).Text_Lambda([this,Row]{
+                    SNew(STextBlock).ColorAndOpacity(Gold).Text_Lambda([Weak = Trade,Row]{
                         if (Row.Delivery.Pending) return INVTEXT("站内保管");
                         if (Row.bSold && Row.bMine) return INVTEXT("已售出");
                         const int64 End = Row.Incoming() ? Row.ArrivesAt : Row.ExpiresAt;
-                        const int64 Left = Trade.IsValid() ? End - Trade->Now() : 0;
+                        const int64 Left = Weak.IsValid() ? End - Weak->Now() : 0;
                         if (Row.Incoming() && Row.bArrived) return INVTEXT("已到站");
                         if (Row.Incoming() && Left <= 0) return INVTEXT("确认到站中");
                         if (Row.bExpired || Left <= 0) return INVTEXT("已到期");
@@ -288,9 +291,9 @@ namespace GH::Camp
         }
     };
 
-    TSharedRef<SWidget> CommercePanel(TWeakObjectPtr<UGHCommerceComponent> Trade, bool bHome)
+    TSharedRef<SWidget> CommercePanel(TWeakObjectPtr<UGHCommerceComponent> Trade, const FGHActorIntent& Actor, bool bHome)
     {
         if (!Trade.IsValid()) return SNullWidget::NullWidget;
-        return SNew(SCampCommerce, Trade, bHome);
+        return SNew(SCampCommerce, Trade, Actor, bHome);
     }
 }

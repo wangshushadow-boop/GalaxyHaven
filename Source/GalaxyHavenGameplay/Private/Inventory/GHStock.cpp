@@ -144,13 +144,13 @@ GH::Inventory::EChange UGHInventoryComponent::PrepareConstruction(const GH::Stoc
     return Payment ? Payment->Prepare(Snapshot, Cost) : FGHStockPayment{}.Prepare(Snapshot, Cost);
 }
 
-bool UGHInventoryComponent::CommitConstruction(FGHStockPayment&& Payment, const FGHActorIntent& Builder)
+bool UGHInventoryComponent::CommitConstruction(FGHStockPayment&& Payment, TFunctionRef<bool()> Authorized)
 {
     using GH::Inventory::EChange;
     if (!GetOwner()->HasAuthority() || ChangeInventory([&]
     {
         // 碎片生成和交付预留都可能触发同步回调。付款仍须属于原角色和原库存版本。
-        return Builder.Resolve(GetOwner()) && Payment.Apply(Snapshot) ? EChange::Success : EChange::Stale;
+        return IsValid(this) && Authorized() && Payment.Apply(Snapshot) ? EChange::Success : EChange::Stale;
     }) != EChange::Success) return false;
     GetOwner()->ForceNetUpdate();
     return true;

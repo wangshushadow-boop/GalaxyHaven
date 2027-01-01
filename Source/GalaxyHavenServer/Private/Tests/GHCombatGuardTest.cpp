@@ -105,7 +105,7 @@ bool FGHCombatGuardTest::RunTest(const FString&)
         FGHFieldHunt::FEncounter Encounter;
         Encounter.Open(First->Encounter());
         First->SetActorLocation(Lane + Reach);
-        const FGHCombatSource Attacker(*Guard);
+        const FGHActorAuthority Attacker(*Guard);
         const int32 Revision = Session->State().Revision;
         for (int32 Attempt = 0; First->Health() && Attempt < 8; ++Attempt)
         {
@@ -115,7 +115,7 @@ bool FGHCombatGuardTest::RunTest(const FString&)
             Hunt.Record(Encounter, *First, Attacker);
         }
         TestTrue(TEXT("守卫可参与战斗但没有玩家收益资格"), Attacker.Current() == Guard &&
-            !Attacker.Recipient() && !First->Health() && Encounter.Contributions.IsEmpty());
+            !Attacker.Player() && !First->Health() && Encounter.Contributions.IsEmpty());
         Hunt.Defeated(Encounter, *First, Attacker, World->GetTimeSeconds(), World->GetGameState<AGHGalaxyGameState>()->Catalogs());
         TestTrue(TEXT("无主击败只封存本次生命，不写入玩家委托和掉落"),
             !Encounter.Generation && Session->State().Revision == Revision && !Session->State().Loot.Pending);

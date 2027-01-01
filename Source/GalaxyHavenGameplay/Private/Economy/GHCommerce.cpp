@@ -49,6 +49,7 @@ void UGHCommerceComponent::ServerRequest_Implementation(const FGHActorIntent& Ac
     using A = EGHCommerceAction;
     auto* PC = Cast<AGHInventoryPlayerController>(GetOwner());
     if (!PC || GetNetMode() != NM_DedicatedServer) return;
+    const FGHActorAuthority Authority(Actor, *PC->Session);
     TArray<FGHMarketEntry> Rows;
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     const auto Terms = State && State->Planet().Role() == EGHPlanetRole::Home ? FGHFarmTerms::Current() : FGHFarmTerms{};
@@ -58,11 +59,11 @@ void UGHCommerceComponent::ServerRequest_Implementation(const FGHActorIntent& Ac
     };
     auto* Host = FGHGalaxyHost::For(*GetWorld());
     const auto* Slot = Host ? Host->ActiveSlot(*PC, State) : nullptr;
-    if (!Slot || !PC->AtService(Actor))
+    if (!Slot || !PC->AtService(Authority))
         return Reply(INVTEXT("请靠近公共服务站并重新打开面板。"));
 
     const bool bRefresh = Intent.Action == A::Refresh;
-    if (!bRefresh && !PC->CanCommitService(Actor, Intent.Assets))
+    if (!bRefresh && !PC->CanCommitService(Authority, Intent.Assets))
         return Reply(INVTEXT("角色或库存状态已变化，请刷新后重试。"));
 
     auto& Session = *PC->Session;
@@ -77,7 +78,7 @@ void UGHCommerceComponent::ServerRequest_Implementation(const FGHActorIntent& Ac
         if (Intent.FarmTerms != Terms) return Reply(INVTEXT("经营条件已更新，请核对后重试。"));
         const FString Error = Session.TendFarm(Inventory, Intent.FarmAction);
         if (!Error.IsEmpty()) return Reply(FText::FromString(Error));
-        if (GH::Players::CommitCharacter(PC)) Reply(INVTEXT("家园经营已更新。"));
+        if (GH::Players::CommitCharacter(Authority)) Reply(INVTEXT("家园经营已更新。"));
         return;
     }
 
@@ -92,6 +93,7 @@ void UGHCommerceComponent::ServerRequest_Implementation(const FGHActorIntent& Ac
         const auto& Live = Session.State();
         auto Record = Slot->Capture(Session, Inventory.GetSnapshot(), Inventory.Ammunition(), Live);
         const auto Error = GH::Commerce::Trade.Execute(Host->Seed, PC->AuthenticatedSlot(), Slot->Current, Intent, Record, Live);
+        if (!Authority.BoundSession()) return;
         if (Error.IsEmpty())
         {
             bSettled = true;

@@ -1,4 +1,5 @@
 #include "Players/GHCharacterRecord.h"
+#include "Action/GHActorIntent.h"
 #include "Galaxy/GHServerTime.h"
 #include "Galaxy/GHGalaxyHost.h"
 #include "Galaxy/GHGalaxyGameState.h"
@@ -260,11 +261,14 @@ bool GH::Players::SaveCandidate(AActor* Owner, const FGHInventorySnapshot& Bag, 
     return Player && Player->WriteCharacter(Bag, Journal, true);
 }
 
-bool GH::Players::CommitCharacter(AActor* Owner)
+bool GH::Players::CommitCharacter(const FGHActorAuthority& Author)
 {
-    auto* Player = Cast<AGHInventoryPlayerController>(Owner);
+    // 场景提交后可以换控。只写原会话，失败时也不得断开后来绑定的角色。
+    auto* Session = Author.BoundSession();
+    if (!Session || !IsValid(Session->GetOwner())) return false;
+    auto* Player = Cast<AGHInventoryPlayerController>(Session->GetOwner());
     if (!Player || Player->SaveCharacter()) return true;
-    Player->RejectLanding(INVTEXT("本次结算未保存，请重新登录。"));
+    if (Author.BoundSession()) Player->RejectLanding(INVTEXT("本次结算未保存，请重新登录。"));
     return false;
 }
 

@@ -88,6 +88,8 @@ void UGHConstructionComponent::ServerBuild_Implementation(const FGHActionEpoch& 
 {
     auto& Pawn = Character();
     if (GetNetMode() != NM_DedicatedServer || !Epoch.Matches(Pawn)) return;
+    const FGHActorAuthority Builder(Pawn);
+    if (!Builder.Player()) return;
     // 可靠 RPC 在同一角色通道按序到达。先查回执再复核版本，窗口外的旧号也不能再次执行。
     FGHBuildReply Reply;
     Reply.Operation = Operation;
@@ -128,8 +130,8 @@ void UGHConstructionComponent::ServerBuild_Implementation(const FGHActionEpoch& 
             Reply.Result = GH::Building::EPlacement::Stale;
         else if (BuildAuthority.IsBound())
         {
-            const auto Result = BuildAuthority.Execute(Pawn, Request, Reply.PieceId);
-            if (!Result || !Epoch.Matches(Pawn)) return;
+            const auto Result = BuildAuthority.Execute(Builder, Request, Reply.PieceId);
+            if (!Result || !Builder.Player()) return;
             Reply.Result = *Result;
         }
 #if WITH_DEV_AUTOMATION_TESTS

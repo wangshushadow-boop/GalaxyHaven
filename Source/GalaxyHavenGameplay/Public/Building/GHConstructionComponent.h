@@ -52,7 +52,7 @@ public:
 
     // 由服务端模块注册。共享模块不依赖专属模块。
     DECLARE_DELEGATE_RetVal_ThreeParams(TOptional<GH::Building::EPlacement>, FBuildDecision,
-        AGHPlanetCharacter&, const FGHBuildRequest&, int32&);
+        const FGHActorAuthority&, const FGHBuildRequest&, int32&);
     static FBuildDecision BuildAuthority;
 
     // 回执只传结果和动作。客户端沿用预览的语言和提示规则。

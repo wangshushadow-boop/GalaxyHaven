@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Journey/GHJourneyHandlers.h"
+#include "Action/GHJourneyCommands.h"
 
 struct FGHInventorySnapshot;
 

@@ -7,14 +7,20 @@
 UGHConstructionComponent::FBuildDecision UGHConstructionComponent::BuildAuthority;
 UGHConstructionComponent::FBuildMessage UGHConstructionComponent::BuildMessage;
 
+EGHHomeRight GH::Building::BuildRight(EGHBuildAction Action)
+{
+    return Action == EGHBuildAction::Place || Action == EGHBuildAction::Blueprint ?
+        EGHHomeRight::Build : EGHHomeRight::Dismantle;
+}
+
 GH::Building::EPlacement GH::Building::CheckBuildAccess(const AActor& Actor, EGHBuildAction Action)
 {
     const auto* World = Actor.GetWorld();
     if (!World) return EPlacement::Stale;
     if (!Planet::CanBuild(*World)) return EPlacement::PlanetRestricted;
-    const bool bBuild = Action == EGHBuildAction::Place || Action == EGHBuildAction::Blueprint;
-    if (Home::Allowed(Actor, bBuild ? EGHHomeRight::Build : EGHHomeRight::Dismantle)) return EPlacement::Ready;
-    return bBuild ? EPlacement::BuildDenied : EPlacement::DismantleDenied;
+    const auto Right = BuildRight(Action);
+    if (Home::Allowed(Actor, Right)) return EPlacement::Ready;
+    return Right == EGHHomeRight::Build ? EPlacement::BuildDenied : EPlacement::DismantleDenied;
 }
 
 UGHConstructionComponent::UGHConstructionComponent()

@@ -4,7 +4,7 @@
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
-#include "Galaxy/GHPlayerIdentity.h"
+#include "Action/GHSiteEdit.h"
 #include "GameFramework/Controller.h"
 #include "Home/GHHome.h"
 #include "Inventory/GHInventoryComponent.h"
@@ -14,13 +14,15 @@
 
 using GH::Interaction::ESiteResult;
 
-FGHTerrainReply FGHTerrainAuthority::Decide(UGHTerrainToolComponent& Tool,
-    const FGHActionEpoch& Epoch, const FGHTerrainRequest& Request)
+FGHTerrainReply FGHTerrainAuthority::Decide(const FGHActorAuthority& Author, const FGHTerrainRequest& Request)
 {
-    auto& Walker = Tool.Character();
-    if (Walker.GetNetMode() != NM_DedicatedServer || !Epoch.Matches(Walker)) return {};
+    auto* Pawn = Author.Player();
+    if (!Pawn || Pawn->GetNetMode() != NM_DedicatedServer || !Pawn->HasAuthority()) return {};
+    auto& Walker = *Pawn;
+    auto& Tool = Walker.TerrainTool();
     auto& LastCut = Tool.LastCut;
-    if (!GH::Home::Allowed(Walker, Request.TargetPiece > 0 ? EGHHomeRight::Dismantle : EGHHomeRight::Build))
+    const FGHSiteEdit Edit{Author, Request.TargetPiece > 0 ? EGHHomeRight::Dismantle : EGHHomeRight::Build};
+    if (!GH::Home::Allowed(Walker, Edit.Right))
         return {false, INVTEXT("需要家园协作权限。")};
 
     const auto Active = GH::Planet::TerrainTool(Walker.HeldItem());
@@ -45,10 +47,7 @@ FGHTerrainReply FGHTerrainAuthority::Decide(UGHTerrainToolComponent& Tool,
     auto* Controller = Walker.GetController();
     const auto Applied = [&](FVector Point)
     {
-        // 地基变更可能触发换控，提交后的存档仍归原操作者。
-        if (State->Planet().Role() == EGHPlanetRole::Home && IsValid(Controller) &&
-            !GH::Players::CommitCharacter(Controller)) return false;
-        if (!Epoch.Matches(Walker)) return false;
+        if (!Edit.Save(*State) || !Author.Player()) return false;
         Tool.NextEditTime = Now + GH::Debug::Read(Walker.GetWorld(), EGHParam::TerrainInterval) / 1000.;
         Walker.Hands().StartUse(Point);
         return true;
@@ -56,7 +55,7 @@ FGHTerrainReply FGHTerrainAuthority::Decide(UGHTerrainToolComponent& Tool,
     // 由角色和当前工具限定作用区。区外修改不影响射线，区内仍须重新瞄准。
     auto& Structures = State->Planet().Structures();
     Structures.AdvanceBurns();
-    if (!Epoch.Matches(Walker)) return {};
+    if (!Author.Player()) return {};
     const double Extra = Brush.Tool == GH::Planet::ETool::Tunnel ? Brush.LengthM * 100. :
         GH::Debug::Read(Walker.GetWorld(), EGHParam::TerrainClearance);
     const double Margin = Request.TargetPiece > 0 ?
@@ -84,7 +83,7 @@ FGHTerrainReply FGHTerrainAuthority::Decide(UGHTerrainToolComponent& Tool,
         const bool bApplied = Walker.HeldItem() == EGHHeldItem::Drill && Result == ESiteResult::Ready &&
             (Hit.GetComponent() || Stroke) &&
             FVector::DistSquared(Request.ImpactPoint,Hit.ImpactPoint) <= FMath::Square(MovingTarget ? 60. : 2.) &&
-            Epoch.Matches(Walker) && DrillObject(Tool, Epoch, Hit, Request, Brush, Feedback);
+            Author.Player() && DrillObject(Tool, Edit, Hit, Request, Brush, Feedback);
         if (bApplied && !Applied(Hit.ImpactPoint)) return {false, INVTEXT("施工结算未保存")};
         if (!bApplied && Feedback.IsEmpty()) Feedback = INVTEXT("目标已变化，请重新瞄准");
         return {bApplied, Feedback};
@@ -94,23 +93,23 @@ FGHTerrainReply FGHTerrainAuthority::Decide(UGHTerrainToolComponent& Tool,
         (Request.InventoryRevision <= 0 || Inventory->GetSnapshot().Revision != Request.InventoryRevision)))
         return {false, NSLOCTEXT("GHPlanet", "StaleBag", "库存已变化，请重新瞄准施工")};
     FText Message;
-    if (!Epoch.Matches(Walker)) return {};
-    const bool bSuccess = EditTerrain(Tool, Brush, Request.Eye, Request.Aim, &Request.ImpactPoint, Message);
+    const bool bSuccess = EditTerrain(Author, Brush, Request.Eye, Request.Aim, &Request.ImpactPoint, Message);
     if (!bSuccess && Message.IsEmpty())
         Message = NSLOCTEXT("GHPlanet", "Rejected", "施工未生效，请检查目标与周围玩家后重试");
     if (bSuccess && !Applied(Request.ImpactPoint)) return {false, INVTEXT("施工结算未保存")};
     return {bSuccess, Message};
 }
 
-bool FGHTerrainAuthority::EditTerrain(UGHTerrainToolComponent& Component, GH::Planet::FTerrainBrush Brush, FVector Eye, FVector Aim,
+bool FGHTerrainAuthority::EditTerrain(const FGHActorAuthority& Author, GH::Planet::FTerrainBrush Brush, FVector Eye, FVector Aim,
     const FVector* ExpectedHit, FText& Feedback)
 {
-    const auto& Walker = Component.Character();
-    if (Walker.GetNetMode() != NM_DedicatedServer || !Walker.HasAuthority() || !Walker.Actions().Allows(EGHMotion::Tool)) return false;
-    const FGHActionEpoch Epoch(Walker);
+    auto* Pawn = Author.Player();
+    if (!Pawn || Pawn->GetNetMode() != NM_DedicatedServer || !Pawn->HasAuthority() || !Pawn->Actions().Allows(EGHMotion::Tool)) return false;
+    auto& Walker = *Pawn;
+    const FGHSiteEdit Edit{Author, EGHHomeRight::Build};
     Brush.Tune(Walker.GetWorld());
     FHitResult Hit;
-    const auto Result = Component.TraceBrush(Brush, Eye, Aim, Hit);
+    const auto Result = Walker.TerrainTool().TraceBrush(Brush, Eye, Aim, Hit);
     if (Result != ESiteResult::Ready || !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface")))
     {
         if (Result == ESiteResult::Protected) Feedback = INVTEXT("保护区禁止地形编辑");
@@ -142,8 +141,8 @@ bool FGHTerrainAuthority::EditTerrain(UGHTerrainToolComponent& Component, GH::Pl
     FText Error;
     auto Dirty = State->Planet().CommitBrush(Plan, [&]
     {
-        if (!Epoch.Matches(Walker) || !IsValid(Bag)) return false;
-        return bFreeFill || Bag->ApplyMaterials(Plan.Amounts, InventoryRevision, Error, bFill ? EGrant::Materials : EGrant::Gather);
+        return IsValid(Bag) && (bFreeFill ? Edit() : Bag->ApplyMaterials(Plan.Amounts, InventoryRevision, Error,
+            bFill ? EGrant::Materials : EGrant::Gather, Edit));
     }, &Error);
     if (Dirty.IsEmpty())
     {
@@ -163,14 +162,13 @@ bool FGHTerrainAuthority::EditTerrain(UGHTerrainToolComponent& Component, GH::Pl
     return true;
 }
 
-bool FGHTerrainAuthority::DrillObject(UGHTerrainToolComponent& Tool, const FGHActionEpoch& Epoch, const FHitResult& Hit, const FGHTerrainRequest& Request,
-    const GH::Planet::FTerrainBrush& Brush, FText& Feedback)
+bool FGHTerrainAuthority::DrillObject(UGHTerrainToolComponent& Tool, const FGHSiteEdit& Edit, const FHitResult& Hit,
+    const FGHTerrainRequest& Request, const GH::Planet::FTerrainBrush& Brush, FText& Feedback)
 {
     using namespace GH::Building;
     auto& Walker = Tool.Character();
     auto* State = Walker.GetWorld()->GetGameState<AGHGalaxyGameState>();
     auto* Scene = State ? State->Planet().Scene() : nullptr;
-    const auto Current = [&] { return Epoch.Matches(Walker); };
     const int32 TargetPiece = Request.TargetPiece;
     auto* MovingTarget = Request.MovingTarget.Get();
     if (!Walker.HasAuthority() || !Scene || !Scene->IsReady() || (MovingTarget && Hit.GetActor() != MovingTarget))
@@ -184,7 +182,7 @@ bool FGHTerrainAuthority::DrillObject(UGHTerrainToolComponent& Tool, const FGHAc
         GH::Inventory::FAmounts Reward{};
         Reward[GH::Inventory::Wood] = State->Planet().Terrain()->TreeWood();
         if (!State->Planet().ChopTree(Request.TreeId, [&]
-            { return Current() && Bag->ApplyMaterials(Reward, Request.InventoryRevision, Feedback, GH::Inventory::EGrant::Gather); })) return false;
+            { return IsValid(Bag) && Bag->ApplyMaterials(Reward, Request.InventoryRevision, Feedback, GH::Inventory::EGrant::Gather, Edit); })) return false;
         Feedback = FText::Format(INVTEXT("木材 +{0}"), FText::AsNumber(Reward[GH::Inventory::Wood]));
         return true;
     }
@@ -192,7 +190,7 @@ bool FGHTerrainAuthority::DrillObject(UGHTerrainToolComponent& Tool, const FGHAc
     if (TargetPiece == INDEX_NONE)
     {
         auto* Rock = Cast<AGHFallenRock>(MovingTarget);
-        return Rock && State->Planet().ChipRock(*Rock, Point, Brush.RadiusCm(), Current);
+        return Rock && State->Planet().ChipRock(*Rock, Point, Brush.RadiusCm(), Edit);
     }
     auto& Structures = State->Planet().Structures();
     if (TargetPiece <= 0 || !GH::Planet::CanBuild(*Walker.GetWorld())) return false;
@@ -206,17 +204,17 @@ bool FGHTerrainAuthority::DrillObject(UGHTerrainToolComponent& Tool, const FGHAc
     {
         auto* Group = Cast<AGHBuildingDebris>(MovingTarget);
         if (!Group) return false;
-        Status = Structures.CutDebris(*Group, TargetPiece, Cut, Current);
+        Status = Structures.CutDebris(*Group, TargetPiece, Cut, Edit);
     }
     else
     {
         const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent());
         if (Hit.GetComponent() && !Box) return false;
-        Status = Structures.Drill(Box, TargetPiece, Cut, Current);
+        Status = Structures.Drill(Box, TargetPiece, Cut, Edit);
     }
     if (Status != EPlacement::Ready)
         Feedback = Status == EPlacement::MillInUse ? INVTEXT("请先完成支撑上的生产工单") : PlacementMessage(Status);
-    else if (Current())
+    else if (Edit.Author.Player())
     {
         Cut.TargetId = TargetPiece;
         Tool.LastCut = Cut;

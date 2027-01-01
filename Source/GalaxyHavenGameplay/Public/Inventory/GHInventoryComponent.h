@@ -201,11 +201,11 @@ public:
     // 校验通过后写入库存，同步提交其余已确认变更，最后才向穿戴和界面观察者发布。
     EGHResult CommitSnapshot(FGHInventorySnapshot&& Next, int32 ExpectedRevision, int32 ExpectedLayoutVersion,
         TFunctionRef<void()> CommitRelated, GH::Inventory::EGrant Grant = GH::Inventory::EGrant::Materials,
-        const FGHInventoryReservation* Proposed = nullptr);
+        const FGHInventoryReservation* Proposed = nullptr, TFunctionRef<bool()> Authorized = [] { return true; });
     // 仅在角色与订单已共同落库后应用随身格位。存档内的空箱子不能覆盖当前星位。
     void PublishSavedLayout(FGHInventorySnapshot&& Saved);
     // 会话在同一份候选库存上处理存取前后的生产，库存组件统一校验并发布。
-    DECLARE_DELEGATE_RetVal_TwoParams(EGHResult, FCommitTransfer, UGHInventoryComponent&,
+    DECLARE_DELEGATE_RetVal_ThreeParams(EGHResult, FCommitTransfer, UGHInventoryComponent&, const FGHActorAuthority&,
         TFunctionRef<EGHResult(FGHInventorySnapshot&)>);
     FCommitTransfer CommitTransfer;
     // 恢复或容量变动时允许复工，日常检查和离线保存只结清到期批次。
@@ -260,9 +260,9 @@ public:
     FChestResult ChestResult;
     FTransferResult TransferResult;
     GH::Inventory::EChange PrepareConstruction(const GH::Stock::FDelta& Cost, FGHStockPayment* Payment = nullptr) const;
-    bool CommitConstruction(FGHStockPayment&& Payment, const FGHActorIntent& Builder);
+    bool CommitConstruction(FGHStockPayment&& Payment, TFunctionRef<bool()> Authorized);
     bool ApplyMaterials(const GH::Inventory::FAmounts& Amounts, int32 ExpectedRevision, FText& Error,
-        GH::Inventory::EGrant Grant = GH::Inventory::EGrant::Materials);
+        GH::Inventory::EGrant Grant = GH::Inventory::EGrant::Materials, TFunctionRef<bool()> Authorized = [] { return true; });
 
 protected:
     virtual void BeginPlay() override;

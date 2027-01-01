@@ -57,7 +57,7 @@ private:
     int32 BeginRequest(const FGHActorIntent& Actor);
     UFUNCTION()
     void OnRep_Homes() { OnHomesChanged.Broadcast(); }
-    FText Resolve(const FGHActorIntent& Actor, uint32 Binding, const FString& Id, EGHHomeAction Action,
+    FText Resolve(const FGHActorAuthority& Authority, const FString& Id, EGHHomeAction Action,
         const FString& TemplateId, int64 Revision, int32 Journal);
     UFUNCTION(Server, Reliable)
     void ServerRequest(const FGHActorIntent& Actor, int32 Serial, const FString& Id, EGHHomeAction Action,
@@ -68,6 +68,7 @@ private:
 
 namespace GH::Home
 {
+    GALAXYHAVENGAMEPLAY_API AGHPlanetCharacter* AuthorizedPlayer(const FGHActorAuthority& Author, EGHHomeRight Right);
     // 同一次同步结算可传入已采样的专服时间。跨帧或开星后必须重新核验。
     GALAXYHAVENGAMEPLAY_API bool Allowed(const AActor& Actor, EGHHomeRight Right, TOptional<int64> At = {});
 }

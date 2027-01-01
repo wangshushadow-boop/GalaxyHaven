@@ -14,8 +14,12 @@ void SGHPlanetView::UpdateSceneCamera(const FGeometry& Geometry)
 {
     // 外部视角拥有控制权时，即使 Pawn 发生变化，也等交还视角后再重新绑定。
     const auto Change = Camera.SyncOwnership(IsMouseLook());
+    // 同一帧内重新接管原角色也必须丢弃旧输入和施工回执等待。
+    const bool bChanged = Walker.IsStale() ||
+        (Walker.IsValid() && (!Player.IsValid() || Player->GetPawn() != Walker.Get() || !WalkerEpoch.Matches(*Walker.Get())));
     if (Camera.Suspended())
     {
+        if (bChanged && Modes.CampOpen()) DismissPanel();
         if (Change == FGHCamera::EOwnership::Suspended)
         {
             InterruptInput(GH::Planet::EInputLoss::SwitchMode);
@@ -27,9 +31,6 @@ void SGHPlanetView::UpdateSceneCamera(const FGeometry& Geometry)
         }
         return;
     }
-    // 同一帧内重新接管原角色也必须丢弃旧输入和施工回执等待。
-    const bool bChanged = Walker.IsStale() ||
-        (Walker.IsValid() && (!Player.IsValid() || Player->GetPawn() != Walker.Get() || !WalkerEpoch.Matches(*Walker.Get())));
     if (bChanged || (Camera.OnSurface() && !Camera.Actor()))
     {
         if (bChanged) Placements = {};

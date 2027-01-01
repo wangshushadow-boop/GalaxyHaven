@@ -57,7 +57,7 @@ void AGHBeast::CommitHit(AGHPlanetCharacter& Pawn, const gametools::combat::Stri
     FGHImpactEvent& Event, int32 DrainBp)
 {
     // 登记贡献、吸血和倒地转换都可能触发同步回调，整次命中沿用同一份归属。
-    const FGHCombatSource Source(Pawn);
+    const FGHActorAuthority Source(Pawn);
     Event.Damage(Hit);
     HitPoints = Hit.after.hp;
     const bool bPoison = Event.Source == EGHImpactSource::Poison;

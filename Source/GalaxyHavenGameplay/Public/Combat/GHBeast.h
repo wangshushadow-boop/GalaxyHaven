@@ -4,7 +4,7 @@
 #include "Combat/GHCombatTarget.h"
 #include "Combat/GHTrainingRules.h"
 #include "Engine/TimerHandle.h"
-#include "Combat/GHCombatSource.h"
+#include "Action/GHActorIntent.h"
 #include "GameFramework/Actor.h"
 #include "GHBeast.generated.h"
 
@@ -41,8 +41,8 @@ protected:
     void CommitHit(AGHPlanetCharacter& Pawn, const gametools::combat::StrikeResult& Hit,
         FGHImpactEvent& Event, int32 DrainBp = 0);
     virtual void ApplyControl(FVector Direction, const FGHMeleeControl& Rules) PURE_VIRTUAL(AGHBeast::ApplyControl, );
-    virtual void RecordHit(const FGHCombatSource& Source, int32 Applied, bool bRanged) PURE_VIRTUAL(AGHBeast::RecordHit, );
-    virtual void NotifyDefeat(const FGHCombatSource& Killer, double DefeatTime) PURE_VIRTUAL(AGHBeast::NotifyDefeat, );
+    virtual void RecordHit(const FGHActorAuthority& Source, int32 Applied, bool bRanged) PURE_VIRTUAL(AGHBeast::RecordHit, );
+    virtual void NotifyDefeat(const FGHActorAuthority& Killer, double DefeatTime) PURE_VIRTUAL(AGHBeast::NotifyDefeat, );
     UPROPERTY(Replicated) int32 HitPoints = 0;
     UPROPERTY(Replicated) int32 Generation = 1;
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Action/GHActorIntent.h"
 #include "GameFramework/GameModeBase.h"
 #include "GameFramework/PlayerController.h"
 #include "Galaxy/GHPlayerIdentity.h"
@@ -46,9 +47,9 @@ private:
     void PublishSettlement(FGHCharacterRecord&& Saved);
     void PublishSettlement(FGHInventorySnapshot&& Bag, const FGHJournal& Journal);
     FGHAssetVersion AssetVersion() const;
-    const AGHPlanetCharacter* ResolveOperator(const FGHActorIntent& Actor) const;
-    bool AtService(const FGHActorIntent& Actor) const;
-    bool CanCommitService(const FGHActorIntent& Actor, FGHAssetVersion Expected) const;
+    const AGHPlanetCharacter* ResolveOperator(const FGHActorAuthority& Authority) const;
+    bool AtService(const FGHActorAuthority& Authority) const;
+    bool CanCommitService(const FGHActorAuthority& Authority, FGHAssetVersion Expected) const;
     FGHAssetVersion SavedAssets;
     FGHAmmunition SavedAmmo;
     double NextClockSave = 0., NextHomeCheck = 0.;

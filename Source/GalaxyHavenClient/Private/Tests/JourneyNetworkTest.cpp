@@ -30,6 +30,8 @@
 #include "Planet/GHPlanetCharacter.h"
 #include "Tests/AutomationCommon.h"
 #include "Tests/GHCampTest.h"
+#include "UI/Journey/GHCampWidgets.h"
+#include "Widgets/SBoxPanel.h"
 #include "Tests/GHJourneyTest.h"
 #include "Tests/GHMeleeApproach.h"
 #include "Tests/GHPoseReady.h"
@@ -543,6 +545,12 @@ namespace GH::JourneyTests
                     if (bBuild && Camp::ClickDefinition(View.ToSharedRef(), Action::StartRecipe, Work->Id))
                         return Fail(TEXT("未建造砖坊就能点击专用配方"));
                     const int32 Before = Session.LastRequest().Id;
+                    Camp::FVisit Old{&Session, FGHActorIntent(Local)};
+                    ++Old.Actor.Life;
+                    const Camp::FEntryAction Choice{Old, Op, Id, Catalog.For(Op).Version, Offers::QuoteVersion(Op, World)};
+                    const auto Row = Camp::OfferRow(Choice, bBuild ? *Facility : *Work, Bag.Layout.Materials(), MakeShared<Camp::FWorkPreview>());
+                    if (!Camp::RejectsStaleClick(Row, Camp::DefinitionTag(Op, Id), Session))
+                        return Fail(TEXT("复活后仍能凭旧报价建厂或开工"));
                     if (!Camp::ClickDefinition(View.ToSharedRef(), Op, Id)) return false;
                     Request = Session.LastRequest();
                     if (Request.Id != Before + 1 || Request.Action != Op || Request.DefinitionId != Id ||
@@ -564,8 +572,16 @@ namespace GH::JourneyTests
                     ++Step;
                     return false;
                 case 8:
+                {
                     if (State.Camp->Remaining(EGHAction::Harvest)) return false;
+                    Camp::FVisit Old{&Session, FGHActorIntent(Local)};
+                    ++Old.Actor.Control;
+                    const auto Rows = SNew(SVerticalBox);
+                    Camp::AddWorkOrders(Rows.Get(), Old);
+                    if (!Camp::RejectsStaleClick(Rows, "CampCollect", Session))
+                        return Fail(TEXT("重控后旧面板仍能领取工单"));
                     return Send(Session, Action::Collect, 9);
+                }
                 case 9: return Send(Session, Action::Collect, 10, EExpect::NotReady);
                 default:
                     if (Workplace.Order.Stage != EGHOrder::Collected || Bag.Quantity(Wood) != InitialWood - 3 ||
@@ -626,6 +642,17 @@ namespace GH::JourneyTests
                 if (!View) return false;
                 const int32 Previous = Journey.LastRequest().Id;
                 const bool Equipment = Op == Action::Wear || Op == Action::Remove;
+                const auto Command = Equipment ? Action::CraftRecipe : Op;
+                const auto& OffersForOp = Catalog.For(Command);
+                const auto* Offer = OffersForOp.Find(Id);
+                if (!Offer) return Fail(TEXT("找不到原始报价"));
+                Camp::FVisit Old{&Journey, FGHActorIntent::From(Journey.GetOwner())};
+                ++Old.Actor.Control;
+                const Camp::FEntryAction Choice{Old, Command, Id, OffersForOp.Version, Offers::QuoteVersion(Command, World)};
+                const auto Row = Camp::OfferRow(Choice, *Offer, Layout.Materials(), {});
+                const auto Tag = Equipment ? Camp::EquipmentTag(Id) : Camp::DefinitionTag(Command, Id);
+                if (!Camp::RejectsStaleClick(Row, Tag, Journey))
+                    return Fail(TEXT("重控后旧面板仍能交易、制作或换装"));
                 if (Equipment ? !Camp::ClickEquipment(View.ToSharedRef(), Id)
                               : !Camp::ClickDefinition(View.ToSharedRef(), Op, Id)) return false;
                 const auto& Intent = Journey.LastRequest();

@@ -33,7 +33,7 @@ public:
     virtual FGHCounterInput CounterInput() const override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
 
-    DECLARE_MULTICAST_DELEGATE_TwoParams(FOnDefeated, AGHTrainingBeast&, const TArray<FGHCombatSource>&);
+    DECLARE_MULTICAST_DELEGATE_TwoParams(FOnDefeated, AGHTrainingBeast&, const TArray<FGHActorAuthority>&);
     static FOnDefeated Defeated;
 
     // 表现订阅方只在客户端模块中注册，不在专用服构建模型。
@@ -51,8 +51,8 @@ private:
     friend struct FGHBeastCondition;
     static EGHResult SpawnNear(AGHPlanetCharacter& Character, int32 Id, int32 InitialEncounter, AGHTrainingBeast*& OutBeast);
     bool TickBrain(float DeltaSeconds);
-    virtual void RecordHit(const FGHCombatSource& Source, int32 Applied, bool bRanged) override;
-    virtual void NotifyDefeat(const FGHCombatSource& Killer, double DefeatTime) override;
+    virtual void RecordHit(const FGHActorAuthority& Source, int32 Applied, bool bRanged) override;
+    virtual void NotifyDefeat(const FGHActorAuthority& Killer, double DefeatTime) override;
     virtual void ApplyControl(FVector Direction, const FGHMeleeControl& Rules) override;
     double StaggerUntil = 0.;
     void SensePlayers();
@@ -76,7 +76,7 @@ private:
     TWeakObjectPtr<AGHPlanetCharacter> Focus;
     struct FParticipant
     {
-        FGHCombatSource Credit;
+        FGHActorAuthority Credit;
         // 同一控制期的同一生命只登记一次。近战须持续在场，弓箭和枪械按远程命中时限保留。
         bool bMelee;
         double RangedUntil = 0.;

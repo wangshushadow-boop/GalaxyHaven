@@ -61,6 +61,24 @@ class BoundaryTest(unittest.TestCase):
     def test_game_sources(self):
         self.assertEqual([], game_violations(SOURCE))
 
+    def test_server_domain_cycle(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            server = root / SERVER / "Private"
+            for name in ("Request", "Production", "Worker"):
+                (server / name).mkdir(parents=True)
+                (server / name / f"{name}.h").touch()
+            (server / "Request/Run.cpp").write_text('#include "Production/Production.h"')
+            (server / "Production/Run.cpp").write_text('#include <Worker.h>')
+            entry = server / "Worker/Run.cpp"
+            entry.write_text('#include "Worker.h"\n// #include "Request/Request.h"')
+            self.assertEqual([], game_violations(root))
+            entry.write_text('#include "../Request/Request.h"')
+            errors = game_violations(root)
+            self.assertEqual(len(errors), 1)
+            for name in ("Request", "Production", "Worker"):
+                self.assertIn(name, errors[0])
+
     def test_tools_headers(self):
         tools = json.loads((ROOT / "dependencies.yaml").read_text())["gametools"]
         self.assertEqual([], tools_violations(workspace.resolve(tools, "GAMETOOLS_ROOT")))

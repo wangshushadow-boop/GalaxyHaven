@@ -3,6 +3,8 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Tests/GHPoseReady.h"
+#include "Tests/GHCampTest.h"
+#include "UI/Journey/GHCampWidgets.h"
 #include "UI/Building/SGHBlueprintPanel.h"
 #include "Building/GHBlueprintComponent.h"
 #include "Components/LineBatchComponent.h"
@@ -179,7 +181,14 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
     case 2:
     {
         const auto Craft = FindWidget(View.ToSharedRef(),"StockCraft");
-        if (!Craft || !Craft->IsEnabled() || !ClickButton("StockCraft")) return false;
+        if (!Craft || !Craft->IsEnabled()) return false;
+        auto* Journal = PC->FindComponentByClass<UGHJourney>();
+        if (!Journal) return Fail(TEXT("缺少营地组件"));
+        GH::Camp::FVisit Old{Journal, FGHActorIntent(*Pawn)};
+        ++Old.Actor.Control;
+        if (!GH::Camp::RejectsStaleClick(GH::Camp::StockBench(Old, Bag), "StockCraft", *Journal))
+            return Fail(TEXT("重控后旧工作台仍能提交方材加工"));
+        if (!ClickButton("StockCraft")) return false;
         return Advance(3);
     }
     case 3:
@@ -337,9 +346,12 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
         if (bPack)
         {
             Key(EKeys::J);
-            if (!View->Modes.CampOpen()) return Fail(TEXT("未打开营地"));
+            if (!View->Modes.CampOpen() || !FindWidget(View.ToSharedRef(), "CampClose"))
+                return Fail(TEXT("未打开营地"));
             Key(EKeys::Escape);
-            if (View->Modes.CampOpen() || Rev || Available != StockBefore) return Fail(TEXT("关闭面板时发生了施工"));
+            if (View->Modes.CampOpen() || FindWidget(View.ToSharedRef(), "CampClose") ||
+                FindWidget(View.ToSharedRef(), "StockCraft")) return Fail(TEXT("关闭营地后仍保留操作控件"));
+            if (Rev || Available != StockBefore) return Fail(TEXT("关闭面板时发生了施工"));
             Key(EKeys::Tab);
             return Advance(70);
         }

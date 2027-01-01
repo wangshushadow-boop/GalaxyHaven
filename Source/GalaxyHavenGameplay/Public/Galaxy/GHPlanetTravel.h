@@ -14,7 +14,7 @@ public:
     UGHPlanetTravel();
     void Visit(const FString& Planet, EGHRoute Route = EGHRoute::Shuttle);
     void Port(EGHPortAction Action, const FString& Target, int32 Material = INDEX_NONE, int32 Quantity = 0);
-    bool IsBoarding() const { return Pending.Control && Pending.Resolve(GetOwner()); }
+    bool IsBoarding() const;
     FText Status() const;
 private:
     friend class FGHFarmAuthorityTest;
@@ -30,13 +30,16 @@ private:
     void ClientResult(const FGHActorIntent& Intent, const FText& Message);
     UFUNCTION(Client, Reliable)
     void ClientBoarding(const FGHActorIntent& Intent, int32 Seconds);
-    bool AtPort(const FGHActorIntent& Intent, bool bRequireGround) const;
-    void ScheduleDeparture(const FGHActorIntent& Intent, const FString& Planet, const FGHFlightPlan& Plan, int32 Seconds);
-    void Depart(const FGHActorIntent& Intent, const FString& Planet, const FGHFlightPlan& Plan, bool bReady);
-    void ResolvePort(const FGHActorIntent& Intent, EGHPortAction Action, const FString& Target, int32 Material, int32 Quantity,
+    void Queue(const FGHActorAuthority& Authority, int32 Seconds, TFunction<void(const FGHActorAuthority&)> Execute);
+    bool AtPort(const FGHActorAuthority& Authority, bool bRequireGround) const;
+    void ScheduleDeparture(const FGHActorAuthority& Authority, const FString& Planet, const FGHFlightPlan& Plan, int32 Seconds);
+    void Depart(const FGHActorAuthority& Authority, const FString& Planet, const FGHFlightPlan& Plan, bool bReady);
+    void ResolvePort(const FGHActorAuthority& Authority, EGHPortAction Action, const FString& Target, int32 Material, int32 Quantity,
         FGHAssetVersion Assets, int64 Deed);
     FText Feedback;
     double ReadyAt = 0.;
-    // 旧控制期的候船不阻塞新请求，延迟回调也只能结束自己的等待。
-    FGHActorIntent Pending;
+    // 客户端回执保留发起者。专服的队列还要区分同一角色的不同会话。
+    FGHActorIntent Requester;
+    bool bWaiting = false;
+    FGHActorAuthority Queued;
 };

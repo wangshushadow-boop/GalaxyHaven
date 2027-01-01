@@ -33,14 +33,15 @@ namespace GH::Camp
     }
 
     using FCampCommands = TArray<A, TInlineAllocator<3>>;
-    static TSharedRef<SWidget> Commands(TWeakObjectPtr<UGHJourney> Journal, const FCampCommands& Actions)
+    static TSharedRef<SWidget> Commands(const FVisit& Visit, const FCampCommands& Actions)
     {
+        const auto Journal = Visit.Journal;
         auto Row = SNew(SHorizontalBox);
         for (A Command : Actions)
         {
             const auto Tag = Command == A::Open ? FName(TEXT("CampReconnect")) :
                 FName(*(TEXT("Camp") + StaticEnum<A>()->GetNameStringByValue(int64(Command))));
-            const auto Enabled = [Journal,Command]{ return CanCommand(Journal, Command); };
+            const auto Enabled = [Visit,Command]{ return Visit.CanCommand(Command); };
             Row->AddSlot().Padding(3,3)
             [
                 SNew(SButton).Tag(Tag).IsFocusable(false).HAlign(HAlign_Center).VAlign(VAlign_Center)
@@ -58,11 +59,11 @@ namespace GH::Camp
     }
 }
 
-TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
+TSharedRef<SWidget> SGHPlanetView::BuildCampPanel(const GH::Camp::FVisit& Visit)
 {
     using namespace GH::Camp;
     using namespace GH::UIStyle;
-    const TWeakObjectPtr<UGHJourney> Journal = Player->FindComponentByClass<UGHJourney>();
+    const auto Journal = Visit.Journal;
     const TWeakObjectPtr<UGHInventoryComponent> Bag = Player->FindComponentByClass<UGHInventoryComponent>();
     const auto Role = GH::Planet::Role(*Player->GetWorld());
     const bool bHome = GH::Planet::IsHome(Role);
@@ -93,7 +94,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
                     GH::Debug::Read(Camp->GetWorld(),EGHParam::ResourceCooldownMs)/1000.);
             })
         ];
-        Resources->AddSlot().AutoHeight()[Commands(Journal, Harvest)];
+        Resources->AddSlot().AutoHeight()[Commands(Visit, Harvest)];
     }
     else
     {
@@ -113,16 +114,16 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
             },Gold)
         ];
     }
-    AddWorkOrders(Resources.Get(), Journal);
+    AddWorkOrders(Resources.Get(), Visit);
 
     auto Encounter = SNew(SVerticalBox)
         + SVerticalBox::Slot().AutoHeight()[Line([Journal]{return QuestSummary(Journal);},Gold)]
-        + SVerticalBox::Slot()[Entries(Journal, A::Accept)];
+        + SVerticalBox::Slot()[Entries(Visit, A::Accept)];
     if (GH::Journey::StationAllows(Role, A::Hunt))
         Encounter->AddSlot().AutoHeight()[GH::Debug::Enabled() ?
-            Commands(Journal,{A::Hunt,A::Guard,A::MultiHit}) : Commands(Journal,{A::Hunt})];
+            Commands(Visit,{A::Hunt,A::Guard,A::MultiHit}) : Commands(Visit,{A::Hunt})];
     Encounter->AddSlot().AutoHeight()[Line([Journal]{return EncounterHint(Journal);})];
-    Encounter->AddSlot().AutoHeight()[Commands(Journal,{A::Loot})];
+    Encounter->AddSlot().AutoHeight()[Commands(Visit,{A::Loot})];
     Encounter->AddSlot().AutoHeight()
         [
             Line([Journal]{
@@ -157,11 +158,11 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
                     FText::Format(INVTEXT("背包容量 {0} 格"), Layout.Capacity());
             })
         ]
-        + SVerticalBox::Slot().AutoHeight()[Entries(Journal, A::CraftRecipe)];
+        + SVerticalBox::Slot().AutoHeight()[Entries(Visit, A::CraftRecipe)];
     if (bHome)
     {
         Workshop->AddSlot().AutoHeight()[Line([]{return INVTEXT("在已接地的水平平台上建造设施");},Muted)];
-        Workshop->AddSlot()[Entries(Journal, A::BuildMill)];
+        Workshop->AddSlot()[Entries(Visit, A::BuildMill)];
     }
     else
     {
@@ -169,12 +170,12 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
             return bHub ? Preferences->Hint(INVTEXT("技能中心    ·    学会疾步后按 L 施放"),true) :
                 INVTEXT("技能    ·    前往 C 学习新技能");
         },Cyan)];
-        Workshop->AddSlot()[Entries(Journal, A::Learn)];
+        Workshop->AddSlot()[Entries(Visit, A::Learn)];
     }
 
     auto Shop = SNew(SVerticalBox);
-    Shop->AddSlot().AutoHeight()[Entries(Journal, A::Trade)];
-    if (Role == EGHPlanetRole::TestHome) Shop->AddSlot()[Entries(Journal, A::Learn)];
+    Shop->AddSlot().AutoHeight()[Entries(Visit, A::Trade)];
+    if (Role == EGHPlanetRole::TestHome) Shop->AddSlot()[Entries(Visit, A::Learn)];
 
     const auto Section = [this](EGHHubService Service, FText Title, TSharedRef<SVerticalBox> Content)
     {
@@ -194,7 +195,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
     };
     const auto Services = SNew(SVerticalBox)
         + SVerticalBox::Slot().AutoHeight().Padding(6,0,6,5)
-        [SNew(SBox).Visibility(bHome ? EVisibility::Visible : EVisibility::Collapsed)[StockBench(Journal,Bag)]]
+        [SNew(SBox).Visibility(bHome ? EVisibility::Visible : EVisibility::Collapsed)[StockBench(Visit,Bag)]]
         + SVerticalBox::Slot().FillHeight(1.18f)
         [
             SNew(SHorizontalBox)
@@ -212,7 +213,8 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
     const auto Switch = ActionButton("CampCommerce", TAttribute<FText>::CreateLambda([this,bHome]{
         if (CampPage == ECampPage::Commerce) return INVTEXT("返回服务站");
         return bHome ? INVTEXT("家园经营") : INVTEXT("星际市场");
-    }), [this,Trade]{
+    }), [this,Trade,Visit]{
+        if (!Visit.Resolve()) return FReply::Handled();
         CampPage = CampPage == ECampPage::Commerce ? ECampPage::Services : ECampPage::Commerce;
         if (CampPage == ECampPage::Commerce && Trade.IsValid()) Trade->Request({});
         return FReply::Handled();
@@ -221,7 +223,8 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
     const TWeakObjectPtr<UGHCoopComponent> Coop = bHome ? nullptr : Player->FindComponentByClass<UGHCoopComponent>();
     const auto Group = ActionButton("CampCoop", TAttribute<FText>::CreateLambda([this]{
         return CampPage == ECampPage::Coop ? INVTEXT("返回服务站") : INVTEXT("银河协作");
-    }), [this,Coop]{
+    }), [this,Coop,Visit]{
+        if (!Visit.Resolve()) return FReply::Handled();
         CampPage = CampPage == ECampPage::Coop ? ECampPage::Services : ECampPage::Coop;
         if (CampPage == ECampPage::Coop && Coop.IsValid()) Coop->Request({Coop->Current});
         return FReply::Handled();
@@ -230,7 +233,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
 
     return SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
         .BorderBackgroundColor(Ink.CopyWithNewOpacity(.52f)).Padding(16).Cursor(EMouseCursor::Default)
-        .Visibility_Lambda([this]{return Modes.CampOpen() ? EVisibility::Visible : EVisibility::Collapsed;})
+        .IsEnabled_Lambda([Visit]{ return Visit.Resolve() != nullptr; })
         [
             SNew(SScaleBox).Stretch(EStretch::ScaleToFit).StretchDirection(EStretchDirection::DownOnly)
             [
@@ -288,7 +291,9 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
                             [
                                 SNew(SButton).Tag("CampClose").IsFocusable(false).ButtonStyle(Button()).TextStyle(Action())
                                 .ButtonColorAndOpacity(Ink).ForegroundColor(Light).ContentPadding(FMargin(12,7))
-                                .Text_Lambda([this]{return Preferences->Hint(INVTEXT("J / Esc   关闭"),true);}).OnClicked(this,&SGHPlanetView::ToggleCamp)
+                                .Text_Lambda([this]{return Preferences->Hint(INVTEXT("J / Esc   关闭"),true);}).OnClicked_Lambda([this,Visit]{
+                                    return Visit.Resolve() && Modes.CampOpen() ? ClosePanel() : FReply::Handled();
+                                })
                             ]
                         ]
                         + SVerticalBox::Slot().AutoHeight().Padding(6,4,6,9)
@@ -319,8 +324,8 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
                         [
                             SNew(SWidgetSwitcher).WidgetIndex_Lambda([this]{return int32(CampPage);})
                             + SWidgetSwitcher::Slot()[Services]
-                            + SWidgetSwitcher::Slot()[CommercePanel(Trade, bHome)]
-                            + SWidgetSwitcher::Slot()[GH::Coop::CoopPanel(Coop)]
+                            + SWidgetSwitcher::Slot()[CommercePanel(Trade, Visit.Actor, bHome)]
+                            + SWidgetSwitcher::Slot()[GH::Coop::CoopPanel(Coop, Visit.Actor)]
                         ]
                         + SVerticalBox::Slot().AutoHeight().Padding(6,6,6,2)
                         [

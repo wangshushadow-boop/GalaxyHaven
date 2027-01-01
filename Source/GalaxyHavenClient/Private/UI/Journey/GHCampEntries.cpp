@@ -13,9 +13,6 @@
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/SCompoundWidget.h"
 #include "Widgets/Text/STextBlock.h"
-#if WITH_DEV_AUTOMATION_TESTS
-#include "Tests/GHCampTest.h"
-#endif
 
 namespace GH::Camp
 {
@@ -39,7 +36,7 @@ namespace GH::Camp
             [SNew(STextBlock).TextStyle(Action()).Text(Text).Justification(ETextJustify::Center).WrapTextAt(Width)];
     }
 
-    static FName PageTag(A Command, int32 Step)
+    FName PageTag(A Command, int32 Step)
     {
         return FName(*FString::Printf(TEXT("CampPage_%d_%d"), int32(Command), Step));
     }
@@ -52,21 +49,21 @@ namespace GH::Camp
             SLATE_ARGUMENT(TSharedPtr<FWorkPreview>, WorkPreview)
         SLATE_END_ARGS()
 
-        void Construct(const FArguments& Args, TWeakObjectPtr<UGHJourney> InJournal, A InCommand)
+        void Construct(const FArguments& Args, const FVisit& InVisit, A InCommand)
         {
-            Journal = InJournal;
+            Visit = InVisit;
             Command = InCommand;
             WorkPreview = Args._WorkPreview;
-            if (Journal.IsValid() && (Command == A::CraftRecipe || Command == A::StartRecipe ||
+            if (Visit.Resolve() && (Command == A::CraftRecipe || Command == A::StartRecipe ||
                 Command == A::BuildMill || Command == A::Accept))
-                Bag = Journal->GetOwner()->FindComponentByClass<UGHInventoryComponent>();
+                Bag = Visit.Journal->GetOwner()->FindComponentByClass<UGHInventoryComponent>();
             Refresh();
         }
 
         virtual void Tick(const FGeometry&, double, float) override { Refresh(); }
 
     private:
-        TWeakObjectPtr<UGHJourney> Journal;
+        FVisit Visit;
         A Command = A::Trade;
         int32 Version = INDEX_NONE;
         int64 Quote = 0;
@@ -120,7 +117,9 @@ namespace GH::Camp
 
         void Refresh()
         {
-            const auto* World = Journal.IsValid() ? Journal->GetWorld() : nullptr;
+            if (!Visit.Resolve()) return;
+            const auto Journal = Visit.Journal;
+            const auto* World = Journal->GetWorld();
             const auto* Game = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
             const bool bSkills = Command == A::Learn;
             const bool bQuests = Command == A::Accept;
@@ -128,7 +127,7 @@ namespace GH::Camp
             const int64 CurrentQuote = bSkills || bQuests ? 0 : Offers::QuoteVersion(Command, World);
             const auto* Stock = Bag.IsValid() ? &Bag->GetSnapshot() : nullptr;
             const bool bUsesProgress = bQuests || Command == A::CraftRecipe || Command == A::StartRecipe;
-            const FVersions Revisions{bUsesProgress && Journal.IsValid() ? Journal->State().Revision : 0,
+            const FVersions Revisions{bUsesProgress ? Journal->State().Revision : 0,
                 Stock ? Stock->Revision : 0, bQuests && Stock ? Stock->Layout.Version : 0,
                 bQuests && Game ? Game->Catalogs().Offers().Recipes.Version : 0};
             if (Current == Version && CurrentQuote == Quote && Versions == Revisions) return;
@@ -155,7 +154,7 @@ namespace GH::Camp
             {
                 const int32 Begin = First(Entries.Num());
                 for (int32 I = Begin; I < FMath::Min(Begin + PageSize, Entries.Num()); ++I)
-                    List->AddSlot().Padding(Padding)[BuildRow(Journal, Entries[I], Version)];
+                    List->AddSlot().Padding(Padding)[BuildRow(Visit, Entries[I], Version)];
                 if (Entries.IsEmpty())
                     List->AddSlot()[SNew(STextBlock).ColorAndOpacity(Muted).Text(Empty)];
                 Display(List, Entries.Num());
@@ -193,7 +192,7 @@ namespace GH::Camp
                     Row = SNew(SHorizontalBox);
                     List->AddSlot()[Row.ToSharedRef()];
                 }
-                const FEntryAction Choice{Journal, Command, Entry.Id, Version, Quote};
+                const FEntryAction Choice{Visit, Command, Entry.Id, Version, Quote};
                 Row->AddSlot().Padding(3, 2)[OfferRow(Choice, Entry, Held, WorkPreview)];
             }
             if (Entries.IsEmpty())
@@ -206,61 +205,8 @@ namespace GH::Camp
         }
     };
 
-    TSharedRef<SWidget> Entries(TWeakObjectPtr<UGHJourney> Journal, A Command, TSharedPtr<FWorkPreview> Preview)
+    TSharedRef<SWidget> Entries(const FVisit& Visit, A Command, TSharedPtr<FWorkPreview> Preview)
     {
-        return SNew(SCampEntries, Journal, Command).WorkPreview(Preview);
+        return SNew(SCampEntries, Visit, Command).WorkPreview(Preview);
     }
-
-#if WITH_DEV_AUTOMATION_TESTS
-    static TSharedPtr<SButton> FindButton(const TSharedRef<SWidget>& Root, FName Tag)
-    {
-        if (Root->GetTag() == Tag && Root->GetType() == TEXT("SButton"))
-            return StaticCastSharedRef<SButton>(Root);
-        auto* Children = Root->GetChildren();
-        for (int32 I = 0; I < Children->Num(); ++I)
-            if (auto Button = FindButton(Children->GetChildAt(I), Tag)) return Button;
-        return nullptr;
-    }
-
-    static bool ClickButton(const TSharedRef<SWidget>& Root, FName Tag)
-    {
-        auto Button = FindButton(Root, Tag);
-        if (!Button) return false;
-        // 自动化可以在同帧打开面板并点击，先求值绑定的可用状态。
-        Button->UpdateAllAttributes();
-        if (!Button->IsEnabled()) return false;
-        Button->SimulateClick();
-        return true;
-    }
-
-    bool ClickDefinition(const TSharedRef<SWidget>& Root, A Command, int32 Id)
-    {
-        return ClickButton(Root, DefinitionTag(Command, Id));
-    }
-
-    bool ClickEquipment(const TSharedRef<SWidget>& Root, int32 Id)
-    {
-        return ClickButton(Root, EquipmentTag(Id));
-    }
-
-    bool NextTradePage(const TSharedRef<SWidget>& Root)
-    {
-        return ClickButton(Root, PageTag(A::Trade,1));
-    }
-
-    bool ClickSkill(const TSharedRef<SWidget>& Root, A Op, int32 Id)
-    {
-        return ClickButton(Root, SkillTag(Op, Id));
-    }
-
-    bool HasSkillButton(const TSharedRef<SWidget>& Root, A Op, int32 Id)
-    {
-        return FindButton(Root, SkillTag(Op, Id)).IsValid();
-    }
-
-    bool ClickQuest(const TSharedRef<SWidget>& Root, int32 Id)
-    {
-        return ClickButton(Root, QuestTag(Id));
-    }
-#endif
 }

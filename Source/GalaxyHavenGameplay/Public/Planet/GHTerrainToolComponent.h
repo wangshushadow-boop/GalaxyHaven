@@ -83,12 +83,11 @@ public:
     UGHTerrainToolComponent();
     GH::Interaction::ESiteResult TraceBrush(GH::Planet::FTerrainBrush Brush, FVector Eye, FVector Aim, FHitResult& Hit,
         const GH::Planet::FDrillStroke* Stroke = nullptr) const;
-    DECLARE_DELEGATE_RetVal_ThreeParams(FGHTerrainReply, FDecision, UGHTerrainToolComponent&,
-        const FGHActionEpoch&, const FGHTerrainRequest&);
+    DECLARE_DELEGATE_RetVal_TwoParams(FGHTerrainReply, FDecision, const FGHActorAuthority&, const FGHTerrainRequest&);
     static FDecision Authority;
 #if WITH_DEV_AUTOMATION_TESTS
     // 场景测试直接检查满仓、碰撞和过期命中，不经过工具冷却。
-    DECLARE_DELEGATE_RetVal_SixParams(bool, FTestBrush, UGHTerrainToolComponent&, GH::Planet::FTerrainBrush,
+    DECLARE_DELEGATE_RetVal_SixParams(bool, FTestBrush, const FGHActorAuthority&, GH::Planet::FTerrainBrush,
         FVector, FVector, const FVector*, FText&);
     static FTestBrush TestBrush;
 #endif

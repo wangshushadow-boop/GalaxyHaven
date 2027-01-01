@@ -245,7 +245,7 @@ void AGHTrainingBeast::ApplyControl(FVector, const FGHMeleeControl& Rules)
     StaggerUntil = Now + Rules.StaggerMs / 1000.;
 }
 
-void AGHTrainingBeast::RecordHit(const FGHCombatSource& Source, int32 Applied, bool bRanged)
+void AGHTrainingBeast::RecordHit(const FGHActorAuthority& Source, int32 Applied, bool bRanged)
 {
     const int32 Index = Participants.AddUnique(FParticipant{Source, !bRanged});
     auto& Member = Participants[Index];
@@ -261,9 +261,9 @@ void AGHTrainingBeast::RecordHit(const FGHCombatSource& Source, int32 Applied, b
     ForceNetUpdate();
 }
 
-void AGHTrainingBeast::NotifyDefeat(const FGHCombatSource&, double DefeatTime)
+void AGHTrainingBeast::NotifyDefeat(const FGHActorAuthority&, double DefeatTime)
 {
-    TArray<FGHCombatSource> Eligible;
+    TArray<FGHActorAuthority> Eligible;
     // 贡献时限按致命伤时刻判断，控制权、生命代次和距离按结算现场复核。
     const double RewardSq = FMath::Square(GH::Debug::Read(GetWorld(), EGHParam::TrainReward));
     const FVector Center = GetActorLocation();

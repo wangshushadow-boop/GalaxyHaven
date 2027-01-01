@@ -62,6 +62,7 @@ namespace GH::JourneyTests
                 Pawn->Hands().EquipEntry(Tool);
                 return false;
             };
+            const Camp::FVisit Visit{Journey, FGHActorIntent(*Pawn)};
             const auto& Sites = Game->Planet().Terrain()->Landmarks();
             const auto* Plaza = AGHFieldStation::StationAt(*World, EGHStationSite::Service);
             const auto* Port = AGHFieldStation::StationAt(*World, EGHStationSite::Port);
@@ -197,7 +198,7 @@ namespace GH::JourneyTests
                     case 6:
                     {
                         // 先核对只读异星报价，再绕开客户端直接向 C 提交有效版本和足量石材。
-                        const auto List = Camp::Entries(Journey, Action::Trade);
+                        const auto List = Camp::Entries(Visit, Action::Trade);
                         const auto Row = SlateTests::FindWidget(List, Camp::DefinitionTag(Action::Trade, 1012));
                         const auto Label = Row ? StaticCastSharedPtr<STextBlock>(
                             SlateTests::FindWidget(Row.ToSharedRef(), TEXT("STextBlock"))) : nullptr;
@@ -242,7 +243,7 @@ namespace GH::JourneyTests
                 case 8: return Open();
                 case 9:
                     if (Wood != 1 || Stone != 2 || Log.Wallet.Balance || Hunt.Stage != EGHQuest::Active ||
-                        !Camp::ClickDefinition(Camp::Entries(Journey, Action::Trade), Action::Trade, 1012))
+                        !Camp::ClickDefinition(Camp::Entries(Visit, Action::Trade), Action::Trade, 1012))
                         return Fail(TEXT("A2 实际收购未能发起"));
                     return Wait(*Journey, Journey->LastRequest().Id, 10);
                 case 10:
@@ -256,7 +257,7 @@ namespace GH::JourneyTests
                 {
                     const auto* Field = AGHFieldStation::StationAt(*World, EGHStationSite::Training);
                     if (!Field || !IsValid(Log.Camp) || !AGHFieldStation::AtTraining(*Pawn)) return false;
-                    const auto CanSummon = [&] { return Camp::CanCommand(Journey, Action::Hunt, nullptr, Quests::DefaultQuest); };
+                    const auto CanSummon = [&] { return Visit.CanCommand(Action::Hunt, nullptr, Quests::DefaultQuest); };
                     if (!CanSummon()) return Fail(TEXT("无遮挡时训练场召唤按钮不可用"));
                     // 仅遮挡本端视线，站位不变。撤掉遮挡后通过真实按钮发起召唤。
                     auto* Wall = NewObject<UBoxComponent>(Game);
@@ -271,7 +272,7 @@ namespace GH::JourneyTests
                     Wall->DestroyComponent();
                     if (!bBlocked) return Fail(TEXT("训练场遮挡时召唤按钮仍可用"));
                     const auto Before = Journey->LastRequest().Id;
-                    if (!Camp::ClickQuest(Camp::Entries(Journey, Action::Accept), Quests::DefaultQuest) ||
+                    if (!Camp::ClickQuest(Camp::Entries(Visit, Action::Accept), Quests::DefaultQuest) ||
                         Journey->LastRequest().Id <= Before || Journey->LastRequest().Action != Action::Hunt)
                         return Fail(TEXT("移除遮挡后未能通过委托按钮召唤"));
                     return Wait(*Journey, Journey->LastRequest().Id, 13);

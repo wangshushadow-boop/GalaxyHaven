@@ -15,7 +15,7 @@
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHWildBeast.h"
-#include "Combat/GHCombatSource.h"
+#include "Action/GHActorIntent.h"
 #include "TimerManager.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHWildFightTest, "GalaxyHaven.Server.WildFight",
@@ -391,12 +391,12 @@ bool FGHWildFightTest::RunTest(const FString&)
                 Poisoned->Defeated.Unbind();
                 Poisoned->Destroy();
             };
-            Poisoned->DirectHit.BindLambda([&](AGHWildBeast&, const FGHCombatSource&) { ++DirectHits; });
-            Poisoned->Defeated.BindLambda([&](AGHWildBeast&, const FGHCombatSource& Killer, double)
+            Poisoned->DirectHit.BindLambda([&](AGHWildBeast&, const FGHActorAuthority&) { ++DirectHits; });
+            Poisoned->Defeated.BindLambda([&](AGHWildBeast&, const FGHActorAuthority& Killer, double)
             {
                 ++Defeats;
                 Winner = Killer.Actor;
-                TestTrue(TEXT("无玩家会话的测试角色可击败野兽但不能获得收益"), !Killer.Recipient());
+                TestTrue(TEXT("无玩家会话的测试角色可击败野兽但不能获得收益"), !Killer.Player());
             });
             const FGHArrowEffect Poison{FGHArrowEffect::EKind::Poison, 3, 3000, 1000, 2};
             int32 Shot = 0;
@@ -528,7 +528,7 @@ bool FGHWildFightTest::RunTest(const FString&)
             {
                 ResetTarget();
                 const FGHActorIntent Original(*Player);
-                Poisoned->DirectHit.BindLambda([&, NextOwner](AGHWildBeast&, const FGHCombatSource& Source)
+                Poisoned->DirectHit.BindLambda([&, NextOwner](AGHWildBeast&, const FGHActorAuthority& Source)
                 {
                     ++DirectHits;
                     TestTrue(TEXT("直击保留原操作者"), Source.Current() == Player);

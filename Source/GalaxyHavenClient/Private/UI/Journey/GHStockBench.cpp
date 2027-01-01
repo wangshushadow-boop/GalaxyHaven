@@ -3,8 +3,6 @@
 #include "Widgets/Input/SButton.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/Text/STextBlock.h"
-#include "GameFramework/Pawn.h"
-#include "GameFramework/PlayerController.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Galaxy/GHPlayerIdentity.h"
 #include "Inventory/GHItemCatalog.h"
@@ -16,7 +14,7 @@ namespace GH::Camp
     using namespace UIStyle;
     using A = EGHAction;
 
-    TSharedRef<SWidget> StockBench(TWeakObjectPtr<UGHJourney> Journal, TWeakObjectPtr<UGHInventoryComponent> Bag)
+    TSharedRef<SWidget> StockBench(const FVisit& Visit, TWeakObjectPtr<UGHInventoryComponent> Bag)
     {
         struct FInputs
         {
@@ -25,7 +23,6 @@ namespace GH::Camp
             int32 Count;
             FGHAssetVersion Assets;
             int32 Catalog;
-            TWeakObjectPtr<APawn> Pawn;
             bool operator==(const FInputs&) const = default;
         };
         struct FSelection
@@ -37,14 +34,14 @@ namespace GH::Camp
             Stock::FCraftQuote Cached;
         };
         const auto Pick = MakeShared<FSelection>();
-        // 按钮、费用文本和最大数量共用报价。选择、换角、配方或库存预留改变时立即重算。
+        const auto Journal = Visit.Journal;
+        // 按钮、费用文本和最大数量共用本次访问的报价。
         const auto Quote = [Journal,Bag,Pick]{
             if (!Bag.IsValid() || !Journal.IsValid()) return Stock::FCraftQuote{};
             const auto& State = Journal->State();
             const auto& Snapshot = Bag->GetSnapshot();
-            const auto* Player = Cast<APlayerController>(Bag->GetOwner());
             const FInputs Inputs{Pick->Material, Pick->Shape, Pick->Count, {State, Snapshot},
-                Pack::ItemCatalogVersion(), Player ? Player->GetPawn() : nullptr};
+                Pack::ItemCatalogVersion()};
             if (Inputs != Pick->Last)
             {
                 Pick->Last = Inputs;
@@ -53,12 +50,12 @@ namespace GH::Camp
             }
             return Pick->Cached;
         };
-        const auto CanCraft = [Journal,Bag,Quote]{
-            if (!CanCommand(Journal,A::StockCraft) || !Bag.IsValid()) return false;
-            const auto& Last = Journal->Last();
+        const auto CanCraft = [Visit,Bag,Quote]{
+            if (!Visit.CanCommand(A::StockCraft) || !Bag.IsValid()) return false;
+            const auto& Last = Visit.Journal->Last();
             const auto& Snapshot = Bag->GetSnapshot();
             return Last.Inventory <= Snapshot.Revision && Last.Layout <= Snapshot.Layout.Version &&
-                Last.Revision <= Journal->State().Revision && Quote().Status == Inventory::EChange::Success;
+                Last.Revision <= Visit.Journal->State().Revision && Quote().Status == Inventory::EChange::Success;
         };
         const auto Step = [](FName Tag, FText Caption, TFunction<void()> Run){
             return SNew(SButton).Tag(Tag).IsFocusable(false).ButtonStyle(Button()).TextStyle(Action())

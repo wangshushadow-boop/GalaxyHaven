@@ -1,9 +1,8 @@
-#include "Players/GHPlayerTransactions.h"
+#include "Action/GHPlayerTransactions.h"
 #include "Data/GHOfferCatalog.h"
 #include "Resource/GHHarvest.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Planet/GHPlanetCharacter.h"
-#include "GameFramework/Controller.h"
 
 namespace GH::Players
 {
@@ -41,6 +40,7 @@ namespace GH::Players
 
     EGHResult CheckTransaction(const GH::Journey::Server::FContext& C, const FGHInventorySnapshot* Current, bool bRequireReach)
     {
+        if (C.Authority.Player() != &C.Player) return R::Stale;
         const auto& Intent = C.Intent;
         const auto Action = Intent.Action;
         const auto* World = C.Player.GetWorld();
@@ -53,16 +53,19 @@ namespace GH::Players
         if (!C.Player.Actions().Allows(EGHMotion::Interact)) return R::Blocked;
         const auto* Camp = C.Journal.Camp.Get();
         if (!IsValid(Camp)) return R::NotReady;
-        if (bRequireReach && !Camp->InReach(C.Player)) return R::TooFar;
+        if (bRequireReach)
+        {
+            const auto Revision = C.Journal.Revision;
+            if (!Camp->InReach(C.Player)) return R::TooFar;
+            if (C.Authority.Player() != &C.Player || C.Journal.Revision != Revision || C.Journal.Camp != Camp ||
+                !IsValid(Camp)) return R::Stale;
+        }
         return R::Success;
     }
     EGHResult WithInventory(UGHPlayerSession& Session, const GH::Journey::Server::FContext& C, bool bRequireReach,
         TFunctionRef<EGHResult(FGHInventorySnapshot&)> Plan, TFunctionRef<void()> Commit)
     {
-        auto* Owner = Session.GetOwner();
-        const auto Binding = Session.BindingId();
-        if (!Owner || !Binding || Owner != C.Player.GetController() || &Session.State() != &C.Journal)
-            return R::Invalid;
+        if (C.Authority.BoundSession() != &Session || &Session.State() != &C.Journal) return R::Invalid;
         auto* Inventory = UGHInventoryComponent::ForPlayer(C.Player);
         if (!Inventory) return R::Invalid;
         const auto Status = CheckTransaction(C, &Inventory->GetSnapshot(), bRequireReach);
@@ -71,11 +74,15 @@ namespace GH::Players
         auto Bag = Inventory->GetSnapshot();
         const auto Result = Plan(Bag);
         if (Result != R::Success) return Result;
-        // 试算不能转交给同一角色的下一次接管，库存提交另行复核预留回调。
-        if (Session.BindingId() != Binding || C.Journal.Revision != Revision || !C.Intent.Motion.Matches(C.Player) ||
-            UGHInventoryComponent::ForPlayer(C.Player) != Inventory) return R::Stale;
+        // 试算和库存预留都可能同步回调。写入前只接受同一授权和同一份日志。
+        const auto Current = [&]
+        {
+            return C.Authority.Player() == &C.Player && C.Journal.Revision == Revision &&
+                UGHInventoryComponent::ForPlayer(C.Player) == Inventory;
+        };
+        if (!Current()) return R::Stale;
         using GH::Inventory::EGrant;
         return Inventory->CommitSnapshot(MoveTemp(Bag), C.Intent.Inventory, C.Intent.Layout, Commit,
-            Resource::CampSlot(C.Intent.Action) != INDEX_NONE ? EGrant::Gather : EGrant::Materials);
+            Resource::CampSlot(C.Intent.Action) != INDEX_NONE ? EGrant::Gather : EGrant::Materials, nullptr, Current);
     }
 }

@@ -96,6 +96,7 @@ public:
     virtual void ResetPredictionData_Server() override;
 
 private:
+    friend class FGHDebugMovementTest;
     FGHNetworkMoves Moves;
     FGHActionEpoch ProcessingEpoch;
     FGHMoveResponse Response;

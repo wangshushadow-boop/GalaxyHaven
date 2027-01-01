@@ -1,17 +1,20 @@
 #pragma once
 
+#include "Action/GHActorIntent.h"
 #include "Journey/GHJourney.h"
 
 class AGHGalaxyGameState;
 
 namespace GH::Camp
 {
+    struct FVisit;
+
     // 仅由当前营地面板持有。每帧复核工位，背包、工单或报价变化时才重新试算。
     struct FWorkPreview
     {
         const FGHWorkplace& Place(const FGHJournal& Journal) const;
         void Cycle(const FGHJournal& Journal);
-        EGHResult Check(const UGHJourney& Journal, EGHAction Command, int32 RecipeId = 0);
+        EGHResult Check(const FVisit& Visit, EGHAction Command, int32 RecipeId = 0);
 
     private:
         uint64 Frame = MAX_uint64;
@@ -27,14 +30,22 @@ namespace GH::Camp
         TMap<int32, EGHResult> Results;
     };
 
-    bool CanCommand(TWeakObjectPtr<UGHJourney> Journal, EGHAction Command,
-        FWorkPreview* Preview = nullptr, int32 Id = 0);
-    int32 CatalogVersion(EGHAction Command, const AGHGalaxyGameState* Game);
-
-    // 只保留展示时的编号和版本。目录刷新后，旧按钮不能用新报价成交。
-    struct FEntryAction
+    // 打开时绑定，翻页、换工位和目录刷新都沿用原角色。点击时仍需复核。
+    struct FVisit
     {
         TWeakObjectPtr<UGHJourney> Journal;
+        FGHActorIntent Actor;
+
+        AGHPlanetCharacter* Resolve() const;
+        bool CanCommand(EGHAction Command, FWorkPreview* Preview = nullptr, int32 Id = 0) const;
+    };
+
+    int32 CatalogVersion(EGHAction Command, const AGHGalaxyGameState* Game);
+
+    // 提交时复核展示时的角色和报价。
+    struct FEntryAction
+    {
+        FVisit Visit;
         EGHAction Command;
         int32 Id;
         int32 Version;

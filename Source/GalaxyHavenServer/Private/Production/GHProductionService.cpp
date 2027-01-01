@@ -1,4 +1,5 @@
 #include "Production/GHProductionService.h"
+#include "AI/GHWorkBoard.h"
 #include "Facility/GHFieldStation.h"
 #include "Home/GHHome.h"
 #include "Data/GHOfferCatalog.h"
@@ -6,7 +7,7 @@
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Inventory/GHInventoryPlacement.h"
-#include "Players/GHPlayerTransactions.h"
+#include "Action/GHPlayerTransactions.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHPlanetCatalog.h"
 #include "Players/GHPlayerSession.h"
@@ -35,7 +36,8 @@ EGHResult FGHProductionService::CommitOrder(UGHPlayerSession& Session, UGHInvent
     const auto* Station = Option.Selected<AGHFieldStation>();
     // 视线查询可能同步加载场景。重新取工位并按发起来源复核授权，不能沿用回调前的对象。
     Place = CurrentPlace();
-    if (!Place || !Station || !Station->Serves(Session) || !Authorized(*Station) ||
+    const auto Current = [&]{ return IsValid(Station) && Station->Serves(Session) && Authorized(*Station); };
+    if (!Place || !Current() ||
         !GH::Players::TransactionMatches({Action, Expected.Journal, Expected.Inventory, Expected.Layout}, J,
             &Inventory.GetSnapshot())) return R::Stale;
     auto Bag = Inventory.GetSnapshot();
@@ -49,7 +51,7 @@ EGHResult FGHProductionService::CommitOrder(UGHPlayerSession& Session, UGHInvent
     return Inventory.CommitSnapshot(MoveTemp(Bag), Expected.Inventory, Expected.Layout, [&]
     {
         Session.CommitOrder(PlaceId, MoveTemp(Order));
-    }, Action == EGHAction::Collect ? GH::Inventory::EGrant::Delivery : GH::Inventory::EGrant::Materials, &Pending);
+    }, Action == EGHAction::Collect ? GH::Inventory::EGrant::Delivery : GH::Inventory::EGrant::Materials, &Pending, Current);
 }
 
 EGHResult FGHProductionService::Execute(UGHPlayerSession& Session, const GH::Journey::Server::FContext& C)
@@ -62,25 +64,20 @@ EGHResult FGHProductionService::Execute(UGHPlayerSession& Session, const GH::Jou
 
     const auto& Intent = C.Intent;
     const auto& J = Session.State();
-    const auto Binding = Session.BindingId();
-    const auto Current = [&]
-    {
-        return Binding && Session.BindingId() == Binding && Intent.Motion.Matches(C.Player) &&
-            UGHInventoryComponent::ForPlayer(C.Player) == Inventory;
-    };
-    if (J.Production.Farm.bHired && !Intent.PlaceId && Intent.Action == EGHAction::StartRecipe &&
-        GH::Planet::IsHome(C.State.Planet().Role()))
-        return StartWithWorker(Session, C);
     if (Intent.Action != EGHAction::BuildMill)
         return CommitOrder(Session, *Inventory, C.Player, Intent.PlaceId, Intent.Action, C.Selection.Line,
             {Intent.Journal, Intent.Inventory, Intent.Layout, Intent.OrderId, Intent.OrderStage},
-            [&](const AGHFieldStation&) { return Current(); });
+            [&](const AGHFieldStation&)
+            {
+                return GH::Home::AuthorizedPlayer(C.Authority, EGHHomeRight::Manage) == &C.Player &&
+                    UGHInventoryComponent::ForPlayer(C.Player) == Inventory;
+            });
 
     if (!GH::Home::Allowed(*Session.GetOwner(), EGHHomeRight::Manage)) return R::Blocked;
     if (Intent.PlaceId || Intent.OrderId || Intent.OrderStage != EGHOrder::Idle) return R::Invalid;
     if (Intent.Building != C.State.Planet().Structures().Revision()) return R::Stale;
     const int32 Revision = J.Revision;
-    FGHInventoryPlacement Plan(*Inventory);
+    FGHInventoryPlacement Plan(*Inventory, C.Authority);
     GH::Facility::FMillSite Site;
     const auto Status = GH::Facility::SelectMillSite(C.Player, C.State, Site);
     if (Status != R::Success) return Status;
@@ -88,8 +85,7 @@ EGHResult FGHProductionService::Execute(UGHPlayerSession& Session, const GH::Jou
     if (Payment != R::Success) return Payment;
     return Plan.Commit<AGHFieldStation>(C.Player, Site.Transform, EGHHomeRight::Manage, [&]
     {
-        return Current() && J.Revision == Revision &&
-            Intent.Building == C.State.Planet().Structures().Revision();
+        return J.Revision == Revision && Intent.Building == C.State.Planet().Structures().Revision();
     }, [&](AGHFieldStation& Mill)
     {
         Mill.SetMillFloor(Session, Site.FloorId, Intent.DefinitionId, MoveTemp(Site.Supports));
