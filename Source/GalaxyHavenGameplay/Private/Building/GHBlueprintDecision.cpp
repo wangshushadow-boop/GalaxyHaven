@@ -109,9 +109,7 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
     Baseline::FPreview BaselinePreview{{},EGHBuildAction::Blueprint,Pattern,Out,R,State->Planet().Structures().Pieces().Num()};
 #endif
     if (!Grip.Valid() || (Grip != FGHGrip{} && !Refit.Ids.IsEmpty()) ||
-        Turns<0 || Turns>=24 || Twist.ContainsNaN() || !Twist.IsNormalized() ||
-        Layers<1 || Layers>Construction::MaxSide || Pattern>EGHBuildPattern::Volume ||
-        (Layers!=1 && Pattern!=EGHBuildPattern::Volume)) return EPlacement::Invalid;
+        !ValidPlacementPose(Turns, Twist, Pattern, Layers, EGHBuildPattern::Volume)) return EPlacement::Invalid;
     R.Action=EGHBuildAction::Blueprint;
     R.BlueprintId=Key;
     R.InventoryRevision=Bag->GetSnapshot().Revision;
@@ -144,14 +142,7 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
     R.SnapTargets.X = PreviousTarget;
     const auto Ray = Pawn->Construction().TracePlacement(Eye,Aim,Hit,&R.SnapTargets.X,bCommit);
     if (Ray!=EPlacement::Ready && (!Hit.bBlockingHit || bCommit)) return Ray;
-    R.Eye=Eye;
-    R.Aim=Aim;
-    R.Drag=Drag;
-    R.Hit=Hit.ImpactPoint;
-    R.Turns=uint8(Turns);
-    R.Twist=Twist;
-    R.Pattern=Pattern;
-    R.Layers=Layers;
+    FillPlacementRay(R, Eye, Aim, Drag, Hit.ImpactPoint, Turns, Twist, Pattern, Layers);
     R.bMirror=bMirror;
     Current.bMirror = bMirror;
     TArray<FPiece> Fitted;

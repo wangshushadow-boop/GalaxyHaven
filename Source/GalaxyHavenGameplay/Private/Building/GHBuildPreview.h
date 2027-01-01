@@ -2,6 +2,7 @@
 
 #include "Interaction/GHSite.h"
 #include "Building/GHBuildRequest.h"
+#include "Building/GHConstruction.h"
 
 class AGHGalaxyGameState;
 class AGHPlanetCharacter;
@@ -42,4 +43,23 @@ namespace GH::Building
     bool TrySnapStockSurface(const AGHGalaxyGameState& State, FVector Eye, FVector Aim, double Length,
         const FCollisionQueryParams& Query, const GH::Interaction::FSiteArea& Area, int32& SnapTarget, FHitResult& Hit);
     void CapturePlacementVersions(FGHBuildRequest& Request, const AGHGalaxyGameState& State, const UWorld& World);
+    inline bool ValidPlacementPose(int32 Turns, const FQuat& Twist, EGHBuildPattern Pattern, int32 Layers,
+        EGHBuildPattern MaxPattern)
+    {
+        return Turns >= 0 && Turns < 24 && !Twist.ContainsNaN() && Twist.IsNormalized() &&
+            Pattern <= MaxPattern && Layers >= 1 && Layers <= Construction::MaxSide &&
+            (Layers == 1 || Pattern == EGHBuildPattern::Volume);
+    }
+    inline void FillPlacementRay(FGHBuildRequest& R, FVector Eye, FVector Aim, const FGHDragRay& Drag, FVector Hit,
+        int32 Turns, const FQuat& Twist, EGHBuildPattern Pattern, int32 Layers)
+    {
+        R.Eye = Eye;
+        R.Aim = Aim;
+        R.Drag = Drag;
+        R.Hit = Hit;
+        R.Turns = uint8(Turns);
+        R.Twist = Twist;
+        R.Pattern = Pattern;
+        R.Layers = Layers;
+    }
 }

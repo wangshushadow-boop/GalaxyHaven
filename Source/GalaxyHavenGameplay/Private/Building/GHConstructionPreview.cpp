@@ -313,10 +313,8 @@ EPlacement UGHConstructionComponent::PreviewStock(const FGHBuildRequest& Intent,
     const bool bSpan = Intent.Pattern == EGHBuildPattern::Span;
     R.Spec = Intent.Spec;
     if (Intent.bAutoStock && R.Spec.Shape == EGHShape::None) R.Spec.Shape = Module::Catalog()[0].Shape;
-    if (Intent.Action != EGHBuildAction::Place || Intent.Turns>=24 || !Intent.Grip.Valid() ||
-        Intent.Twist.ContainsNaN() || !Intent.Twist.IsNormalized() ||
-        Intent.Pattern > EGHBuildPattern::Span || Intent.Layers<1 || Intent.Layers>Construction::MaxSide ||
-        (Intent.Layers!=1 && Intent.Pattern!=EGHBuildPattern::Volume) ||
+    if (Intent.Action != EGHBuildAction::Place || !Intent.Grip.Valid() ||
+        !ValidPlacementPose(Intent.Turns, Intent.Twist, Intent.Pattern, Intent.Layers, EGHBuildPattern::Span) ||
         Intent.SeamsCm.Num()>=Construction::MaxPieces || Intent.SegmentMaterials.Num()>Construction::MaxPieces ||
         (!bSpan && (!Intent.SeamsCm.IsEmpty() || !Intent.SegmentMaterials.IsEmpty())) ||
         (Intent.Pattern == EGHBuildPattern::One ? Intent.Drag != FGHDragRay{} : !Intent.Drag.Valid()) ||
@@ -343,16 +341,10 @@ EPlacement UGHConstructionComponent::PreviewStock(const FGHBuildRequest& Intent,
     // 相机命中但超距时，客户端仍计算红框。服务端直接拒绝。
     if (Ray != EPlacement::Ready && (!Hit.bBlockingHit || bCommit || bSpan)) return Ray;
     auto Status = Ray;
-    R.Eye = Intent.Eye;
-    R.Aim = Intent.Aim;
-    R.Drag = Intent.Drag;
+    FillPlacementRay(R, Intent.Eye, Intent.Aim, Intent.Drag, Hit.ImpactPoint,
+        Intent.Turns, Intent.Twist, Intent.Pattern, Intent.Layers);
     R.Grip = Intent.Grip;
-    R.Hit = Hit.ImpactPoint;
     R.Kind = uint8(EPart::Module);
-    R.Pattern = Intent.Pattern;
-    R.Turns = Intent.Turns;
-    R.Layers = Intent.Layers;
-    R.Twist = Intent.Twist;
     R.bAutoStock = Intent.bAutoStock;
     R.SeamsCm = Intent.SeamsCm;
     R.SegmentMaterials = Intent.SegmentMaterials;
