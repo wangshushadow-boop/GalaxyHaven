@@ -67,7 +67,7 @@ void UGHBuildingState::RecheckBurns()
 
 void UGHBuildingState::Ignite(const FHitResult& Hit, const FGHArrowSource& Shooter, const FGHArrowEffect& Effect)
 {
-    if (!GetOwner()->HasAuthority() || bCommitting || Effect.Kind != FGHArrowEffect::EKind::Fire ||
+    if (!CanMutate() || bCommitting || Effect.Kind != FGHArrowEffect::EKind::Fire ||
         !Effect.Valid() || !Hit.IsValidBlockingHit() || Hit.ImpactPoint.ContainsNaN() ||
         !Hit.ImpactNormal.IsNormalized()) return;
 
@@ -100,7 +100,7 @@ void UGHBuildingState::Ignite(const FHitResult& Hit, const FGHArrowSource& Shoot
 
 void UGHBuildingState::AdvanceBurns(const FGHArrowSource* Ending)
 {
-    if (Burns.IsEmpty() || bCommitting || bAdvancingBurns || !GetOwner()->HasAuthority()) return;
+    if (Burns.IsEmpty() || bCommitting || bAdvancingBurns || !CanMutate()) return;
     const int64 Now = GH::Archery::TimeMs(*GetWorld());
     // 同一毫秒内的多批射线共用已补算的遮挡。来源失效只推进相关记录，仍需单独处理。
     if (!Ending)

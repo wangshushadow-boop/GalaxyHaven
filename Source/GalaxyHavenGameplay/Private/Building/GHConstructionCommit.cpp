@@ -8,7 +8,7 @@ using namespace GH::Building;
 
 EPlacement UGHBuildingState::CommitConstruction(FConstructionEdit Edit, TFunctionRef<bool()> Charge)
 {
-    if (!GetOwner()->HasAuthority() || (Edit.Added.IsEmpty() && Edit.Retired.IsEmpty() &&
+    if (!CanMutate() || (Edit.Added.IsEmpty() && Edit.Retired.IsEmpty() &&
         Edit.Kept.IsEmpty() && Edit.Updated.IsEmpty())) return EPlacement::Stale;
     if (Edit.FragmentSourceId && (Edit.Updated.Num() != 1 || Edit.Updated[0].Id != Edit.FragmentSourceId))
         return EPlacement::Invalid;

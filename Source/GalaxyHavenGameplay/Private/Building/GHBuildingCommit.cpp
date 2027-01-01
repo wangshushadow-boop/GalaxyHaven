@@ -37,7 +37,7 @@ bool FPiece::CanReuseBody(const FPiece& Previous) const
 EPlacement UGHBuildingState::ResolveSupports(FStructureEdit Edit, TConstArrayView<FImpact> Impacts,
     const FVector* BlastCenter, TFunctionRef<bool()> CommitCost, TSet<FIntVector>* DeferredChunks)
 {
-    if (!GetOwner()->HasAuthority()) return EPlacement::Stale;
+    if (!CanMutate()) return EPlacement::Stale;
     TArray<TArray<int32>> Groups;
     if (!PrepareStock(HomePieces,Grid(),Edit,LoadRules(*GetWorld()),Groups)) return EPlacement::Stale;
     const auto* Sources = Edit.FragmentSources.IsEmpty() ? nullptr : &Edit.FragmentSources;
@@ -65,7 +65,7 @@ EPlacement UGHBuildingState::ResolveSupports(FStructureEdit Edit, TConstArrayVie
 EPlacement UGHBuildingState::Commit(const FBuildingCommit& Edit, TFunctionRef<bool()> Charge)
 {
     auto* Scene = ActiveScene();
-    if (!GetOwner()->HasAuthority() || !Scene || !Scene->IsReady() || bCommitting ||
+    if (!CanMutate() || !Scene || !Scene->IsReady() || bCommitting ||
         BuildRevision == MAX_int32 || Edit.Indices.IsEmpty() || Edit.Indices.Num() != Edit.Parts.Num()) return EPlacement::Stale;
     TGuardValue<bool> Lock(bCommitting, true);
     // 支撑求解可越过视距。移交前先保留整批脱落件的接触区，不能只检查组根。
@@ -180,7 +180,7 @@ EPlacement UGHBuildingState::Commit(const FBuildingCommit& Edit, TFunctionRef<bo
 EPlacement UGHBuildingState::Dismantle(const FPiece& Target, TFunctionRef<bool()> CommitCost)
 {
     auto* Scene = ActiveScene();
-    if (!GetOwner()->HasAuthority() || !Scene || !FootingsReady() || Target.bRemoved) return EPlacement::Stale;
+    if (!CanMutate() || !Scene || !FootingsReady() || Target.bRemoved) return EPlacement::Stale;
     if (!Target.GroupId)
     {
         if (!Module::EnsurePart(Scene, Target)) return EPlacement::Pending;
@@ -207,7 +207,7 @@ EPlacement UGHBuildingState::Dismantle(const FPiece& Target, TFunctionRef<bool()
 EPlacement UGHBuildingState::CutDebris(AGHBuildingDebris& Group, int32 TargetPiece, const FOpening& Cut, TFunctionRef<bool()> Authorized)
 {
     auto* Scene = ActiveScene();
-    if (!GetOwner()->HasAuthority() || !Scene || !Group.IsActiveGroup() ||
+    if (!CanMutate() || !Scene || !Group.IsActiveGroup() ||
         Scene->FindDebris(TargetPiece) != &Group) return EPlacement::Stale;
     const auto Members = DebrisMembers(TargetPiece);
     if (Members.IsEmpty() || Members.Num() != Group.GetMembers().Num() || !Grid()) return EPlacement::Stale;
@@ -240,7 +240,7 @@ bool UGHBuildingState::SplitDebris(AGHBuildingDebris& Source, double Speed, FVec
 {
     auto* Scene = ActiveScene();
     const int32 Id = Source.GetGroupId();
-    if (!GetOwner()->HasAuthority() || !Scene || !Source.IsActiveGroup() || Scene->FindDebris(Id) != &Source)
+    if (!CanMutate() || !Scene || !Source.IsActiveGroup() || Scene->FindDebris(Id) != &Source)
         return false;
     const auto Changed = DebrisIndices.FindRef(Id);
     if (Changed.Num() < 2 || Changed.Num() != Source.GetMembers().Num()) return false;

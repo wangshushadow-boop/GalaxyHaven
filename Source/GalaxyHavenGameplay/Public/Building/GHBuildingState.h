@@ -104,6 +104,10 @@ private:
     bool bFailDebrisSpawn = false;
 #endif
     AGHHomeScene* ActiveScene() const;
+    bool CanMutate() const
+    {
+        return GetNetMode() == NM_DedicatedServer && GetOwner() && GetOwner()->HasAuthority();
+    }
     struct FBurn : FGHArrowStatus
     {
         int32 PieceId = 0;

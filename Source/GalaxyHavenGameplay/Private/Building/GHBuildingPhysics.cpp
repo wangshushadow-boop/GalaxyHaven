@@ -15,7 +15,7 @@ bool UGHBuildingState::PrepareFootings(const TMap<FIntVector, float>& Samples)
 {
     const auto& WorldPlanet = CastChecked<AGHGalaxyGameState>(GetOwner())->Planet();
     auto* Scene = WorldPlanet.Scene();
-    if (!GetOwner()->HasAuthority() || !Scene || !Scene->IsReady() || !FootingsReady()) return false;
+    if (!CanMutate() || !Scene || !Scene->IsReady() || !FootingsReady()) return false;
     if (HomePieces.IsEmpty()) return true;
     // 结算前按含断裂的最终格点查全局索引，未驻留的固定件也参与筛选。
     TSet<FIntVector> Points;
@@ -26,7 +26,7 @@ bool UGHBuildingState::PrepareFootings(const TMap<FIntVector, float>& Samples)
 
 void UGHBuildingState::RefreshFootings(const TArray<FIntVector>& Dirty, const TSet<FIntVector>& Points)
 {
-    if (!GetOwner()->HasAuthority() || (Points.IsEmpty() && FootingsReady())) return;
+    if (!CanMutate() || (Points.IsEmpty() && FootingsReady())) return;
     auto& WorldPlanet = CastChecked<AGHGalaxyGameState>(GetOwner())->Planet();
     const auto& Frame = WorldPlanet.Frame();
     auto* Scene = WorldPlanet.Scene();

@@ -161,7 +161,7 @@ bool UGHBuildingState::SyncBuildings(AGHHomeScene& Scene, TConstArrayView<int32>
 bool UGHBuildingState::RestoreScene(AGHHomeScene& Scene)
 {
     if (!SyncBuildings(Scene, {})) return false;
-    if (!GetOwner()->HasAuthority()) return true;
+    if (!CanMutate()) return true;
     // 记录按 ID 递增追加，首项就是组根。沿用脱落时的成员相对变换，只恢复一次整组运动。
     TArray<AGHBuildingDebris*> Created;
     for (const auto& Pair : DebrisIndices)

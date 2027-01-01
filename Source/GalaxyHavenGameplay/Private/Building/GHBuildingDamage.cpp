@@ -13,7 +13,7 @@ using namespace GH::Building;
 
 EPlacement UGHBuildingState::BreakJoint(int32 UpperId, int32 LowerId, int32 JointIndex, TFunctionRef<bool()> Authorized)
 {
-    if (!GetOwner()->HasAuthority() || UpperId <= 0 || LowerId <= 0 || UpperId == LowerId) return EPlacement::Stale;
+    if (!CanMutate() || UpperId <= 0 || LowerId <= 0 || UpperId == LowerId) return EPlacement::Stale;
     const int32 Index = Algo::BinarySearchBy(HomePieces,UpperId,&FPiece::Id);
     if (Index == INDEX_NONE || !HomePieces[Index].Fixed()) return EPlacement::Stale;
     TArray<FGHBrokenFace> Cut;
@@ -35,7 +35,7 @@ EPlacement UGHBuildingState::BreakJoint(int32 UpperId, int32 LowerId, int32 Join
 
 EPlacement UGHBuildingState::Blast(FVector Center, TFunctionRef<bool()> Authorized)
 {
-    if (!GetOwner()->HasAuthority()) return EPlacement::Invalid;
+    if (!CanMutate()) return EPlacement::Invalid;
     FStructureEdit Edit;
     const double Radius = BlastRadius();
     const auto Status = PlanBlast(HomePieces, Center, Radius, Edit, Grid());
@@ -104,7 +104,7 @@ EPlacement UGHBuildingState::CheckOpening(const FOpening& Cut, int32 GroupId) co
 
 EPlacement UGHBuildingState::Drill(const UGHBuildingBox* Box, int32 TargetId, const FOpening& Cut, TFunctionRef<bool()> Authorized)
 {
-    if (!GetOwner()->HasAuthority()) return EPlacement::Stale;
+    if (!CanMutate()) return EPlacement::Stale;
     if (Box)
     {
         const auto* Part = Resolve(Box);
@@ -118,7 +118,7 @@ EPlacement UGHBuildingState::Drill(const UGHBuildingBox* Box, int32 TargetId, co
 
 EPlacement UGHBuildingState::HitModules(int32 Index, FVector Point, int32 Power, double Radius, TFunctionRef<bool()> Authorized)
 {
-    if (!GetOwner()->HasAuthority() || !HomePieces.IsValidIndex(Index)) return EPlacement::Stale;
+    if (!CanMutate() || !HomePieces.IsValidIndex(Index)) return EPlacement::Stale;
     if (Point.ContainsNaN() || !FMath::IsFinite(Radius) || Radius < 0.) return EPlacement::Invalid;
     TArray<int32> Targets;
     if (Radius > 0.)
