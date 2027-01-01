@@ -7,7 +7,7 @@ void FGHPlanetHold::Exchange(FGHOfflinePlayer& Data)
 {
     Inventory.Exchange(Data.Inventory);
     Jobs.Exchange(Data.Session.Camp, Data.Session.Production, Data.Session.Journal.Production);
-    Receipts.SwapReceipts(Data.Session.Rewards);
+    Swap(Receipts, Data.Session.Rewards.Receipts);
 }
 
 void FGHPlayerSlot::RebuildAway(FGHProductionState& Local) const

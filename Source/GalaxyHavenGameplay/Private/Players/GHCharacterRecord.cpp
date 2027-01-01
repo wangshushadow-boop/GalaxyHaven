@@ -58,6 +58,8 @@ bool FGHCharacterRecord::Valid() const
                 (Place.bLost && !GH::Production::CanCollectOrder(Order.Stage))) return false;
         }
     }
+    for (const auto& Event : Deferred)
+        if (!Event.Valid(Journal.Quest.Entries.Num())) return false;
     for (const auto& Drop : Drops)
         if (Drop.Material < 0 || Drop.Material >= MaterialCount() || Drop.Amount <= 0 || !Drop.ValidSource()) return false;
     return true;
@@ -82,6 +84,7 @@ FGHCharacterRecord FGHPlayerSlot::Capture(const UGHPlayerSession& Session, const
     Out.Journal.Loot = {};
     Out.Journal.Production = {};
     const auto& Rewards = Session.RewardQueue();
+    Out.Deferred = Rewards.Pending;
     if (Rewards.Drops.Num() > Rewards.HeadIndex)
         Out.Drops.Append(Rewards.Drops.GetData() + Rewards.HeadIndex, Rewards.Drops.Num() - Rewards.HeadIndex);
     Out.Bag.Chest.Init(0, GH::Inventory::MaterialCount());
@@ -231,6 +234,7 @@ void FGHPlayerSlot::Restore(FGHCharacterRecord&& Record)
     Data.Inventory.Snapshot = MoveTemp(Record.Bag);
     Data.Inventory.Ammo = MoveTemp(Record.Ammo);
     Data.Session.Journal = MoveTemp(Record.Journal);
+    Data.Session.Rewards.Pending = MoveTemp(Record.Deferred);
     Data.Session.Rewards.Drops = MoveTemp(Record.Drops);
     auto& Work = Data.Session.Journal.Production;
     for (auto& [Id, Local] : Record.Assets)
@@ -304,7 +308,7 @@ bool AGHInventoryPlayerController::WriteCharacter(const FGHInventorySnapshot& Ba
 
 void AGHInventoryPlayerController::MarkCharacterSaved(const FGHInventorySnapshot& Bag, const FGHJournal& Journal)
 {
-    Session->FarmSaved();
+    Session->MarkSaved();
     SavedAssets = FGHAssetVersion(Journal, Bag);
     SavedAmmo = Inventory->Ammunition();
     NextClockSave = FPlatformTime::Seconds() + 15.;

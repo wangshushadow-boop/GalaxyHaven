@@ -208,17 +208,17 @@ bool FGHPlanetTravelTest::RunTest(const FString&)
     Mill.Order.Id = 6;
     Mill.Order.Stage = EGHOrder::Running;
     Data.Session.Production.Add(5).Remaining = 1.25f;
-    Queue.Grant(Site, 4, FGHRewardDrop{1, 1, 1, 0, 2}, Journal.Loot);
+    TestTrue(TEXT("记录出生星的首笔击败"), Queue.Receipts.Accept(Site, 4));
+    Queue.AddDrop(FGHRewardDrop{1, 1, 1, 0, 2}, Journal.Loot);
 
     Slot.Arrive(Forest, Data);
     TestTrue(TEXT("随身库存及掉落跟随玩家，异地工单仅保留交付预算"),
         Bag.Revision == 3 && Data.Inventory.Ammo.Reserve == 51 && Journal.Wallet.Balance == 97 &&
         Bag.Quantity(0, false) == 0 && !Work.Find(5) && Data.Session.Production.IsEmpty() &&
         Work.Away.Num() == 1 && Work.Away[0].Id == 6 && Work.AwayFacilities == 1 &&
-        Queue.CanGrant(Site, 4, true, Journal.Loot) && Journal.Loot.Pending == 1);
+        Queue.Receipts.Accept(Site, 4) && Journal.Loot.Pending == 1);
     Bag.Chest[0] = 2;
     Work.Places[0].Order.Stage = EGHOrder::Ready;
-    Queue.Grant(Site, 4, {}, Journal.Loot);
     Slot.Arrive(Valley, Data);
     TestTrue(TEXT("异地预留可跨多颗星累加"), Work.Away.Num() == 2 && Bag.Quantity(0, false) == 0);
     Slot.Arrive(Entry, Data);
@@ -226,7 +226,7 @@ bool FGHPlanetTravelTest::RunTest(const FString&)
     TestTrue(TEXT("回到家园只恢复本星箱子、计时与击败流水"),
         Back && Back->Order.Id == 6 && Data.Session.Production.FindRef(5).Remaining == 1.25f &&
         Work.Away.Num() == 1 && !Work.AwayFacilities && Bag.Quantity(0, false) == 12 &&
-        !Queue.CanGrant(Site, 4, false, Journal.Loot) && Queue.CanCollect(Journal.Loot));
+        !Queue.Receipts.Accept(Site, 4) && Queue.CanCollect(Journal.Loot));
     Slot.Arrive(Forest, Data);
     Slot.Arrive(Forest, Data);
     TestTrue(TEXT("同星重连不会重复交付或重复占用预留"),

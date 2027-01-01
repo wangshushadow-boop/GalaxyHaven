@@ -81,6 +81,12 @@ int32 GH::Combat::Generation(const AActor* Actor)
     return Target ? Target->Encounter() : 0;
 }
 
+bool GH::Combat::IsWindingUpOn(const AActor* Actor, const AGHPlanetCharacter& Pawn)
+{
+    const auto* Beast = Cast<AGHWildBeast>(Actor);
+    return IsValid(Beast) && Beast->Phase() == EGHWildPhase::Windup && Beast->FocusedOn(Pawn);
+}
+
 IGHCombatTarget* GH::Combat::Eligible(AActor* Actor, const AGHPlanetCharacter& Pawn, const FGHTargetScope* Scope)
 {
     auto* Target = IsValid(Actor) ? Cast<IGHCombatTarget>(Actor) : nullptr;

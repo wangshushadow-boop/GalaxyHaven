@@ -116,6 +116,47 @@ static bool DelayedFarmDeposit(FGHGalaxyHost& Host)
         Live.Field.Due == Log[1].At + FGHFarmTerms::Current().FieldSeconds;
 }
 
+// 模拟抽取失败后退出。重读快照时，后到的已抽结果仍用原值，世界击败序号则重新起算。
+static bool RoundTripDeferredRewards(FGHGalaxyHost& Host, FGHCharacterRecord Record)
+{
+    using namespace GH;
+    constexpr auto Site = EGHMonsterSite::Camp;
+    auto* Game = Host.Worlds.FindChecked(Host.Entry)->GetGameState<AGHGalaxyGameState>();
+    if (!Game || Quests::AcceptQuest(Record.Journal.Quest, Game->Catalogs().Quests().Find(5001)) != EGHResult::Success)
+        return false;
+    Record.Planet = Host.Entry;
+    Record.Drops.Reset();
+    FGHPlayerSlot Slot;
+    Slot.Restore(MoveTemp(Record));
+    auto* Player = NewObject<UGHPlayerSession>(Game);
+    Player->RestorePlayer(MoveTemp(Slot.Offline->Session));
+    const FGHDeferredReward First{Site, 6001, 11, 11, 7, 1, 7001, 42, {}};
+    const FGHDeferredReward Second{Site, 6002, 12, 12, 7, 0, 7002, 42,
+        {Rewards::MakeDrawId(12, 7), 7002, 23, Inventory::Wood, 3}};
+    if (!Player->DeferReward(First) || Player->DeferReward(First) || !Player->DeferReward(Second) ||
+        !Player->RewardQueue().NeedsSave() || Player->State().Loot.Pending) return false;
+    // 每次通过正式角色读写入口重新构造槽位与会话，覆盖补发前、补发后两次重启。
+    for (int32 Pass = 0; Pass < 2; ++Pass)
+    {
+        const auto& Bag = Slot.Offline->Inventory;
+        auto Saved = Slot.Capture(*Player, Bag.Snapshot, Bag.Ammo, Player->State());
+        FGHCharacterRecord Loaded;
+        if (Saved.Deferred.Num() != (Pass ? 0 : 2) || !FGHCharacterRecord::Write.Execute(Host.Seed, 1, MoveTemp(Saved)) ||
+            !FGHCharacterRecord::Read.Execute(Host.Seed, 1, Loaded)) return false;
+        if (Pass && (Loaded.Drops.Num() != 2 || Loaded.Drops[1].TableVersion != 23 ||
+            Loaded.Drops[1].Amount != 3 || Loaded.Drops[1].Material != Inventory::Wood)) return false;
+        Slot = {};
+        Slot.Restore(MoveTemp(Loaded));
+        Player = NewObject<UGHPlayerSession>(Game);
+        Player->RestorePlayer(MoveTemp(Slot.Offline->Session));
+        if (Player->RewardQueue().HasDeferred() || Player->State().Loot.Pending != 2 ||
+            Player->State().Quest.Get(5001).Progress != 1 || Player->RewardQueue().NeedsSave() != (Pass == 0)) return false;
+    }
+    auto Next = First;
+    Next.Serial = Next.Encounter = 1;
+    return Player->DeferReward(Next) && !Player->DeferReward(Next);
+}
+
 // 满箱旁还有一批成熟谷物。第一次领满背包后按正式角色快照重登，只能再领余额。
 static bool RoundTripFarmClaim(FGHGalaxyHost& Host, FGHCharacterRecord Record)
 {
@@ -224,6 +265,8 @@ bool FGHCharacterStoreTest::RunTest(const FString&)
         Bag.Layout.Initialize(Materials);
         Record.Ammo.Spent.Init(0, Pack::MagazineCount());
         Record.Ammo.Arrows = 7;
+        if (!TestTrue(TEXT("角色存档保留补发资格、原抽取结果和任务进度，重启仅结算一次"),
+            RoundTripDeferredRewards(*Host, Record))) return false;
         auto& Forest = Record.Assets.Add(TEXT("A1"));
         Forest.Chest = Bag.Chest;
         auto& Work = Forest.Places.AddDefaulted_GetRef().Order;

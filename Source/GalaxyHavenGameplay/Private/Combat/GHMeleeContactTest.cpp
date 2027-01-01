@@ -141,6 +141,9 @@ bool FGHMeleeContactTest::RunTest(const FString&)
         auto* Session = NewObject<UGHPlayerSession>(First);
         Session->RegisterComponent();
         Session->RestorePlayer({});
+        auto* PeerSession = NewObject<UGHPlayerSession>(Second);
+        PeerSession->RegisterComponent();
+        PeerSession->RestorePlayer({});
         First->Possess(Left);
         Second->Possess(Right);
         First->SetControlRotation(FRotator::ZeroRotator);
@@ -478,6 +481,29 @@ bool FGHMeleeContactTest::RunTest(const FString&)
             TestTrue(TEXT("会话交还后旧角色不能保留该次攻击"), !Moves.AuthorityFrame().PressId &&
                 !Moves.Release(80, 0, nullptr));
             Session->RestorePlayer(MoveTemp(Saved));
+            Moves.Clear();
+            const auto Rebind = [&]
+            {
+                Session->ReleasePlayer(Saved);
+                Session->RestorePlayer(MoveTemp(Saved));
+            };
+            if (!TestTrue(TEXT("同一角色发起一次持剑连击"), Moves.Press(81, nullptr) && Moves.Release(81, 0, nullptr) &&
+                Moves.Press(82, nullptr) && Moves.Release(82, 0, nullptr) && Moves.Authoritative.QueuedId == 82)) return false;
+            const int32 BeforeRebind = Sparring->Health();
+            Rebind();
+            Moves.AdvanceMelee(Time + Moves.Authoritative.EndMs);
+            Moves.AdvanceMeleeInputs(Moves.Queued.ReadyMs);
+            TestTrue(TEXT("重绑后旧刀不能命中，缓存不能出手"), Sparring->Health() == BeforeRebind &&
+                !Moves.Active.Instance && !Moves.Authoritative.QueuedId && Moves.Authoritative.OriginPress == 81);
+            Moves.Clear();
+            if (!TestTrue(TEXT("新会话可以正常出刀"), Moves.Press(83, nullptr) && Moves.Release(83, 0, nullptr))) return false;
+            Moves.SetSwordGuard(true, Moves.Life());
+            if (!TestTrue(TEXT("收招前缓存防御"), Moves.Authoritative.bGuardQueued)) return false;
+            Rebind();
+            Moves.Authoritative.StartedMs -= Moves.Authoritative.DurationMs;
+            Moves.TickMelee();
+            TestTrue(TEXT("原角色重绑后不执行旧格挡"), !Moves.Authoritative.bGuardQueued &&
+                Moves.Current() == EGHMotion::Idle && !Moves.IsComponentTickEnabled());
             Moves.Clear();
         }
 

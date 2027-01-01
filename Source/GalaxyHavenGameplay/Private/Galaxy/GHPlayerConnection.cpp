@@ -131,6 +131,7 @@ void FGHPlayerHandoff::ReturnToHub()
 
 void AGHInventoryPlayerController::BeginPlay()
 {
+    if (HasAuthority()) Session->OnRebound.BindUObject(this, &AGHInventoryPlayerController::ClientSessionRebound);
     if (GetNetMode() == NM_Client && IsLocalController())
     {
         // 凭据不进连接 URL、命令行和日志，也不发往远程服务器。

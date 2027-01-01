@@ -1,6 +1,7 @@
 #include "Planet/GHWildlife.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "AI/GHGuardController.h"
 #include "Combat/GHImpactEvent.h"
 #include "Combat/GHTrainingBeast.h"
 #include "Facility/GHFieldStation.h"
@@ -23,6 +24,53 @@
 
 namespace
 {
+    // 用场外野兽与独立委托核对守卫补刀。两名真实在线玩家中只有直接命中者得到助攻。
+    bool GuardAssist(FGHFieldHunt Hunt, const FVector& Point, const UGHWorldCatalogs& Catalogs,
+        AGHPlanetCharacter& Player, UGHPlayerSession& Session, const FGHJournal& Observer)
+    {
+        auto* World = Player.GetWorld();
+        FActorSpawnParameters Params;
+        Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+        auto* AI = World->SpawnActor<AGHGuardController>();
+        auto* Guard = World->SpawnActor<AGHPlanetCharacter>(Point, FRotator::ZeroRotator, Params);
+        auto* Beast = World->SpawnActor<AGHWildBeast>(Point, FRotator::ZeroRotator, Params);
+        ON_SCOPE_EXIT
+        {
+            if (IsValid(Beast)) Beast->Destroy();
+            if (IsValid(Guard)) Guard->Destroy();
+            if (IsValid(AI)) AI->Destroy();
+        };
+        if (!AI || !Guard || !IsValid(Beast) || Beast->MonsterId() != 6101) return false;
+        AI->Possess(Guard);
+        if (!Guard->IsCombatAI()) return false;
+        FGHSessionSnapshot Live, Trial;
+        const auto* Offer = Catalogs.Quests().Find(5191);
+        if (!Offer) return false;
+        auto Quest = *Offer;
+        Quest.Id = 5192;
+        if (GH::Quests::AcceptQuest(Trial.Journal.Quest, &Quest) != EGHResult::Success) return false;
+        Session.ReleasePlayer(Live);
+        Session.RestorePlayer(MoveTemp(Trial));
+        ON_SCOPE_EXIT { Session.ReleasePlayer(Trial); Session.RestorePlayer(MoveTemp(Live)); };
+        const int32 Before = Observer.Revision;
+        FGHFieldHunt::FEncounter Encounter;
+        Encounter.Open(Beast->Encounter());
+        const auto Hit = [&](AGHPlanetCharacter& Pawn, int32 Damage)
+        {
+            auto Contact = FGHImpactEvent::Contact(Pawn, *Beast, EGHImpactSource::Melee, Point, Pawn.GetActorForwardVector());
+            if (!CastChecked<IGHCombatTarget>(Beast)->Strike(Pawn, Damage, Contact, 0)) return false;
+            Hunt.Record(Encounter, *Beast, FGHActorAuthority(Pawn));
+            return Contact.Applied == Damage;
+        };
+        if (!Hit(Player, 1) || !Hit(*Guard, Beast->Health()) || Encounter.Contributions.Num() != 1) return false;
+        const FGHActorAuthority Killer(*Guard);
+        Hunt.Defeated(Encounter, *Beast, Killer, World->GetTimeSeconds(), Catalogs);
+        Hunt.Defeated(Encounter, *Beast, Killer, World->GetTimeSeconds(), Catalogs);
+        const auto& J = Session.State();
+        return !Encounter.Generation && J.Revision == 2 && J.Quest.Get(5192).Progress == 1 &&
+            !J.Loot.Pending && !Session.RewardQueue().HasDeferred() && Observer.Revision == Before && !Observer.Loot.Pending;
+    }
+
     // 仅在同一专服帧内替换测试玩家的委托。退出时恢复原野外任务，训练兽不会留在联机场景中。
     bool TrainingRecovery(FAutomationTestBase& Test, AGHPlanetCharacter& Pawn, UGHPlayerSession& Session,
         AGHPlanetCharacter& Peer, UGHPlayerSession& PeerSession, const UGHWorldCatalogs& Catalogs)
@@ -219,6 +267,9 @@ bool FGHFieldHuntTest::RunTest(const FString&)
         }
         else
         {
+            if (!TestTrue(TEXT("守卫补刀不转赠掉落，有效助攻只计一次，旁观者无进度"),
+                GuardAssist(AI->FieldHunt, AI->Herd[0].Beast->GetActorLocation(), Catalogs,
+                    *Players[0].Pawn, *Players[0].Session, *Players[1].Journal))) return true;
             if (!TrainingRecovery(*this, *Players[0].Pawn, *Players[0].Session, *Players[1].Pawn, *Players[1].Session, Catalogs)) return true;
             for (const auto& Player : Players)
             {

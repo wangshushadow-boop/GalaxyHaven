@@ -8,7 +8,8 @@
 bool UGHActions::StartTraining(EGHMotion Move, AActor& Actor)
 {
     auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
-    if (!Pawn.HasAuthority() || !Pawn.IsPlayerControlled() || bCommittingMelee || !UGHTrainingRules::PracticeEnabled() ||
+    const FGHActorAuthority Source(Pawn);
+    if (!Pawn.HasAuthority() || !Source.Player() || bCommittingMelee || !UGHTrainingRules::PracticeEnabled() ||
         (Move != EGHMotion::Guard && Move != EGHMotion::MultiHit)) return false;
     const auto* Target = GH::Combat::Eligible(&Actor, Pawn);
     if (Authoritative.PressId || Authoritative.QueuedId || !Allows(Move) ||
@@ -37,14 +38,14 @@ bool UGHActions::StartTraining(EGHMotion Move, AActor& Actor)
     if (Active.Instance)
     {
         const int32 Encounter = Target->Encounter();
-        if (!SettleAttack() || !GH::Combat::Eligible(&Actor, Pawn) ||
+        if (!SettleAttack() || !Source.Player() || !GH::Combat::Eligible(&Actor, Pawn) ||
             Target->Encounter() != Encounter || !Target->CanReach(Pawn)) return false;
     }
     Publish(Frame);
     if (Move == EGHMotion::MultiHit)
     {
         Swing.Serial = Authoritative.Serial;
-        Swing.Epoch = FGHActionEpoch(Pawn);
+        Swing.Source = Source;
         Swing.Rules = MultiHit;
         Swing.Targets.Add(FSwingTarget{&Actor, Target->Encounter()});
         RefreshTickEnabled();
@@ -64,7 +65,7 @@ void UGHActions::AdvanceSwing()
         if (!IsValid(this) || !IsValid(&Pawn) || Swing.Serial != Serial) return false;
         if (Authoritative.Motion == EGHMotion::MultiHit && Authoritative.Serial == Serial &&
             !GH::Planet::Protected(*GetWorld(), Pawn.GetActorLocation()) &&
-            Swing.Epoch.Matches(Pawn) && Pawn.IsPlayerControlled() && Pawn.Health() > 0 &&
+            Swing.Source.Player() == &Pawn && Pawn.Health() > 0 &&
             Pawn.GetTraversal() == EGHTraversal::None && !Pawn.Mount().IsMounted() &&
             Pawn.HeldItem() == EGHHeldItem::Empty) return true;
         Clear();
@@ -115,7 +116,7 @@ bool UGHActions::TrySegment(FSwingTarget& Target, uint32 Segment)
     const int32 Generation = Target.Encounter;
     if (!Receiver || Receiver->Encounter() != Generation || !Receiver->CanReach(Pawn) ||
         !Receiver->SettleContact(*Actor, Generation) || !IsValid(this) || Swing.Serial != Serial ||
-        !Swing.Epoch.Matches(Pawn) || !GH::Combat::Eligible(Actor, Pawn)) return false;
+        Swing.Source.Player() != &Pawn || !GH::Combat::Eligible(Actor, Pawn)) return false;
 
     auto Event = FGHImpactEvent::Contact(Pawn, *Actor, EGHImpactSource::Practice, Actor->GetActorLocation(),
         Pawn.GetActorLocation() - Actor->GetActorLocation());

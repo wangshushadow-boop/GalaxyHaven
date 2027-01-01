@@ -1,17 +1,12 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Action/GHActorIntent.h"
 #include "Planet/GHWildBeast.h"
 
 namespace GH::AI
 {
-    struct FPlayerRef
-    {
-        TWeakObjectPtr<AGHPlanetCharacter> Pawn;
-        int32 Life = 0;
-        AGHPlanetCharacter* Resolve(const UWorld* World) const;
-        bool operator==(const FPlayerRef&) const = default;
-    };
+    AGHPlanetCharacter* ResolveCombatant(const FGHActorIntent& Target, const UWorld* World);
 
     // 只描述本步可用的信息。失去视线后只接受激怒记忆或编组尚未过期的目击。
     struct FWildObservation
@@ -19,8 +14,8 @@ namespace GH::AI
         TWeakObjectPtr<AGHWildBeast> Beast;
         int32 Encounter = 0;
         EGHWildPhase Phase = EGHWildPhase::Roam;
-        FPlayerRef Focus;
-        TOptional<FPlayerRef> Seen;
+        FGHActorIntent Focus;
+        TOptional<FGHActorIntent> Seen;
         TOptional<FVector> PursuitPoint;
         bool bLocalTarget = false;
         bool bCanPursue = false;
@@ -43,7 +38,7 @@ namespace GH::AI
         EGHWildPhase From;
         EWildOp Op;
         EWildReason Reason;
-        FPlayerRef Target;
+        FGHActorIntent Target;
         TOptional<FVector> Point;
         EWildGoal Goal = EWildGoal::Point;
     };

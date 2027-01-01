@@ -3,61 +3,71 @@
 #include "CoreMinimal.h"
 #include "Shared/GHResult.h"
 #include "Rewards/GHLootSummary.h"
+#include "Combat/GHMonsterDefinition.h"
+#include "GHRewardQueue.generated.h"
 
-enum class EGHMonsterSite : uint8;
 struct FGHInventorySnapshot;
 class UGHPlayerSession;
 
 namespace GH::Rewards
 {
+    constexpr uint64 MakeDrawId(int32 Encounter, int32 PlayerId)
+    {
+        return (uint64(uint32(Encounter)) << 32) | uint32(PlayerId);
+    }
+
     // 家园回收物资按背包余量领取，战利品整笔领取。库存提交成功后只扣除实领数量。
     GALAXYHAVENGAMEPLAY_API EGHResult PlanLoot(const FGHLootSummary& Summary, FGHInventorySnapshot& Bag, int32& Taken);
 }
 
-// 只有专服保留抽取记录。队首的材料和数量在入包前不受目录更新影响。
+// 已确认的击败资格跟随玩家。保留原抽取输入及已抽出的结果，不重新匹配后来接取的委托。
+USTRUCT()
+struct GALAXYHAVENGAMEPLAY_API FGHDeferredReward
+{
+    GENERATED_BODY()
+    UPROPERTY() EGHMonsterSite Site = EGHMonsterSite::None;
+    UPROPERTY() int32 MonsterId = 0;
+    UPROPERTY() int32 Encounter = 0;
+    UPROPERTY() int32 Serial = 0;
+    UPROPERTY() int32 PlayerId = 0;
+    UPROPERTY() int32 Accepted = 0;
+    UPROPERTY() int32 TableId = 0;
+    UPROPERTY() uint64 Seed = 0;
+    UPROPERTY() FGHRewardDrop Drawn;
+
+    // 同一场景的击败序号唯一，野外不同个体可能同时处于第一代。
+    uint64 DrawId() const { return GH::Rewards::MakeDrawId(Site == EGHMonsterSite::Camp ? Serial : -Serial, PlayerId); }
+    bool Valid(int32 QuestCount) const;
+};
+
+// 每个世界的击败序号独立，重启后从头计数。入队即占号，补发不再访问现场。
+struct GALAXYHAVENGAMEPLAY_API FGHDefeatReceipts
+{
+    bool Accept(EGHMonsterSite Site, int32 Serial);
+private:
+    int32 Camp = 0;
+    int32 Field = 0;
+};
+
 struct GALAXYHAVENGAMEPLAY_API FGHRewardQueue
 {
-    // 只保存击败时已获得的资格。表号为零表示仅助攻，已接数为零表示只获掉落。
-    struct FDefeat
-    {
-        EGHMonsterSite Site;
-        int32 MonsterId;
-        int32 Encounter;
-        int32 Serial;
-        int32 PlayerId;
-        int32 Accepted;
-        int32 TableId;
-        uint64 Seed;
-        TOptional<FGHRewardDrop> Drawn;
-    };
-
     DECLARE_DELEGATE_OneParam(FResume, UGHPlayerSession&);
     static FResume Resume;
-    const FDefeat* Next(EGHMonsterSite Site) const;
-    bool CanQueue(const FDefeat& Event) const;
-    bool HasDeferred() const { return !Camp.IsEmpty() || !Field.IsEmpty(); }
-    bool CanGrant(EGHMonsterSite Site, int32 Serial, bool bDrop, const FGHLootSummary& Summary) const;
-    void Grant(EGHMonsterSite Site, int32 Serial, const TOptional<FGHRewardDrop>& Drop, FGHLootSummary& Summary);
+    const FGHDeferredReward* Next(EGHMonsterSite Site) const;
+    bool HasDeferred() const { return !Pending.IsEmpty(); }
+    bool NeedsSave() const { return bDirty; }
+    void AddDrop(const FGHRewardDrop& Drop, FGHLootSummary& Summary);
     bool CanCollect(const FGHLootSummary& Summary) const;
     void Collect(FGHLootSummary& Summary, int32 Taken);
     void Refresh(FGHLootSummary& Summary) const;
-    // 击败流水号和未决凭证属于来源世界，已发放但未领取的掉落仍随玩家走。
-    void SwapReceipts(FGHRewardQueue& Other)
-    {
-        Swap(Camp, Other.Camp);
-        Swap(Field, Other.Field);
-        Swap(LastCampDefeat, Other.LastCampDefeat);
-        Swap(LastFieldDefeat, Other.LastFieldDefeat);
-    }
+    FGHDefeatReceipts Receipts;
 
 private:
     friend class UGHPlayerSession;
     friend class FGHQuestRewardsTest;
     friend struct FGHPlayerSlot;
-    TArray<FDefeat> Camp;
-    TArray<FDefeat> Field;
-    int32 LastCampDefeat = 0;
-    int32 LastFieldDefeat = 0;
+    TArray<FGHDeferredReward> Pending;
+    bool bDirty = false;
     int32 HeadIndex = 0;
     TArray<FGHRewardDrop> Drops;
 };

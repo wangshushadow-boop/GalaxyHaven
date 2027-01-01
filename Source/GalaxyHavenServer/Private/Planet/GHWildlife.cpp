@@ -395,7 +395,7 @@ void UGHWildlife::TraceEvent(const AGHWildBeast& Beast, const TCHAR* Op, const T
     WriteTrace(FString::Printf(
         TEXT("Wild decision number=%d encounter=%d phase=%s target=%s targetLife=%d reason=%s op=%s result=%s"),
         TraceNumber, Beast.Encounter(), *StaticEnum<EGHWildPhase>()->GetNameStringByValue(int64(Beast.Phase())),
-        *GetNameSafe(Beast.Target()), Beast.TargetLife(), Reason, Op, Result));
+        *GetNameSafe(Beast.Target()), Beast.TargetIntent().Life, Reason, Op, Result));
 #endif
 }
 
@@ -424,7 +424,7 @@ void UGHWildlife::TraceDecision(const GH::AI::FWildIntent& Intent, EStep Result,
         TEXT("Wild decision number=%d encounter=%d phase=%s target=%s targetLife=%d reason=%s op=%s result=%s ")
         TEXT("path=%s query=%s request=%llu terrain=%d building=%d reject=%s"),
         TraceNumber, Intent.Encounter, *StaticEnum<EGHWildPhase>()->GetNameStringByValue(int64(Intent.From)),
-        *GetNameSafe(Intent.Target.Pawn.Get()), Intent.Target.Life, Reasons[uint8(Intent.Reason)],
+        *GetNameSafe(Intent.Target.Source.Get()), Intent.Target.Life, Reasons[uint8(Intent.Reason)],
         Ops[uint8(Intent.Op)], Results[uint8(Result)], PathState,
         Event.QueryStatus ? Paths[uint8(*Event.QueryStatus)] : TEXT("None"),
         Stamp.RequestId, Stamp.TerrainRevision, Stamp.BuildingRevision, Refusals[uint8(Event.Reject)]);

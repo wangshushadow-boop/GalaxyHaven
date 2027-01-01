@@ -117,11 +117,12 @@ bool FGHRewardDeliveryTest::RunTest(const FString&)
     FGHRewardQueue Queue;
     FGHLootSummary Summary;
     int32 Taken = 0;
-    Queue.Grant(Site::Camp, 1, FGHRewardDrop{1, 10, 5, Inventory::Wood, 2}, Summary);
-    Queue.Grant(Site::Field, 1, FGHRewardDrop{2, 11, 6, Inventory::Metal, 1}, Summary);
+    Queue.AddDrop(FGHRewardDrop{1, 10, 5, Inventory::Wood, 2}, Summary);
+    Queue.AddDrop(FGHRewardDrop{2, 11, 6, Inventory::Metal, 1}, Summary);
     const auto Before = Bag.Layout.Version;
     TestTrue(TEXT("两个来源独立去重，拒绝的领取保留队首和背包"),
-        !Queue.CanGrant(Site::Camp, 1, true, Summary) && !Queue.CanGrant(Site::Field, 1, true, Summary) &&
+        Queue.Receipts.Accept(Site::Camp, 1) && Queue.Receipts.Accept(Site::Field, 1) &&
+        !Queue.Receipts.Accept(Site::Camp, 1) && !Queue.Receipts.Accept(Site::Field, 1) &&
         Rewards::PlanLoot(Summary, Bag, Taken) == R::NoRoom && !Taken && Bag.Revision == 1 && Bag.Layout.Version == Before &&
         !Bag.Quantity(Inventory::Wood) && Summary.Pending == 2 && Queue.CanCollect(Summary));
     FGHOffer Line;
@@ -150,7 +151,7 @@ bool FGHRewardDeliveryTest::RunTest(const FString&)
     TestFalse(TEXT("无来源货物不可随角色保存"), Recovery.ValidSource());
     Recovery.HomeId = TEXT("Home1");
     TestTrue(TEXT("家园回收可随角色保存"), Recovery.ValidSource());
-    Queue.Grant(Site::Camp, 2, Recovery, Summary);
+    Queue.AddDrop(Recovery, Summary);
     auto Wrong = Summary;
     Wrong.HomeId = TEXT("Home2");
     if (!TestTrue(TEXT("缩容后按家园分批领取"), !Queue.CanCollect(Wrong) &&

@@ -52,6 +52,7 @@ public:
 namespace GH::Combat
 {
     GALAXYHAVENGAMEPLAY_API int32 Generation(const AActor* Actor);
+    GALAXYHAVENGAMEPLAY_API bool IsWindingUpOn(const AActor* Actor, const AGHPlanetCharacter& Pawn);
     GALAXYHAVENGAMEPLAY_API IGHCombatTarget* Eligible(AActor* Actor, const AGHPlanetCharacter& Pawn,
         const FGHTargetScope* Scope = nullptr);
     GALAXYHAVENGAMEPLAY_API void VisitEligible(const AGHPlanetCharacter& Pawn, const FGHTargetScope* Scope,

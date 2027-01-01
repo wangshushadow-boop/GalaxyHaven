@@ -27,6 +27,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHCharacterRecord
     UPROPERTY() FGHJournal Journal;
     UPROPERTY() TMap<FString, FGHPlanetAssets> Assets;
     UPROPERTY() TArray<FGHRewardDrop> Drops;
+    UPROPERTY() TArray<FGHDeferredReward> Deferred;
 
     // 本次待追加的明细与快照共用事务，历史流水不随角色序列化或复制。
     FString FarmPlanet;

@@ -286,11 +286,11 @@ bool FGHFarmAuthorityTest::RunTest(const FString&)
         OldPawn.Source = Run->Departure.Source;
         for (const auto& Stale : {Before, OldLife, OldPawn})
         {
-            Market->ServerRequest(Stale, Order);
+            Market->ServerRequest(Stale, 1, Order);
             if (!TestTrue(TEXT("旧控制、旧生命或原星角色不能建田或扣料"), Log.Production.Farm.Empty() &&
                 Stock.Chest[GH::Inventory::Soil] == GH::Farm::BuildCost && Order.Assets == FGHAssetVersion(Log, Stock))) return true;
         }
-        Market->ServerRequest(Current, Order);
+        Market->ServerRequest(Current, 2, Order);
         if (!TestTrue(TEXT("本次接管以同一报价建田，仅结算一次"), Log.Production.Farm.Field.bBuilt &&
             !Stock.Chest[GH::Inventory::Soil] && Stock.Revision == Order.Assets.Inventory + 1 &&
             Log.Revision == Order.Assets.Journal + 1)) return true;
@@ -320,7 +320,7 @@ bool FGHFarmAuthorityTest::RunTest(const FString&)
             Run->BeforeWork == FGHAssetVersion(Log, Stock))) return true;
         Order.FarmAction = EGHFarmAction::Hire;
         Order.Assets = Run->BeforeWork;
-        Market->ServerRequest(Current, Order);
+        Market->ServerRequest(Current, 3, Order);
         Run->Balance -= Order.FarmTerms.HirePrice;
         if (!TestTrue(TEXT("真实雇佣只扣报价，不耗木材，不改变背包布局"), Log.Production.Farm.bHired &&
             Order.FarmTerms.HirePrice > 0 && Log.Wallet.Balance == Run->Balance && Stock.Quantity(Wood) == Run->Wood &&

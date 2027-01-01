@@ -30,8 +30,8 @@ public:
     uint8 GetNumber() const { return Number; }
     EGHWildPhase Phase() const { return CurrentPhase; }
     AGHPlanetCharacter* Target() const { return Focus.Get(); }
-    int32 TargetLife() const { return FocusLife; }
-    bool FocusedOn(const AGHPlanetCharacter* Player, int32 Life) const { return Target() == Player && FocusLife == Life; }
+    FGHActorIntent TargetIntent() const;
+    bool FocusedOn(const AGHPlanetCharacter& Fighter) const { return Target() == &Fighter && FocusEpoch.Matches(Fighter); }
     virtual bool CanReach(const AGHPlanetCharacter& Character) const override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
@@ -57,11 +57,11 @@ private:
     FOnDefeated Defeated;
     DECLARE_DELEGATE_OneParam(FOnWindupEnded, AGHWildBeast&);
     FOnWindupEnded WindupEnded;
-    // 仅在索敌或换人时传入目标。攻击阶段之间沿用原来锁定的生命。
+    // 仅在索敌或换人时传入目标。客户端只需要看向谁，专服还锁定当时的控制和生命代次。
     void SetPhase(EGHWildPhase Next, AGHPlanetCharacter* NewTarget = nullptr);
     UPROPERTY(Replicated) EGHWildPhase CurrentPhase = EGHWildPhase::Roam;
     UPROPERTY(Replicated) TObjectPtr<AGHPlanetCharacter> Focus;
-    int32 FocusLife = 0;
+    FGHActionEpoch FocusEpoch;
     // 受击可在两次模拟之间换人，下一步读取追击状态前先让种群清理旧路径。
     bool bNewTarget = false;
     // 只有需要在多个选项间取舍的野兽才创建实例。直接受击只请求下个自由步重新选择。

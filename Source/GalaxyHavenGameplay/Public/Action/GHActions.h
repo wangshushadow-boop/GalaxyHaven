@@ -47,7 +47,7 @@ struct FGHPressRules
 {
     FGHChargeTiming Timing;
     FGHMeleeRules Melee;
-    int32 Life = 0;
+    FGHActorAuthority Source; // 仅专服填写，缓存与接触沿用按下或 AI 决策时的来源。
     int32 BufferMs = GH::Defaults::BufferMs;
     int32 StrikeMs = GH::Defaults::StrikeMs, StrikeEvadeMs = GH::Defaults::StrikeEvadeMs;
     int32 ComboOpenMs = GH::Defaults::ComboOpenMs, ComboCloseMs = GH::Defaults::ComboCloseMs;
@@ -161,7 +161,7 @@ public:
     const FGHCounterReport& LastCounter() const { return Counter; }
     bool StartTraining(EGHMotion Move, AActor& Actor);
     bool TryAIStrike(AActor& Target);
-    void SetSwordGuard(bool bRaised, int32 ExpectedLife);
+    void SetSwordGuard(bool bRaised, int32 ExpectedLife, AActor* Threat = nullptr);
     bool InterruptForEvade();
     int64 HeldMs() const;
     bool Press(int32 Id, AActor* Target);
@@ -197,7 +197,14 @@ private:
     int32 Poise = INDEX_NONE;
     FGHGuardRules Guard;
     int64 NextSwordParryMs = 0;
-    void RaiseSwordGuard();
+    struct FGuardRequest
+    {
+        FGHActorAuthority Source;
+        TWeakObjectPtr<AActor> Threat;
+        int32 Encounter = 0;
+    };
+    FGuardRequest QueuedGuard;
+    void RaiseSwordGuard(const FGuardRequest& Request);
     void CancelQueuedGuard();
 
     // 同一招共用角色、生命代次和动作序号。每个目标独立记录已结算的段。
@@ -210,7 +217,7 @@ private:
     struct FSwing
     {
         int32 Serial = 0;
-        FGHActionEpoch Epoch;
+        FGHActorAuthority Source;
         int64 ProgressMs = 0;
         FGHMultiHitRules Rules;
         TArray<FSwingTarget, TInlineAllocator<1>> Targets;
@@ -246,7 +253,7 @@ private:
     // 动作时钟和窗口只读同一 Instance 的 Authoritative，不能读取后来覆盖的 PressRules。
     struct FActiveMelee
     {
-        FGHActionEpoch Epoch;
+        FGHActorAuthority Source;
         int32 Instance = 0, Encounter = 0, Power = 0, DrainBp = 0;
         int64 ProgressMs = 0;
         TWeakObjectPtr<AActor> Target;

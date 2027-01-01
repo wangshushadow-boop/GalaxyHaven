@@ -1,6 +1,5 @@
-#include "Action/GHMotionCommands.h"
-#include "Planet/GHPlanetCatalog.h"
 #include "Action/GHJourneyCommands.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "Combat/GHMonsterCatalog.h"
 #include "Combat/GHTrainingBeast.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -33,11 +32,13 @@ namespace GH::Combat
         return Camp->SummonBeast(C.Player, MonsterId);
     }
 
-    EGHResult HandleMelee(AGHPlanetCharacter& Player, const FGHJourneyRequest& Request)
+    EGHResult HandleMelee(const GH::Journey::Server::FContext& C)
     {
+        auto& Player = C.Player;
+        const auto& Request = C.Intent;
         const auto& Intent = Request.Motion;
-        if (Request.Action != A::CancelCharge && Intent.Target &&
-            PrepareSight(*Player.GetWorld()) && (!IsValid(&Player) || !Intent.Matches(Player))) return R::Stale;
+        if (Request.Action != A::CancelCharge && Intent.Target) PrepareSight(*Player.GetWorld());
+        if (C.Authority.Player() != &Player) return R::Stale;
         auto& Moves = Player.Actions();
         // 松手即消费本次按压。即使目标已失效，旧编号也不能取消后续按压。
         const auto Reject = [&](R Reason)
@@ -66,9 +67,13 @@ namespace GH::Combat
         return Moves.Release(Intent.ChargeId, Intent.Encounter, Target) ? R::Success : R::Blocked;
     }
 
-    EGHResult HandleTraining(AGHPlanetCharacter& Player, EGHAction Action, const FGHMotionIntent& Intent, AGHFieldStation* Camp)
+    EGHResult HandleTraining(const GH::Journey::Server::FContext& C)
     {
-        if (PrepareSight(*Player.GetWorld()) && (!IsValid(&Player) || !Intent.Matches(Player))) return R::Stale;
+        auto& Player = C.Player;
+        const auto& Intent = C.Intent.Motion;
+        PrepareSight(*Player.GetWorld());
+        if (C.Authority.Player() != &Player) return R::Stale;
+        auto* Camp = C.Journal.Camp.Get();
         if (Player.Ranged().DrawingBow() || GH::Planet::Protected(*Player.GetWorld(), Player.GetActorLocation()))
             return R::Blocked;
         if (!IsValid(Camp)) return R::NotReady;
@@ -77,7 +82,7 @@ namespace GH::Combat
         auto& Moves = Player.Actions();
         if (Intent.Target.Get() != Camp->Beast.Get() ||
             Intent.Encounter != Camp->Beast->Encounter()) return R::Stale;
-        const auto Motion = Action == A::Guard ? EGHMotion::Guard : EGHMotion::MultiHit;
+        const auto Motion = C.Intent.Action == A::Guard ? EGHMotion::Guard : EGHMotion::MultiHit;
         return Moves.StartTraining(Motion, *Camp->Beast) ? R::Success : R::Blocked;
     }
 }

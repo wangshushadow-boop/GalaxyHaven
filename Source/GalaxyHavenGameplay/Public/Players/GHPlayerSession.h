@@ -63,6 +63,7 @@ class GALAXYHAVENGAMEPLAY_API UGHPlayerSession : public UActorComponent
 public:
     UGHPlayerSession();
     virtual void BeginPlay() override;
+    FSimpleDelegate OnRebound;
     void RestorePlayer(FGHSessionSnapshot&& Saved);
     void ReleasePlayer(FGHSessionSnapshot& Out);
     void EnterCamp(AGHFieldStation& Camp);
@@ -74,9 +75,9 @@ public:
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
     const FGHJournal& State() const { return Journal; }
     const FGHRewardQueue& RewardQueue() const { return Rewards; }
-    bool DeferReward(const FGHRewardQueue::FDefeat& Event);
+    bool DeferReward(const FGHDeferredReward& Event);
     void ScheduleRewardRetry();
-    bool CommitReward(const FGHRewardQueue::FDefeat& Event, const TOptional<FGHRewardDrop>& Drop);
+    bool CommitReward(const FGHDeferredReward& Event, const TOptional<FGHRewardDrop>& Redraw);
 
     // 仅在专服完成校验和规划后提交。一次操作只发布一次版本。
     bool BurnFuel(const FGHActorAuthority& Authority);
@@ -84,7 +85,7 @@ public:
     void PublishSettlement(const FGHJournal& Saved);
     void PublishRewards(FGHCharacterRecord& Saved);
     FString TendFarm(UGHInventoryComponent& Inventory, EGHFarmAction Action);
-    void FarmSaved() { PendingFarmEvents.Reset(); }
+    void MarkSaved() { PendingFarmEvents.Reset(); Rewards.bDirty = false; }
     void CommitLearning(FGHSkillBook&& Skills, const FGHWallet& Wallet);
     void CommitQuest(FGHQuestLog&& Quest, const FGHWallet& Wallet);
     void CollectReward(int32 Taken);

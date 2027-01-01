@@ -88,6 +88,15 @@ bool AGHWildBeast::CanReach(const AGHPlanetCharacter& Character) const
     return Health() > 0 && HasSight(Character, GH::Debug::Read(GetWorld(), EGHParam::WildPlayerRange));
 }
 
+FGHActorIntent AGHWildBeast::TargetIntent() const
+{
+    FGHActorIntent Intent;
+    Intent.Source = Target();
+    Intent.Control = FocusEpoch.Control;
+    Intent.Life = FocusEpoch.Life;
+    return Intent;
+}
+
 void AGHWildBeast::SetPhase(EGHWildPhase Next, AGHPlanetCharacter* NewTarget)
 {
     const bool bEndWindup = CurrentPhase == EGHWildPhase::Windup && Next != EGHWildPhase::Windup;
@@ -98,11 +107,10 @@ void AGHWildBeast::SetPhase(EGHWildPhase Next, AGHPlanetCharacter* NewTarget)
         Push = {};
         NewTarget = nullptr;
     }
-    const int32 Life = NewTarget ? NewTarget->Actions().Life() : 0;
-    if (bRelease || (NewTarget && !FocusedOn(NewTarget, Life)))
+    if (bRelease || (NewTarget && !FocusedOn(*NewTarget)))
     {
         Focus = NewTarget;
-        FocusLife = Life;
+        FocusEpoch = NewTarget ? FGHActionEpoch(*NewTarget) : FGHActionEpoch{};
         bNewTarget = NewTarget != nullptr;
         ProvokedUntil = 0.;
         LastKnown.Reset();
@@ -154,13 +162,13 @@ void AGHWildBeast::RecordHit(const FGHActorAuthority& Source, int32 Applied, boo
         bReconsiderTactic = true;
         // 预警和收招保留已经锁定的目标。远程开战后，近战补刀也会推迟回血。
         if (CurrentPhase == EGHWildPhase::Roam || CurrentPhase == EGHWildPhase::Return ||
-            (bRanged && CurrentPhase == EGHWildPhase::Chase && !FocusedOn(Character, Character->Actions().Life())))
+            (bRanged && CurrentPhase == EGHWildPhase::Chase && !FocusedOn(*Character)))
             SetPhase(EGHWildPhase::Chase, Character);
         else ForceNetUpdate();
         if (bRanged || HealAfter)
         {
             const double Now = GetWorld()->GetTimeSeconds();
-            if (bRanged && FocusedOn(Character, Character->Actions().Life()))
+            if (bRanged && FocusedOn(*Character))
             {
                 LastKnown = Character->GetActorLocation();
                 ProvokedUntil = Now + GH::Debug::Read(GetWorld(), EGHParam::WildProvokedMs) * .001;

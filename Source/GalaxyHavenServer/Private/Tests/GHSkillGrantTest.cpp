@@ -90,7 +90,8 @@ bool FGHSkillGrantTest::RunTest(const FString&)
             Journal.Revision == Before + 1 && Journal.Skills.Knows(Prospecting) &&
             Pawn->HasSkill(Prospecting) && !Pawn->KnowsDash(Prospecting))) return false;
         TestTrue(TEXT("拒绝伪造的位移施放"), Request(A::Dash, Prospecting) == R::Invalid &&
-            !Pawn->TryDash(Prospecting) && Journal.Wallet.Balance == 47 && Journal.Revision == Before + 1);
+            !Pawn->TryDash(FGHActorAuthority(*Pawn), *Catalog.Find(Prospecting)) &&
+            Journal.Wallet.Balance == 47 && Journal.Revision == Before + 1);
 
         int64 Balance = 47;
         for (const int32 Id : {GH::Skills::DefaultDash, 3002, 3003})
@@ -149,7 +150,8 @@ bool FGHSkillGrantTest::RunTest(const FString&)
         PC->Possess(Replacement);
         if (!TestTrue(TEXT("换角只恢复技能簿内的能力，不重复扣费"), PC->GetPawn() == Replacement &&
             Replacement->HasSkill(Prospecting) && !Replacement->KnowsDash(Prospecting) &&
-            !Replacement->TryDash(Prospecting) && !Replacement->HasSkill(LightStep) &&
+            !Replacement->TryDash(FGHActorAuthority(*Replacement), *Catalog.Find(Prospecting)) &&
+            !Replacement->HasSkill(LightStep) &&
             Replacement->KnowsDash(GH::Skills::DefaultDash) && Replacement->KnowsDash(3002) &&
             Replacement->KnowsDash(3003) && Journal.Skills.Learned.Num() == 4 &&
             Journal.Wallet.Balance == Balance && Journal.Revision == Before + 4)) return false;
@@ -173,6 +175,9 @@ bool FGHSkillGrantTest::RunTest(const FString&)
 
         auto* OtherSession = NewObject<UGHPlayerSession>(Other);
         OtherSession->RegisterComponent();
+        int32 Rebindings = 0;
+        OtherSession->OnRebound.BindLambda([&]{ ++Rebindings; });
+        ON_SCOPE_EXIT { OtherSession->OnRebound.Unbind(); };
         FGHSessionSnapshot Second;
         Second.Journal.Skills.RecordLearning(Dash);
         Second.Journal.Skills.RecordLearning(LightStep);
@@ -186,6 +191,7 @@ bool FGHSkillGrantTest::RunTest(const FString&)
 
         Other->UnPossess();
         OtherSession->ReleasePlayer(Second);
+        TestEqual(TEXT("首次绑定和解绑不触发换绑通知"), Rebindings, 0);
         constexpr int32 Retired = 3100;
         Second.Journal.Skills.RecordLearning(Retired);
         OtherSession->RestorePlayer(MoveTemp(Second));
@@ -198,6 +204,7 @@ bool FGHSkillGrantTest::RunTest(const FString&)
         OtherSession->ReleasePlayer(Second);
         Second.Journal.Skills.RecordLearning(MAX_int32);
         OtherSession->RestorePlayer(MoveTemp(Second));
+        TestEqual(TEXT("每次重新绑定仅通知一次"), Rebindings, 2);
         AddExpectedError(TEXT("技能簿恢复失败"), EAutomationExpectedErrorFlags::Contains, 1);
         Other->Possess(Pawn);
         TestTrue(TEXT("无法授予的技能必须报告，不能遗留部分能力或修改技能簿"),

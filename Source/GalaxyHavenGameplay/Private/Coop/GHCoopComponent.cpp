@@ -97,6 +97,18 @@ UGHCoopComponent::UGHCoopComponent()
     SetIsReplicatedByDefault(true);
 }
 
+void UGHCoopComponent::ResetClientRequests()
+{
+    Pending.Reset();
+    View = {};
+    Me.Reset();
+    Peer.Reset();
+    Feedback = {};
+    ClockOffset = 0.;
+    bStale = false;
+    ++Serial;
+}
+
 void UGHCoopComponent::Request(const FGHCoopIntent& Intent)
 {
     if (GetNetMode() != NM_Client || IsWaiting()) return;
@@ -104,10 +116,10 @@ void UGHCoopComponent::Request(const FGHCoopIntent& Intent)
     // 写请求保留原操作者和按钮版本。切页和刷新只读，不受资产变化影响。
     if (!PC || (Intent.Action && (bStale || Current != Intent.Topic || View.Revision != Intent.Revision ||
         PC->AssetVersion() != Intent.Assets))) return;
-    if (!Intent.Action) Viewer = FGHActorIntent::From(PC);
+    const auto Viewer = Intent.Action ? Pending.Actor : FGHActorIntent::From(PC);
     if (!Viewer.Resolve(PC)) return;
-    bWaiting = true;
-    ServerRequest(Viewer, Intent);
+    if (Viewer != Pending.Actor) ResetClientRequests();
+    ServerRequest(Viewer, Pending.Begin(Viewer), Intent);
 }
 
 int64 UGHCoopComponent::Now() const
@@ -117,24 +129,24 @@ int64 UGHCoopComponent::Now() const
 
 void UGHCoopComponent::ClientChanged_Implementation(EGHCoopTopic Topic, int64 Revision)
 {
-    if (Topic == Current && Revision > View.Revision) bStale = true;
+    if (Topic == Current && Revision > View.Revision && Pending.Actor.Resolve(GetOwner())) bStale = true;
 }
 
-void UGHCoopComponent::ClientResult_Implementation(const FGHActorIntent& Actor, EGHCoopTopic Topic, const FGHCoopState& Snapshot,
+void UGHCoopComponent::ClientResult_Implementation(const FGHActorIntent& Actor, uint32 RequestId, EGHCoopTopic Topic, const FGHCoopState& Snapshot,
     const FString& Name, const FString& Partner, int64 ServerTime, const FText& Message)
 {
-    if (Actor != Viewer || !IsWaiting()) return;
+    if (!Pending.Accept(Actor, RequestId, GetOwner())) return;
     Current = Topic;
     View = Snapshot;
     Me = Name;
     Peer = Partner;
     Feedback = Message;
     ClockOffset = double(ServerTime) - FPlatformTime::Seconds();
-    bWaiting = bStale = false;
+    bStale = false;
     ++Serial;
 }
 
-void UGHCoopComponent::ServerRequest_Implementation(const FGHActorIntent& Actor, const FGHCoopIntent& Intent)
+void UGHCoopComponent::ServerRequest_Implementation(const FGHActorIntent& Actor, uint32 RequestId, const FGHCoopIntent& Intent)
 {
     using namespace GH::Coop;
     auto* PC = Cast<AGHInventoryPlayerController>(GetOwner());
@@ -144,25 +156,29 @@ void UGHCoopComponent::ServerRequest_Implementation(const FGHActorIntent& Actor,
     FContext C;
     auto* Host = FGHGalaxyHost::For(*GetWorld());
     const auto* Slot = Host ? Identify(*Host, *PC, C) : nullptr;
+    const auto Failure = [&](const FText& Message)
+    {
+        if (Authority.BoundSession()) ClientResult(Actor, RequestId, Topic, {}, {}, {}, 0, Message);
+    };
     if (!Slot || !PC->AtService(Authority))
-        return ClientResult(Actor, Topic, {}, {}, {}, 0, INVTEXT("请在主星或资源星服务站重新连接。"));
+        return Failure(INVTEXT("请在主星或资源星服务站重新连接。"));
 
     const auto& Log = PC->Session->State();
     C.bShip = Log.Ship.bOwned;
     auto* Live = Synchronize(*Host, Topic, C);
     const int32 Id = PC->AuthenticatedSlot();
-    if (!Live) return ClientResult(Actor, Topic, {}, {}, {}, 0, INVTEXT("协作进度暂时无法读取或保存，请稍后刷新。"));
-    auto Reply = [&](const FText& Message)
+    if (!Live) return Failure(INVTEXT("协作进度暂时无法读取或保存，请稍后刷新。"));
+    auto Reply = [&](FText Message)
     {
+        if (!Authority.BoundSession()) return;
         auto Snapshot = SnapshotFor(Topic, *Live, C);
         if (Topic == EGHCoopTopic::Guild && Snapshot.Guild.Find(C.Me))
         {
             const int32 Page = !Intent.Action && Intent.Revision == Live->Revision ? Intent.Quantity : 0;
             if (!ReadGuildLedger.IsBound() || !ReadGuildLedger.Execute(Host->Seed, Id, Page, Snapshot.Guild))
-                return ClientResult(Actor, Topic, Snapshot, C.Me, C.Peer, C.Now,
-                    FText::Format(INVTEXT("{0} 公会账目读取失败，请刷新。"), Message));
+                Message = FText::Format(INVTEXT("{0} 公会账目读取失败，请刷新。"), Message);
         }
-        ClientResult(Actor, Topic, Snapshot, C.Me, C.Peer, C.Now, Message);
+        if (Authority.BoundSession()) ClientResult(Actor, RequestId, Topic, Snapshot, C.Me, C.Peer, C.Now, Message);
     };
 
     if (!Intent.Action) return Reply(FText::GetEmpty());

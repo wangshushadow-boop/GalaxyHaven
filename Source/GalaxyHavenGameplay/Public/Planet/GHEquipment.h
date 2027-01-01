@@ -111,6 +111,7 @@ public:
 private:
     friend class FGHDebugCombatTest;
     friend class FGHMeleeContactTest;
+    friend class FGHCombatGuardTest;
     friend class FGHTrainingTest;
     friend class FGHArcheryTest;
     friend class FGHHomeSceneTest;

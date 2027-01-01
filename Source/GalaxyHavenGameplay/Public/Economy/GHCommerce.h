@@ -111,17 +111,17 @@ public:
     FGHFarmTerms FarmTerms;
     FText Feedback;
     int32 Revision = 0;
-    bool IsWaiting() const { return bWaiting && Viewer.Resolve(GetOwner()); }
+    void ResetClientRequests();
+    bool IsWaiting() const { return Pending.Waiting(GetOwner()); }
 
 private:
     friend class FGHFarmAuthorityTest;
     friend class FGHShipPilotTest;
-    FGHActorIntent Viewer;
-    bool bWaiting = false;
+    FGHClientRequest Pending;
     double ClockOffset = 0.;
     UFUNCTION(Server, Reliable)
-    void ServerRequest(const FGHActorIntent& Actor, const FGHCommerceRequest& Intent);
+    void ServerRequest(const FGHActorIntent& Actor, uint32 RequestId, const FGHCommerceRequest& Intent);
     UFUNCTION(Client, Reliable)
-    void ClientResult(const FGHActorIntent& Actor, const TArray<FGHMarketEntry>& Rows,
+    void ClientResult(const FGHActorIntent& Actor, uint32 RequestId, const TArray<FGHMarketEntry>& Rows,
         const FGHFarmTerms& Terms, const FText& Message, int64 ServerTime);
 };

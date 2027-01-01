@@ -37,7 +37,7 @@ TOptional<FSurfaceGoal> UGHWildlife::FStepContext::MakeGoal(const GH::AI::FWildI
     if (Intent.Op != GH::AI::EWildOp::Approach || !Intent.Point || Intent.Point->ContainsNaN()) return {};
     if (Intent.Goal == EWildGoal::Point) return FSurfaceGoal{EWildGoal::Point, *Intent.Point};
 
-    const auto* Target = Intent.Target.Pawn.Get();
+    const auto* Target = Intent.Target.Current();
     if (Intent.Goal != EWildGoal::Bite || !Observation.bVisible || !Target ||
         !Target->GetActorLocation().Equals(*Intent.Point) ||
         !FMath::IsFinite(BiteRange) || BiteRange <= 0.) return {};
@@ -283,7 +283,7 @@ EStep UGHWildlife::Navigate(FStepContext& Frame, const GH::AI::FWildIntent& Inte
     if (!Goal || !FMath::IsFinite(StrideCm) || StrideCm <= 0.) return EStep::Stale;
     if (Nav.Task && Nav.Task->State.IsType<FFollowing>()) return FollowRoute(Frame, *Goal, StrideCm);
 
-    TOptional<GH::AI::FPlayerRef> Target;
+    TOptional<FGHActorIntent> Target;
     if (Goal->Type != EWildGoal::Home) Target = Intent.Target;
     // 排队期间只绑定任务身份。目标轻微移动不改变排队时间，也不会重置受阻计数。
     if (!Nav.Task || Nav.Task->Stamp.Scene != Scene || Nav.Task->Stamp.Beast != Walker.Beast ||

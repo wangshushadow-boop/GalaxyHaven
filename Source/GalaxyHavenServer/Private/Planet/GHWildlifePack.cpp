@@ -24,12 +24,13 @@ void UGHWildlife::CoordinatePack(double Now)
     for (const auto& Member : Members)
     {
         const auto& Beast = *Member.Beast.Get();
-        auto* Target = Beast.Target();
-        if (!Member.bAvailable || !IsValid(Target) || Target->Actions().Life() != Beast.TargetLife() ||
+        const auto Focus = Beast.TargetIntent();
+        auto* Target = Focus.Current();
+        if (!Member.bAvailable || !Target ||
             FVector::DistSquared(Member.PositionCm, Target->GetActorLocation()) > FMath::Square(SightRange) ||
             !Scene->EnsureMovement(Member.PositionCm, Target->GetActorLocation(), 50.) ||
             !Beast.HasSight(*Target, SightRange, Cost ? &Cost->Sight : nullptr)) continue;
-        Pack.Report({{Target, Beast.TargetLife()}, Target->GetActorLocation(), Now, Member});
+        Pack.Report({Focus, Target->GetActorLocation(), Now, Member});
     }
 
     const auto* Seen = Pack.Sighting();
@@ -59,7 +60,7 @@ void UGHWildlife::CoordinatePack(double Now)
     {
         if (!Member.bAvailable || Front.IsNearlyZero()) continue;
         const auto& Beast = *Member.Beast.Get();
-        if (!Beast.FocusedOn(Seen->Target.Pawn.Get(), Seen->Target.Life)) continue;
+        if (Beast.TargetIntent() != Seen->Target) continue;
         const auto& Walker = Herd[Member.Number - 1];
         const auto* Old = Pack.OrderFor(Beast);
         // 原角色放在第二次搜索，可用同一成员另一个候选剩下的预算，总量不变。

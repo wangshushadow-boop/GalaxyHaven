@@ -7,6 +7,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Inventory/GHInventoryComponent.h"
+#include "Journey/GHJourneyService.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -52,33 +53,53 @@ bool FGHCombatGuardTest::RunTest(const FString&)
         Saved.Journal.Skills.RecordLearning(Dash);
         Session->RestorePlayer(MoveTemp(Saved));
         PC->Possess(Player);
+        const auto& Catalog = World->GetGameState<AGHGalaxyGameState>()->Catalogs().Skills();
+        const auto* Skill = Catalog.Find(Dash);
+        const auto* Other = Catalog.Find(3002);
+        if (!TestTrue(TEXT("测试目录含默认与非授权疾步"), Skill && Other)) return false;
+        FGHJourneyRequest Intent;
+        Intent.Action = EGHAction::Dash;
+        Intent.DefinitionId = Dash;
+        Intent.CatalogVersion = Catalog.Version;
+        Intent.Motion.Capture(*Player);
+        const auto PlayerDash = [&]{ return FGHJourneyService::Decide(*Session, Intent); };
         TestTrue(TEXT("未受控角色没有战斗授权，玩家不能自授 AI 权限"),
-            !Guard->IsCombatant() && !Guard->GrantSkill(Dash) && !Guard->TryDash(Dash) &&
+            !Guard->IsCombatant() && !Guard->GrantSkill(Dash) && !Guard->TryDash(FGHActorAuthority(*Guard), *Skill) &&
             !Guard->Hands().EquipMelee(EEntry::Sword) && !Moves.TryAIStrike(*Second) &&
             !Player->AuthorizeCombatAI(*PC, Dash) && !Human.TryAIStrike(*First));
 
         AI->Possess(Guard);
+        const FGHActorAuthority GuardAction(*Guard);
         if (!TestTrue(TEXT("守卫只使用指定技能和近战装备，不获得玩家会话或背包"),
             Guard->IsCombatAI() && Guard->KnowsDash(Dash) && !Guard->GrantSkill(3002) &&
-            !Guard->TryDash(3002) && Guard->HeldItem() == EGHHeldItem::Sword &&
+            !Guard->TryDash(GuardAction, *Other) && !AI->TryDash(FGHActorAuthority(*Player)) &&
+            Guard->HeldItem() == EGHHeldItem::Sword &&
             !Guard->Hands().EquipMelee(EEntry::Bow) && !UGHInventoryComponent::ForPlayer(*Guard) &&
             !GH::Players::FindOnlineSession(Guard, World) && !Moves.Press(1, Second) &&
             !Moves.TryAIStrike(*Probe))) return false;
 
-        for (auto* Pawn : {Player, Guard}) Pawn->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
         const int32 Initial = Guard->Stamina();
+        for (auto* Pawn : {Player, Guard}) Pawn->GetCharacterMovement()->SetMovementMode(MOVE_Falling);
+        if (!TestTrue(TEXT("玩家与守卫在空中均不能疾步，不消耗体力或触发冷却"),
+            Guard->Hands().EquipMelee(EEntry::Empty) && PlayerDash() != EGHResult::Success && !AI->TryDash(GuardAction) &&
+            Player->Stamina() == Initial && Guard->Stamina() == Initial &&
+            !Player->DashCooldownMs(Dash) && !Guard->DashCooldownMs(Dash))) return false;
+        for (auto* Pawn : {Player, Guard}) Pawn->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
         if (!TestTrue(TEXT("相同疾步在同一帧消耗、冷却相同，重复执行只扣一次"),
-            Player->TryDash(Dash) && Guard->TryDash(Dash) && !Guard->TryDash(Dash) &&
-            Guard->Stamina() < Initial && Player->Stamina() == Guard->Stamina() &&
-            Guard->DashCooldownMs(Dash) > 0 && Guard->DashCooldownMs(Dash) == Player->DashCooldownMs(Dash))) return false;
+            PlayerDash() == EGHResult::Success && AI->TryDash(GuardAction) &&
+            PlayerDash() == EGHResult::Cooldown && !AI->TryDash(GuardAction) &&
+            Guard->Stamina() == Initial - Skill->Cost && Player->Stamina() == Guard->Stamina() &&
+            Moves.Authoritative.DurationMs == Skill->DurationMs && Human.Authoritative.DurationMs == Skill->DurationMs &&
+            FMath::Abs(Guard->DashCooldownMs(Dash) - Skill->CooldownMs) <= 1 &&
+            Guard->DashCooldownMs(Dash) == Player->DashCooldownMs(Dash))) return false;
         const int64 Cooldown = Guard->DashCooldownMs(Dash);
         Human.Clear();
         AI->UnPossess();
         if (!TestTrue(TEXT("解绑中断疾步并撤销权限"), !Guard->IsCombatAI() && !Moves.TryAIStrike(*Second) &&
-            Moves.Current() == EGHMotion::Idle && !Guard->TryDash(Dash))) return false;
+            Moves.Current() == EGHMotion::Idle && !AI->TryDash(GuardAction))) return false;
         AI->Possess(Guard);
         if (!TestTrue(TEXT("同一 AI 重新接管保留冷却，允许卸剑"),
-            Guard->IsCombatAI() && Guard->DashCooldownMs(Dash) == Cooldown &&
+            Guard->IsCombatAI() && !GuardAction.Current() && !AI->TryDash(GuardAction) && Guard->DashCooldownMs(Dash) == Cooldown &&
             Guard->Hands().EquipMelee(EEntry::Empty))) return false;
 
         const int32 Before = Second->Health();
@@ -95,9 +116,46 @@ bool FGHCombatGuardTest::RunTest(const FString&)
         Moves.AdvanceMelee(End);
         TestTrue(TEXT("一次命中，实伤一致，守卫不攻击其他目标"), First->Health() < Before &&
             First->Health() == Second->Health() && Probe->Hp == 120 && Moves.ImpactSequence == 1);
-        const GH::AI::FPlayerRef Focus{Second->Target(), Second->TargetLife()};
+        const auto Focus = Second->TargetIntent();
         TestTrue(TEXT("受击野兽保留守卫为可反击目标"), Second->Phase() == EGHWildPhase::Chase &&
-            Focus.Resolve(World) == Guard && Second->CanReach(*Guard));
+            GH::AI::ResolveCombatant(Focus, World) == Guard && Second->CanReach(*Guard));
+
+        Human.Clear();
+        Moves.Clear();
+        auto* Bag = NewObject<UGHInventoryComponent>(PC);
+        Bag->RegisterComponent();
+        Bag->RestorePlayer({});
+        if (!TestTrue(TEXT("玩家背包装剑，守卫用同款专服武器"), Player->Hands().SetHeldEntry(EEntry::Sword) &&
+            Guard->Hands().EquipMelee(EEntry::Sword) && Human.Press(2, First) &&
+            Human.Release(2, First->Encounter(), First) && Moves.TryAIStrike(*Second))) return false;
+        First->SetPhase(EGHWildPhase::Windup, Player);
+        Second->SetPhase(EGHWildPhase::Windup, Guard);
+        Human.SetSwordGuard(true, Human.Life());
+        AI->Decide();
+        if (!TestTrue(TEXT("双方只缓存格挡，出手快照一致且尚未消费招架"),
+            Human.Authoritative.bGuardQueued && Moves.Authoritative.bGuardQueued &&
+            Human.Active.Power == Moves.Active.Power && Human.Authoritative.EndMs == Moves.Authoritative.EndMs &&
+            !Human.NextSwordParryMs && !Moves.NextSwordParryMs)) return false;
+        const auto Finish = [](UGHActions& Actions)
+        {
+            Actions.Authoritative.StartedMs -= Actions.Authoritative.DurationMs;
+            Actions.TickMelee();
+        };
+        const int32 AfterSword = Second->Health() - Moves.Active.Power;
+        Finish(Human);
+        Finish(Moves);
+        if (!TestTrue(TEXT("收招当帧先结算原剑击，再举剑，招架与体力消耗一致"),
+            First->Health() == Second->Health() && Second->Health() == AfterSword && Probe->Hp == 120 &&
+            Human.Current() == EGHMotion::Guard && Moves.Current() == EGHMotion::Guard &&
+            Human.NextSwordParryMs == Moves.NextSwordParryMs &&
+            Player->ReceiveCounterattack(*First, First->CounterInput()) == EGHDefenseOutcome::Parried &&
+            Guard->ReceiveCounterattack(*Second, Second->CounterInput()) == EGHDefenseOutcome::Parried &&
+            Player->Stamina() == Guard->Stamina() && Player->Health() == Guard->Health())) return false;
+        First->SetPhase(EGHWildPhase::Chase, Player);
+        Second->SetPhase(EGHWildPhase::Chase, Guard);
+        Human.SetSwordGuard(false, Human.Life());
+        Moves.SetSwordGuard(false, Moves.Life());
+        if (!Player->Hands().SetHeldEntry(EEntry::Empty) || !Guard->Hands().EquipMelee(EEntry::Empty)) return false;
 
         // 只登记守卫的贡献。临近的玩家没有参与本次野外委托，不能替守卫领取击败奖励。
         FGHFieldHunt Hunt;
@@ -125,17 +183,24 @@ bool FGHCombatGuardTest::RunTest(const FString&)
             Moves.TryAIStrike(*Second))) return false;
         Second->SetPhase(EGHWildPhase::Windup, Guard);
         AI->Decide();
-        TestTrue(TEXT("挥剑期间只缓存格挡"), Moves.Authoritative.bGuardQueued);
-        Moves.Authoritative.StartedMs -= Moves.Authoritative.DurationMs;
-        Moves.TickMelee();
-        TestTrue(TEXT("收招当帧举剑并招架野兽"), Moves.Current() == EGHMotion::Guard &&
-            Guard->ReceiveCounterattack(*Second, Second->CounterInput()) == EGHDefenseOutcome::Parried);
+        if (!TestTrue(TEXT("挥剑期间响应新的预警"), Moves.Authoritative.bGuardQueued)) return false;
+        const int64 Parry = Moves.NextSwordParryMs;
         const int32 Remaining = Second->Health();
+        Second->SetActorLocation(Lane + Reach * 20.);
+        Finish(Moves);
+        TestTrue(TEXT("收招前目标已离开，旧刀不追击，不对失效预警格挡"),
+            !Moves.Authoritative.bGuardQueued && Moves.Current() == EGHMotion::Idle &&
+            Moves.NextSwordParryMs == Parry && Second->Health() == Remaining && !Moves.TryAIStrike(*Second));
+        Second->SetActorLocation(Lane + Reach);
         Second->SetPhase(EGHWildPhase::Chase, Guard);
         AI->Decide();
-        if (!TestTrue(TEXT("放下剑防后开始新攻击"), Moves.Active.Instance != 0)) return false;
+        if (!TestTrue(TEXT("目标返回后只执行新决定"), Moves.Active.Instance != 0)) return false;
+        Second->SetPhase(EGHWildPhase::Windup, Guard);
+        if (!TestTrue(TEXT("野兽预警锁定原守卫"), GH::Combat::IsWindingUpOn(Second, *Guard))) return false;
         PC->Possess(Guard);
         Moves.AdvanceMelee(End);
+        TestTrue(TEXT("玩家接管同一角色后不会继承旧守卫的反击目标"),
+            !GH::AI::ResolveCombatant(Focus, World) && !GH::Combat::IsWindingUpOn(Second, *Guard));
         return TestTrue(TEXT("换人打断旧攻击并清除守卫权限、冷却与装备"),
             !Guard->IsCombatAI() && !Moves.Active.Instance && Guard->DashCooldownMs(Dash) == 0 &&
             Guard->HeldItem() == EGHHeldItem::Empty && !Moves.TryAIStrike(*Second) && Second->Health() == Remaining);

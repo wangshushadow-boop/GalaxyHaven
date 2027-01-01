@@ -210,13 +210,21 @@ bool FGHFlightRecoveryTest::RunTest(const FString&)
             if (!TestTrue(TEXT("前一生命建箱不得生成实体或扣料"), !Bag->HasChest() && Stock.Revision == BeforeChest)) return true;
             Bag->ServerBuildChest(Builder, BeforeChest, Bag->ChestCost());
             const int32 Revision = Stock.Revision;
-            Bag->ServerTransfer(Expired, GH::Inventory::Stone, true, 1, Revision);
+            Bag->ServerTransfer(Expired, 1, GH::Inventory::Stone, true, 1, Revision);
             if (!TestTrue(TEXT("旧请求不能操作当前私人箱"), Stock.Revision == Revision && !Stock.Chest[GH::Inventory::Stone])) return true;
-            Bag->PendingTransfer = Builder;
-            Bag->ClientTransferResult_Implementation(Expired, GH::Inventory::Stone, 0, Revision, EGHResult::Stale);
+            const auto First = Bag->PendingTransfer.Begin(Builder);
+            Bag->ClientTransferResult_Implementation(Expired, First, GH::Inventory::Stone, 0, Revision, EGHResult::Stale);
             if (!TestTrue(TEXT("迟到回执不能结束新角色的存取等待"), Bag->IsPending())) return true;
-            Bag->PendingTransfer = {};
-            Bag->ServerTransfer(Builder, GH::Inventory::Stone, true, 2, Revision);
+            PC->ClientSessionRebound_Implementation();
+            if (!TestFalse(TEXT("原地换绑取消存取等待"), Bag->IsPending())) return true;
+            const auto Retry = Bag->PendingTransfer.Begin(Builder);
+            Bag->ClientTransferResult_Implementation(Builder, First, GH::Inventory::Stone, 0, Revision, EGHResult::Stale);
+            if (!TestTrue(TEXT("同角色旧回执不能结束新存取"), Bag->IsPending())) return true;
+            Bag->ClientTransferResult_Implementation(Builder, Retry, GH::Inventory::Stone, 1, Revision + 1, EGHResult::Success);
+            if (!TestTrue(TEXT("成功回执等待对应库存同步"), !Bag->PendingTransfer.bWaiting && Bag->IsPending())) return true;
+            PC->ClientSessionRebound_Implementation();
+            if (!TestFalse(TEXT("原会话的库存版本不阻塞新存取"), Bag->IsPending())) return true;
+            Bag->ServerTransfer(Builder, 2, GH::Inventory::Stone, true, 2, Revision);
             if (!TestTrue(TEXT("拒绝与预览不符的数量，库存版本不变"),
                 Stock.Revision == Revision && !Stock.Chest[GH::Inventory::Stone])) return true;
             const auto InterruptTransfer = [&](bool bToChest, bool bRelease = false)
@@ -235,7 +243,7 @@ bool FGHFlightRecoveryTest::RunTest(const FString&)
                     }
                     return Session->State().PendingGrants();
                 });
-                Bag->ServerTransfer(Author.Actor, GH::Inventory::Stone, bToChest, 1, Stock.Revision);
+                Bag->ServerTransfer(Author.Actor, 3, GH::Inventory::Stone, bToChest, 1, Stock.Revision);
                 Bag->Reservations = Reservations;
                 if (bRelease) Session->RestorePlayer(MoveTemp(Saved));
                 return !Author.Player() && Author.Actor.Matches(*Pawn) == bRelease &&
@@ -243,7 +251,7 @@ bool FGHFlightRecoveryTest::RunTest(const FString&)
             };
             if (!TestTrue(TEXT("存箱结算时换会话或重控，背包和箱子不变"),
                 InterruptTransfer(true, true) && InterruptTransfer(true))) return true;
-            Bag->ServerTransfer(FGHActorIntent(*Pawn), GH::Inventory::Stone, true, 1, Revision);
+            Bag->ServerTransfer(FGHActorIntent(*Pawn), 4, GH::Inventory::Stone, true, 1, Revision);
             if (!TestTrue(TEXT("新请求仅存入一份石材，取出时重控不变"),
                 Bag->HasChest() && Stock.Chest[GH::Inventory::Stone] == 1 && InterruptTransfer(false))) return true;
             Session->EnterCamp(*AGHFieldStation::StationAt(*World, EGHStationSite::Service));

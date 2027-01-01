@@ -85,3 +85,12 @@ AGHInventoryPlayerController::AGHInventoryPlayerController()
     CreateDefaultSubobject<UGHJourney>(TEXT("Journey"));
     CreateDefaultSubobject<UGHSwordGuard>(TEXT("SwordGuard"));
 }
+
+// 与各组件的可靠回执共用控制器通道。只清理本地等待和展示，不重做已发出的业务。
+void AGHInventoryPlayerController::ClientSessionRebound_Implementation()
+{
+    if (auto* Journey = FindComponentByClass<UGHJourney>()) Journey->ResetClientRequests();
+    if (IsValid(Inventory)) Inventory->ResetClientRequests();
+    if (auto* Market = FindComponentByClass<UGHCommerceComponent>()) Market->ResetClientRequests();
+    if (auto* Coop = FindComponentByClass<UGHCoopComponent>()) Coop->ResetClientRequests();
+}

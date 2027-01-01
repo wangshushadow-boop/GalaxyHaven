@@ -23,6 +23,12 @@ void UGHJourney::InitializeComponent()
     check(Session);
 }
 
+void UGHJourney::ResetClientRequests()
+{
+    DiscardThrough = Sent.Id;
+    Input = {};
+}
+
 int32 UGHJourney::Send(EGHAction Action, int32 PressId, AActor* Target)
 {
     FGHJourneyRequest Request;
@@ -199,6 +205,7 @@ void UGHJourney::Respond(const FGHJourneyRequest& Request, TOptional<EGHResult> 
 
 void UGHJourney::ClientReceipt_Implementation(FGHReceipt Receipt)
 {
+    if (Receipt.Id <= DiscardThrough) return;
     Input.Resolve(Receipt, GetOwner());
     // 预测按请求号独立收尾。晚到的代工不能覆盖更新的业务回执，同号允许重放。
     if (Receipt.Id >= Reply.Id) Reply = Receipt;

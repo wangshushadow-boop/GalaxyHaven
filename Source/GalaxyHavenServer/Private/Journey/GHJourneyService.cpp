@@ -88,10 +88,10 @@ EGHResult FGHJourneyService::Decide(const FGHActorAuthority& Authority, const FG
     switch (Kind)
     {
     case ERoute::Encounter: return GH::Combat::HandleHunt(Context);
-    case ERoute::Melee: return GH::Combat::HandleMelee(*Player, Request);
-    case ERoute::Training: return GH::Combat::HandleTraining(*Player, Request.Action, Request.Motion, Camp);
+    case ERoute::Melee: return GH::Combat::HandleMelee(Context);
+    case ERoute::Training: return GH::Combat::HandleTraining(Context);
     case ERoute::Mount: return GH::Mount::HandleRide(*Player, Request.Action, Camp);
-    case ERoute::Skill: return GH::Skills::HandleDash(*Player, Request.DefinitionId, Session.State().Skills);
+    case ERoute::Skill: return GH::Skills::HandleDash(Context);
     case ERoute::Learning: Result = GH::Skills::Purchase(Session, Context); break;
     case ERoute::Quest: Result = GH::Quests::HandleQuest(Session, Context); break;
     case ERoute::Trade: Result = GH::Economy::Trade(Session, Context); break;

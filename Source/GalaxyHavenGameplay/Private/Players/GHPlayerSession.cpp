@@ -28,8 +28,10 @@ void UGHPlayerSession::RestorePlayer(FGHSessionSnapshot&& Saved)
     Journal.Camp = Saved.Camp.Get();
     auto* Bag = BindInventory();
     Work.Restore(*this, Saved.Production);
+    const bool bRebinding = Binding != 0;
     if (!++Binding) ++Binding;
     bBound = true;
+    if (bRebinding) OnRebound.ExecuteIfBound();
     if (Rewards.HasDeferred()) FGHRewardQueue::Resume.ExecuteIfBound(*this);
     if (Bag) Bag->SyncStock.ExecuteIfBound(true);
 }

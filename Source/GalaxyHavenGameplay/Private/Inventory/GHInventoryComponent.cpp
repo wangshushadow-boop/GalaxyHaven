@@ -533,22 +533,29 @@ void UGHInventoryComponent::ClientChestResult_Implementation(const FGHActorInten
     if (Intent.Resolve(GetOwner())) ChestResult.Broadcast(Result);
 }
 
+void UGHInventoryComponent::ResetClientRequests()
+{
+    PendingTransfer.Reset();
+    ConfirmedRevision = 0;
+    MoveFailure = EGHResult::Success;
+    DropFailures.Reset();
+}
+
 void UGHInventoryComponent::RequestTransfer(uint8 Item, bool bToChest, const FGHChestPreview& View)
 {
     const auto* Player = Cast<APlayerController>(GetOwner());
     const int32 Amount = View.Amount(Item, bToChest);
     if (!Player || !Player->IsLocalController() || IsPending() || Amount <= 0 ||
         View.Revision != Snapshot.Revision || !View.Actor.Resolve(Player) || !ChestOption().Available()) return;
-    PendingTransfer = View.Actor;
-    ServerTransfer(View.Actor, Item, bToChest, Amount, View.Revision);
+    ServerTransfer(View.Actor, PendingTransfer.Begin(View.Actor), Item, bToChest, Amount, View.Revision);
 }
 
-void UGHInventoryComponent::ServerTransfer_Implementation(const FGHActorIntent& Intent, uint8 Item, bool bToChest, int32 Amount, int32 ExpectedRevision)
+void UGHInventoryComponent::ServerTransfer_Implementation(const FGHActorIntent& Intent, uint32 RequestId, uint8 Item, bool bToChest, int32 Amount, int32 ExpectedRevision)
 {
     using namespace GH::Inventory;
     const auto Reply = [&](EGHResult Result)
     {
-        ClientTransferResult(Intent, Item, Result == EGHResult::Success ? Amount : 0, Snapshot.Revision, Result);
+        ClientTransferResult(Intent, RequestId, Item, Result == EGHResult::Success ? Amount : 0, Snapshot.Revision, Result);
     };
     auto* Pawn = Intent.Resolve(GetOwner());
     if (!Snapshot.Revision || !Pawn) return Reply(EGHResult::Stale);
@@ -571,11 +578,9 @@ void UGHInventoryComponent::ServerTransfer_Implementation(const FGHActorIntent& 
     if (Author.Player()) Reply(Result);
 }
 
-void UGHInventoryComponent::ClientTransferResult_Implementation(const FGHActorIntent& Intent, uint8 Item, int32 Moved, int32 ServerRevision, EGHResult Result)
+void UGHInventoryComponent::ClientTransferResult_Implementation(const FGHActorIntent& Intent, uint32 RequestId, uint8 Item, int32 Moved, int32 ServerRevision, EGHResult Result)
 {
-    if (PendingTransfer != Intent) return;
-    PendingTransfer = {};
-    if (!Intent.Resolve(GetOwner())) return;
+    if (!PendingTransfer.Accept(Intent, RequestId, GetOwner())) return;
     ConfirmedRevision = ServerRevision;
     TransferResult.Broadcast(Item, Moved, Result);
 }

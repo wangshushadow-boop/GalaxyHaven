@@ -7,7 +7,6 @@
 #include "Quest/GHQuestCatalog.h"
 #include "Misc/AutomationTest.h"
 #include "Action/GHPlayerTransactions.h"
-#include "Rewards/GHRewardDraw.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHQuestRewardsTest, "GalaxyHaven.Server.QuestRewards",
     EAutomationTestFlags::ServerContext | EAutomationTestFlags::EngineFilter)
@@ -96,7 +95,7 @@ bool FGHQuestRewardsTest::RunTest(const FString&)
         !Grant(6101, 3) && !Hunt(6001, 1) && !Hunt(0, 1) && !Hunt(6101, 0) &&
         !FGHQuestRewards::GrantDefeat(*Hunter, Monsters, Tables, {Site::Field, 6101, 0, 1}, 13, Both, 2026) &&
         !FGHQuestRewards::GrantDefeat(*Hunter, Monsters, Tables, Wolf, INDEX_NONE, Both, 2026) &&
-        !Hunter->Rewards.CanGrant(static_cast<Site>(255), 1, true, Wild.Loot) &&
+        !Hunter->Rewards.Receipts.Accept(static_cast<Site>(255), 1) &&
         !FGHQuestRewards::GrantDefeat(*Hunter, Monsters, Tables, Wolf, 13, Assist, 2026) &&
         !Wild.Loot.Pending && Wild.Revision == 1);
     TestTrue(TEXT("击杀记录野外掉落快照，重复结算不发奖也不推进委托"),
@@ -146,7 +145,7 @@ bool FGHQuestRewardsTest::RunTest(const FString&)
         TestTrue(TEXT("前一笔抽取失败时后到同源击败不能超车，野外仍独立结算"),
             !FGHQuestRewards::GrantDefeat(*Waiting, Monsters, Broken, First, 13, Both, 2026) &&
             !FGHQuestRewards::GrantDefeat(*Waiting, Monsters, Broken, Next, 13, Both, 2026) &&
-            !Journal.Loot.Pending && Journal.Revision == 1 && Waiting->Rewards.Camp.Num() == 2 &&
+            !Journal.Loot.Pending && Journal.Revision == 1 && Waiting->Rewards.Pending.Num() == 2 &&
             FGHQuestRewards::GrantDefeat(*Waiting, Monsters, Tables, Wolf, 13, DropOnly, 2026) &&
             Journal.Loot.Pending == 1 && Journal.Loot.TableId == 7101 && Journal.Revision == 2);
         auto Repaired = Tables;
@@ -178,10 +177,11 @@ bool FGHQuestRewardsTest::RunTest(const FString&)
         auto Invalid = Tables;
         for (auto& Table : Invalid.Tables)
             if (Table.Id == 7101) Table.Weights.Reset();
-        TestTrue(TEXT("击杀者抽取失败不提交进度、掉落或序号"),
+        TestTrue(TEXT("抽取失败保留补发资格并去重，不提交进度和掉落"),
             !FGHQuestRewards::GrantDefeat(*First, Monsters, Invalid, Wolf, 13, Both, 2026) &&
             !A.Quest.Get(5191).Progress && A.Revision == 1 && A.QuestChanged == 1 && A.LootChanged == 1 &&
-            !A.Loot.Pending && First->Rewards.Drops.IsEmpty() && First->Rewards.LastFieldDefeat == 0);
+            !A.Loot.Pending && First->Rewards.Drops.IsEmpty() && First->Rewards.NeedsSave() &&
+            First->Rewards.HasDeferred() && !First->Rewards.Receipts.Accept(Site::Field, 1));
         auto Late = *Offer;
         Late.Id = 5192;
         Late.Target = 1;
@@ -219,7 +219,7 @@ bool FGHQuestRewardsTest::RunTest(const FString&)
         B.Revision = MAX_int32;
         TestTrue(TEXT("日志版本耗尽时拒绝整笔结算"),
             !FGHQuestRewards::GrantDefeat(*Second, Monsters, Tables, Next, 14, DropOnly, 2026) &&
-            B.Revision == MAX_int32 && B.Loot.Pending == 1 && B.LootChanged == 3 && Second->Rewards.LastFieldDefeat == 2 &&
+            B.Revision == MAX_int32 && B.Loot.Pending == 1 && B.LootChanged == 3 && !Second->Rewards.Receipts.Accept(Site::Field, 2) &&
             !Second->Rewards.HasDeferred() && !Second->RewardTimer.IsValid());
     }
     return true;

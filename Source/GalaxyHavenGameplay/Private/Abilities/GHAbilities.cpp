@@ -139,12 +139,12 @@ struct FGHDashCast
 {
     FGameplayAbilitySpecHandle Handle;
     FGHSkillDefinition Skill;
-    FGHActionEpoch Epoch;
+    FGHActorAuthority Source;
     bool bCommitted = false;
 
     bool Current(const AGHPlanetCharacter& Pawn) const
     {
-        return IsValid(&Pawn) && Pawn.IsCombatant() && Epoch.Matches(Pawn) && Pawn.Health() > 0;
+        return Source.Current() == &Pawn && Pawn.IsCombatant() && Pawn.Health() > 0;
     }
 };
 
@@ -390,20 +390,13 @@ int64 AGHPlanetCharacter::DashCooldownMs(int32 SkillId) const
     return 0;
 }
 
-bool AGHPlanetCharacter::TryDash(int32 SkillId, bool* bInsufficientStamina)
+bool AGHPlanetCharacter::TryDash(const FGHActorAuthority& Source, FGHSkillDefinition Skill, bool* bInsufficientStamina)
 {
     if (bInsufficientStamina) *bInsufficientStamina = false;
-    if (Health() <= 0 || !CanUseSkill(SkillId) || PendingDash) return false;
-    const auto* Definition = GH::Skills::Resolve(GetWorld(),SkillId);
-    if (!Definition || !Definition->Supports(EGHAction::Dash)) return false;
-    FGHDashCast Attempt{FindSkill(*Abilities, SkillId, GetDefault<UGHDashAbility>()), *Definition,
-        FGHActionEpoch(*this)};
-    if (const auto* Session = IsPlayerControlled() ? GetController()->FindComponentByClass<UGHPlayerSession>() : nullptr)
-    {
-        const auto& Log = Session->State().Quest;
-        Attempt.Skill.Cost = Definition->StaminaCost(Log);
-        Attempt.Skill.CooldownMs = Definition->Cooldown(Log);
-    }
+    const int32 SkillId = Skill.Id;
+    if (PendingDash || !CanUseSkill(SkillId) || !Skill.Supports(EGHAction::Dash)) return false;
+    FGHDashCast Attempt{FindSkill(*Abilities, SkillId, GetDefault<UGHDashAbility>()), MoveTemp(Skill), Source};
+    if (!Attempt.Current(*this)) return false;
     if (GH::Debug::Enabled() && Actions().InfiniteStaminaLife == Actions().Life()) Attempt.Skill.Cost = 0;
     const bool bBlocked = !Actions().Allows(EGHMotion::Dash) ||
         !GetCharacterMovement()->IsMovingOnGround() || bIsCrouched;

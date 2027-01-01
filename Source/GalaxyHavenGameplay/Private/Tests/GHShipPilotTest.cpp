@@ -134,7 +134,7 @@ bool FGHShipPilotTest::RunTest(const FString&)
                 Sale.Quantity = Sale.UnitPrice = 1;
                 Sale.Assets = FGHAssetVersion(Log, Stock);
                 constexpr auto Topic = EGHCoopTopic::Guild;
-                Coop->ServerRequest(Intent, {Topic});
+                Coop->ServerRequest(Intent, 1, {Topic});
                 const auto* Guild = Host->Coop.Find(Topic);
                 if (!TestNotNull(TEXT("刷新公会不要求资产版本"), Guild)) return true;
                 const FGHCoopIntent Create{Topic, uint8(GH::Coop::EGuild::Create), INDEX_NONE, 0, Guild->Revision, Sale.Assets};
@@ -145,30 +145,49 @@ bool FGHShipPilotTest::RunTest(const FString&)
                 --OldLife.Life;
                 for (const auto& Stale : {Run->Previous, OldLife, NoPawn})
                 {
-                    Market->ServerRequest(Stale, Sale);
-                    Coop->ServerRequest(Stale, Create);
+                    Market->ServerRequest(Stale, 1, Sale);
+                    Coop->ServerRequest(Stale, 2, Create);
                 }
                 if (!TestTrue(TEXT("旧授权不能挂单或创建公会"),
                     Sale.Assets == FGHAssetVersion(Log, Stock) && Guild->Revision == Create.Revision)) return true;
-                Coop->ServerRequest(Intent, Create);
+                Coop->ServerRequest(Intent, 3, Create);
                 if (!TestTrue(TEXT("本次授权创建公会，不改变个人资产"),
                     Guild->Revision == Create.Revision + 1 && Sale.Assets == FGHAssetVersion(Log, Stock))) return true;
-                Market->ServerRequest(Intent, Sale);
+                Market->ServerRequest(Intent, 2, Sale);
                 if (!TestTrue(TEXT("本次授权可挂单一次"), Stock.Quantity(GH::Inventory::Wood) == Wood - 1)) return true;
 
-                Market->Viewer = Coop->Viewer = Run->Previous;
-                Market->bWaiting = Coop->bWaiting = true;
+                Market->Pending.Begin(Run->Previous);
+                Coop->Pending.Begin(Run->Previous);
                 TestFalse(TEXT("换控后旧请求不再阻塞操作"), Market->IsWaiting() || Coop->IsWaiting());
-                Market->Viewer = Coop->Viewer = Intent;
-                Market->ClientResult_Implementation(Run->Previous, {}, {}, INVTEXT("旧市场回执"), 0);
-                Market->ClientResult_Implementation(OldLife, {}, FGHFarmTerms::Current(), INVTEXT("旧农场回执"), 0);
-                Coop->ClientResult_Implementation(OldLife, Topic, {}, {}, {}, 0, INVTEXT("旧协作回执"));
+                const auto SaleId = Market->Pending.Begin(Intent);
+                const auto GuildId = Coop->Pending.Begin(Intent);
+                Market->ClientResult_Implementation(Run->Previous, SaleId, {}, {}, INVTEXT("旧市场回执"), 0);
+                Market->ClientResult_Implementation(OldLife, SaleId, {}, FGHFarmTerms::Current(), INVTEXT("旧农场回执"), 0);
+                Coop->ClientResult_Implementation(OldLife, GuildId, Topic, {}, {}, {}, 0, INVTEXT("旧协作回执"));
                 TestTrue(TEXT("晚到回执不覆盖当前面板或结束新请求"), Market->IsWaiting() && Coop->IsWaiting() &&
                     !Market->Revision && !Market->FarmTerms.HirePrice && !Coop->Serial);
-                Market->ClientResult_Implementation(Intent, {}, {}, {}, 1);
-                Coop->ClientResult_Implementation(Intent, Topic, {}, {}, {}, 1, {});
+                const TArray<FGHMarketEntry> Rows{FGHMarketEntry{}};
+                Market->ClientResult_Implementation(Intent, SaleId, Rows, FGHFarmTerms::Current(), INVTEXT("市场"), 1);
+                Coop->ClientResult_Implementation(Intent, GuildId, Topic, *Guild, TEXT("甲"), TEXT("乙"), 1, INVTEXT("公会"));
                 TestTrue(TEXT("仅本次回执更新面板并解除等待"), !Market->IsWaiting() && !Coop->IsWaiting() &&
-                    Market->Revision == 1 && Coop->Serial == 1);
+                    Market->Entries.Num() == 1 && Market->FarmTerms.HirePrice && !Coop->Me.IsEmpty() && Coop->View.Revision);
+
+                const auto OldSale = Market->Pending.Begin(Intent);
+                const auto OldGuild = Coop->Pending.Begin(Intent);
+                PC->ClientSessionRebound_Implementation();
+                TestTrue(TEXT("同角色原地换绑清除等待、报价和旧协作资料"), Intent.Resolve(PC) == Pawn &&
+                    !Market->IsWaiting() && !Coop->IsWaiting() && Market->Entries.IsEmpty() && !Market->FarmTerms.HirePrice &&
+                    !Market->ClockOffset && Market->Feedback.IsEmpty() && !Coop->View.Revision && Coop->Me.IsEmpty() &&
+                    Coop->Peer.IsEmpty() && Coop->Feedback.IsEmpty() && !Coop->ClockOffset);
+                const auto NextSale = Market->Pending.Begin(Intent);
+                const auto NextGuild = Coop->Pending.Begin(Intent);
+                Market->ClientResult_Implementation(Intent, OldSale, Rows, FGHFarmTerms::Current(), INVTEXT("上一会话"), 1);
+                Coop->ClientResult_Implementation(Intent, OldGuild, Topic, *Guild, TEXT("甲"), TEXT("乙"), 1, INVTEXT("上一会话"));
+                TestTrue(TEXT("原角色和代次均相同也不能接收旧会话回执"), Market->IsWaiting() && Coop->IsWaiting() &&
+                    Market->Entries.IsEmpty() && Coop->Me.IsEmpty());
+                Market->ClientResult_Implementation(Intent, NextSale, {}, {}, {}, 2);
+                Coop->ClientResult_Implementation(Intent, NextGuild, Topic, {}, {}, {}, 2, {});
+                TestFalse(TEXT("新会话的回执正常结束等待"), Market->IsWaiting() || Coop->IsWaiting());
                 Run->bServiceChecked = true;
                 return false;
             }

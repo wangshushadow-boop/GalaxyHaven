@@ -16,7 +16,7 @@ namespace GH::AI
         TWeakObjectPtr<AGHWildBeast> Beast;
         int32 Encounter = 0;
         uint64 RequestId = 0;
-        TOptional<FPlayerRef> Target; // 回巢时为空
+        TOptional<FGHActorIntent> Target; // 回巢时为空
         bool operator==(const FPathStamp&) const = default;
     };
 

@@ -7,7 +7,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
-#include "Inventory/GHInventoryComponent.h"
+#include "Galaxy/GHInventoryGameMode.h"
 #include "Inventory/GHMaterials.h"
 #include "Misc/AutomationTest.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -135,6 +135,24 @@ bool FGHWorkOrderNetworkTest::RunTest(const FString&)
                 TestTrue(TEXT("迟到回执保留业务序号但不恢复提示"), Reply.Id == Failure.Id &&
                     !Session->Feedback() && GH::Camp::ReplyText(*Session).EqualTo(Idle));
             }
+            // 同控制期、同生命原地换绑。派单已被服务端取消，不会再收到业务完成回执。
+            TGuardValue<int32> RestoreDiscard(Session->DiscardThrough, 0);
+            const auto PreviousReply = Reply.Id;
+            Sent.Action = EGHAction::StartRecipe;
+            Failure.Action = Sent.Action;
+            Failure.Id = ++Sent.Id;
+            TestTrue(TEXT("派工等待到站"), Session->AwaitingReceipt());
+            CastChecked<AGHInventoryPlayerController>(PC)->ClientSessionRebound_Implementation();
+            TestTrue(TEXT("换绑解除等待，保留业务序号但不等待旧版本"), !Session->AwaitingReceipt() &&
+                !Session->Feedback() && !Session->LastInSession() && Reply.Id == PreviousReply &&
+                Sent.Id == Failure.Id && Sent.Motion.Resolve(PC) == Local);
+            ++Sent.Id;
+            Session->ClientReceipt_Implementation(Failure);
+            TestTrue(TEXT("旧工单回执不影响同一角色新请求"), Session->AwaitingReceipt() && Reply.Id == PreviousReply);
+            Failure.Id = Sent.Id;
+            Session->ClientReceipt_Implementation(Failure);
+            TestTrue(TEXT("新工单正常结束等待"), !Session->AwaitingReceipt() && Session->Feedback() == &Reply &&
+                Session->LastInSession() == &Reply);
             return true;
         }
         if (!TestTrue(TEXT("玩家只连接营地，不替工人发出生产请求"),

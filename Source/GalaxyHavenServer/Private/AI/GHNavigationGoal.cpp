@@ -38,7 +38,7 @@ namespace GH::AI
         if (Type == EWildGoal::Home) return AtHome(FVector::Dist(Position, CenterCm));
         const auto* Target = Beast.Target();
         return BiteRangeCm > 0. && FVector::DistSquared(Position, CenterCm) <= FMath::Square(BiteRangeCm) &&
-            IsValid(Target) && Target->Actions().Life() == Beast.TargetLife() &&
+            IsValid(Target) && Beast.FocusedOn(*Target) &&
             Beast.HasSightFrom(Position, *Target, BiteRangeCm, Cost ? &Cost->Sight : nullptr);
     }
 

@@ -141,6 +141,11 @@ bool FGHTrainingTest::RunTest(const FString&)
         Session->EnterCamp(*Camp);
         auto* Movement = CastChecked<UGHPlanetMovement>(Walker->GetCharacterMovement());
         Movement->SetMovementMode(MOVE_Walking);
+        const auto CastDash = [Walker, World](int32 Id, bool* Exhausted = nullptr)
+        {
+            const auto* Skill = GH::Skills::Resolve(World, Id);
+            return Skill && Walker->TryDash(FGHActorAuthority(*Walker), *Skill, Exhausted);
+        };
         const auto ResetMelee = [&]
         {
             Moves.Clear();
@@ -376,7 +381,7 @@ bool FGHTrainingTest::RunTest(const FString&)
         Moves.InterruptForEvade();
         TestTrue(TEXT("本步先翻滚后松键不迟发"), !Release(1) && !Frame.PressId && !Frame.QueuedId &&
             Beast->Health() == 120 && Movement->GetMaxSpeed() == WalkSpeed);
-        TestTrue(TEXT("未学疾步被拒后仍能释放"), PressFor(2, 800) && !Walker->TryDash(DefaultDash) &&
+        TestTrue(TEXT("未学疾步被拒后仍能释放"), PressFor(2, 800) && !CastDash(DefaultDash) &&
             Release(2) && Beast->Health() == 70);
 
         for (const int32 At : {400,900})
@@ -435,9 +440,9 @@ bool FGHTrainingTest::RunTest(const FString&)
             Beast->Focus.Get() == Walker && Beast->Participants.IsEmpty() && Beast->Counterattacks() == 0);
         TestTrue(TEXT("无按压编号或旧编号不能凭空起招"), !Release(19) && !Release(61) &&
             !Release(60) && Walker->Actions().Current() == EGHMotion::Idle && Beast->Health() == 120);
-        TestTrue(TEXT("未知编号不授予也不回退到默认技能"), !Walker->GrantSkill(0) && !Walker->TryDash(0) &&
+        TestTrue(TEXT("未知编号不授予也不回退到默认技能"), !Walker->GrantSkill(0) && !CastDash(0) &&
             !Walker->KnowsDash(0) && Walker->Stamina() == 100);
-        TestTrue(TEXT("未学拒绝，学习只授予一次"), !Walker->TryDash(DefaultDash) && Walker->GrantSkill(DefaultDash) &&
+        TestTrue(TEXT("未学拒绝，学习只授予一次"), !CastDash(DefaultDash) && Walker->GrantSkill(DefaultDash) &&
             !Walker->GrantSkill(DefaultDash) && Walker->KnowsDash(DefaultDash));
         const AGHTrainingBeast::FParticipant Prior{FGHActorAuthority(*Walker), true};
         FGHSessionSnapshot Saved;
@@ -458,9 +463,9 @@ bool FGHTrainingTest::RunTest(const FString&)
         TestTrue(TEXT("预警阶段不提前结算"), Beast->Phase() == Phase::Windup && Walker->Health() == 100);
         Moves.Clear();
         TestTrue(TEXT("重绑使用技能簿内的疾步"), Session->State().Skills.Knows(DefaultDash) &&
-            Walker->KnowsDash(DefaultDash) && Walker->TryDash(DefaultDash) &&
+            Walker->KnowsDash(DefaultDash) && CastDash(DefaultDash) &&
             Frame.SkillId == DefaultDash && Frame.DurationMs == 250 && Walker->DashCooldownMs(DefaultDash) > 0 &&
-            Walker->Stamina() == 75 && !Walker->TryDash(DefaultDash) && Walker->Stamina() == 75);
+            Walker->Stamina() == 75 && !CastDash(DefaultDash) && Walker->Stamina() == 75);
         TestTrue(TEXT("疾步期间免伤但计入一次出招"), Until(Phase::Strike) && Beast->Counterattacks() == 1 &&
             Walker->Health() == 100);
         const bool bVariants = FParse::Param(FCommandLine::Get(), TEXT("GHSkillVariantTest"));
@@ -470,7 +475,7 @@ bool FGHTrainingTest::RunTest(const FString&)
             TestTrue(TEXT("同类技能分别授予，已学技能不能重复授予"), !Walker->KnowsDash(Quick) &&
                 Walker->GrantSkill(Quick) && Walker->KnowsDash(Quick) && !Walker->GrantSkill(Quick) &&
                 Walker->GrantSkill(Overload) && Walker->KnowsDash(DefaultDash));
-            TestTrue(TEXT("疾步动作未结束时禁止另一技能插入且不扣费"), !Walker->TryDash(Quick) &&
+            TestTrue(TEXT("疾步动作未结束时禁止另一技能插入且不扣费"), !CastDash(Quick) &&
                 Walker->Stamina() == 75 && !Walker->DashCooldownMs(Quick) && Frame.SkillId == DefaultDash);
         }
         Moves.Clear();
@@ -478,9 +483,9 @@ bool FGHTrainingTest::RunTest(const FString&)
         if (bVariants)
         {
             if (!TestTrue(TEXT("技能测试预先进入蓄力"), PressFor(81,800) && Moves.Current() == M::Charge)) return false;
-            TestTrue(TEXT("资源不足不打断蓄力、不收费、不触发冷却"), !Walker->TryDash(Overload,&bExhausted) &&
+            TestTrue(TEXT("资源不足不打断蓄力、不收费、不触发冷却"), !CastDash(Overload,&bExhausted) &&
                 bExhausted && Moves.Current() == M::Charge && Walker->Stamina() == 75 && !Walker->DashCooldownMs(Overload));
-            if (!TestTrue(TEXT("轻步可在疾步冷却中打断蓄力，迟到松手无效"), Walker->TryDash(Quick,&bExhausted) &&
+            if (!TestTrue(TEXT("轻步可在疾步冷却中打断蓄力，迟到松手无效"), CastDash(Quick,&bExhausted) &&
                 !bExhausted && Frame.Motion == M::Dash && Frame.SkillId == Quick && Frame.DurationMs == 200 &&
                 !Frame.PressId && !Release(81) && Walker->Stamina() == 60)) return false;
             TestTrue(TEXT("两个已提交的冷却独立，未提交的技能无冷却"),
@@ -496,14 +501,14 @@ bool FGHTrainingTest::RunTest(const FString&)
             Moves.Clear();
             TestTrue(TEXT("打断移除根运动，不返还消耗或重置冷却，再次施放不重复扣费"),
                 Dash->Status.HasFlag(ERootMotionSourceStatusFlags::MarkedForRemoval) && !Frame.SkillId &&
-                !Walker->TryDash(Quick,&bExhausted) && !bExhausted && Walker->Stamina() == 60 && Walker->DashCooldownMs(Quick) > 0);
+                !CastDash(Quick,&bExhausted) && !bExhausted && Walker->Stamina() == 60 && Walker->DashCooldownMs(Quick) > 0);
         }
         auto* System = Walker->GetAbilitySystemComponent();
         FGameplayEffectQuery Cooldown;
         Cooldown.EffectDefinition = UGHDashCooldown::StaticClass();
         System->RemoveActiveEffects(Cooldown);
         System->SetNumericAttributeBase(UGHVitals::GetStaminaAttribute(), 24);
-        TestTrue(TEXT("差一个体力时既不扣费也不触发冷却"), !Walker->TryDash(DefaultDash,&bExhausted) &&
+        TestTrue(TEXT("差一个体力时既不扣费也不触发冷却"), !CastDash(DefaultDash,&bExhausted) &&
             bExhausted && Walker->Stamina() == 24 && Walker->DashCooldownMs(DefaultDash) == 0);
         TestTrue(TEXT("出招后进入硬直并再次预警"), Until(Phase::Recover) && Until(Phase::Windup));
         auto& Step = CastChecked<UGHPlanetMovement>(Walker->GetCharacterMovement())->Step;
@@ -983,7 +988,7 @@ bool FGHTrainingTest::RunTest(const FString&)
         Incoming->Possess(Walker);
         TestTrue(TEXT("倒地换人恢复已学能力，不能提前使用或学习"),
             !Walker->Health() && Moves.Life() == DownLife && Walker->KnowsDash(DefaultDash) &&
-            !Walker->TryDash(DefaultDash) && !Walker->GrantSkill(3002));
+            !CastDash(DefaultDash) && !Walker->GrantSkill(3002));
         Walker->ReturnToLanding();
         TestTrue(TEXT("原地复活保留新控制者的技能和账本"), Moves.Life() == DownLife + 1 && Walker->Health() &&
             Walker->KnowsDash(DefaultDash) && IncomingSession->State().Skills.Learned.Num() == 1);
@@ -1024,7 +1029,7 @@ bool FGHTrainingTest::RunTest(const FString&)
                 TestTrue(TEXT("同人同命重控不能恢复原击败资格"), Members.Num() == 1 && !Members[0].Current());
             });
             if (Evade == M::Dash)
-                TestFalse(TEXT("结算中换控拒绝疾步"), Walker->TryDash(DefaultDash));
+                TestFalse(TEXT("结算中换控拒绝疾步"), CastDash(DefaultDash));
             else
             {
                 Movement->bRoll = Evade == M::Roll;

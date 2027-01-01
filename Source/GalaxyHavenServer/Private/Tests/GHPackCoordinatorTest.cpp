@@ -41,9 +41,9 @@ bool FGHPackCoordinatorTest::RunTest(const FString&)
         IsValid(A) && IsValid(B))) return false;
     Controller->Possess(Player);
     OtherController->Possess(Other);
-    const FPlayerRef Target{Player, Player->Actions().Life()};
-    const FPlayerRef Second{Other, Other->Actions().Life()};
-    const FPlayerRef Stale{Player, Target.Life + 1};
+    const FGHActorIntent Target(*Player), Second(*Other);
+    auto Stale = Target;
+    ++Stale.Life;
     A->Number = 1;
     B->Number = 2;
     A->SetPhase(P::Chase, Player);
@@ -147,6 +147,18 @@ bool FGHPackCoordinatorTest::RunTest(const FString&)
     A->SetPhase(P::Chase, Player);
     const auto Reopened = Pack.TryReserveAttack(*A, Target, 0, 13.);
     TestTrue(TEXT("重新编组后旧令牌不可重放"), Reopened && !Pack.Release(*Solo) && Pack.Release(*Reopened));
+    const auto Waiting = Pack.TryReserveAttack(*A, Target, 0, 13.);
+    if (!TestTrue(TEXT("登记换控前的目击与预警"), Waiting && Pack.Report({Target, Origin, 13., Members[0]}))) return false;
+    A->SetPhase(P::Windup, Player);
+    Controller->UnPossess();
+    Controller->Possess(Player);
+    const FGHActorIntent Current(*Player);
+    B->SetPhase(P::Chase, Player);
+    Pack.Update(Members, 13.1);
+    TestTrue(TEXT("换控清除旧目击和许可，旧预警不阻塞重新发现后的攻击"),
+        Target.Life == Current.Life && Target.Control != Current.Control && !Pack.Sighting() &&
+        !Pack.Release(*Waiting) && !Pack.Report({Target, Origin, 13.1, Members[0]}) &&
+        !Pack.TryReserveAttack(*B, Target, 0, 13.1) && Pack.TryReserveAttack(*B, Current, 0, 13.1));
     return true;
 }
 #endif

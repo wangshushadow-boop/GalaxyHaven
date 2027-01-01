@@ -253,7 +253,11 @@ public:
     UFUNCTION(Server, Reliable)
     void ServerSort(int32 LayoutVersion);
     void RequestTransfer(uint8 Item, bool bToChest, const FGHChestPreview& View);
-    bool IsPending() const { return PendingTransfer.Resolve(GetOwner()) || Snapshot.Revision < ConfirmedRevision; }
+    void ResetClientRequests();
+    bool IsPending() const
+    {
+        return (PendingTransfer.bWaiting || Snapshot.Revision < ConfirmedRevision) && PendingTransfer.Actor.Resolve(GetOwner());
+    }
     // 回执只在到达时通知界面，不随库存保存或在下次开箱时重放。
     DECLARE_EVENT_OneParam(UGHInventoryComponent, FChestResult, EGHResult);
     DECLARE_EVENT_ThreeParams(UGHInventoryComponent, FTransferResult, uint8, int32, EGHResult);
@@ -302,11 +306,11 @@ private:
     TSet<EGHDropSource> DropFailures;
 
     UFUNCTION(Server, Reliable)
-    void ServerTransfer(const FGHActorIntent& Intent, uint8 Item, bool bToChest, int32 Amount, int32 ExpectedRevision);
+    void ServerTransfer(const FGHActorIntent& Intent, uint32 RequestId, uint8 Item, bool bToChest, int32 Amount, int32 ExpectedRevision);
 
     UFUNCTION(Client, Reliable)
-    void ClientTransferResult(const FGHActorIntent& Intent, uint8 Item, int32 Moved, int32 ServerRevision, EGHResult Result);
+    void ClientTransferResult(const FGHActorIntent& Intent, uint32 RequestId, uint8 Item, int32 Moved, int32 ServerRevision, EGHResult Result);
 
-    FGHActorIntent PendingTransfer;
+    FGHClientRequest PendingTransfer;
     int32 ConfirmedRevision = 0;
 };

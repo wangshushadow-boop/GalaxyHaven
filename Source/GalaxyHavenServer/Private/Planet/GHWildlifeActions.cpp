@@ -24,14 +24,23 @@ bool UGHWildlife::AdvanceAttack(FStepContext& Frame)
         return true;
     }
 
-    // 预警锁定单一生命。先结算到期毒伤，死亡或同步回调改写的阶段不能被收招覆盖。
+    // 预警锁定发起时的角色、控制和生命代次。补算毒伤或反击回调都可能换控或改写阶段。
     if (Beast.bResolvingBite) return true;
-    auto* Target = Beast.Target();
+    const auto& Focus = Frame.Observation.Focus;
+    auto* Target = Focus.Current();
+    if (!Target || Beast.TargetIntent() != Focus) return true;
+    const int32 Encounter = Beast.Encounter();
+    const auto StillAttacking = [&]
+    {
+        return IsValid(&Beast) && Beast.Encounter() == Encounter && Beast.Phase() == Phase::Windup &&
+            Beast.TargetIntent() == Focus && Focus.Current() == Target;
+    };
     bool bVisible;
     {
         FWildCostTimer Sense(Cost, &FWildCostStep::Sense);
         bVisible = Beast.HasSight(*Target, Frame.LoseRange, Frame.Sight);
     }
+    if (!StillAttacking()) return true;
     if (FVector::DistSquared(Frame.Here, Target->GetActorLocation()) > FMath::Square(Beast.AttackRange))
         TraceEvent(Beast, TEXT("Bite"), TEXT("OutOfRange"), TEXT("Miss"));
     else if (!bVisible)
@@ -39,12 +48,9 @@ bool UGHWildlife::AdvanceAttack(FStepContext& Frame)
     else
     {
         TGuardValue<bool> Resolving(Beast.bResolvingBite, true);
-        const int32 Encounter = Beast.Encounter();
-        if (!Beast.SettleEffects()) return true;
+        if (!Beast.SettleEffects() || !StillAttacking()) return true;
         [[maybe_unused]] const auto Outcome = Target->ReceiveCounterattack(Beast, Beast.CounterInput());
-        if (!IsValid(&Beast) || Beast.Encounter() != Encounter || Beast.Phase() != Phase::Windup ||
-            !IsValid(Target) || Beast.Target() != Target || Target->Actions().Life() != Frame.Observation.Focus.Life)
-            return true;
+        if (!StillAttacking()) return true;
 #if !UE_BUILD_SHIPPING
         if (TraceNumber > 0 && Beast.GetNumber() == TraceNumber)
             TraceEvent(Beast, TEXT("Bite"), TEXT("Contact"),
@@ -84,8 +90,8 @@ EStep UGHWildlife::ExecuteWild(FStepContext& Frame, const GH::AI::FWildIntent& I
     AGHPlanetCharacter* Target = nullptr;
     if (Intent.From == Phase::Chase || Intent.Op == EWildOp::Acquire)
     {
-        Target = Intent.Target.Resolve(GetWorld());
-        if (!Target || (Intent.From == Phase::Chase && !Beast.FocusedOn(Target, Intent.Target.Life)))
+        Target = GH::AI::ResolveCombatant(Intent.Target, GetWorld());
+        if (!Target || (Intent.From == Phase::Chase && Beast.TargetIntent() != Intent.Target))
             return EStep::Stale;
     }
 
@@ -140,7 +146,7 @@ EStep UGHWildlife::ExecuteWild(FStepContext& Frame, const GH::AI::FWildIntent& I
         Beast.SetPhase(Phase::Windup);
         if (Walker.Permit)
         {
-            if (Beast.Phase() != Phase::Windup || !Beast.FocusedOn(Target, Intent.Target.Life))
+            if (Beast.Phase() != Phase::Windup || Beast.TargetIntent() != Intent.Target || !Intent.Target.Current())
             {
                 OnWindupEnded(Beast);
                 return EStep::Stale;
@@ -165,10 +171,9 @@ void UGHWildlife::ResolvePursuit(FStepContext& Frame, EWildOp Op, EStep Result)
     auto& Walker = Frame.Walker;
     const auto& In = Frame.Observation;
     // 迈步可能同步触发受击，旧观察只能写回原来追踪的那一条生命。
-    const auto* Target = In.Focus.Pawn.Get();
+    const auto* Target = In.Focus.Current();
     if (!IsValid(&Beast) || Beast.Encounter() != In.Encounter || Beast.Phase() != Phase::Chase ||
-        Beast.bNewTarget || !Target || !Beast.FocusedOn(Target, In.Focus.Life) ||
-        Target->Actions().Life() != In.Focus.Life) return;
+        Beast.bNewTarget || !Target || Beast.TargetIntent() != In.Focus) return;
     // 到达记忆点后原地等待，仍可响应近身威胁，失去目击的时间继续累计。
     const bool Advanced = Op == EWildOp::Approach && (Result == EStep::Applied ||
         (Result == EStep::Arrived && !Frame.Here.Equals(Beast.GetActorLocation())));

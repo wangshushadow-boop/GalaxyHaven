@@ -15,6 +15,7 @@
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHWildBeast.h"
+#include "Players/GHPlayerSession.h"
 #include "Action/GHActorIntent.h"
 #include "TimerManager.h"
 
@@ -48,6 +49,9 @@ bool FGHWildFightTest::RunTest(const FString&)
         if (!TestTrue(TEXT("创建测试场景"), Controller && Player && Stage && Beast && Other)) return false;
         Other->DefinitionId = 6102;
         Other->FinishSpawning(OtherPose);
+        auto* Session = NewObject<UGHPlayerSession>(Controller);
+        Session->RegisterComponent();
+        Session->RestorePlayer({});
         Controller->Possess(Player);
         Other->SetPhase(P::Windup, Player);
         const auto Counter = Other->CounterInput();
@@ -84,10 +88,10 @@ bool FGHWildFightTest::RunTest(const FString&)
             FWildObservation In;
             In.Beast = Beast;
             In.Encounter = Beast->Encounter();
-            In.Seen = FPlayerRef{Player, Moves.Life()};
+            In.Seen = FGHActorIntent(*Player);
             const auto Acquire = DecideWild(In, {});
             TestTrue(TEXT("发现玩家只生成索敌意图"), Acquire.Op == EWildOp::Acquire &&
-                Acquire.Target.Pawn == Player && Acquire.Target.Life == Moves.Life());
+                Acquire.Target.Matches(*Player));
 
             In.Phase = P::Chase;
             In.Focus = *In.Seen;
@@ -319,10 +323,22 @@ bool FGHWildFightTest::RunTest(const FString&)
             AI->Simulate(Probe, Candidates);
             AI->Simulate(Probe, Candidates);
             TestTrue(TEXT("恰在扑咬边界可预警"), Other->Phase() == P::Windup && Other->Target() == Second);
-            // 保持同一角色和距离，仅令预警锁定的生命代次失效。
-            ++Other->FocusLife;
-            Other->PhaseStart -= Other->PhaseDuration;
+            const auto Warning = Other->TargetIntent();
             const int32 Before = Second->Health();
+            SecondController->UnPossess();
+            SecondController->Possess(Second);
+            Other->PhaseStart -= Other->PhaseDuration;
+            AI->Simulate(Probe, Candidates);
+            if (!TestTrue(TEXT("角色与生命不变，重控后旧预警到期不能咬中"),
+                Warning.Life == Second->Actions().Life() && !Warning.Current() && Other->Phase() == P::Return &&
+                !Other->Target() && Second->Health() == Before)) return false;
+            AI->Simulate(Probe, Candidates);
+            AI->Simulate(Probe, Candidates);
+            if (!TestTrue(TEXT("重新发现时只锁定当前控制期"), Other->Phase() == P::Windup &&
+                Other->TargetIntent().Matches(*Second))) return false;
+            // 保持同一角色和距离，仅令预警锁定的生命代次失效。
+            ++Other->FocusEpoch.Life;
+            Other->PhaseStart -= Other->PhaseDuration;
             AI->Simulate(Probe, Candidates);
             TestTrue(TEXT("旧预警到期不伤害新生命或转移给旁人"), Other->Phase() == P::Return &&
                 !Other->Target() && Second->Health() == Before && Player->Health() == Hp);
@@ -331,10 +347,10 @@ bool FGHWildFightTest::RunTest(const FString&)
             AI->Simulate(Probe, Candidates);
             if (!TestTrue(TEXT("重新预警锁定近身玩家"), Other->Phase() == P::Windup && Other->Target() == Second))
                 return false;
-            const int32 LockedLife = ++Other->FocusLife;
+            const int32 LockedLife = ++Other->FocusEpoch.Life;
             Other->TryApplyMeleeReaction(*Player, Force);
             TestTrue(TEXT("旁人打断旧预警时不重新绑定目标生命"), Other->Phase() == P::Chase &&
-                Other->TargetLife() == LockedLife && Other->StaggerEnd() > Now);
+                Other->TargetIntent().Life == LockedLife && Other->StaggerEnd() > Now);
             AI->Simulate(Probe, Candidates);
             TestTrue(TEXT("旧锁定在击退前失效并回巢"), Other->Phase() == P::Return &&
                 !Other->Target() && !Other->StaggerEnd() && Second->Health() == Before);
@@ -361,7 +377,7 @@ bool FGHWildFightTest::RunTest(const FString&)
             const auto* Game = World->GetGameState<AGHGalaxyGameState>();
             Task.Stamp = {AI->Scene, Game->Planet().Revision(), Game->Planet().Structures().Revision(),
                 Other, Other->Encounter(), ++Probe.Navigation.LastRequestId,
-                GH::AI::FPlayerRef{Player, Player->Actions().Life()}};
+                FGHActorIntent(*Player)};
             Task.Anchor = {GH::AI::EWildGoal::Bite, Player->GetActorLocation(), GH::Debug::Read(World, EGHParam::WildBite)};
             Task.HomeCm = Probe.Home;
             Task.LeashCm = GH::Debug::Read(World, EGHParam::WildLeash);
@@ -371,7 +387,7 @@ bool FGHWildFightTest::RunTest(const FString&)
             TestTrue(TEXT("射手移出旧路径时保留最新目击，过期动作不修改丢失步数"),
                 !Probe.Navigation.Task && Other->GetActorLocation().Equals(BeforeDrift) && Probe.LostSteps == 1 &&
                 Other->LastKnown && *Other->LastKnown == Player->GetActorLocation());
-            ++Other->FocusLife;
+            ++Other->FocusEpoch.Life;
             Other->SetPhase(P::Chase, Player);
             TestTrue(TEXT("同一角色换代也清除记忆"), !Other->LastKnown && !Other->ProvokedUntil);
             Other->HealAfter.Reset();

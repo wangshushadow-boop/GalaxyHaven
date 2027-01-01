@@ -1,4 +1,5 @@
 #include "Rewards/GHRewardDraw.h"
+#include "Rewards/GHRewardQueue.h"
 #include "Misc/AutomationTest.h"
 
 THIRD_PARTY_INCLUDES_START

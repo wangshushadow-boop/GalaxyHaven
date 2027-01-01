@@ -17,7 +17,7 @@ namespace GH::AI
 
     struct FPackSighting
     {
-        FPlayerRef Target;
+        FGHActorIntent Target;
         FVector LastSeenCm = FVector::ZeroVector;
         double SeenAt = 0.;
         FPackMember Reporter;
@@ -39,7 +39,7 @@ namespace GH::AI
         int32 PackId;
         uint64 OrderId;
         FPackMember Member;
-        FPlayerRef Target;
+        FGHActorIntent Target;
         EPackRole Role;
         FVector GoalCm;
         double ExpiresAt;
@@ -48,7 +48,7 @@ namespace GH::AI
     struct FAttackPermit
     {
         FPackMember Member;
-        FPlayerRef Target;
+        FGHActorIntent Target;
         uint64 OrderId;
         uint64 Serial;
         double ExpiresAt;
@@ -70,7 +70,7 @@ namespace GH::AI
         const FPackOrder* OrderFor(const AGHWildBeast& Beast) const;
 
         // 退回单体行动时传 0，仍与本组其他成员共用同一目标的预警名额。
-        TOptional<FAttackPermit> TryReserveAttack(const AGHWildBeast& Beast, FPlayerRef Target,
+        TOptional<FAttackPermit> TryReserveAttack(const AGHWildBeast& Beast, FGHActorIntent Target,
             uint64 OrderId, double Now);
         bool Release(const FAttackPermit& Permit);
 
@@ -82,7 +82,7 @@ namespace GH::AI
         };
 
         const FPackMember* FindMember(int32 Number) const;
-        bool IsCurrent(const FPlayerRef& Target) const;
+        bool IsCurrent(const FGHActorIntent& Target) const;
         bool IsCurrent(const FPackOrder& Order) const;
         void PrunePermits(double Now);
 

@@ -21,10 +21,13 @@ namespace GH::Journey::Server
 namespace GH::Combat
 {
     EGHResult HandleHunt(const GH::Journey::Server::FContext& C);
+    EGHResult HandleMelee(const GH::Journey::Server::FContext& C);
+    EGHResult HandleTraining(const GH::Journey::Server::FContext& C);
 }
 
 namespace GH::Skills
 {
+    EGHResult HandleDash(const GH::Journey::Server::FContext& C);
     EGHResult Purchase(UGHPlayerSession& Session, const GH::Journey::Server::FContext& C);
 }
 

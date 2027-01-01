@@ -17,8 +17,8 @@ namespace GH::AI
         if (Beast->Encounter() != Stamp.Encounter || Beast->Health() <= 0) return EPathReject::Encounter;
         if (Stamp.Target)
         {
-            const auto* Player = Stamp.Target->Resolve(World);
-            if (Beast->Phase() != EGHWildPhase::Chase || !Player || !Beast->FocusedOn(Player, Stamp.Target->Life))
+            const auto* Fighter = ResolveCombatant(*Stamp.Target, World);
+            if (Beast->Phase() != EGHWildPhase::Chase || !Fighter || Beast->TargetIntent() != *Stamp.Target)
                 return EPathReject::Target;
         }
         else if (Beast->Phase() != EGHWildPhase::Return) return EPathReject::Target;
@@ -251,7 +251,7 @@ namespace GH::AI
         case EWildGoal::Bite:
             // 新查询必须使用本步的目击位置。记忆点和编组点不读取玩家实时坐标。
             if (!Query.Stamp.Target || !FMath::IsFinite(Goal.BiteRangeCm) || Goal.BiteRangeCm <= 0. ||
-                !Query.Stamp.Target->Pawn->GetActorLocation().Equals(Goal.CenterCm))
+                !Query.Stamp.Target->Source->GetActorLocation().Equals(Goal.CenterCm))
             {
                 Result.Reject = EPathReject::Goal;
                 return;

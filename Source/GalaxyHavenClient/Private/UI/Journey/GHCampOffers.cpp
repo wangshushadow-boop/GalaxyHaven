@@ -91,9 +91,9 @@ namespace GH::Camp
         {
             if (!Bag.IsValid() || !Choice.Enabled()) return false;
             const auto& Snapshot = Bag->GetSnapshot();
-            const auto& Last = Choice.Visit.Journal->Last();
+            const auto* Last = Choice.Visit.Journal->LastInSession();
             return Snapshot.Revision > 0 && Snapshot.Layout.Version > 0 &&
-                Snapshot.Layout.Version >= Last.Layout && Snapshot.Revision >= Last.Inventory;
+                (!Last || (Snapshot.Layout.Version >= Last->Layout && Snapshot.Revision >= Last->Inventory));
         };
         const auto CanMake = [Ready, Source, Choice, Required = Entry.RequiredQuest]
         {

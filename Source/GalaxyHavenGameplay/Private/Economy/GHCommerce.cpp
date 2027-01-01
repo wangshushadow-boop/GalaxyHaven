@@ -20,31 +20,40 @@ int64 UGHCommerceComponent::Now() const
     return ClockOffset ? int64(ClockOffset + FPlatformTime::Seconds()) : GH::Time::Now();
 }
 
+void UGHCommerceComponent::ResetClientRequests()
+{
+    Pending.Reset();
+    Entries.Reset();
+    FarmTerms = {};
+    Feedback = {};
+    ClockOffset = 0.;
+    ++Revision;
+}
+
 void UGHCommerceComponent::Request(FGHCommerceRequest Intent)
 {
     const auto* PC = Cast<AGHInventoryPlayerController>(GetOwner());
     if (!PC || GetNetMode() != NM_Client || IsWaiting()) return;
     // 只有刷新可以更换面板的操作者，旧报价不能转给重控或复活后的角色。
-    if (Intent.Action == EGHCommerceAction::Refresh) Viewer = FGHActorIntent::From(PC);
+    const auto Viewer = Intent.Action == EGHCommerceAction::Refresh ? FGHActorIntent::From(PC) : Pending.Actor;
     if (!Viewer.Resolve(PC)) return;
+    if (Viewer != Pending.Actor) ResetClientRequests();
     Intent.Assets = PC->AssetVersion();
-    bWaiting = true;
-    ServerRequest(Viewer, Intent);
+    ServerRequest(Viewer, Pending.Begin(Viewer), Intent);
 }
 
-void UGHCommerceComponent::ClientResult_Implementation(const FGHActorIntent& Actor, const TArray<FGHMarketEntry>& Rows,
+void UGHCommerceComponent::ClientResult_Implementation(const FGHActorIntent& Actor, uint32 RequestId, const TArray<FGHMarketEntry>& Rows,
     const FGHFarmTerms& Terms, const FText& Message, int64 ServerTime)
 {
-    if (Actor != Viewer || !IsWaiting()) return;
+    if (!Pending.Accept(Actor, RequestId, GetOwner())) return;
     ClockOffset = double(ServerTime) - FPlatformTime::Seconds();
     Entries = Rows;
     FarmTerms = Terms;
     Feedback = Message;
-    bWaiting = false;
     ++Revision;
 }
 
-void UGHCommerceComponent::ServerRequest_Implementation(const FGHActorIntent& Actor, const FGHCommerceRequest& Intent)
+void UGHCommerceComponent::ServerRequest_Implementation(const FGHActorIntent& Actor, uint32 RequestId, const FGHCommerceRequest& Intent)
 {
     using A = EGHCommerceAction;
     auto* PC = Cast<AGHInventoryPlayerController>(GetOwner());
@@ -55,7 +64,7 @@ void UGHCommerceComponent::ServerRequest_Implementation(const FGHActorIntent& Ac
     const auto Terms = State && State->Planet().Role() == EGHPlanetRole::Home ? FGHFarmTerms::Current() : FGHFarmTerms{};
     const auto Reply = [&](const FText& Message)
     {
-        ClientResult(Actor, Rows, Terms, Message, GH::Time::Now());
+        if (Authority.BoundSession()) ClientResult(Actor, RequestId, Rows, Terms, Message, GH::Time::Now());
     };
     auto* Host = FGHGalaxyHost::For(*GetWorld());
     const auto* Slot = Host ? Host->ActiveSlot(*PC, State) : nullptr;
@@ -105,7 +114,10 @@ void UGHCommerceComponent::ServerRequest_Implementation(const FGHActorIntent& Ac
         else Message = FText::FromString(Error);
     }
     if (!GH::Commerce::Read.Execute(Host->Seed, PC->AuthenticatedSlot(), Slot->Current, Rows))
+    {
+        Rows.Reset();
         Message = FText::Format(INVTEXT("{0} 市场列表读取失败，请刷新。"), Message);
+    }
     else if (bSettled)
     {
         const auto* Lot = Rows.FindByPredicate([&](const FGHMarketEntry& Row){ return Row.Id == Intent.Id; });

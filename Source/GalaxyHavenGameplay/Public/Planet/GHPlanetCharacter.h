@@ -75,7 +75,7 @@ public:
     bool HasSkill(int32 SkillId) const;
     bool KnowsDash(int32 SkillId) const;
     int64 DashCooldownMs(int32 SkillId) const;
-    bool TryDash(int32 SkillId, bool* bInsufficientStamina = nullptr);
+    bool TryDash(const FGHActorAuthority& Source, FGHSkillDefinition Skill, bool* bInsufficientStamina = nullptr);
     bool PrepareTransfer(const FBox& Area);
     bool HasGroundSupport(float Clearance) const;
     bool CanTakeOff() const;

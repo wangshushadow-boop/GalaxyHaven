@@ -119,7 +119,7 @@ bool FGHPlayerAuthority::Persist(FGHGalaxyHost& Host, AGHInventoryPlayerControll
     auto& Planet = Game->Planet();
     const bool bSaveWorld = Planet.NeedsSave(bForce);
     const auto& Ammo = PC.Inventory->Ammunition();
-    if (!bForce && !bSaveWorld && PC.NextClockSave > FPlatformTime::Seconds() &&
+    if (!bForce && !bSaveWorld && !PC.Session->RewardQueue().NeedsSave() && PC.NextClockSave > FPlatformTime::Seconds() &&
         PC.SavedAssets == FGHAssetVersion(Journal, Bag) && PC.SavedAmmo == Ammo) return true;
 
     auto Record = Slot.Capture(*PC.Session, Bag, Ammo, Journal);

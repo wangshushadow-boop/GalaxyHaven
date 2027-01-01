@@ -52,10 +52,11 @@ namespace GH::Camp
         };
         const auto CanCraft = [Visit,Bag,Quote]{
             if (!Visit.CanCommand(A::StockCraft) || !Bag.IsValid()) return false;
-            const auto& Last = Visit.Journal->Last();
+            const auto* Last = Visit.Journal->LastInSession();
             const auto& Snapshot = Bag->GetSnapshot();
-            return Last.Inventory <= Snapshot.Revision && Last.Layout <= Snapshot.Layout.Version &&
-                Last.Revision <= Visit.Journal->State().Revision && Quote().Status == Inventory::EChange::Success;
+            if (Last && (Last->Inventory > Snapshot.Revision || Last->Layout > Snapshot.Layout.Version ||
+                Last->Revision > Visit.Journal->State().Revision)) return false;
+            return Quote().Status == Inventory::EChange::Success;
         };
         const auto Step = [](FName Tag, FText Caption, TFunction<void()> Run){
             return SNew(SButton).Tag(Tag).IsFocusable(false).ButtonStyle(Button()).TextStyle(Action())

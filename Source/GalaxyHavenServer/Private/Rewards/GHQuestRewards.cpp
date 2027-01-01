@@ -10,13 +10,11 @@
 
 namespace
 {
-    TOptional<FGHRewardDrop> DrawDefeat(const FGHRewardQueue::FDefeat& Event, const FGHLootCatalog& Loot)
+    TOptional<FGHRewardDrop> DrawDefeat(const FGHDeferredReward& Event, const FGHLootCatalog& Loot)
     {
         const auto* Table = Loot.Find(Event.TableId);
         if (!Table) return {};
-        // 同一来源共享击败序号。野外不同个体可能同时处于第一代，不能用代次生成票号。
-        const int32 Serial = Event.Site == EGHMonsterSite::Camp ? Event.Serial : -Event.Serial;
-        const uint64 DrawId = GH::Rewards::MakeDrawId(Serial, Event.PlayerId);
+        const uint64 DrawId = Event.DrawId();
         const auto Ticket = GH::Rewards::Ticket(Event.Seed, DrawId, 1, Table->TotalWeight());
         const auto* Item = Ticket ? Table->Draw(*Ticket) : nullptr;
         if (!Item) return {};
@@ -59,13 +57,12 @@ bool FGHQuestRewards::GrantDefeat(UGHPlayerSession& Session, const FGHMonsterCat
     const int32 Accepted = Eligibility.Accepted == INDEX_NONE ? Quest.Entries.Num() : Eligibility.Accepted;
     const bool bCredit = Quest.MatchingDefeat(GH::Quests::KindForSite(Event.Site), Event.MonsterId, Accepted) != 0;
     if (!bCredit && !Eligibility.bDrop) return false;
-    FGHRewardQueue::FDefeat Award{Event.Site, Event.MonsterId, Event.Encounter, Event.Serial, PlayerId,
+    FGHDeferredReward Award{Event.Site, Event.MonsterId, Event.Encounter, Event.Serial, PlayerId,
         bCredit ? Accepted : 0, Eligibility.bDrop ? Monster->TableId : 0, Seed, {}};
-    if (!Session.RewardQueue().CanQueue(Award)) return false;
     // 同来源前一笔失败时仍按本次击败的权重抽取，随后按原顺序补交，不另发序号。
-    if (Award.TableId) Award.Drawn = DrawDefeat(Award, Loot);
+    if (Award.TableId) Award.Drawn = DrawDefeat(Award, Loot).Get(FGHRewardDrop{});
     if (!Session.DeferReward(Award)) return false;
-    if ((!Award.TableId || Award.Drawn) && Settle(Session, Loot, Event.Site)) return true;
+    if ((!Award.TableId || Award.Drawn.DrawId) && Settle(Session, Loot, Event.Site)) return true;
     Session.ScheduleRewardRetry();
     return false;
 }
@@ -75,13 +72,9 @@ bool FGHQuestRewards::Settle(UGHPlayerSession& Session, const FGHLootCatalog& Lo
     const auto& Queue = Session.RewardQueue();
     while (const auto* Event = Queue.Next(Site))
     {
-        auto Drop = Event->Drawn;
-        if (Event->TableId && !Drop)
-        {
-            Drop = DrawDefeat(*Event, Loot);
-            if (!Drop) return false;
-        }
-        if (!Session.CommitReward(*Event, Drop)) return false;
+        TOptional<FGHRewardDrop> Redraw;
+        if (Event->TableId && !Event->Drawn.DrawId) Redraw = DrawDefeat(*Event, Loot);
+        if (!Session.CommitReward(*Event, Redraw)) return false;
         if (auto* Owner = Session.GetOwner()) Owner->ForceNetUpdate();
     }
     return true;

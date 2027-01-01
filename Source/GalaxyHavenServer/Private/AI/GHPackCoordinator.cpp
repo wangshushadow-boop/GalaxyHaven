@@ -11,11 +11,6 @@ namespace GH::AI
         constexpr double OrderSeconds = 1.;
         constexpr double ReservationSeconds = .3;
 
-        bool SameTarget(const FPlayerRef& A, const FPlayerRef& B)
-        {
-            return A.Pawn.HasSameIndexAndSerialNumber(B.Pawn) && A.Life == B.Life;
-        }
-
         bool SameMember(const FPackMember& A, const FPackMember& B)
         {
             return A.Beast.HasSameIndexAndSerialNumber(B.Beast) && A.Encounter == B.Encounter && A.Number == B.Number;
@@ -28,18 +23,18 @@ namespace GH::AI
                 Beast->Encounter() == Member.Encounter && Beast->Health() > 0 && Beast->Phase() != EGHWildPhase::Down;
         }
 
-        bool CanAssign(const FPackMember& Member, const FPlayerRef& Target)
+        bool CanAssign(const FPackMember& Member, const FGHActorIntent& Target)
         {
             if (!Member.bAvailable || !Alive(Member)) return false;
             const auto& Beast = *Member.Beast.Get();
             return !Beast.StaggerEnd() && (Beast.Phase() == EGHWildPhase::Roam ||
-                (Beast.Phase() == EGHWildPhase::Chase && Beast.FocusedOn(Target.Pawn.Get(), Target.Life)));
+                (Beast.Phase() == EGHWildPhase::Chase && Beast.TargetIntent() == Target));
         }
 
-        bool InWindup(const FPackMember& Member, const FPlayerRef& Target)
+        bool InWindup(const FPackMember& Member, const FGHActorIntent& Target)
         {
             return Alive(Member) && Member.Beast->Phase() == EGHWildPhase::Windup &&
-                Member.Beast->FocusedOn(Target.Pawn.Get(), Target.Life);
+                Member.Beast->TargetIntent() == Target;
         }
     }
 
@@ -67,15 +62,15 @@ namespace GH::AI
         return Members.FindByPredicate([Number](const FPackMember& Member) { return Member.Number == Number; });
     }
 
-    bool FPackCoordinator::IsCurrent(const FPlayerRef& Target) const
+    bool FPackCoordinator::IsCurrent(const FGHActorIntent& Target) const
     {
-        return Scene.IsValid() && Target.Resolve(Scene->GetWorld());
+        return Scene.IsValid() && ResolveCombatant(Target, Scene->GetWorld());
     }
 
     bool FPackCoordinator::IsCurrent(const FPackOrder& Order) const
     {
         const auto* Member = FindMember(Order.Member.Number);
-        return LastSeen && SameTarget(LastSeen->Target, Order.Target) && CurrentTime < Order.ExpiresAt &&
+        return LastSeen && LastSeen->Target == Order.Target && CurrentTime < Order.ExpiresAt &&
             Member && SameMember(*Member, Order.Member) && CanAssign(*Member, Order.Target);
     }
 
@@ -109,7 +104,7 @@ namespace GH::AI
             if (Previous->SeenAt > Seen.SeenAt || (Previous->SeenAt == Seen.SeenAt &&
                 Previous->Reporter.Number <= Seen.Reporter.Number)) return false;
         }
-        if (!LastSeen || !SameTarget(LastSeen->Target, Seen.Target)) Orders.Reset();
+        if (!LastSeen || LastSeen->Target != Seen.Target) Orders.Reset();
         LastSeen = Seen;
         return true;
     }
@@ -225,24 +220,24 @@ namespace GH::AI
             const auto* Member = FindMember(Permit.Member.Number);
             return Entry.bStarted || Now >= Permit.ExpiresAt || !Member || !SameMember(*Member, Permit.Member) ||
                 !Alive(*Member) || Member->Beast->StaggerEnd() || Member->Beast->Phase() != EGHWildPhase::Chase ||
-                !Member->Beast->FocusedOn(Permit.Target.Pawn.Get(), Permit.Target.Life);
+                Member->Beast->TargetIntent() != Permit.Target;
         });
     }
 
-    TOptional<FAttackPermit> FPackCoordinator::TryReserveAttack(const AGHWildBeast& Beast, FPlayerRef Target,
+    TOptional<FAttackPermit> FPackCoordinator::TryReserveAttack(const AGHWildBeast& Beast, FGHActorIntent Target,
         uint64 OrderId, double Now)
     {
         const auto* Member = FindMember(Beast.GetNumber());
         // 成员快照早于本步的身体更新。击退结束后，个体已复核落点、距离与视线，可立即申请名额。
         if (!Member || Member->Beast.Get() != &Beast || !Alive(*Member) || Beast.StaggerEnd() ||
-            Beast.Phase() != EGHWildPhase::Chase || !IsCurrent(Target) || !Beast.FocusedOn(Target.Pawn.Get(), Target.Life) ||
+            Beast.Phase() != EGHWildPhase::Chase || !IsCurrent(Target) || Beast.TargetIntent() != Target ||
             LastSerial == MAX_uint64) return {};
         CurrentTime = Now;
         const auto* Order = OrderFor(Beast);
         if (OrderId != (Order ? Order->OrderId : 0)) return {};
         PrunePermits(Now);
         for (const auto& Entry : Reservations)
-            if (SameMember(Entry.Permit.Member, *Member) || SameTarget(Entry.Permit.Target, Target)) return {};
+            if (SameMember(Entry.Permit.Member, *Member) || Entry.Permit.Target == Target) return {};
         // 编组重建时，已有预警可能早于这次编组的许可记录。
         for (const auto& Other : Members)
             if (InWindup(Other, Target)) return {};
@@ -257,7 +252,7 @@ namespace GH::AI
         {
             const auto& Held = Entry.Permit;
             return Held.Serial == Permit.Serial && Held.OrderId == Permit.OrderId &&
-                SameMember(Held.Member, Permit.Member) && SameTarget(Held.Target, Permit.Target) &&
+                SameMember(Held.Member, Permit.Member) && Held.Target == Permit.Target &&
                 !(IsCurrent(Held.Target) && InWindup(Held.Member, Held.Target));
         }) != 0;
     }

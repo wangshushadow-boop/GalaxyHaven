@@ -72,8 +72,10 @@ public:
     UGHJourney();
     virtual void InitializeComponent() override;
     const FGHJournal& State() const { return Session->State(); }
-    // 业务版本随连接保留。等待与提示只属于当前角色这次接管、这条生命发出的最后一笔请求。
+    void ResetClientRequests();
+    // 保留连接上最后的业务记录。换绑后不再等旧版本复制，也不显示旧操作的反馈。
     const FGHReceipt& Last() const { return Reply; }
+    const FGHReceipt* LastInSession() const { return Reply.Id > DiscardThrough ? &Reply : nullptr; }
     bool AwaitingReceipt() const { return Sent.Id > Reply.Id && IsCurrentRequest(); }
     const FGHReceipt* Feedback() const
     {
@@ -99,11 +101,12 @@ public:
 private:
     friend class FGHJourneyService;
     void PublishWorkReceipt(int32 Id, EGHResult Result);
-    bool IsCurrentRequest() const { return Sent.Id && Sent.Motion.Resolve(GetOwner()); }
+    bool IsCurrentRequest() const { return Sent.Id > DiscardThrough && Sent.Motion.Resolve(GetOwner()); }
     int32 Submit(FGHJourneyRequest Request, int32 PressId = 0, AActor* Target = nullptr);
     UPROPERTY(Transient) TObjectPtr<UGHPlayerSession> Session;
     FGHReceipt Reply;
     FGHJourneyRequest Sent;
+    int32 DiscardThrough = 0;
     FGHJourneyRequest PendingWork;
     uint32 Binding = 0;
     void Respond(const FGHJourneyRequest& Request, TOptional<EGHResult> Result);

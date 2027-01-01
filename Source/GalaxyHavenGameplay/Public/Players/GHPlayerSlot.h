@@ -14,7 +14,7 @@ struct FGHPlanetHold
 {
     FGHLocalInventory Inventory;
     FGHLocalProduction Jobs;
-    FGHRewardQueue Receipts;
+    FGHDefeatReceipts Receipts;
 
     void Exchange(FGHOfflinePlayer& Data);
 };

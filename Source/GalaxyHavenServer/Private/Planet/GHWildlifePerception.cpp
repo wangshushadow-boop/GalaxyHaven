@@ -58,12 +58,11 @@ bool UGHWildlife::PrepareStep(const FWalker& Walker, TConstArrayView<AGHPlanetCh
     return bReady;
 }
 
-AGHPlanetCharacter* GH::AI::FPlayerRef::Resolve(const UWorld* World) const
+AGHPlanetCharacter* GH::AI::ResolveCombatant(const FGHActorIntent& Target, const UWorld* World)
 {
-    auto* Player = Pawn.Get();
-    return Player && Player->GetWorld() == World && Player->IsCombatant() &&
-        Player->Health() > 0 && Player->Actions().Life() == Life &&
-        !GH::Planet::Protected(*World, Player->GetActorLocation()) ? Player : nullptr;
+    auto* Fighter = Target.Current();
+    return Fighter && Fighter->GetWorld() == World && Fighter->IsCombatant() && Fighter->Health() > 0 &&
+        !GH::Planet::Protected(*World, Fighter->GetActorLocation()) ? Fighter : nullptr;
 }
 
 // 在巢心时，玩家到野兽和到巢心的距离相同。领地外仍只能在撕咬距离内发现玩家。
@@ -95,8 +94,8 @@ bool UGHWildlife::KeepTarget(FStepContext& Frame)
     FWildCostTimer Sense(Cost, &FWildCostStep::Sense);
     auto& Beast = Frame.Beast;
     auto& In = Frame.Observation;
-    In.Focus = {Beast.Target(), Beast.FocusLife};
-    auto* Target = In.Focus.Resolve(GetWorld());
+    In.Focus = Beast.TargetIntent();
+    auto* Target = GH::AI::ResolveCombatant(In.Focus, GetWorld());
     Frame.bProvoked = Frame.Now < Beast.ProvokedUntil;
     Frame.LoseRange = TrackingRange(GetWorld(), Frame.bProvoked);
 
@@ -127,7 +126,7 @@ void UGHWildlife::Observe(FStepContext& Frame) const
         const double Detection = Frame.Walker.Choice == EGHWildChoice::Withdraw
             ? Frame.BiteRange : GH::Debug::Read(GetWorld(), EGHParam::WildDetection);
         if (auto* Seen = Frame.FindVisible(Detection))
-            In.Seen = GH::AI::FPlayerRef{Seen, Seen->Actions().Life()};
+            In.Seen = FGHActorIntent(*Seen);
         else if (In.Phase == Phase::Return) In.bAtHome = GH::AI::AtHome(Frame.FromHome);
         else In.bOutsidePatrol = Frame.FromHome > GH::Debug::Read(GetWorld(), EGHParam::WildPatrol);
         return;

@@ -182,7 +182,7 @@ bool FGHSurfacePathTest::RunTest(const FString&)
             FVector::Dist(Beast->GetActorLocation(), Walker.Home) < 160.);
         Beast->SetActorLocationAndRotation(Query.StartCm, FRotator::ZeroRotator);
         Beast->SetPhase(EGHWildPhase::Chase, Player);
-        Query.Stamp.Target = FPlayerRef{Player, Player->Actions().Life()};
+        Query.Stamp.Target = FGHActorIntent(*Player);
         auto Attack = Query;
         Attack.Goal = {EWildGoal::Bite, Player->GetActorLocation(), 220.};
         auto* Fence = Box({390,0,0}, {10,50,140});
@@ -224,6 +224,10 @@ bool FGHSurfacePathTest::RunTest(const FString&)
         auto Pursuit = FindRoute(Query);
         if (!TestTrue(TEXT("追击路线携带目标生命"), Pursuit.Status == EPathStatus::Found && Pursuit.Stamp.Target))
             return false;
+        ++Pursuit.Stamp.Target->Control;
+        TestTrue(TEXT("同一生命的旧控制期路径失效"),
+            CheckPathStamp(Pursuit.Stamp) == EPathReject::Target && Stale(Pursuit));
+        --Pursuit.Stamp.Target->Control;
         ++Pursuit.Stamp.Target->Life;
         TestTrue(TEXT("目标换代前的路线不再推进"),
             CheckPathStamp(Pursuit.Stamp) == EPathReject::Target && Stale(Pursuit));

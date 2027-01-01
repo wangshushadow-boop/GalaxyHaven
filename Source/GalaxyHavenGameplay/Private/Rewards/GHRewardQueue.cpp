@@ -1,6 +1,5 @@
 #include "Rewards/GHRewardQueue.h"
 #include "Inventory/GHInventoryComponent.h"
-#include "Combat/GHMonsterDefinition.h"
 #include "Engine/World.h"
 #include "Players/GHPlayerSession.h"
 #include "Quest/GHQuestPlans.h"
@@ -23,11 +22,9 @@ EGHResult GH::Rewards::PlanLoot(const FGHLootSummary& Summary, FGHInventorySnaps
     return Result;
 }
 
-const FGHRewardQueue::FDefeat* FGHRewardQueue::Next(EGHMonsterSite Site) const
+const FGHDeferredReward* FGHRewardQueue::Next(EGHMonsterSite Site) const
 {
-    if (Site != EGHMonsterSite::Camp && Site != EGHMonsterSite::Field) return nullptr;
-    const auto& Pending = Site == EGHMonsterSite::Camp ? Camp : Field;
-    return Pending.IsEmpty() ? nullptr : &Pending[0];
+    return Pending.FindByPredicate([Site](const auto& Event){ return Event.Site == Site; });
 }
 
 void UGHPlayerSession::ScheduleRewardRetry()
@@ -41,35 +38,50 @@ void UGHPlayerSession::ScheduleRewardRetry()
     }), 1.f, false);
 }
 
-bool FGHRewardQueue::CanQueue(const FDefeat& Event) const
+bool FGHDeferredReward::Valid(int32 QuestCount) const
 {
-    if ((Event.Site != EGHMonsterSite::Camp && Event.Site != EGHMonsterSite::Field) ||
-        Event.Encounter <= 0 || Event.MonsterId <= 0 || Event.PlayerId < 0 ||
-        (Event.Site == EGHMonsterSite::Camp && Event.Encounter != Event.Serial) ||
-        Event.TableId < 0 || Event.Accepted < 0 || (!Event.TableId && !Event.Accepted)) return false;
-    const bool bCamp = Event.Site == EGHMonsterSite::Camp;
-    const auto& Pending = bCamp ? Camp : Field;
-    const int32 Last = bCamp ? LastCampDefeat : LastFieldDefeat;
-    return Event.Serial > (Pending.IsEmpty() ? Last : Pending.Last().Serial);
+    if ((Site != EGHMonsterSite::Camp && Site != EGHMonsterSite::Field) ||
+        Encounter <= 0 || Serial <= 0 || MonsterId <= 0 || PlayerId < 0 ||
+        (Site == EGHMonsterSite::Camp && Encounter != Serial) || Accepted < 0 || Accepted > QuestCount ||
+        TableId < 0 || (!TableId && !Accepted)) return false;
+    if (!Drawn.DrawId) return !Drawn.TableId && !Drawn.TableVersion && !Drawn.Amount && Drawn.HomeId.IsEmpty();
+    return Drawn.ValidSource() && Drawn.TableId == TableId && Drawn.Amount > 0 &&
+        Drawn.Material >= 0 && Drawn.Material < GH::Inventory::MaterialCount() &&
+        Drawn.DrawId == DrawId();
 }
 
-bool UGHPlayerSession::DeferReward(const FGHRewardQueue::FDefeat& Event)
+bool FGHDefeatReceipts::Accept(EGHMonsterSite Site, int32 Serial)
 {
-    // 日志永久耗尽后，重试已不可能提交。不能继续积压新事件。
-    if (!IsBound() || Journal.Revision == MAX_int32 || !Rewards.CanQueue(Event)) return false;
-    auto& Pending = Event.Site == EGHMonsterSite::Camp ? Rewards.Camp : Rewards.Field;
-    Pending.Add(Event);
+    if (Site != EGHMonsterSite::Camp && Site != EGHMonsterSite::Field) return false;
+    int32& Last = Site == EGHMonsterSite::Camp ? Camp : Field;
+    if (Serial <= Last) return false;
+    Last = Serial;
     return true;
 }
 
-bool UGHPlayerSession::CommitReward(const FGHRewardQueue::FDefeat& Event, const TOptional<FGHRewardDrop>& Drop)
+bool UGHPlayerSession::DeferReward(const FGHDeferredReward& Event)
 {
-    if (!IsBound() || Rewards.Next(Event.Site) != &Event ||
-        (Event.TableId > 0) != Drop.IsSet() || (Drop && Drop->TableId != Event.TableId)) return false;
-    auto& Pending = Event.Site == EGHMonsterSite::Camp ? Rewards.Camp : Rewards.Field;
+    if (!IsBound() || Journal.Revision == MAX_int32 || !Event.Valid(Journal.Quest.Entries.Num()) ||
+        !Rewards.Receipts.Accept(Event.Site, Event.Serial)) return false;
+    Rewards.Pending.Add(Event);
+    Rewards.bDirty = true;
+    return true;
+}
+
+bool UGHPlayerSession::CommitReward(const FGHDeferredReward& Event, const TOptional<FGHRewardDrop>& Redraw)
+{
+    if (!IsBound() || Rewards.Next(Event.Site) != &Event) return false;
+    const int32 Index = int32(&Event - Rewards.Pending.GetData());
     // 补抽成功后即锁定结果。即便本帧日志无法提交，也不会按后续权重重抽。
-    if (Drop && !Event.Drawn) Pending[0].Drawn = Drop;
-    if (!Rewards.CanGrant(Event.Site, Event.Serial, Drop.IsSet(), Journal.Loot)) return false;
+    if (Event.TableId && !Event.Drawn.DrawId)
+    {
+        if (!Redraw || Redraw->TableId != Event.TableId || Redraw->DrawId != Event.DrawId()) return false;
+        Rewards.Pending[Index].Drawn = *Redraw;
+        Rewards.bDirty = true;
+    }
+    const auto* Drop = Event.Drawn.DrawId ? &Event.Drawn : nullptr;
+    if (Rewards.Drops.Num() - Rewards.HeadIndex != Journal.Loot.Pending ||
+        (Drop && Journal.Loot.Pending == MAX_int32)) return false;
     const auto Kind = GH::Quests::KindForSite(Event.Site);
     const int32 QuestId = Journal.Quest.MatchingDefeat(Kind, Event.MonsterId, Event.Accepted);
     // 命中时已接的所有匹配委托一起推进，只发布一次版本。多余助攻只封存序号。
@@ -82,36 +94,26 @@ bool UGHPlayerSession::CommitReward(const FGHRewardQueue::FDefeat& Event, const 
     }
     else if (Drop && !Journal.CanAdvance()) return false;
     const bool bNewHead = Drop && !Journal.Loot.Pending;
-    Rewards.Grant(Event.Site, Event.Serial, Drop, Journal.Loot);
+    if (Drop) Rewards.AddDrop(*Drop, Journal.Loot);
     if (Drop || QuestId) ++Journal.Revision;
     if (bNewHead) Journal.LootChanged = Journal.Revision;
     if (QuestId) Journal.QuestChanged = Journal.Revision;
     UE_LOG(LogTemp, Display, TEXT("Quest defeat player=%d encounter=%d monster=%d table=%d version=%d quest=%d progress=%d pending=%d serial=%d drop=%d credit=%d"),
         Event.PlayerId, Event.Encounter, Event.MonsterId, Drop ? Drop->TableId : 0, Drop ? Drop->TableVersion : 0,
-        QuestId, Journal.Quest.Get(QuestId).Progress, Journal.Loot.Pending, Event.Serial, int32(Drop.IsSet()), int32(QuestId != 0));
-    Pending.RemoveAt(0, 1, EAllowShrinking::No);
+        QuestId, Journal.Quest.Get(QuestId).Progress, Journal.Loot.Pending, Event.Serial, int32(Drop != nullptr), int32(QuestId != 0));
+    Rewards.Pending.RemoveAt(Index, 1, EAllowShrinking::No);
+    Rewards.bDirty = true;
     return true;
 }
 
-bool FGHRewardQueue::CanGrant(EGHMonsterSite Site, int32 Serial, bool bDrop, const FGHLootSummary& Summary) const
+void FGHRewardQueue::AddDrop(const FGHRewardDrop& Drop, FGHLootSummary& Summary)
 {
-    if (Drops.Num() - HeadIndex != Summary.Pending || (bDrop && Summary.Pending == MAX_int32)) return false;
-    return (Site == EGHMonsterSite::Camp && Serial > LastCampDefeat) ||
-        (Site == EGHMonsterSite::Field && Serial > LastFieldDefeat);
-}
-
-void FGHRewardQueue::Grant(EGHMonsterSite Site, int32 Serial, const TOptional<FGHRewardDrop>& Drop, FGHLootSummary& Summary)
-{
-    check(CanGrant(Site, Serial, Drop.IsSet(), Summary));
-    // 同一来源同步按序结算。只获得进度的助攻也要占用序号，防止重放时补发掉落。
-    (Site == EGHMonsterSite::Field ? LastFieldDefeat : LastCampDefeat) = Serial;
-    if (!Drop) return;
     if (Drops.Num() == MAX_int32)
     {
         Drops.RemoveAt(0, HeadIndex, EAllowShrinking::No);
         HeadIndex = 0;
     }
-    Drops.Add(*Drop);
+    Drops.Add(Drop);
     Refresh(Summary);
 }
 

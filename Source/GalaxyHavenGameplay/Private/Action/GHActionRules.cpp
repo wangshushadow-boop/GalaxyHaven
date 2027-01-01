@@ -41,7 +41,6 @@ namespace GH::Actions
         const UWorld* World = Pawn.GetWorld();
         FGHPressRules Rules;
         if (!Rules.Melee.Read(World, Pack::EEntry(Pawn.Hands().HeldEntry()))) return Rules;
-        Rules.Life = Pawn.Actions().Life();
         // 正式运行也读取同一份参数表的默认值。按压期间沿用本次快照。
         const auto* Store = World ? World->GetSubsystem<UGHDebugTuning>() : nullptr;
         const auto V = [&](P Id){ return int32(Store ? Store->Get(Id) : Debug::Read(nullptr, Id)); };
@@ -218,7 +217,7 @@ bool UGHActions::CapturePress(FGHActionFrame& Frame, const AGHPlanetCharacter& P
     Frame.PressId = Id;
     Frame.PressedMs = Time;
     PressRules = GH::Actions::ReadPress(Pawn);
-    if (!PressRules.Life) return false;
+    if (!PressRules.Melee.Shape.Matches(Pawn)) return false;
     Frame.Timing = PressRules.Timing;
     return true;
 }
