@@ -20,7 +20,8 @@ namespace GH::Building
     // 传 Total 的界面预览同时计数，越界回首项。服务端严格使用请求序号。
     EPlacement SelectJoint(TConstArrayView<FPiece> Parts, const FPiece& Upper, int32 Index,
         int32& LowerId, FVector* Marker, TArray<FGHBrokenFace>* Cut = nullptr, int32* Total = nullptr);
-    EPlacement TraceHandTool(const AGHPlanetCharacter& Pawn, FVector Eye, FVector Aim, FHitResult& Hit);
+    EPlacement TraceHandTool(const AGHPlanetCharacter& Pawn, FVector Eye, FVector Aim, FHitResult& Hit,
+        bool bCommit = false);
     EPlacement PlacementFromTrace(GH::Interaction::ESiteResult Result);
     // 单盒选面和多件选目标共用排序。Point 在构件盒局部坐标中。
     struct FStockEdge

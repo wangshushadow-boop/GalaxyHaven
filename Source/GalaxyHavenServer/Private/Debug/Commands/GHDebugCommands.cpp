@@ -41,7 +41,7 @@ namespace
         const auto Aim = (Pieces[Index].Pose().GetLocation()-Eye).GetSafeNormal();
         FPiece Plan;
         FGHBuildRequest Request;
-        if (Pawn.Construction().PreviewDismantle(Eye,Aim,Plan,Request) != EPlacement::Ready || Plan.Id != Id || Plan.GroupId)
+        if (Pawn.Construction().PreviewDismantle(Eye,Aim,Plan,Request,true) != EPlacement::Ready || Plan.Id != Id || Plan.GroupId)
             return Result(TEXT("Invalid"),TEXT("请靠近目标构件并确保无遮挡"));
         // 最终提交仍走普通施工请求和碰撞、设施校验。
         if (!CanRemoveWithoutCollapse(Pieces,Index,LoadRules(*Pawn.GetWorld())))

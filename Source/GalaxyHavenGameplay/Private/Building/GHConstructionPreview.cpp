@@ -33,16 +33,16 @@ namespace GH::Building::Construction
 {
     // 拖建逐格核对实际位置。跨接的两端都在施工球内时，中间各段也必然在球内。
     static EPlacement CheckWorld(const AGHPlanetCharacter& Pawn, const TArray<FPiece>& Parts,
-        const FGHBuildTuning& Settings, FPiece& Part, FText& OccupiedHint)
+        const FGHBuildTuning& Settings, FPiece& Part, FText& OccupiedHint, bool bCommit)
     {
         const auto& World = *Pawn.GetWorld();
         return Validation::CheckSpace(World,Parts,Part,Settings,{},
-            !Pawn.HasAuthority() && OccupiedHint.IsEmpty() ? &OccupiedHint : nullptr);
+            !bCommit && OccupiedHint.IsEmpty() ? &OccupiedHint : nullptr);
     }
 
     // 按同一射线平面求线、面、体三种手势的局部格数。数量限额在展开前验证。
     EPlacement Repeat(const AGHPlanetCharacter& Pawn, const TArray<FPiece>& Parts, const FPiece& Origin,
-        const FGHInventorySnapshot& Bag, FGHBuildRequest& R, FConstructionPlan& Plan)
+        const FGHInventorySnapshot& Bag, FGHBuildRequest& R, FConstructionPlan& Plan, bool bCommit)
     {
         const int32 NormalAxis = Origin.GuideAxis == INDEX_NONE ? 2 : Origin.GuideAxis;
         const auto Area = Pawn.Construction().GetBuildArea();
@@ -77,7 +77,7 @@ namespace GH::Building::Construction
                 return EPlacement::Limit;
             // 每个格只生成一次，同批查重和接点在整批展开后统一计算。
             const auto Status = Area.Contains(Part.Pose().GetLocation()) ?
-                CheckWorld(Pawn,Parts,Settings,Part,Plan.OccupiedHint) : EPlacement::TooFar;
+                CheckWorld(Pawn,Parts,Settings,Part,Plan.OccupiedHint,bCommit) : EPlacement::TooFar;
             // 缺块不能按占用跳格，否则相同一笔拖建会随加载顺序改变。
             if (Status == EPlacement::Pending) return Status;
             if (Status != EPlacement::Ready)
@@ -91,7 +91,7 @@ namespace GH::Building::Construction
             {
                 Plan.Shortage = Plane.Num()-Plan.Added.Num()-Plan.SkippedCount;
                 Failure = EPlacement::Shortage;
-                if (Pawn.HasAuthority()) return Plan.Added.IsEmpty() ? Failure : EPlacement::Ready;
+                if (bCommit) return Plan.Added.IsEmpty() ? Failure : EPlacement::Ready;
                 Plan.Skipped.Add(Part);
                 continue;
             }
@@ -237,7 +237,7 @@ EPlacement UGHConstructionComponent::PreviewSpanPoint(FVector Eye, FVector Aim, 
 }
 
 EPlacement UGHConstructionComponent::PreviewStock(const FGHBuildRequest& Intent,FConstructionPlan& Plan,
-    FGHBuildRequest& R,FText* Hint,FGHStockPayment* Payment,const FQuat* Heading) const
+    FGHBuildRequest& R,FText* Hint,FGHStockPayment* Payment,const FQuat* Heading,bool bCommit) const
 {
     Plan = {};
     if (Hint) *Hint = FText::GetEmpty();
@@ -258,7 +258,7 @@ EPlacement UGHConstructionComponent::PreviewStock(const FGHBuildRequest& Intent,
     if (Intent.IsRemoval() || Intent.Action == EGHBuildAction::Shorten)
     {
         FPiece Part;
-        auto Status = PreviewDismantle(Intent.Eye,Intent.Aim,Part,R);
+        auto Status = PreviewDismantle(Intent.Eye,Intent.Aim,Part,R,bCommit);
         if (Status == EPlacement::TooFar && Part.Kind == EPart::Module && !Part.GroupId)
             Plan.Skipped.Add(MoveTemp(Part));
         if (Status != EPlacement::Ready) return Status;
@@ -339,9 +339,9 @@ EPlacement UGHConstructionComponent::PreviewStock(const FGHBuildRequest& Intent,
 
     FHitResult Hit;
     R.SnapTargets.X = Intent.SnapTargets.X;
-    const auto Ray = TracePlacement(Intent.Eye,Intent.Aim,Hit,&R.SnapTargets.X);
+    const auto Ray = TracePlacement(Intent.Eye,Intent.Aim,Hit,&R.SnapTargets.X,bCommit);
     // 相机命中但超距时，客户端仍计算红框。服务端直接拒绝。
-    if (Ray != EPlacement::Ready && (!Hit.bBlockingHit || Pawn.HasAuthority() || bSpan)) return Ray;
+    if (Ray != EPlacement::Ready && (!Hit.bBlockingHit || bCommit || bSpan)) return Ray;
     auto Status = Ray;
     R.Eye = Intent.Eye;
     R.Aim = Intent.Aim;
@@ -364,14 +364,14 @@ EPlacement UGHConstructionComponent::PreviewStock(const FGHBuildRequest& Intent,
     {
         FHitResult End;
         R.SnapTargets.Y = Intent.SnapTargets.Y;
-        Status = TracePlacement(R.Drag.Eye,R.Drag.Aim,End,&R.SnapTargets.Y);
+        Status = TracePlacement(R.Drag.Eye,R.Drag.Aim,End,&R.SnapTargets.Y,bCommit);
         if (Status != EPlacement::Ready) return Status;
         const auto Area = GetBuildArea();
         Status = Construction::Span(Parts,Bag,R,Hit,End,Plan,State->Planet().Structures().Grid(),&Area);
         if (Status != EPlacement::Ready) return Status;
         for (auto& Part : Plan.Added)
         {
-            Status = Construction::CheckWorld(Pawn,Parts,Settings,Part,Plan.OccupiedHint);
+            Status = Construction::CheckWorld(Pawn,Parts,Settings,Part,Plan.OccupiedHint,bCommit);
             if (Status != EPlacement::Ready)
             {
                 Plan.Problem = Part.Id;
@@ -388,7 +388,7 @@ EPlacement UGHConstructionComponent::PreviewStock(const FGHBuildRequest& Intent,
                 return EPlacement::Invalid;
             if (bMissingStock)
             {
-                if (Pawn.HasAuthority()) return EPlacement::Shortage;
+                if (bCommit) return EPlacement::Shortage;
                 // 自动选料缺货时只借用能容纳目标长度的几何规格。
                 Spec.Shape = Module::Catalog().Last().Shape;
             }
@@ -397,14 +397,14 @@ EPlacement UGHConstructionComponent::PreviewStock(const FGHBuildRequest& Intent,
         }
         FPiece Origin;
         const auto Prerequisite = Ray != EPlacement::Ready ? Ray : bMissingStock ? EPlacement::Shortage : EPlacement::Ready;
-        Status = Module::Preview(Pawn,Parts,Hit,Spec,Origin,R,Prerequisite,State->Planet().Structures().Grid(),Plan,Heading);
+        Status = Module::Preview(Pawn,Parts,Hit,Spec,Origin,R,Prerequisite,State->Planet().Structures().Grid(),Plan,Heading,bCommit);
         if (Prerequisite != EPlacement::Ready) Status = Prerequisite;
         if (R.Pattern != EGHBuildPattern::One && Origin.FloorId &&
             (Status == EPlacement::Ready || Status == EPlacement::Occupied))
         {
             // 拖建可以跳过起点，不能用起点的占用提示覆盖整批的拒绝原因。
             Plan.OccupiedHint = FText::GetEmpty();
-            Status = Construction::Repeat(Pawn,Parts,Origin,Bag,R,Plan);
+            Status = Construction::Repeat(Pawn,Parts,Origin,Bag,R,Plan,bCommit);
         }
         if (Status == EPlacement::Occupied && Hint) *Hint = Plan.OccupiedHint;
 
@@ -412,7 +412,7 @@ EPlacement UGHConstructionComponent::PreviewStock(const FGHBuildRequest& Intent,
         if (Status != EPlacement::Ready && Plan.Added.IsEmpty() && Plan.Skipped.IsEmpty())
         {
             // 钻损的方材可能没有可吸附点，仍按准星位置显示不可放置的方材。
-            if (!Origin.FloorId && R.TargetId > 0 && !Pawn.HasAuthority())
+            if (!Origin.FloorId && R.TargetId > 0 && !bCommit)
             {
                 const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent());
                 if (Box && Parts.IsValidIndex(Box->PieceIndex))

@@ -91,7 +91,8 @@ void UGHBlueprintComponent::Accept(int32 Serial,const TArray<uint8>& Bytes)
 
 EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bool bMirror,
     FConstructionPlan& Out,FGHBuildRequest& R,FGHDragRay Drag,FGHGrip Grip,
-    FQuat Twist,EGHBuildPattern Pattern,int32 Layers,int32 PreviousTarget,FGHStockPayment* Payment,const FQuat* Heading) const
+    FQuat Twist,EGHBuildPattern Pattern,int32 Layers,int32 PreviousTarget,FGHStockPayment* Payment,const FQuat* Heading,
+    bool bCommit) const
 {
     Out = {};
     R = {};
@@ -141,8 +142,8 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
     FHitResult Hit;
     // 接点由射线校验，展开后的构件由 PlanBlueprint 检查范围、碰撞和支撑。
     R.SnapTargets.X = PreviousTarget;
-    const auto Ray = Pawn->Construction().TracePlacement(Eye,Aim,Hit,&R.SnapTargets.X);
-    if (Ray!=EPlacement::Ready && (!Hit.bBlockingHit || PC->HasAuthority())) return Ray;
+    const auto Ray = Pawn->Construction().TracePlacement(Eye,Aim,Hit,&R.SnapTargets.X,bCommit);
+    if (Ray!=EPlacement::Ready && (!Hit.bBlockingHit || bCommit)) return Ray;
     R.Eye=Eye;
     R.Aim=Aim;
     R.Drag=Drag;
@@ -160,7 +161,7 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
     auto PlacementResult = Blueprint::FitAssembly(Parts,Hit,Current,R,Anchor,Fitted,Seats,Grid,Heading);
     if (PlacementResult!=EPlacement::Ready)
     {
-        if (!PC->HasAuthority() && R.TargetId && PlacementResult==EPlacement::NeedSupport)
+        if (!bCommit && R.TargetId && PlacementResult==EPlacement::NeedSupport)
         {
             // 命中钻损表面但找不到吸附点，保留当前朝向的红色组合。
             const FTransform Frame(Anchor.Floor.GetRotation(),Hit.ImpactPoint);
@@ -179,7 +180,7 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
         if (!Area.Contains(Pick.Match.Point)) return EPlacement::TooFar;
         Anchor.Floor = Pick.Floor;
         Current.Shift = Pick.Offset;
-        return PlanBlueprint(*GetWorld(),Parts,Current,Anchor,Trial,Grid);
+        return PlanBlueprint(*GetWorld(),Parts,Current,Anchor,Trial,Grid,nullptr,bCommit);
     });
     if (!Seats.Items.IsValidIndex(R.Grip.Seat)) return EPlacement::Stale;
     const auto& Chosen = Seats.Items[R.Grip.Seat];
@@ -236,7 +237,7 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
         {
             Failure = EPlacement::TooFar;
             Out.RecordSkip(Failure);
-            if (!PC->HasAuthority()) ShowRejected(Offset);
+            if (!bCommit) ShowRejected(Offset);
             continue;
         }
         FConstructionPlan Unit;
@@ -254,7 +255,7 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
         else Seat.Floor.SetLocation(Anchor.Floor.TransformPosition(Offset));
         if (bDrag)
             PlacementResult = PlanBlueprint(*GetWorld(),Parts,Current,Seat,Unit,Grid,
-                Out.Added.IsEmpty() ? nullptr : &Accepted);
+                Out.Added.IsEmpty() ? nullptr : &Accepted,bCommit);
         else
         {
             Unit = MoveTemp(First);
@@ -268,7 +269,7 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
             Out.SetGrip(Match,R);
             Out.Problem = Unit.Problem;
             Out.RecordSkip(PlacementResult,Plane.Num());
-            if (PC->IsLocalController())
+            if (!bCommit)
                 for (int32 J=0; J<Plane.Num(); ++J) ShowRejected(Plane.Offset(J));
             return PlacementResult;
         }
@@ -286,7 +287,7 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
         if (!Quote.Plan(Remaining,Unit.Added,Out.Cost))
         {
             Out.Shortage=Plane.Num()-I;
-            if (!PC->HasAuthority())
+            if (!bCommit)
                 for (int32 J=I; J<Plane.Num(); ++J) ShowRejected(Plane.Offset(J));
             Failure=EPlacement::Shortage;
             break;

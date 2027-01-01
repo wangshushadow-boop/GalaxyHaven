@@ -23,22 +23,24 @@ public:
     void SetBuildMode(bool bActive);
     void ResetSession(bool bSameOwner);
     GH::Interaction::FSiteArea GetBuildArea() const;
-    GH::Building::EPlacement TracePlacement(FVector Eye, FVector Aim, FHitResult& Hit, int32* SnapTarget = nullptr) const;
+    GH::Building::EPlacement TracePlacement(FVector Eye, FVector Aim, FHitResult& Hit, int32* SnapTarget = nullptr,
+        bool bCommit = false) const;
     GH::Building::EPlacement PreviewSpanPoint(FVector Eye, FVector Aim, FGHBuildRequest& Anchor,
         int32 PreviousTarget = 0) const;
     GH::Building::EPlacement PreviewStock(const FGHBuildRequest& Intent, GH::Building::FConstructionPlan& Plan,
         FGHBuildRequest& Actual, FText* Hint = nullptr, FGHStockPayment* Payment = nullptr,
-        const FQuat* Heading = nullptr) const;
+        const FQuat* Heading = nullptr, bool bCommit = false) const;
     GH::Building::EPlacement PreviewDismantle(FVector Eye, FVector Aim, GH::Building::FPiece& Plan,
-        FGHBuildRequest& Request) const;
+        FGHBuildRequest& Request, bool bCommit = false) const;
     GH::Building::EPlacement PreviewJoint(FVector Eye, FVector Aim, int32 JointIndex,
-        GH::Building::FPiece& Plan, FGHBuildRequest& Request, FVector* Marker = nullptr, int32* Total = nullptr) const;
+        GH::Building::FPiece& Plan, FGHBuildRequest& Request, FVector* Marker = nullptr, int32* Total = nullptr,
+        bool bCommit = false) const;
     GH::Building::EPlacement PreviewBlast(FVector Eye, FVector Aim, GH::Building::FPiece& Plan,
-        FGHBuildRequest& Request, TArray<int32>* Targets = nullptr) const;
+        FGHBuildRequest& Request, TArray<int32>* Targets = nullptr, bool bCommit = false) const;
     // 预览返回现场构件。传入结算单时，修复返回修好的构件，试射只需命中下标。
     GH::Building::EPlacement PreviewBlock(FVector Eye, FVector Aim, GH::Building::Block::ETool Tool,
         GH::Building::FPiece& Plan, FGHBuildRequest& Request, FGHStockPayment* Payment = nullptr,
-        int32* TargetIndex = nullptr) const;
+        int32* TargetIndex = nullptr, bool bCommit = false) const;
 
     int32 SubmitWinchControl(EGHBuildAction Action);
     int32 SubmitBuild(const FGHBuildRequest& Request);
@@ -67,7 +69,7 @@ private:
     friend class FGHHomeSceneTest;
     friend class FGHBuildAuthority;
     GH::Building::EPlacement PreviewTarget(FVector Eye, FVector Aim, GH::Building::FPiece& Plan,
-        FGHBuildRequest& Request, EGHBuildAction Action) const;
+        FGHBuildRequest& Request, EGHBuildAction Action, bool bCommit) const;
     double NextBlockShot = 0;
 
     UFUNCTION(Client, Reliable)

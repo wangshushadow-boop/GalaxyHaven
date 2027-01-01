@@ -20,7 +20,7 @@ public:
     const FGHWinchState& State() const { return Winch; }
     int32 GetPoints(FVector& A, FVector& B) const;
     GH::Building::EPlacement Preview(FVector Eye, FVector Aim, FGHBuildRequest& Request,
-        FGHWinchPoint* Point = nullptr, double* Length = nullptr) const;
+        FGHWinchPoint* Point = nullptr, double* Length = nullptr, bool bCommit = false) const;
     void Release(const TCHAR* Reason);
 
 private:

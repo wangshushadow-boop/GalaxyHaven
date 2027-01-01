@@ -86,7 +86,7 @@ int32 UGHWinchComponent::GetPoints(FVector& A, FVector& B) const
 }
 
 EPlacement UGHWinchComponent::Preview(FVector Eye, FVector Aim, FGHBuildRequest& Request,
-    FGHWinchPoint* Point, double* Length) const
+    FGHWinchPoint* Point, double* Length, bool bCommit) const
 {
     Request = {};
     if (Winch.B.Id) return EPlacement::Occupied;
@@ -96,7 +96,7 @@ EPlacement UGHWinchComponent::Preview(FVector Eye, FVector Aim, FGHBuildRequest&
         return EPlacement::Stale;
     FHitResult Hit;
     const auto* Pawn = CastChecked<AGHPlanetCharacter>(GetOwner());
-    const auto Ray = TraceHandTool(*Pawn, Eye, Aim, Hit);
+    const auto Ray = TraceHandTool(*Pawn, Eye, Aim, Hit, bCommit);
     if (Ray != EPlacement::Ready) return Ray;
     FGHWinchPoint Anchor;
     const auto Capture = [&](const FPiece& Part, const FTransform& Pose)

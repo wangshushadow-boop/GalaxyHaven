@@ -367,7 +367,7 @@ bool FGHStockTest::RunTest(const FString&)
         for (int32 I = First; I < First+Number; ++I)
         {
             FConstructionPlan Unit;
-            const auto Status = PlanBlueprint(*World,Scene,Window(I*160),Scene[I],Unit);
+            const auto Status = PlanBlueprint(*World,Scene,Window(I*160),Scene[I],Unit,nullptr,nullptr,true);
             if (Unit.Cost.HasCharge() || !Unit.BlueprintDraft.IsEmpty()) return -5;
             if (bBlocked && I == 2)
             {

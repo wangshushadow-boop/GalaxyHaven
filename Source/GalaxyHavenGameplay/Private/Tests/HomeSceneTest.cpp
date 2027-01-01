@@ -195,8 +195,8 @@ namespace GH::Building
             FPiece Preview;
             auto& Build = Pawn->Construction();
             if (bShoot && !Test.TestTrue(TEXT("试射枪已就绪"), EquipGun())) return false;
-            const auto Status = bShoot ? Build.PreviewBlock(Eye, Aim, Block::ETool::Shoot, Preview, Request) :
-                Build.PreviewDismantle(Eye, Aim, Preview, Request);
+            const auto Status = bShoot ? Build.PreviewBlock(Eye, Aim, Block::ETool::Shoot, Preview, Request, nullptr, nullptr, true) :
+                Build.PreviewDismantle(Eye, Aim, Preview, Request, true);
             if (!Test.TestTrue(TEXT("命中承重地脚"), Status == EPlacement::Ready && Request.TargetId == Target.Id)) return false;
             auto* Next = bShoot ? &Peer : Owner;
             TWeakObjectPtr<AActor> Pending;
@@ -360,7 +360,7 @@ namespace GH::Building
             Intent.Spec.Shape = EGHShape::Cube;
             Intent.Spec.Material = 2;
             FConstructionPlan Plan;
-            const auto Status = Pawn.Construction().PreviewStock(Intent,Plan,Actual);
+            const auto Status = Pawn.Construction().PreviewStock(Intent,Plan,Actual,nullptr,nullptr,nullptr,true);
             if (!Test.TestTrue(FString::Printf(TEXT("平台首击 状态=%d 偏离=%.3fcm"),int32(Status),
                 FVector::Dist(Origin,Actual.Hit)),Status==EPlacement::Ready && Plan.Added.Num()==1 &&
                 Plan.Added[0].GroundModule() && Actual.Hit.Equals(Origin,.1))) return false;
@@ -384,7 +384,7 @@ namespace GH::Building
             const int32 Revision = State.Planet().Structures().Revision();
             const int32 Size = State.Planet().Structures().Pieces().Num();
             FConstructionPlan Plan;
-            const auto Status = Pawn.Construction().PreviewStock(Intent,Plan,Actual);
+            const auto Status = Pawn.Construction().PreviewStock(Intent,Plan,Actual,nullptr,nullptr,nullptr,true);
             const FString Case = FString::Printf(TEXT("%d×%d×%d 状态=%d 末格=(%d,%d) 实装=%d 跳过=%d 缺料=%d"),
                 Width,Depth,Layers,int32(Status),Actual.EndOffset.X,Actual.EndOffset.Y,
                 Plan.Added.Num(),Plan.SkippedCount,Plan.Shortage);
@@ -447,7 +447,7 @@ namespace GH::Building
         Intent.Turns = 0;
         FConstructionPlan Plan;
         if (!Test.TestTrue(TEXT("同一支点先试放单根，未超载"),
-            Pawn.Construction().PreviewStock(Intent,Plan,Actual)==EPlacement::Ready && Actual.TargetId==FootId &&
+            Pawn.Construction().PreviewStock(Intent,Plan,Actual,nullptr,nullptr,nullptr,true)==EPlacement::Ready && Actual.TargetId==FootId &&
             !Plan.bRisk && Plan.Added.Num()==1 && Plan.Added[0].HostId==FootId &&
             Plan.Added[0].SupportCount()==1)) return false;
         Intent.Pattern = EGHBuildPattern::Volume;
@@ -457,7 +457,7 @@ namespace GH::Building
         const int32 StockRevision = Bag.GetSnapshot().Revision;
         const int32 Start = State.Planet().Structures().Pieces().Num();
         if (!Test.TestTrue(TEXT("默认承载下两根叠放可施工，试算不扣料"),
-            Pawn.Construction().PreviewStock(Intent,Plan,Actual)==EPlacement::Ready && !Plan.bRisk && !Plan.Problem &&
+            Pawn.Construction().PreviewStock(Intent,Plan,Actual,nullptr,nullptr,nullptr,true)==EPlacement::Ready && !Plan.bRisk && !Plan.Problem &&
             Plan.Added.Num()==2 && Plan.Cost.Required(GH::Stock::Index(2,EGHShape::Rod4))==2 &&
             State.Planet().Structures().Revision()==Version && StockRevision==Bag.GetSnapshot().Revision)) return false;
         int32 Problem = 0;
@@ -1028,7 +1028,7 @@ bool FGHHomeSceneTest::RunTest(const FString&)
             for (int32 Angle = 0; Angle < 360 && !Id; Angle += 15)
             {
                 Input.Aim = Aim.RotateAngleAxis(Angle,Up);
-                if (Walker->Construction().PreviewStock(Input,Plan,Quote)!=EPlacement::Ready) continue;
+                if (Walker->Construction().PreviewStock(Input,Plan,Quote,nullptr,nullptr,nullptr,true)!=EPlacement::Ready) continue;
                 auto Forged = Quote;
                 Forged.Kind = uint8(EPart::None);
                 int32 FakeId = 0;
@@ -1103,7 +1103,7 @@ bool FGHHomeSceneTest::RunTest(const FString&)
             const auto Top = FirstPose.TransformPosition(FVector(0.,0.,10.));
             Input.Eye = FirstPose.TransformPosition(FVector(-40.,0.,110.));
             Input.Aim = (Top-Input.Eye).GetSafeNormal();
-            if (!TestTrue(TEXT("沿首件顶面添加第二件"),Walker->Construction().PreviewStock(Input,Plan,Quote)==EPlacement::Ready &&
+            if (!TestTrue(TEXT("沿首件顶面添加第二件"),Walker->Construction().PreviewStock(Input,Plan,Quote,nullptr,nullptr,nullptr,true)==EPlacement::Ready &&
                 Quote.TargetId == Id && Build(Quote,Second)==EPlacement::Ready && Second>Id &&
                 Bag->GetSnapshot().StockCount(1,EGHShape::Cube)==Initial &&
                 State->Planet().Structures().HomePieces[1].Pose().GetLocation().Equals(FirstPose.TransformPosition(FVector(0.,0.,20.)),.01)))

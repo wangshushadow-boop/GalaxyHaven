@@ -28,7 +28,8 @@ public:
         FGHDragRay Drag = {}, FGHGrip Grip = {},
         FQuat Twist = FQuat::Identity,
         EGHBuildPattern Pattern = EGHBuildPattern::Plane, int32 Layers = 1,
-        int32 PreviousTarget = 0, FGHStockPayment* Payment = nullptr, const FQuat* Heading = nullptr) const;
+        int32 PreviousTarget = 0, FGHStockPayment* Payment = nullptr, const FQuat* Heading = nullptr,
+        bool bCommit = false) const;
 private:
     friend class FGHBuildAuthority;
     UFUNCTION(Server, Reliable)

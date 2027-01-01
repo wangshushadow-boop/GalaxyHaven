@@ -357,7 +357,7 @@ namespace GH::Building::Module
 
     EPlacement Preview(const AGHPlanetCharacter& Pawn, const TArray<FPiece>& Parts, const FHitResult& Hit,
         FGHPartSpec Spec, FPiece& Part, FGHBuildRequest& Request, EPlacement Prerequisite,
-        const FBuildingGrid* Grid, FConstructionPlan& Plan, const FQuat* Heading)
+        const FBuildingGrid* Grid, FConstructionPlan& Plan, const FQuat* Heading, bool bCommit)
     {
         const int32 Turns = Request.Turns;
         const int32 Last = Parts.IsEmpty() ? 0 : Parts.Last().Id;
@@ -396,7 +396,7 @@ namespace GH::Building::Module
             if (!Area.Contains(Seat.Match.Point)) return EPlacement::TooFar;
             // 射线只确定接面，实际支撑可以来自相邻件。
             if (Status != EPlacement::Ready && Status != EPlacement::NeedSupport) return Status;
-            auto* Hint = Pawn.HasAuthority() ? nullptr : &Trial.OccupiedHint;
+            auto* Hint = bCommit ? nullptr : &Trial.OccupiedHint;
             AutoLink(Parts,P,{},Grid);
             Status = Validation::CheckSpace(World,Parts,P,Settings,{},Hint);
             if (Status != EPlacement::Ready || Request.Pattern != EGHBuildPattern::One) return Status;

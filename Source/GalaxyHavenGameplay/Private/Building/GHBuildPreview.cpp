@@ -46,10 +46,11 @@ namespace GH::Building
 
 namespace GH::Building
 {
-    static EPlacement CheckSite(Interaction::FSiteRay& Ray, const GH::Interaction::FSiteArea& Area, double Margin)
+    static EPlacement CheckSite(Interaction::FSiteRay& Ray, const GH::Interaction::FSiteArea& Area, double Margin,
+        bool bCommit)
     {
         const auto Result = PlacementFromTrace(Ray.Check(Area, Margin, !Area.Contains(Ray.Eye)));
-        if (!Ray.Pawn.HasAuthority() && Ray.bSightReady)
+        if (!bCommit && Ray.bSightReady)
         {
             auto* Sync = Ray.Pawn.GetController()->FindComponentByClass<UGHBuildingSync>();
             if ((!Sync || !Sync->AimAt(Ray.Eye, Ray.Aim, Ray.Limit)) && Result == EPlacement::Ready)
@@ -59,7 +60,7 @@ namespace GH::Building
     }
 
     static EPlacement TraceConstruction(const AGHPlanetCharacter& Pawn, FVector Eye, FVector Aim,
-        FHitResult& Hit, bool bFromBody, int32* SnapTarget)
+        FHitResult& Hit, bool bFromBody, int32* SnapTarget, bool bCommit)
     {
         const auto Area = Pawn.Construction().GetBuildArea();
         const double Length = Area.TraceLengthCm(Eye);
@@ -76,20 +77,20 @@ namespace GH::Building
             const FVector Offset = Hit.ImpactPoint - Eye;
             Margin = FMath::Max(Margin, (Offset - Ray.Aim * Offset.Dot(Ray.Aim)).GetAbsMax() + 1.);
         }
-        const auto Result = CheckSite(Ray, Area, Margin);
+        const auto Result = CheckSite(Ray, Area, Margin, bCommit);
         return bFromBody && Result == EPlacement::Ready ? PlacementFromTrace(Ray.CheckBody()) : Result;
     }
 
-    EPlacement TraceHandTool(const AGHPlanetCharacter& Pawn, FVector Eye, FVector Aim, FHitResult& Hit)
+    EPlacement TraceHandTool(const AGHPlanetCharacter& Pawn, FVector Eye, FVector Aim, FHitResult& Hit, bool bCommit)
     {
-        return TraceConstruction(Pawn, Eye, Aim, Hit, true, nullptr);
+        return TraceConstruction(Pawn, Eye, Aim, Hit, true, nullptr, bCommit);
     }
 }
 
 GH::Building::EPlacement UGHConstructionComponent::TracePlacement(FVector Eye, FVector Aim, FHitResult& Hit,
-    int32* SnapTarget) const
+    int32* SnapTarget, bool bCommit) const
 {
-    return GH::Building::TraceConstruction(Character(), Eye, Aim, Hit, false, SnapTarget);
+    return GH::Building::TraceConstruction(Character(), Eye, Aim, Hit, false, SnapTarget, bCommit);
 }
 
 TOptional<GH::Building::FStockEdge> GH::Building::ProjectStockEdge(FVector Eye, FVector Aim, FVector Half, double Radius)
@@ -176,13 +177,13 @@ bool GH::Building::TrySnapStockSurface(const AGHGalaxyGameState& State, FVector 
 }
 
 GH::Building::EPlacement UGHConstructionComponent::PreviewDismantle(FVector Eye, FVector Aim,
-    GH::Building::FPiece& Plan, FGHBuildRequest& Request) const
+    GH::Building::FPiece& Plan, FGHBuildRequest& Request, bool bCommit) const
 {
-    return PreviewTarget(Eye, Aim, Plan, Request, EGHBuildAction::Dismantle);
+    return PreviewTarget(Eye, Aim, Plan, Request, EGHBuildAction::Dismantle, bCommit);
 }
 
 GH::Building::EPlacement UGHConstructionComponent::PreviewTarget(FVector Eye, FVector Aim,
-    GH::Building::FPiece& Plan, FGHBuildRequest& Request, EGHBuildAction Action) const
+    GH::Building::FPiece& Plan, FGHBuildRequest& Request, EGHBuildAction Action, bool bCommit) const
 {
     using namespace GH::Building;
     Request = {};
@@ -190,9 +191,10 @@ GH::Building::EPlacement UGHConstructionComponent::PreviewTarget(FVector Eye, FV
     FHitResult Hit;
     const bool bDismantle = Action == EGHBuildAction::Dismantle;
     const auto& Pawn = Character();
-    const auto Ray = bDismantle ? TracePlacement(Eye, Aim, Hit) : TraceHandTool(Pawn, Eye, Aim, Hit);
-    // 超出施工区时客户端仍需目标几何画红框，服务端直接拒绝。
-    if (Ray != EPlacement::Ready && (Pawn.HasAuthority() || !bDismantle ||
+    const auto Ray = bDismantle ? TracePlacement(Eye, Aim, Hit, nullptr, bCommit) :
+        TraceHandTool(Pawn, Eye, Aim, Hit, bCommit);
+    // 超出施工区时预览仍需目标几何画红框，提交直接拒绝。
+    if (Ray != EPlacement::Ready && (bCommit || !bDismantle ||
         Ray != EPlacement::TooFar || !Hit.bBlockingHit)) return Ray;
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     if (!State || !State->Planet().Terrain() || !State->Planet().Structures().IsReady() || State->Planet().Revision() < 0) return EPlacement::Stale;
@@ -229,11 +231,11 @@ GH::Building::EPlacement UGHConstructionComponent::PreviewTarget(FVector Eye, FV
 }
 
 GH::Building::EPlacement UGHConstructionComponent::PreviewJoint(FVector Eye, FVector Aim, int32 JointIndex,
-    GH::Building::FPiece& Plan, FGHBuildRequest& Request, FVector* Marker, int32* Total) const
+    GH::Building::FPiece& Plan, FGHBuildRequest& Request, FVector* Marker, int32* Total, bool bCommit) const
 {
     using namespace GH::Building;
     if (Total) *Total = 0;
-    const auto Result = PreviewTarget(Eye, Aim, Plan, Request, EGHBuildAction::StrikeJoint);
+    const auto Result = PreviewTarget(Eye, Aim, Plan, Request, EGHBuildAction::StrikeJoint, bCommit);
     if (Result != EPlacement::Ready) return Result;
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     if (Request.Action != EGHBuildAction::Dismantle)
@@ -265,12 +267,12 @@ GH::Building::EPlacement UGHConstructionComponent::PreviewJoint(FVector Eye, FVe
 }
 
 GH::Building::EPlacement UGHConstructionComponent::PreviewBlast(FVector Eye, FVector Aim,
-    GH::Building::FPiece& Plan, FGHBuildRequest& Request, TArray<int32>* Targets) const
+    GH::Building::FPiece& Plan, FGHBuildRequest& Request, TArray<int32>* Targets, bool bCommit) const
 {
     using namespace GH::Building;
     if (Targets) Targets->Reset();
     // 爆破仍检查角色视线，已脱落的残件不能作为引爆目标。
-    const auto Result = PreviewTarget(Eye, Aim, Plan, Request, EGHBuildAction::Blast);
+    const auto Result = PreviewTarget(Eye, Aim, Plan, Request, EGHBuildAction::Blast, bCommit);
     if (Result != EPlacement::Ready) return Result;
     if (Request.Action != EGHBuildAction::Dismantle)
     {

@@ -12,7 +12,8 @@
 #include "Planet/GHHomeScene.h"
 
 GH::Building::EPlacement UGHConstructionComponent::PreviewBlock(FVector Eye, FVector Aim, GH::Building::Block::ETool Tool,
-    GH::Building::FPiece& Preview, FGHBuildRequest& Request, FGHStockPayment* Payment, int32* TargetIndex) const
+    GH::Building::FPiece& Preview, FGHBuildRequest& Request, FGHStockPayment* Payment, int32* TargetIndex,
+    bool bCommit) const
 {
     using namespace GH::Building;
     using namespace GH::Building::Block;
@@ -33,8 +34,8 @@ GH::Building::EPlacement UGHConstructionComponent::PreviewBlock(FVector Eye, FVe
         const auto Result = PlacementFromTrace(Probe.Check(Area));
         return Result == EPlacement::Ready ? PlacementFromTrace(Probe.CheckBody()) : Result;
     };
-    const auto Ray = Tool == ETool::Repair ? TracePlacement(Eye, Aim, Hit) : Shot();
-    if (Ray != EPlacement::Ready && (Pawn.HasAuthority() || Tool != ETool::Repair ||
+    const auto Ray = Tool == ETool::Repair ? TracePlacement(Eye, Aim, Hit, nullptr, bCommit) : Shot();
+    if (Ray != EPlacement::Ready && (bCommit || Tool != ETool::Repair ||
         Ray != EPlacement::TooFar || !Hit.bBlockingHit)) return Ray;
     const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent());
     if (Hit.bStartPenetrating || !Box || !State->Planet().Structures().Pieces().IsValidIndex(Box->PieceIndex))

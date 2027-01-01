@@ -95,7 +95,7 @@ EPlacement FGHBuildAuthority::EditBlock(int32& PieceId) const
     FGHStockPayment Payment;
     FGHBuildRequest Actual;
     int32 TargetIndex = INDEX_NONE;
-    const auto Result = Build.PreviewBlock(Request.Eye, Request.Aim, Tool, Repaired, Actual, &Payment, &TargetIndex);
+    const auto Result = Build.PreviewBlock(Request.Eye, Request.Aim, Tool, Repaired, Actual, &Payment, &TargetIndex, true);
     if (Result != EPlacement::Ready) return Result;
     // 几何、冲量和飞屑共用专服命中点。请求点只用于意图校验。
     const FVector ImpactPoint = Actual.Hit;
@@ -145,7 +145,7 @@ EPlacement FGHBuildAuthority::UseWinch(int32& PieceId) const
     FGHBuildRequest Actual;
     FGHWinchPoint Point;
     double Length = 0.;
-    const auto Status = Tool.Preview(Request.Eye, Request.Aim, Actual, &Point, &Length);
+    const auto Status = Tool.Preview(Request.Eye, Request.Aim, Actual, &Point, &Length, true);
     if (Status != EPlacement::Ready) return Status;
     if (!Builder.Matches(Player) || Actual.WinchSerial != Request.WinchSerial ||
         Actual.GroupId != Request.GroupId || Actual.Kind != Request.Kind ||
@@ -161,7 +161,8 @@ EPlacement FGHBuildAuthority::StrikeJoint(int32& PieceId) const
     FGHBuildRequest Actual;
     if (Request.JointIndex < 0 || Request.LowerId <= 0 || Request.GroupId || Request.Turns ||
         Request.Drag != FGHDragRay{}) return EPlacement::Invalid;
-    const auto Result = Player.Construction().PreviewJoint(Request.Eye, Request.Aim, Request.JointIndex, Plan, Actual);
+    const auto Result = Player.Construction().PreviewJoint(Request.Eye, Request.Aim, Request.JointIndex, Plan, Actual,
+        nullptr, nullptr, true);
     if (Result != EPlacement::Ready) return Result;
     if (!Request.SameHit(Actual) || Actual.LowerId != Request.LowerId ||
         Actual.Kind != Request.Kind || Actual.JointIndex != Request.JointIndex) return EPlacement::Stale;
@@ -177,7 +178,7 @@ EPlacement FGHBuildAuthority::Blast(int32& PieceId) const
     FPiece Plan;
     FGHBuildRequest Actual;
     if (Request.GroupId || Request.Turns || Request.Drag != FGHDragRay{}) return EPlacement::Invalid;
-    const auto Result = Player.Construction().PreviewBlast(Request.Eye, Request.Aim, Plan, Actual);
+    const auto Result = Player.Construction().PreviewBlast(Request.Eye, Request.Aim, Plan, Actual, nullptr, true);
     if (Result != EPlacement::Ready) return Result;
     if (!Request.SameHit(Actual) || Actual.Kind != Request.Kind) return EPlacement::Stale;
     const auto Status = State.Planet().Structures().Blast(Actual.Hit, [this] { return Builder.Matches(Player); });
@@ -197,8 +198,8 @@ EPlacement FGHBuildAuthority::Place(int32& PieceId, const UGHBlueprintComponent*
     FGHStockPayment Payment;
     const auto Result = Blueprint ?
         Blueprint->Preview(Request.Eye, Request.Aim, Request.Turns, Request.bMirror, Plan, Actual, Request.Drag,
-            Request.Grip, Request.Twist, Request.Pattern, Request.Layers, Request.SnapTargets.X, &Payment) :
-        Player.Construction().PreviewStock(Request, Plan, Actual, nullptr, &Payment);
+            Request.Grip, Request.Twist, Request.Pattern, Request.Layers, Request.SnapTargets.X, &Payment, nullptr, true) :
+        Player.Construction().PreviewStock(Request, Plan, Actual, nullptr, &Payment, nullptr, true);
     if (Result != EPlacement::Ready) return Result;
     if (!Blueprint && (Actual.SupportDigest != Request.SupportDigest || Actual.GroupId != Request.GroupId))
         return EPlacement::Stale;

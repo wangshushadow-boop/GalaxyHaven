@@ -74,7 +74,7 @@ namespace GH::Building
     // 单组只检查位置和结构。通过后再整组选料并计费。
     GALAXYHAVENGAMEPLAY_API EPlacement PlanBlueprint(const UWorld& World, const TArray<FPiece>& Parts,
         const Blueprint::FPlacement& Placement, const FPiece& Anchor, FConstructionPlan& Out,
-        const FBuildingGrid* Grid = nullptr, const FPendingParts* Accepted = nullptr);
+        const FBuildingGrid* Grid = nullptr, const FPendingParts* Accepted = nullptr, bool bCommit = false);
     // 登记时可接收本次编码的纯几何副本，作为本地预览缓存。
     GALAXYHAVENGAMEPLAY_API bool EncodeBlueprint(const FBlueprintDesign& Design, TArray<uint8>& Data,
         FBlueprintDesign* OutLayout = nullptr);

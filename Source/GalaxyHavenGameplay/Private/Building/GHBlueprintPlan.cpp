@@ -152,14 +152,14 @@ namespace GH::Building::Blueprint
 
 GH::Building::EPlacement GH::Building::PlanBlueprint(const UWorld& World,const TArray<FPiece>& Parts,
     const Blueprint::FPlacement& Placement,const FPiece& Anchor,FConstructionPlan& Out,const FBuildingGrid* Grid,
-    const FPendingParts* Accepted)
+    const FPendingParts* Accepted, bool bCommit)
 {
     const auto Expanded = Blueprint::Expand(Parts,Placement,Anchor,Out,nullptr,Grid,Accepted);
     if (Expanded!=EPlacement::Ready) return Expanded;
     // 展开已校验材质与规格，单组数量不会超出仓位容量。费用只按整组择料结果计算。
     static_assert(Construction::MaxPieces <= Stock::Capacity);
     const auto Settings = Tuning(World);
-    FText* Hint = World.GetNetMode()==NM_Client ? &Out.OccupiedHint : nullptr;
+    FText* Hint = bCommit ? nullptr : &Out.OccupiedHint;
     for (auto& P : Out.Added)
     {
         const auto Space = Validation::CheckSpace(World,Parts,P,Settings,{},Hint);

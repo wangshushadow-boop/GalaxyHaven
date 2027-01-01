@@ -119,7 +119,7 @@ void UGHBuildingSync::ServerAim_Implementation(FVector Eye, FVector_NetQuantizeN
     if (!Pawn || bStopped || !Installed || Now < NextAim) return;
     NextAim = Now + .1;
     FHitResult Hit;
-    if (Pawn->Construction().TracePlacement(Eye, Direction, Hit) == GH::Building::EPlacement::Ready)
+    if (Pawn->Construction().TracePlacement(Eye, Direction, Hit, nullptr, true) == GH::Building::EPlacement::Ready)
         RequireTarget(FBox::BuildAABB(Hit.ImpactPoint, FVector(GH::Planet::FHomeTerrain::ChunkSize * 100.)));
 }
 

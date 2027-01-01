@@ -59,5 +59,5 @@ namespace GH::Building::Module
         TConstArrayView<FPiece> Scene = {}, const FBuildingGrid* Grid = nullptr);
     EPlacement Preview(const AGHPlanetCharacter& Pawn, const TArray<FPiece>& Parts, const FHitResult& Hit,
         FGHPartSpec Spec, FPiece& Part, FGHBuildRequest& Request, EPlacement Prerequisite,
-        const FBuildingGrid* Grid, FConstructionPlan& Plan, const FQuat* Heading);
+        const FBuildingGrid* Grid, FConstructionPlan& Plan, const FQuat* Heading, bool bCommit);
 }
