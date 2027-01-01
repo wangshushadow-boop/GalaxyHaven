@@ -43,3 +43,34 @@ struct GALAXYHAVENGAMEPLAY_API FGHActorIntent : public FGHActionEpoch
         return FGHActionEpoch::operator==(Other) && Source.HasSameIndexAndSerialNumber(Other.Source);
     }
 };
+
+// 面板同时只保留一笔在途请求。换控或复活后旧等待失效，回执只结束同一操作者。
+struct GALAXYHAVENGAMEPLAY_API FGHPendingRequest
+{
+    FGHActorIntent Actor;
+    bool bWaiting = false;
+
+    bool IsWaiting(const AActor* Owner) const { return bWaiting && Actor.Resolve(Owner); }
+
+    bool Begin(const FGHActorIntent& In, const AActor* Owner)
+    {
+        if (IsWaiting(Owner) || !In.Resolve(Owner)) return false;
+        Actor = In;
+        bWaiting = true;
+        return true;
+    }
+
+    void Hold(const FGHActorIntent& In)
+    {
+        Actor = In;
+        bWaiting = true;
+    }
+
+    bool Accepts(const FGHActorIntent& In, const AActor* Owner) const
+    {
+        return In == Actor && IsWaiting(Owner);
+    }
+
+    void Finish() { bWaiting = false; }
+    void Clear() { Actor = {}; bWaiting = false; }
+};

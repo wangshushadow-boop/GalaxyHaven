@@ -104,10 +104,9 @@ void UGHCoopComponent::Request(const FGHCoopIntent& Intent)
     // 写请求保留原操作者和按钮版本。切页和刷新只读，不受资产变化影响。
     if (!PC || (Intent.Action && (bStale || Current != Intent.Topic || View.Revision != Intent.Revision ||
         PC->AssetVersion() != Intent.Assets))) return;
-    if (!Intent.Action) Viewer = FGHActorIntent::From(PC);
-    if (!Viewer.Resolve(PC)) return;
-    bWaiting = true;
-    ServerRequest(Viewer, Intent);
+    if (!Intent.Action) Pending.Actor = FGHActorIntent::From(PC);
+    if (!Pending.Begin(Pending.Actor, PC)) return;
+    ServerRequest(Pending.Actor, Intent);
 }
 
 int64 UGHCoopComponent::Now() const
@@ -123,14 +122,15 @@ void UGHCoopComponent::ClientChanged_Implementation(EGHCoopTopic Topic, int64 Re
 void UGHCoopComponent::ClientResult_Implementation(const FGHActorIntent& Actor, EGHCoopTopic Topic, const FGHCoopState& Snapshot,
     const FString& Name, const FString& Partner, int64 ServerTime, const FText& Message)
 {
-    if (Actor != Viewer || !IsWaiting()) return;
+    if (!Pending.Accepts(Actor, GetOwner())) return;
     Current = Topic;
     View = Snapshot;
     Me = Name;
     Peer = Partner;
     Feedback = Message;
     ClockOffset = double(ServerTime) - FPlatformTime::Seconds();
-    bWaiting = bStale = false;
+    Pending.Finish();
+    bStale = false;
     ++Serial;
 }
 

@@ -22,7 +22,7 @@ void UGHPlanetTravel::Visit(const FString& Planet, EGHRoute Route)
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     auto* Pawn = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
     if (!Pawn || !Pawn->CanSendInput() || !State) return;
-    Pending = {};
+    Pending.Clear();
     ReadyAt = 0.;
     const auto& Chart = State->GetChart();
     if (Route == EGHRoute::Shuttle && !GetDefault<UGHPlanetCatalog>()->CanFly(Chart.Generation.PlanetId, Planet, Chart.HasTestHome()))
@@ -47,14 +47,14 @@ void UGHPlanetTravel::Visit(const FString& Planet, EGHRoute Route)
     Plan.Material = PC->Session->State().Ship.Material;
     if (const auto* Site = Homes->Find(Chart.Generation.PlanetId)) Plan.FromRevision = Site->Revision;
     if (const auto* Site = Homes->Find(Planet)) Plan.ToRevision = Site->Revision;
-    Pending = FGHActorIntent(*Pawn);
+    Pending.Hold(FGHActorIntent(*Pawn));
     Feedback = INVTEXT("正在准备目标星球…");
-    ServerVisit(Pending, Planet, Plan);
+    ServerVisit(Pending.Actor, Planet, Plan);
 }
 
 FText UGHPlanetTravel::Status() const
 {
-    if (Pending.Control && !IsBoarding()) return {};
+    if (Pending.Actor.Control && !IsBoarding()) return {};
     if (ReadyAt <= 0.) return Feedback;
     const int32 Remaining = FMath::CeilToInt(ReadyAt - FPlatformTime::Seconds());
     return Remaining > 0 ? FText::Format(INVTEXT("请留在星港，{0} 秒后交接。"), Remaining) : INVTEXT("正在交接…");
@@ -62,14 +62,14 @@ FText UGHPlanetTravel::Status() const
 
 void UGHPlanetTravel::ClientBoarding_Implementation(const FGHActorIntent& Intent, int32 Seconds)
 {
-    if (Intent != Pending || !IsBoarding()) return;
+    if (Intent != Pending.Actor || !IsBoarding()) return;
     ReadyAt = FPlatformTime::Seconds() + Seconds;
 }
 
 void UGHPlanetTravel::ClientResult_Implementation(const FGHActorIntent& Intent, const FText& Message)
 {
-    if (Intent != Pending || !IsBoarding()) return;
-    Pending = {};
+    if (Intent != Pending.Actor || !IsBoarding()) return;
+    Pending.Clear();
     ReadyAt = 0.;
     Feedback = Message;
 }
@@ -85,11 +85,11 @@ void UGHPlanetTravel::ServerVisit_Implementation(const FGHActorIntent& Intent, c
 // 开星必须离开网络分发和世界遍历，候船结束后仍走相同的权威复核。
 void UGHPlanetTravel::ScheduleDeparture(const FGHActorIntent& Intent, const FString& Planet, const FGHFlightPlan& Plan, int32 Seconds)
 {
-    Pending = Intent;
+    Pending.Hold(Intent);
     if (Seconds) ClientBoarding(Intent, Seconds);
     FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateWeakLambda(this, [this, Intent, Planet, Plan, Seconds](float)
     {
-        if (Pending == Intent) Depart(Intent, Planet, Plan, Seconds > 0);
+        if (Pending.Actor == Intent) Depart(Intent, Planet, Plan, Seconds > 0);
         return false;
     }), float(Seconds));
 }
@@ -106,7 +106,7 @@ bool UGHPlanetTravel::AtPort(const FGHActorIntent& Intent, bool bRequireGround) 
 void UGHPlanetTravel::Depart(const FGHActorIntent& Intent, const FString& Planet, const FGHFlightPlan& Plan, bool bReady)
 {
     if (!Intent.Resolve(GetOwner())) return;
-    Pending = {};
+    Pending.Clear();
     auto* PC = Cast<AGHInventoryPlayerController>(GetOwner());
     auto* Host = PC ? FGHGalaxyHost::For(*PC->GetWorld()) : nullptr;
     auto* Slot = Host ? Host->Players.Find(PC->AuthenticatedSlot()) : nullptr;

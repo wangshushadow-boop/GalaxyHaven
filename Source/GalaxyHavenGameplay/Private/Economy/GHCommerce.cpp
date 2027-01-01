@@ -25,22 +25,21 @@ void UGHCommerceComponent::Request(FGHCommerceRequest Intent)
     const auto* PC = Cast<AGHInventoryPlayerController>(GetOwner());
     if (!PC || GetNetMode() != NM_Client || IsWaiting()) return;
     // 只有刷新可以更换面板的操作者，旧报价不能转给重控或复活后的角色。
-    if (Intent.Action == EGHCommerceAction::Refresh) Viewer = FGHActorIntent::From(PC);
-    if (!Viewer.Resolve(PC)) return;
+    if (Intent.Action == EGHCommerceAction::Refresh) Pending.Actor = FGHActorIntent::From(PC);
+    if (!Pending.Begin(Pending.Actor, PC)) return;
     Intent.Assets = PC->AssetVersion();
-    bWaiting = true;
-    ServerRequest(Viewer, Intent);
+    ServerRequest(Pending.Actor, Intent);
 }
 
 void UGHCommerceComponent::ClientResult_Implementation(const FGHActorIntent& Actor, const TArray<FGHMarketEntry>& Rows,
     const FGHFarmTerms& Terms, const FText& Message, int64 ServerTime)
 {
-    if (Actor != Viewer || !IsWaiting()) return;
+    if (!Pending.Accepts(Actor, GetOwner())) return;
     ClockOffset = double(ServerTime) - FPlatformTime::Seconds();
     Entries = Rows;
     FarmTerms = Terms;
     Feedback = Message;
-    bWaiting = false;
+    Pending.Finish();
     ++Revision;
 }
 

@@ -26,11 +26,11 @@ void UGHPlanetTravel::Port(EGHPortAction Action, const FString& Target, int32 Ma
     const auto* Homes = PC ? PC->FindComponentByClass<UGHHomeComponent>() : nullptr;
     if (!Game || !Homes) return;
     const auto* Site = Homes->Find(Game->GetChart().Generation.PlanetId);
-    Pending = FGHActorIntent::From(PC);
+    Pending.Hold(FGHActorIntent::From(PC));
     if (!IsBoarding()) return;
     ReadyAt = 0.;
     Feedback = {};
-    ServerPort(Pending, Action, Target, Material, Quantity, PC->AssetVersion(), Site ? Site->Revision : 0);
+    ServerPort(Pending.Actor, Action, Target, Material, Quantity, PC->AssetVersion(), Site ? Site->Revision : 0);
 }
 
 void UGHPlanetTravel::ServerPort_Implementation(const FGHActorIntent& Intent, EGHPortAction Action, const FString& Target, int32 Material,
@@ -41,12 +41,12 @@ void UGHPlanetTravel::ServerPort_Implementation(const FGHActorIntent& Intent, EG
         return ResolvePort(Intent, Action, Target, Material, Quantity, Assets, Deed);
 
     // 建门可能新开世界。离开网络分发后再校验连接、位置和各项版本，不跨帧持有候选数据。
-    Pending = Intent;
+    Pending.Hold(Intent);
     FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateWeakLambda(this,
         [this, Intent, Target, Assets, Deed](float)
         {
-            if (Pending != Intent || !IsBoarding()) return false;
-            Pending = {};
+            if (Pending.Actor != Intent || !IsBoarding()) return false;
+            Pending.Clear();
             ResolvePort(Intent, EGHPortAction::BuildGate, Target, INDEX_NONE, 0, Assets, Deed);
             return false;
         }));

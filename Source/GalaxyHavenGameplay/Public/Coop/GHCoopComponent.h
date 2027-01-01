@@ -83,7 +83,7 @@ public:
     FGHCoopState View;
     FString Me, Peer;
     FText Feedback;
-    bool IsWaiting() const { return bWaiting && Viewer.Resolve(GetOwner()); }
+    bool IsWaiting() const { return Pending.IsWaiting(GetOwner()); }
     bool bStale = false;
     uint32 Serial = 0;
 
@@ -92,8 +92,7 @@ public:
 
 private:
     friend class FGHShipPilotTest;
-    FGHActorIntent Viewer;
-    bool bWaiting = false;
+    FGHPendingRequest Pending;
     double ClockOffset = 0.;
     UFUNCTION(Server, Reliable)
     void ServerRequest(const FGHActorIntent& Actor, const FGHCoopIntent& Intent);

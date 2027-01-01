@@ -83,23 +83,26 @@ TSharedRef<SWidget> SGHGalaxyMap::HomeOptions(const FString& Id)
             return FText::FromString(Confirm->IsSet() && Confirm->GetValue() == Command ? TEXT("确认") + Caption : Caption);
         });
         const auto Tag = FName(*(TEXT("Home") + StaticEnum<A>()->GetNameStringByValue(int64(Command))));
-        Stack->AddSlot().AutoHeight().Padding(0, 3)
-        [
-            ActionButton(Tag, Label, [Homes, Id, Actor = Viewer, Revision = View->Revision,
-                Journal = JournalRevision, Session, Choice, Confirm, Command, bConfirm]
-            {
-                const auto* Current = Homes.IsValid() ? Homes->Find(Id) : nullptr;
-                if (!Current || Current->Revision != Revision || !Actor.Resolve(Homes->GetOwner()) ||
-                    !Session.IsValid() || Journal != Session->State().Revision) return FReply::Handled();
-                if (bConfirm && (!Confirm->IsSet() || Confirm->GetValue() != Command)) *Confirm = Command;
-                else
-                {
-                    Confirm->Reset();
-                    Homes->Request(Actor, Id, Command, *Choice);
-                }
+        const auto Button = ActionButton(Tag, Label, [Homes, Id, Actor = Viewer, Revision = View->Revision,
+            Journal = JournalRevision, Session, Choice, Confirm, Command, bConfirm]
+        {
+            const auto* Current = Homes.IsValid() ? Homes->Find(Id) : nullptr;
+            if (!Current || Current->Revision != Revision || !Actor.Resolve(Homes->GetOwner()) ||
+                !Session.IsValid() || Journal != Session->State().Revision || Homes->IsWaiting())
                 return FReply::Handled();
-            })
-        ];
+            if (bConfirm && (!Confirm->IsSet() || Confirm->GetValue() != Command)) *Confirm = Command;
+            else
+            {
+                Confirm->Reset();
+                Homes->Request(Actor, Id, Command, *Choice);
+            }
+            return FReply::Handled();
+        });
+        Button->SetEnabled(TAttribute<bool>::CreateLambda([Homes]
+        {
+            return Homes.IsValid() && !Homes->IsWaiting();
+        }));
+        Stack->AddSlot().AutoHeight().Padding(0, 3)[Button];
     };
     if (View->bFree)
     {
@@ -112,15 +115,18 @@ TSharedRef<SWidget> SGHGalaxyMap::HomeOptions(const FString& Id)
             {
                 return FText::FromString(*Choice == Key ? TEXT("✓ ") + Name : Name);
             });
-            Row->AddSlot().Padding(1, 0)
-            [
-                ActionButton(FName(*(TEXT("Climate") + Key)), Label, [Choice, Confirm, Key]
-                {
-                    *Choice = Key;
-                    Confirm->Reset();
-                    return FReply::Handled();
-                })
-            ];
+            const auto ClimateButton = ActionButton(FName(*(TEXT("Climate") + Key)), Label, [Homes, Choice, Confirm, Key]
+            {
+                if (Homes.IsValid() && Homes->IsWaiting()) return FReply::Handled();
+                *Choice = Key;
+                Confirm->Reset();
+                return FReply::Handled();
+            });
+            ClimateButton->SetEnabled(TAttribute<bool>::CreateLambda([Homes]
+            {
+                return Homes.IsValid() && !Homes->IsWaiting();
+            }));
+            Row->AddSlot().Padding(1, 0)[ClimateButton];
         }
         Stack->AddSlot().AutoHeight()[Row];
     }

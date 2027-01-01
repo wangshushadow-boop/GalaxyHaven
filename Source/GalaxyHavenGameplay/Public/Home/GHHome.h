@@ -42,14 +42,15 @@ public:
     UGHHomeComponent();
     UPROPERTY(ReplicatedUsing=OnRep_Homes) TArray<FGHHomeView> Homes;
     FSimpleMulticastDelegate OnHomesChanged;
-    FText Status() const { return Requester.Resolve(GetOwner()) ? Feedback : FText(); }
+    FText Status() const { return Pending.Actor.Resolve(GetOwner()) ? Feedback : FText(); }
+    bool IsWaiting() const { return Pending.IsWaiting(GetOwner()); }
     const FGHHomeView* Find(const FString& Id) const;
     void Request(const FGHActorIntent& Actor, const FString& Id, EGHHomeAction Action, const FString& TemplateId);
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
     void Refresh();
 private:
     friend class FGHFarmAuthorityTest;
-    FGHActorIntent Requester;
+    FGHPendingRequest Pending;
     FText Feedback;
     UFUNCTION()
     void OnRep_Homes() { OnHomesChanged.Broadcast(); }

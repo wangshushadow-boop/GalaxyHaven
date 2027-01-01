@@ -155,10 +155,11 @@ bool FGHShipPilotTest::RunTest(const FString&)
                 Market->ServerRequest(Intent, Sale);
                 if (!TestTrue(TEXT("本次授权可挂单一次"), Stock.Quantity(GH::Inventory::Wood) == Wood - 1)) return true;
 
-                Market->Viewer = Coop->Viewer = Run->Previous;
-                Market->bWaiting = Coop->bWaiting = true;
+                Market->Pending.Hold(Run->Previous);
+                Coop->Pending.Hold(Run->Previous);
                 TestFalse(TEXT("换控后旧请求不再阻塞操作"), Market->IsWaiting() || Coop->IsWaiting());
-                Market->Viewer = Coop->Viewer = Intent;
+                Market->Pending.Hold(Intent);
+                Coop->Pending.Hold(Intent);
                 Market->ClientResult_Implementation(Run->Previous, {}, {}, INVTEXT("旧市场回执"), 0);
                 Market->ClientResult_Implementation(OldLife, {}, FGHFarmTerms::Current(), INVTEXT("旧农场回执"), 0);
                 Coop->ClientResult_Implementation(OldLife, Topic, {}, {}, {}, 0, INVTEXT("旧协作回执"));

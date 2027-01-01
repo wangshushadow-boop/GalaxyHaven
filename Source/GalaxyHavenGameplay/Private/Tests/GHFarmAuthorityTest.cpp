@@ -119,10 +119,11 @@ bool FGHFarmAuthorityTest::RunTest(const FString&)
                 if (!TestTrue(TEXT("产权请求排队后同命重控"), Current.Resolve(PC) == Pawn &&
                     Before.Life == Current.Life && !Before.Resolve(PC))) return true;
 
-                Home->Requester = Current;
+                Home->Pending.Hold(Current);
+                TestTrue(TEXT("等待中拒绝再次提交家园申请"), Home->IsWaiting());
                 Home->ClientResult_Implementation(Current, INVTEXT("当前"));
                 Home->ClientResult_Implementation(Before, INVTEXT("过期"));
-                TestTrue(TEXT("旧产权回执不能覆盖当前提示"), Home->Status().EqualTo(INVTEXT("当前")));
+                TestTrue(TEXT("旧产权回执不能覆盖当前提示"), Home->Status().EqualTo(INVTEXT("当前")) && !Home->IsWaiting());
 
                 // 与产权回调同一队列，等旧请求执行完再检查。开星也必须放在世界遍历之外。
                 FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateWeakLambda(Home,
@@ -180,7 +181,7 @@ bool FGHFarmAuthorityTest::RunTest(const FString&)
             }
             if (!Site->bOwner || !Site->bCanVisit) return false;
             // 退租不会开星或扣款，仍须拒绝开星时失效的操作者，哪怕报价已更新。
-            Home->Resolve(Home->Requester, Session->BindingId(), HomeId, EGHHomeAction::Release,
+            Home->Resolve(Home->Pending.Actor, Session->BindingId(), HomeId, EGHHomeAction::Release,
                 FString(), Site->Revision, Log.Revision);
             Site = Home->Find(HomeId);
             if (!TestTrue(TEXT("新接管只签约一次，旧角色不能退租"), Site && Site->bCanVisit &&

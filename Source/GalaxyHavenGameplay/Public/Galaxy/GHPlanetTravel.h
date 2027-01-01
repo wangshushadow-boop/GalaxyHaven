@@ -14,7 +14,7 @@ public:
     UGHPlanetTravel();
     void Visit(const FString& Planet, EGHRoute Route = EGHRoute::Shuttle);
     void Port(EGHPortAction Action, const FString& Target, int32 Material = INDEX_NONE, int32 Quantity = 0);
-    bool IsBoarding() const { return Pending.Control && Pending.Resolve(GetOwner()); }
+    bool IsBoarding() const { return Pending.IsWaiting(GetOwner()); }
     FText Status() const;
 private:
     friend class FGHFarmAuthorityTest;
@@ -38,5 +38,5 @@ private:
     FText Feedback;
     double ReadyAt = 0.;
     // 旧控制期的候船不阻塞新请求，延迟回调也只能结束自己的等待。
-    FGHActorIntent Pending;
+    FGHPendingRequest Pending;
 };
