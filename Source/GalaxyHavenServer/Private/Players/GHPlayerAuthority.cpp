@@ -67,7 +67,9 @@ bool FGHPlayerAuthority::CommitLanding(AGHInventoryPlayerController& PC)
     }
     if (!GH::Transit::CommitArrival(*Live, Next, *PC.Inventory, *PC.Session, [&PC, Host](const FGHPlayerSlot& Candidate)
     {
-        if (!FGHCharacterRecord::Write.IsBound()) return !FGHCharacterRecord::Read.IsBound();
+        if (!FGHCharacterRecord::Write.IsBound())
+            return FGHCharacterRecord::FormalSave.IsBound() && !FGHCharacterRecord::FormalSave.Execute() &&
+                !FGHCharacterRecord::Read.IsBound();
         return Persist(*Host, PC, Candidate, PC.Inventory->GetSnapshot(), PC.Session->State(), false);
     }))
     {

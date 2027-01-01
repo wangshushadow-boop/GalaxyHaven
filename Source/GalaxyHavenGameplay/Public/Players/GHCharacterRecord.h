@@ -40,4 +40,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHCharacterRecord
     static FRead Read;
     static FWrite Write;
     static FSimpleDelegate FinalSaveFailed;
+    // 正式入口为真。调试和自动化为假，且不得写入正式角色库。
+    DECLARE_DELEGATE_RetVal(bool, FFormalSave);
+    static FFormalSave FormalSave;
 };

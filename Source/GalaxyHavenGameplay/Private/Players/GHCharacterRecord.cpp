@@ -13,6 +13,12 @@ AGHInventoryPlayerController::FSave AGHInventoryPlayerController::Persist;
 FGHCharacterRecord::FRead FGHCharacterRecord::Read;
 FGHCharacterRecord::FWrite FGHCharacterRecord::Write;
 FSimpleDelegate FGHCharacterRecord::FinalSaveFailed;
+FGHCharacterRecord::FFormalSave FGHCharacterRecord::FormalSave;
+
+static bool FormalSession()
+{
+    return !FGHCharacterRecord::FormalSave.IsBound() || FGHCharacterRecord::FormalSave.Execute();
+}
 
 bool FGHCharacterRecord::Valid() const
 {
@@ -213,7 +219,9 @@ bool FGHCharacterRecord::RecoverRetired(uint32 Seed, int32 Slot, const FString& 
 
 FText FGHPlayerSlot::Load(uint32 Seed, int32 Id, const FString& Entry)
 {
-    if (!Current.IsEmpty() || !Online.IsExplicitlyNull() || !FGHCharacterRecord::Read.IsBound()) return {};
+    if (!Current.IsEmpty() || !Online.IsExplicitlyNull()) return {};
+    if (!FGHCharacterRecord::Read.IsBound())
+        return FormalSession() ? INVTEXT("正式存档未打开，拒绝创建新角色。") : FText();
     FGHCharacterRecord Saved;
     if (!FGHCharacterRecord::Read.Execute(Seed, Id, Saved))
         return INVTEXT("无法读取角色存档，请检查存档版本或其他专服是否占用。");
@@ -255,7 +263,7 @@ void FGHPlayerSlot::Restore(FGHCharacterRecord&& Record)
 
 bool GH::Players::SaveCandidate(AActor* Owner, const FGHInventorySnapshot& Bag, const FGHJournal& Journal)
 {
-    if (!FGHCharacterRecord::Write.IsBound()) return !FGHCharacterRecord::Read.IsBound();
+    if (!FGHCharacterRecord::Write.IsBound()) return !FormalSession() && !FGHCharacterRecord::Read.IsBound();
     auto* Player = Cast<AGHInventoryPlayerController>(Owner);
     return Player && Player->WriteCharacter(Bag, Journal, true);
 }
@@ -287,7 +295,7 @@ bool AGHInventoryPlayerController::SaveCharacter(bool bLeaving)
     if (bWriteFailed) return false;
     if (bLeaving) Inventory->SyncStock.ExecuteIfBound(false);
     if (!Session->IsBound()) return true;
-    if (!FGHCharacterRecord::Write.IsBound()) return !FGHCharacterRecord::Read.IsBound();
+    if (!FGHCharacterRecord::Write.IsBound()) return !FormalSession() && !FGHCharacterRecord::Read.IsBound();
     bWriteFailed = !WriteCharacter(Inventory->GetSnapshot(), Session->State(), bLeaving);
     return !bWriteFailed;
 }

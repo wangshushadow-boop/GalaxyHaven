@@ -64,6 +64,7 @@ public:
             FGHCharacterRecord::Write.BindRaw(Store.Get(), &FGHCharacterStore::Write);
             FGHCharacterRecord::FinalSaveFailed.BindRaw(Store.Get(), &FGHCharacterStore::MarkFinalSaveFailed);
         }
+        FGHCharacterRecord::FormalSave.BindStatic(&FGHCharacterStore::LiveSave);
         FGHPlayerHandoff::CommitLanding.BindStatic(&FGHPlayerAuthority::CommitLanding);
         FGHPlayerHandoff::Land.BindStatic(&FGHPlayerAuthority::Land);
         AGHInventoryPlayerController::Persist.BindStatic(&FGHPlayerAuthority::Save);
@@ -106,6 +107,7 @@ public:
         FGHCharacterRecord::Read.Unbind();
         FGHCharacterRecord::Write.Unbind();
         FGHCharacterRecord::FinalSaveFailed.Unbind();
+        FGHCharacterRecord::FormalSave.Unbind();
         if (Store && !Store->Close())
             UE_LOG(LogTemp, Error, TEXT("无法确认角色、家园或时钟已全部保存，取消停服回执。"));
         else if (!StopFile.IsEmpty() && !FFileHelper::SaveStringToFile(TEXT("ok"), *(StopFile + TEXT(".ok")),

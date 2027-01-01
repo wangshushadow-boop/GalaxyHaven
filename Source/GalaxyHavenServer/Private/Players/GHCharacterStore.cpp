@@ -108,6 +108,11 @@ FGHCharacterStore::FGHCharacterStore(const FString& Names)
     }
 }
 
+bool FGHCharacterStore::LiveSave()
+{
+    return AllowLiveSave(FCommandLine::Get());
+}
+
 bool FGHCharacterStore::Open(uint32 Seed)
 {
     if (Galaxy) return *Galaxy == Seed;

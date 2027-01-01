@@ -31,6 +31,7 @@ public:
         return bSaved && !bFinalSaveFailed;
     }
     int64 ServerSeconds() const { return Calendar.Now(); }
+    static bool LiveSave();
     bool Read(uint32 Seed, int32 Slot, FGHCharacterRecord& Out);
     bool Write(uint32 Seed, int32 Slot, FGHCharacterRecord Record);
     bool SealHome(const GH::Home::FDeed& Site);
