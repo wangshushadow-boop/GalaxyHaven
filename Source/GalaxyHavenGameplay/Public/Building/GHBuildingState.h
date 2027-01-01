@@ -46,6 +46,8 @@ class GALAXYHAVENGAMEPLAY_API UGHBuildingState : public UActorComponent
 
 public:
     const TArray<GH::Building::FPiece>& Pieces() const { return HomePieces; }
+    // 命中盒必须仍属于当前构件。固定件还要求没有脱落。
+    const GH::Building::FPiece* Resolve(const UGHBuildingBox* Box, bool bFixed = true) const;
     GH::Building::FJointCache& Joints() const;
     const GH::Building::FBuildingGrid* Grid() const;
     FString CheckRules(TOptional<GH::Building::FLoadRules> NewRules, bool bChangeWood, bool bChangeStone) const;

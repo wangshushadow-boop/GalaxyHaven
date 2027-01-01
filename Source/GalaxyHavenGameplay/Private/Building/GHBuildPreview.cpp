@@ -124,9 +124,8 @@ bool GH::Building::TrySnapStockSurface(const AGHGalaxyGameState& State, FVector 
     const auto& Parts = Structures.Pieces();
     const auto HostId = [&](const UGHBuildingBox* Box)
     {
-        if (!Box || !Parts.IsValidIndex(Box->PieceIndex)) return 0;
-        const auto& P = Parts[Box->PieceIndex];
-        return P.Kind == EPart::Module && P.Fixed() && P.Owns(Box) ? P.Id : 0;
+        const auto* P = Structures.Resolve(Box);
+        return P && P->Kind == EPart::Module ? P->Id : 0;
     };
 
     // 直接命中保留真实面和面内坐标，不能被旧目标或相邻端头抢走。
@@ -200,12 +199,11 @@ GH::Building::EPlacement UGHConstructionComponent::PreviewTarget(FVector Eye, FV
     if (!State || !State->Planet().Terrain() || !State->Planet().Structures().IsReady() || State->Planet().Revision() < 0) return EPlacement::Stale;
     if (const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent()))
     {
-        if (!State->Planet().Structures().Pieces().IsValidIndex(Box->PieceIndex)) return EPlacement::Miss;
-        const auto& Target = State->Planet().Structures().Pieces()[Box->PieceIndex];
-        if (!Target.Fixed() || !Target.Owns(Box)) return EPlacement::Stale;
-        if (Ray == EPlacement::Ready && !Module::EnsurePart(State->Planet().Scene(),Target))
+        const auto* Target = State->Planet().Structures().Resolve(Box);
+        if (!Target) return EPlacement::Stale;
+        if (Ray == EPlacement::Ready && !Module::EnsurePart(State->Planet().Scene(),*Target))
             return EPlacement::Pending;
-        Plan = Target;
+        Plan = *Target;
         Request.Action = EGHBuildAction::Dismantle;
     }
     else if (const auto* Group = Cast<AGHBuildingDebris>(Hit.GetActor()); Group && Group->IsActiveGroup())

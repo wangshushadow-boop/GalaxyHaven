@@ -154,10 +154,7 @@ ESiteResult UGHTerrainToolComponent::TraceBrush(GH::Planet::FTerrainBrush Brush,
         if (const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent()))
         {
             const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-            const auto& Parts = State->Planet().Structures().Pieces();
-            if (!Parts.IsValidIndex(Box->PieceIndex)) return ESiteResult::Miss;
-            const auto& Part = Parts[Box->PieceIndex];
-            if (!Part.Active() || !Part.Owns(Box)) return ESiteResult::Miss;
+            if (!State->Planet().Structures().Resolve(Box, false)) return ESiteResult::Miss;
             // 完整刀具由本次按压和命中面确定。CheckOpening 对所有实际切中的构件统一预检。
             return ESiteResult::Ready;
         }

@@ -74,9 +74,10 @@ void UGHBuildingState::Ignite(const FHitResult& Hit, const FGHArrowSource& Shoot
     // 先处理旧火。期间可能提交脱落，之后才从首个受击面取得当前构件。
     AdvanceBurns();
     const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent());
-    if (!Box || !HomePieces.IsValidIndex(Box->PieceIndex)) return;
-    const auto& Part = HomePieces[Box->PieceIndex];
-    if (!Part.Owns(Box) || Part.Id <= 0 || !CanBurn(Part, Shooter, Effect.Power) ||
+    const auto* Resolved = Resolve(Box, false);
+    if (!Resolved || Resolved->Id <= 0) return;
+    const auto& Part = *Resolved;
+    if (!CanBurn(Part, Shooter, Effect.Power) ||
         !ActiveScene()->EnsureArea(Part.WorldBounds(), 1.)) return;
     const FVector Local = Box->GetComponentTransform().InverseTransformPosition(Hit.ImpactPoint);
     if (FMath::Abs((Local.GetAbs() - Box->GetUnscaledBoxExtent()).GetMax()) > 1.) return;

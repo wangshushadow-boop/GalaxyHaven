@@ -54,6 +54,14 @@ const GH::Building::FBuildingGrid* UGHBuildingState::Grid() const
     return BuildingGrid && BuildingGrid->Num() == HomePieces.Num() ? BuildingGrid.Get() : nullptr;
 }
 
+const GH::Building::FPiece* UGHBuildingState::Resolve(const UGHBuildingBox* Box, bool bFixed) const
+{
+    if (!Box || !HomePieces.IsValidIndex(Box->PieceIndex)) return nullptr;
+    const auto& Part = HomePieces[Box->PieceIndex];
+    if (!Part.Owns(Box) || (bFixed ? !Part.Fixed() : !Part.Active())) return nullptr;
+    return &Part;
+}
+
 void UGHBuildingState::UpdateBuildingGrid(TConstArrayView<int32> Changed)
 {
     if (!BuildingGrid) BuildingGrid = MakeShared<GH::Building::FBuildingGrid>();

@@ -145,12 +145,9 @@ void FBrushInput::Preview(AGHPlanetCharacter& Pawn, FVector Eye, FVector Aim,
             BrushHit->TargetPiece = Group->GetGroupId();
             BrushHit->MovingTarget = Group;
         }
-        else if (const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent());
-            Box && State->Planet().Structures().Pieces().IsValidIndex(Box->PieceIndex))
+        else if (const auto* Part = State->Planet().Structures().Resolve(Cast<UGHBuildingBox>(Hit.GetComponent())))
         {
-            const auto& Part = State->Planet().Structures().Pieces()[Box->PieceIndex];
-            if (!Part.Fixed() || !Part.Owns(Box)) { bCanBrush = false; return; }
-            BrushHit->TargetPiece = Part.Id;
+            BrushHit->TargetPiece = Part->Id;
         }
         else { bCanBrush = false; return; }
         // 每帧只试算。连续开孔从上一笔实际提交的端点开始，避免漏掉帧间位移。

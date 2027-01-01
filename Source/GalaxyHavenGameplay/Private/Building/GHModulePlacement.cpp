@@ -54,9 +54,10 @@ namespace GH::Building::Module
     {
         if (const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent()))
         {
-            if (!Scene.IsValidIndex(Box->PieceIndex)) return EPlacement::Stale;
-            Host = &Scene[Box->PieceIndex];
-            if (!Host->Fixed() || !Host->Owns(Box)) return EPlacement::Stale;
+            Host = nullptr;
+            if (Scene.IsValidIndex(Box->PieceIndex) && Scene[Box->PieceIndex].Fixed() && Scene[Box->PieceIndex].Owns(Box))
+                Host = &Scene[Box->PieceIndex];
+            if (!Host) return EPlacement::Stale;
             Request.TargetId = Host->Id;
             Floor = Host->Floor.GetRotation();
         }

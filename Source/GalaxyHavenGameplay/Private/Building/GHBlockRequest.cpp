@@ -38,10 +38,10 @@ GH::Building::EPlacement UGHConstructionComponent::PreviewBlock(FVector Eye, FVe
     if (Ray != EPlacement::Ready && (bCommit || Tool != ETool::Repair ||
         Ray != EPlacement::TooFar || !Hit.bBlockingHit)) return Ray;
     const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent());
-    if (Hit.bStartPenetrating || !Box || !State->Planet().Structures().Pieces().IsValidIndex(Box->PieceIndex))
-        return EPlacement::Miss;
-    const auto& P = State->Planet().Structures().Pieces()[Box->PieceIndex];
-    if (!P.Fixed() || !P.Owns(Box) || P.Kind!=EPart::Module) return EPlacement::Stale;
+    if (Hit.bStartPenetrating || !Box) return EPlacement::Miss;
+    const auto* Resolved = State->Planet().Structures().Resolve(Box);
+    if (!Resolved || Resolved->Kind != EPart::Module) return EPlacement::Stale;
+    const auto& P = *Resolved;
     if (Ray == EPlacement::Ready)
     {
         auto* Scene = State->Planet().Scene();

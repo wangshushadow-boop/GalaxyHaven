@@ -107,9 +107,8 @@ EPlacement UGHBuildingState::Drill(const UGHBuildingBox* Box, int32 TargetId, co
     if (!GetOwner()->HasAuthority()) return EPlacement::Stale;
     if (Box)
     {
-        if (!HomePieces.IsValidIndex(Box->PieceIndex)) return EPlacement::Stale;
-        const auto& Part = HomePieces[Box->PieceIndex];
-        if (!Part.Fixed() || Part.Id != TargetId || !Part.Owns(Box)) return EPlacement::Stale;
+        const auto* Part = Resolve(Box);
+        if (!Part || Part->Id != TargetId) return EPlacement::Stale;
     }
     FStructureEdit Edit;
     const auto Result = PlanOpening(Cut,{},&Edit);

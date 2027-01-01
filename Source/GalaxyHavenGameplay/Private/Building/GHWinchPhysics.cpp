@@ -108,9 +108,8 @@ EPlacement UGHWinchComponent::Preview(FVector Eye, FVector Aim, FGHBuildRequest&
     const FPiece* Target = nullptr;
     if (const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent()))
     {
-        if (!Parts.IsValidIndex(Box->PieceIndex)) return EPlacement::Stale;
-        Target = &Parts[Box->PieceIndex];
-        if (!Target->Fixed() || !Target->Owns(Box) || !Capture(*Target, Target->Pose())) return EPlacement::Stale;
+        Target = WorldState->Planet().Structures().Resolve(Box);
+        if (!Target || !Capture(*Target, Target->Pose())) return EPlacement::Stale;
         if (!Module::EnsurePart(WorldState->Planet().Scene(), *Target)) return EPlacement::Pending;
     }
     else if (const auto* Group = Cast<AGHBuildingDebris>(Hit.GetActor()))

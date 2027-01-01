@@ -210,10 +210,10 @@ FReply SGHPlanetView::SampleConstruction()
     if (Ray == EPlacement::Pending) return SelectUnavailable(BuildText::Reason(EPlacement::Pending));
     if (Ray != EPlacement::Ready && Ray != EPlacement::TooFar) return FReply::Handled();
     const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent());
-    if (!Box || !State->Planet().Structures().Pieces().IsValidIndex(Box->PieceIndex)) return FReply::Handled();
+    const auto* Resolved = State->Planet().Structures().Resolve(Box);
+    if (!Resolved) return FReply::Handled();
     if (!Area.Contains(Hit.ImpactPoint)) return SelectUnavailable(BuildText::Reason(EPlacement::TooFar));
-    const auto& Piece = State->Planet().Structures().Pieces()[Box->PieceIndex];
-    if (!Piece.Fixed() || !Piece.Owns(Box)) return FReply::Handled();
+    const auto& Piece = *Resolved;
     if (Piece.Kind != EPart::Module) return FReply::Handled();
     if (Blueprints && (!Piece.AssemblyPath.IsEmpty() || Piece.DesignShape().Edited()))
         return Blueprints->SampleGroup(Piece);
