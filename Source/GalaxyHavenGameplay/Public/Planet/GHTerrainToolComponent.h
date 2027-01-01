@@ -86,6 +86,9 @@ public:
     DECLARE_DELEGATE_RetVal_ThreeParams(FGHTerrainReply, FDecision, UGHTerrainToolComponent&,
         const FGHActionEpoch&, const FGHTerrainRequest&);
     static FDecision Authority;
+    DECLARE_DELEGATE_FourParams(FEditHandle, UGHTerrainToolComponent&, const FGHActionEpoch&,
+        const FGHTerrainRequest&, int32);
+    static FEditHandle EditHandle;
 #if WITH_DEV_AUTOMATION_TESTS
     // 场景测试直接检查满仓、碰撞和过期命中，不经过工具冷却。
     DECLARE_DELEGATE_RetVal_SixParams(bool, FTestBrush, UGHTerrainToolComponent&, GH::Planet::FTerrainBrush,

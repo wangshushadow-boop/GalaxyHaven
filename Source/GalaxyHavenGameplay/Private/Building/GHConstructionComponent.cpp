@@ -5,6 +5,7 @@
 #include "Planet/GHPlanetCharacter.h"
 
 UGHConstructionComponent::FBuildDecision UGHConstructionComponent::BuildAuthority;
+UGHConstructionComponent::FBuildHandle UGHConstructionComponent::BuildHandle;
 
 UGHConstructionComponent::UGHConstructionComponent()
 {

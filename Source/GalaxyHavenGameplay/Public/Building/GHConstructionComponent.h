@@ -56,6 +56,9 @@ public:
     DECLARE_DELEGATE_RetVal_ThreeParams(TOptional<GH::Building::EPlacement>, FBuildDecision,
         AGHPlanetCharacter&, const FGHBuildRequest&, int32&);
     static FBuildDecision BuildAuthority;
+    DECLARE_DELEGATE_FourParams(FBuildHandle, UGHConstructionComponent&, const FGHActionEpoch&,
+        const FGHBuildRequest&, int32);
+    static FBuildHandle BuildHandle;
 
 private:
     AGHPlanetCharacter& Character() const;

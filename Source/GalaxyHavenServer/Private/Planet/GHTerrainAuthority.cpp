@@ -230,3 +230,17 @@ bool FGHTerrainAuthority::DrillObject(UGHTerrainToolComponent& Tool, const FGHAc
     }
     return Status == EPlacement::Ready;
 }
+
+void FGHTerrainAuthority::Handle(UGHTerrainToolComponent& Tool, const FGHActionEpoch& Epoch,
+    const FGHTerrainRequest& Request, int32 Operation)
+{
+    auto& Walker = Tool.Character();
+    if (const auto Previous = Tool.BeginEdit(Request, Operation))
+        return Tool.ClientBrushResult(Epoch, *Previous);
+    auto Reply = Decide(Tool, Epoch, Request);
+    // 施工、结算或重生可能切换控制期，旧操作不能污染新会话的回执。
+    if (!Epoch.Matches(Walker)) return;
+    Reply.Operation = Operation;
+    Tool.History.Record(Request, Reply);
+    Tool.ClientBrushResult(Epoch, Reply);
+}

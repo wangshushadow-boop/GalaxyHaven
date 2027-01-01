@@ -62,7 +62,9 @@ public:
         GH::Players::Identify.BindStatic(&GH::Players::IdentifyPlayer);
         GH::Debug::StartAuthority();
         UGHConstructionComponent::BuildAuthority.BindStatic(&FGHBuildAuthority::Submit);
+        UGHConstructionComponent::BuildHandle.BindStatic(&FGHBuildAuthority::Handle);
         UGHTerrainToolComponent::Authority.BindStatic(&FGHTerrainAuthority::Decide);
+        UGHTerrainToolComponent::EditHandle.BindStatic(&FGHTerrainAuthority::Handle);
 #if WITH_DEV_AUTOMATION_TESTS
         UGHTerrainToolComponent::TestBrush.BindStatic(&FGHTerrainAuthority::EditTerrain);
 #endif
@@ -100,7 +102,9 @@ public:
         AGHInventoryPlayerController::Persist.Unbind();
         GH::Debug::StopAuthority();
         UGHConstructionComponent::BuildAuthority.Unbind();
+        UGHConstructionComponent::BuildHandle.Unbind();
         UGHTerrainToolComponent::Authority.Unbind();
+        UGHTerrainToolComponent::EditHandle.Unbind();
 #if WITH_DEV_AUTOMATION_TESTS
         UGHTerrainToolComponent::TestBrush.Unbind();
 #endif

@@ -13,6 +13,7 @@
 using GH::Interaction::ESiteResult;
 
 UGHTerrainToolComponent::FDecision UGHTerrainToolComponent::Authority;
+UGHTerrainToolComponent::FEditHandle UGHTerrainToolComponent::EditHandle;
 #if WITH_DEV_AUTOMATION_TESTS
 UGHTerrainToolComponent::FTestBrush UGHTerrainToolComponent::TestBrush;
 #endif
@@ -208,15 +209,9 @@ void UGHTerrainToolComponent::ServerEditTerrain_Implementation(const FGHActionEp
 {
     auto& Walker = Character();
     if (Walker.GetNetMode() != NM_DedicatedServer || !Epoch.Matches(Walker)) return;
-    if (const auto Previous = BeginEdit(Request, Operation))
-        return ClientBrushResult(Epoch, *Previous);
-    auto Reply = Authority.IsBound() ? Authority.Execute(*this, Epoch, Request) :
-        FGHTerrainReply{false, INVTEXT("地形服务未就绪")};
-    // 施工、结算或重生可能切换控制期，旧操作不能污染新会话的回执。
-    if (!Epoch.Matches(Walker)) return;
-    Reply.Operation = Operation;
-    History.Record(Request, Reply);
-    ClientBrushResult(Epoch, Reply);
+    if (!EditHandle.IsBound())
+        return ClientBrushResult(Epoch, {false, INVTEXT("地形服务未就绪"), Operation});
+    EditHandle.Execute(*this, Epoch, Request, Operation);
 }
 
 void UGHTerrainToolComponent::ClientBrushResult_Implementation(const FGHActionEpoch& Epoch, const FGHTerrainReply& Reply)

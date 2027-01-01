@@ -8,6 +8,7 @@ struct FGHStockPayment;
 
 class AGHGalaxyGameState;
 class AGHPlanetCharacter;
+class UGHConstructionComponent;
 
 // 只在当前专服请求内使用。通过公共校验后，各动作独立复算并提交。
 class FGHBuildAuthority
@@ -15,6 +16,7 @@ class FGHBuildAuthority
 public:
     static TOptional<GH::Building::EPlacement> Submit(AGHPlanetCharacter& Player, const FGHBuildRequest& Request, int32& PieceId);
     static GH::Building::EPlacement Decide(AGHPlanetCharacter& Player, const FGHBuildRequest& Request, int32& PieceId);
+    static void Handle(UGHConstructionComponent& Build, const FGHActionEpoch& Epoch, const FGHBuildRequest& Request, int32 Operation);
 
 private:
     using EPlacement = GH::Building::EPlacement;
