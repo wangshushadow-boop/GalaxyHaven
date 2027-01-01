@@ -221,8 +221,7 @@ def run_case(editor, folder, mode, count, args):
     def start(name, *flags):
         log = folder / f"{name}.log"
         command = [editor, workspace.PROJECT, *flags, "-GHTestHome", f"-GHWildCostCount={count}",
-                   "-unattended", "-nosplash", "-nosound", "-NoLiveCoding", "-NoPause", f"-abslog={log}",
-                   "-ini:EditorPerProjectUserSettings:[/Script/ModelContextProtocol.ModelContextProtocolSettings]:bAutoStartServer=False"]
+                   *workspace.TEST_FLAGS, f"-abslog={log}"]
         process = subprocess.Popen(command, cwd=ROOT, env=workspace.player_env(name, players),
                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         processes.append(process)
@@ -251,14 +250,7 @@ def run_case(editor, folder, mode, count, args):
         wait_marker(log, r"\bWildCost OK .* samples=\d+\r?\n", processes, 120 + .3 * (args.warmup + args.steps))
         return capture(folder, mode, count, args.seed, args.warmup, args.steps)
     finally:
-        for proc in reversed(processes):
-            if proc.poll() is None:
-                proc.terminate()
-            try:
-                proc.wait(timeout=30)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
+        workspace.stop_processes(processes)
 
 
 def main():
@@ -279,14 +271,7 @@ def main():
     if args.output and args.output.exists():
         parser.error("请指定新的结果文件，避免覆盖既有基线")
 
-    host = workspace.host_platform()
-    unreal = json.loads(read_log(ROOT / "dependencies.yaml"))["unreal"]
-    path = workspace.resolve(unreal, "UE_ROOT")
-    if not os.environ.get("UE_ROOT") and not path.is_dir():
-        path = ROOT.parent / "ThirdPart/UnrealEngine"
-    editor = workspace.engine(path, unreal) / "Binaries" / host.name / host.editor
-    if not editor.is_file():
-        raise ValueError(f"请先编译编辑器 {editor}")
+    editor = workspace.find_editor()
     baseline = json.loads(read_log(args.baseline)) if args.baseline else None
     if args.baseline and (not isinstance(baseline, dict) or not isinstance(baseline.get("config"), dict)
                           or not isinstance(baseline.get("cases"), dict)):

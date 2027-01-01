@@ -290,9 +290,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
 
     def start(name, *flags):
         path = session / f"{name}.log"
-        args = [editor, workspace.PROJECT, *flags, "-unattended", "-nosplash", "-nosound", "-NoLiveCoding",
-                "-NoPause", f"-abslog={path}",
-                "-ini:EditorPerProjectUserSettings:[/Script/ModelContextProtocol.ModelContextProtocolSettings]:bAutoStartServer=False"]
+        args = [editor, workspace.PROJECT, *flags, *workspace.TEST_FLAGS, f"-abslog={path}"]
         # 在同时编译其他目标的开发机上，独立客户端不必争用 UBT 的平台探测锁。
         if os.environ.get("GH_TEST_MULTIPROCESS") == "1":
             args.append("-Multiprocess")
@@ -523,15 +521,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
                 return False
         return True
     finally:
-        for process in reversed(processes):
-            if process.poll() is None:
-                process.terminate()
-        for process in processes:
-            try:
-                process.wait(timeout=30)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
+        workspace.stop_processes(processes)
 
 
 if __name__ == "__main__":
@@ -578,6 +568,7 @@ if __name__ == "__main__":
     local = ROOT.parent / "ThirdPart/UnrealEngine"
     if not os.environ.get("UE_ROOT") and not (root / "Engine").is_dir() and (local / "Engine").is_dir():
         root = local
+    host = workspace.host_platform()
     scenarios = ("Server", *PLAYER_SAVE_CASES, "HubProtection", "FieldProtection", "ContactServer", "TrainingServer", "WildServer", "FieldHuntServer", "WildCombat", *JOURNEY, *EFFECT_CASES, *NETWORK_CASES)
     if args.suite:
         try:
@@ -635,8 +626,7 @@ if __name__ == "__main__":
         for group in groups:
             print("共用进程" if len(group) > 1 else "独立会话", *group)
         sys.exit(0)
-    host = workspace.host_platform()
-    binary = root / "Engine/Binaries" / host.name / host.editor
+    binary = workspace.find_editor()
     workspace.ensure_world_data(binary, test_home=any(case not in PUBLIC_CASES for case in cases))
     baseline = None
     if args.build_baseline:

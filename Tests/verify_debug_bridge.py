@@ -34,7 +34,7 @@ def live(editor, port, record=False, visible=False, world=None, observer=None):
         flags, env = workspace.debug_launch(name, players, token if name != "Client2" else None,
                                             auto_open=visible and name == "Client1")
         common = ["-NoLiveCoding", "-nosplash", "-nosound", "-NoPause", f"-abslog={folder / name}.log",
-                  "-ini:EditorPerProjectUserSettings:[/Script/ModelContextProtocol.ModelContextProtocolSettings]:bAutoStartServer=False"]
+                  workspace.NO_MCP]
         if world:
             common.append("-GHTestHome")
         if os.environ.get("GH_TEST_MULTIPROCESS") == "1":
@@ -79,10 +79,7 @@ def live(editor, port, record=False, visible=False, world=None, observer=None):
             time.sleep(.25)
         raise TimeoutError("等待两个客户端落地或调参快照超时")
     finally:
-        for proc in reversed(children):
-            if proc.poll() is None:
-                proc.terminate()
-            proc.wait(timeout=30)
+        workspace.stop_processes(children)
 
 
 @contextmanager
@@ -243,8 +240,7 @@ if __name__ == "__main__":
     parser.add_argument("--debug-world")
     parser.add_argument("--port", type=int, default=8771)
     args = parser.parse_args()
-    host = workspace.host_platform()
-    editor = Path(os.environ["UE_ROOT"]) / "Engine/Binaries" / host.name / host.editor
+    editor = workspace.find_editor()
     if args.visible_seconds:
         with live(editor, args.port, visible=True, world=args.debug_world) as (service, client, folder):
             deadline = time.monotonic() + args.visible_seconds

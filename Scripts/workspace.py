@@ -371,6 +371,37 @@ def build_target(root, host, name, *options):
         "-WaitMutex", *host.build_options, *options)
 
 
+NO_MCP = "-ini:EditorPerProjectUserSettings:[/Script/ModelContextProtocol.ModelContextProtocolSettings]:bAutoStartServer=False"
+TEST_FLAGS = ("-unattended", "-nosplash", "-nosound", "-NoLiveCoding", "-NoPause", NO_MCP)
+
+
+def find_editor(*, commandlet=False):
+    config = json.loads((ROOT / "dependencies.yaml").read_text(encoding="utf-8"))
+    unreal = resolve(config["unreal"], "UE_ROOT")
+    local = ROOT.parent / "ThirdPart/UnrealEngine"
+    if not os.environ.get("UE_ROOT") and not (unreal / "Engine").is_dir() and (local / "Engine").is_dir():
+        unreal = local
+    host = host_platform()
+    binary = "UnrealEditor-Cmd.exe" if commandlet and host is Win64 else host.editor
+    editor = engine(unreal, config["unreal"]) / "Binaries" / host.name / binary
+    if not editor.is_file():
+        raise ValueError("请先编译 UnrealEditor 和 GalaxyHavenEditor")
+    return editor
+
+
+def stop_processes(processes, timeout=30):
+    items = list(processes.values()) if isinstance(processes, dict) else list(processes)
+    for proc in reversed(items):
+        if proc.poll() is None:
+            proc.terminate()
+    for proc in items:
+        try:
+            proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+
+
 def wait_for_server(server, log, timeout=120):
     # 引擎可能在首选端口被占用时改用相邻端口，只连接本次启动的服务端。
     deadline = time.monotonic() + timeout
@@ -519,7 +550,7 @@ def run_multiplayer(editor, server_args, *, play_clients=None, debug_window=Fals
     def start(name, *args):
         log = session / f"{name}.log"
         # 联调进程不争用同一 MCP 监听端口，保留用户原有编辑器设置。
-        no_mcp = "-ini:EditorPerProjectUserSettings:[/Script/ModelContextProtocol.ModelContextProtocolSettings]:bAutoStartServer=False"
+        no_mcp = NO_MCP
         if persistent:
             env = player_env(name, players)
         else:
@@ -565,9 +596,7 @@ def run_multiplayer(editor, server_args, *, play_clients=None, debug_window=Fals
             if debug_web:
                 debug_tools.serve(connection, first)
     except (OSError, ValueError, KeyboardInterrupt):
-        for process, _ in reversed(clients):
-            if process.poll() is None:
-                process.terminate()
+        stop_processes([client for client, _ in clients])
         if server.poll() is None:
             stop_server(server, session)
         raise
@@ -644,11 +673,7 @@ def main():
     unreal = resolve(config["unreal"], "UE_ROOT")
     if args.action == "data":
         check_data_sources()
-        binary = "UnrealEditor-Cmd.exe" if host is Win64 else host.editor
-        editor = engine(unreal, config["unreal"]) / "Binaries" / host.name / binary
-        if not editor.is_file():
-            raise ValueError("请先编译 UnrealEditor 和 GalaxyHavenEditor")
-        import_data(editor, args.check, args.test_home)
+        import_data(find_editor(commandlet=True), args.check, args.test_home)
         return
     if args.action == "run":
         extra_debug = bool(args.debug_web or args.debug_world or args.debug_replay or args.debug_record)
@@ -699,10 +724,8 @@ def main():
                 if not 0 < args.diameter <= 0x7fffffff:
                     parser.error("直径须为 32 位正整数")
                 server_flags.append(f"-GHPlanetDiameter={args.diameter}")
-        root = engine(unreal, config["unreal"])
-        editor = root / "Binaries" / host.name / host.editor
-        if not editor.is_file():
-            raise ValueError("请先编译 UnrealEditor 和 GalaxyHavenEditor")
+        editor = find_editor()
+        root = editor.parents[2]
         if args.build_if_needed:
             # 本机专服和客户端共用 Editor 目标。由 UBT 检查依赖，失败时 run 会抛错并阻止启动。
             print("正在增量编译 GameTools 和游戏模块……", flush=True)
