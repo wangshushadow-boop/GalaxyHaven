@@ -1,4 +1,5 @@
 #include "UI/Surface/SGHPlanetView.h"
+#include "UI/Building/GHBuildText.h"
 #include "Engine/GameViewportClient.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Engine/LocalPlayer.h"
@@ -90,7 +91,14 @@ void SGHPlanetView::UpdateWalking(float DeltaSeconds)
     else UpdateFollowCamera(DeltaSeconds);
     UpdateAimFeedback(DeltaSeconds);
     Placements.Update(*Walker.Get(), Player.Get());
-    BlockGun.Update(Walker->Construction().GetBuildReply(), DeltaSeconds);
+    const auto& Reply = Walker->Construction().GetBuildReply();
+    if (Reply.Operation && Reply.Operation != ShownBuildReply && !Reply.bReplay)
+    {
+        ShownBuildReply = Reply.Operation;
+        Walker->ShowToolFeedback(Reply.Result == GH::Building::EPlacement::Ready,
+            GH::Building::BuildText::Feedback(Reply.Action, Reply.Result), 2.5);
+    }
+    BlockGun.Update(Reply, DeltaSeconds);
 
     if (Menu->Active()) return;
     if (Blueprints) Blueprints->Update(Walker);

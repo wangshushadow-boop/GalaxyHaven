@@ -292,6 +292,7 @@ private:
     TSharedPtr<class SHorizontalBox> SpanControls;
     void RefreshSpanControls();
     GH::Building::FPlacementSequence Placements;
+    int32 ShownBuildReply = 0;
     int32 SubmitPlacement(const FGHBuildRequest& Request);
     static void ConfigureBuildTools(UWorld& World);
     void ClearBuildPreview();

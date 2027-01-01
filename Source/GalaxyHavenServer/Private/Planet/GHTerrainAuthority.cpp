@@ -37,7 +37,7 @@ FGHTerrainReply FGHTerrainAuthority::Decide(UGHTerrainToolComponent& Tool,
     auto* State = Walker.GetWorld()->GetGameState<AGHGalaxyGameState>();
     auto* Scene = State ? State->Planet().Scene() : nullptr;
     if (!Scene || !Scene->IsReady() || !State->Planet().Structures().IsReady())
-        return {false, GH::Building::PlacementMessage(GH::Building::EPlacement::Pending)};
+        return {false, INVTEXT("施工区域正在加载，请稍后再试")};
     if (Request.Eye.ContainsNaN() || !Request.Aim.IsNormalized() || Request.ImpactPoint.ContainsNaN())
         return {false, INVTEXT("瞄准位置无效，请重新瞄准")};
     const double Now = Walker.GetWorld()->GetTimeSeconds();
@@ -80,7 +80,7 @@ FGHTerrainReply FGHTerrainAuthority::Decide(UGHTerrainToolComponent& Tool,
         const auto Result = Tool.TraceBrush(Brush, Request.Eye, Request.Aim, Hit, Stroke);
         if (Result == ESiteResult::Protected) Feedback = INVTEXT("保护区禁止采集或破坏");
         if (Result == ESiteResult::Pending)
-            Feedback = GH::Building::PlacementMessage(GH::Building::EPlacement::Pending);
+            Feedback = INVTEXT("施工区域正在加载，请稍后再试");
         const bool bApplied = Walker.HeldItem() == EGHHeldItem::Drill && Result == ESiteResult::Ready &&
             (Hit.GetComponent() || Stroke) &&
             FVector::DistSquared(Request.ImpactPoint,Hit.ImpactPoint) <= FMath::Square(MovingTarget ? 60. : 2.) &&
@@ -115,7 +115,7 @@ bool FGHTerrainAuthority::EditTerrain(UGHTerrainToolComponent& Component, GH::Pl
     {
         if (Result == ESiteResult::Protected) Feedback = INVTEXT("保护区禁止地形编辑");
         if (Result == ESiteResult::Pending)
-            Feedback = GH::Building::PlacementMessage(GH::Building::EPlacement::Pending);
+            Feedback = INVTEXT("施工区域正在加载，请稍后再试");
         UE_LOG(LogTemp, Verbose, TEXT("GalaxyHaven terrain rejected tool=%d result=%d"), int32(Brush.Tool), int32(Result));
         return false;
     }
@@ -215,7 +215,14 @@ bool FGHTerrainAuthority::DrillObject(UGHTerrainToolComponent& Tool, const FGHAc
         Status = Structures.Drill(Box, TargetPiece, Cut, Current);
     }
     if (Status != EPlacement::Ready)
-        Feedback = Status == EPlacement::MillInUse ? INVTEXT("请先完成支撑上的生产工单") : PlacementMessage(Status);
+        switch (Status)
+        {
+        case EPlacement::MillInUse: Feedback = INVTEXT("请先完成支撑上的生产工单"); break;
+        case EPlacement::NoChange: Feedback = INVTEXT("没有需要修改的方材"); break;
+        case EPlacement::Stale: Feedback = INVTEXT("现场已变化，请重新瞄准"); break;
+        case EPlacement::Pending: Feedback = INVTEXT("施工区域正在加载，请稍后再试"); break;
+        default: Feedback = INVTEXT("目标已变化，请重新瞄准"); break;
+        }
     else if (Current())
     {
         Cut.TargetId = TargetPiece;

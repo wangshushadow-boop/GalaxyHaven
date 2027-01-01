@@ -23,7 +23,7 @@ namespace GH::Building
             if (Part.WorldBounds().ComputeSquaredDistanceToPoint(Center) <= FMath::Square(GH::Planet::SafeRadiusCm))
             {
                 if (Hint) *Hint = INVTEXT("请在星港保护区外建造");
-                return EPlacement::Blocked;
+                return EPlacement::Protected;
             }
         }
         if (auto* Scene = State ? State->Planet().Scene() : nullptr; Scene && !Module::EnsurePart(Scene,Part))

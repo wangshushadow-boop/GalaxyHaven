@@ -16,4 +16,5 @@ namespace GH::Building::BuildText
     const TCHAR* Ingredient(int32 Index);
     FString Quote(const FConstructionCost& Cost, double UsedCm = 0., const FGHInventorySnapshot* Bag = nullptr);
     FText Reason(EPlacement Result);
+    FText Feedback(EGHBuildAction Action, EPlacement Result);
 }

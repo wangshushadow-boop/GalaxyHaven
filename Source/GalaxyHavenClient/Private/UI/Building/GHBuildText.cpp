@@ -1,4 +1,5 @@
 #include "UI/Building/GHBuildText.h"
+#include "Building/GHBuildRequest.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Internationalization/Culture.h"
 #include "Internationalization/Internationalization.h"
@@ -76,27 +77,55 @@ namespace GH::Building::BuildText
 
     FText Reason(EPlacement Result)
     {
-        if (!English()) return PlacementMessage(Result);
         switch (Result)
         {
-        case EPlacement::BrokenJoint: return INVTEXT("Joint already broken");
-        case EPlacement::NeedPost: return INVTEXT("Aim at a piece with a joint");
-        case EPlacement::NeedFloor: return INVTEXT("Aim at level ground or a solid surface");
-        case EPlacement::NeedSupport: return INVTEXT("Add support under the new piece");
-        case EPlacement::Miss: return INVTEXT("Aim at a visible surface");
-        case EPlacement::Blocked: return INVTEXT("Clear the obstruction");
-        case EPlacement::Occupied: return INVTEXT("Occupied. Shift one grid step or select another face");
-        case EPlacement::TooFar: return INVTEXT("Outside the build area");
-        case EPlacement::Shortage: return INVTEXT("Insufficient materials");
-        case EPlacement::Stale: return INVTEXT("The site changed. Check the preview again");
-        case EPlacement::Pending: return INVTEXT("The build area is loading. Try again shortly.");
-        case EPlacement::Buried: return INVTEXT("Piece is completely buried in terrain");
-        case EPlacement::NoChange: return INVTEXT("Already built");
-        case EPlacement::Undamaged: return INVTEXT("No repair needed");
-        case EPlacement::Overload: return INVTEXT("Load limit exceeded. Add more support.");
-        case EPlacement::Limit: return INVTEXT("Try a shorter drag");
-        case EPlacement::Invalid: return INVTEXT("Choose a valid face");
-        default: return PlacementMessage(Result);
+        case EPlacement::Ready: return Label(TEXT("已建造"), TEXT("Built"));
+        case EPlacement::NoChange: return Label(TEXT("没有需要修改的方材"), TEXT("Already built"));
+        case EPlacement::MillInUse: return Label(TEXT("锯木厂工单尚未领取，暂时无法修改支撑"), TEXT("Finish the mill order before changing its support"));
+        case EPlacement::Conflict: return Label(TEXT("现场已改变，请检查冲突构件"), TEXT("The site changed. Check the conflicting pieces"));
+        case EPlacement::Limit: return Label(TEXT("组合或批量数量超过上限"), TEXT("Try a shorter drag"));
+        case EPlacement::Miss: return Label(TEXT("请瞄准地表或已有构件"), TEXT("Aim at a visible surface"));
+        case EPlacement::TooFar: return Label(TEXT("超出施工范围，请调整位置"), TEXT("Outside the build area"));
+        case EPlacement::Blocked: return Label(TEXT("视线被挡住了"), TEXT("Clear the obstruction"));
+        case EPlacement::Denied: return Label(TEXT("当前动作无法施工，请先停止动作或下车"), TEXT("Stop the current action or dismount before building"));
+        case EPlacement::Protected: return Label(TEXT("请在星港保护区外建造"), TEXT("Build outside the port protection zone"));
+        case EPlacement::Burning: return Label(TEXT("燃烧中的残件不能挂绞盘"), TEXT("Burning debris cannot take a winch"));
+        case EPlacement::NeedFloor: return Label(TEXT("请选择有效接面"), TEXT("Aim at level ground or a solid surface"));
+        case EPlacement::NeedSupport: return Label(TEXT("缺少可承重的支点"), TEXT("Add support under the new piece"));
+        case EPlacement::Buried: return Label(TEXT("方材完全埋入地形，请调整位置"), TEXT("Piece is completely buried in terrain"));
+        case EPlacement::Occupied: return Label(TEXT("位置已被玩家或物体占用"), TEXT("Occupied. Shift one grid step or select another face"));
+        case EPlacement::Overload: return Label(TEXT("超出承重上限，请增加支撑"), TEXT("Load limit exceeded. Add more support."));
+        case EPlacement::Shortage: return Label(TEXT("随身建材仓库存不足"), TEXT("Insufficient materials"));
+        case EPlacement::Undamaged: return Label(TEXT("方材完好，无需修复"), TEXT("No repair needed"));
+        case EPlacement::Cooldown: return Label(TEXT("请稍后再试射"), TEXT("Wait before firing again"));
+        case EPlacement::NeedPost: return Label(TEXT("请瞄准固定方材的连接处"), TEXT("Aim at a piece with a joint"));
+        case EPlacement::BrokenJoint: return Label(TEXT("该接头已断开，请切换接头"), TEXT("Joint already broken"));
+        case EPlacement::Stale: return Label(TEXT("现场已变化，请重新瞄准"), TEXT("The site changed. Check the preview again"));
+        case EPlacement::Pending: return Label(TEXT("施工区域正在加载，请稍后再试"), TEXT("The build area is loading. Try again shortly."));
+        default: return Label(TEXT("无效的建造请求"), TEXT("Choose a valid face"));
+        }
+    }
+
+    FText Feedback(EGHBuildAction Action, EPlacement Result)
+    {
+        if (Result == EPlacement::NoChange && Action == EGHBuildAction::Blueprint)
+            return Label(TEXT("组合已完全重合，无需重复放置"), TEXT("The assembly already matches"));
+        if (Result == EPlacement::Shortage && (Action == EGHBuildAction::Dismantle || Action == EGHBuildAction::Clear))
+            return Label(TEXT("原料背包空间不足"), TEXT("Not enough bag space for the refund"));
+        if (Result != EPlacement::Ready) return Reason(Result);
+        switch (Action)
+        {
+        case EGHBuildAction::Blueprint: return Label(TEXT("已放置组合"), TEXT("Assembly placed"));
+        case EGHBuildAction::Block: return Label(TEXT("编辑完成"), TEXT("Edit complete"));
+        case EGHBuildAction::Dismantle: return Label(TEXT("已拆除"), TEXT("Removed"));
+        case EGHBuildAction::Clear: return Label(TEXT("已清理残件"), TEXT("Debris cleared"));
+        case EGHBuildAction::StrikeJoint: return Label(TEXT("已命中接头"), TEXT("Joint hit"));
+        case EGHBuildAction::Shorten: return Label(TEXT("已截短"), TEXT("Shortened"));
+        case EGHBuildAction::Blast: return Label(TEXT("已爆破"), TEXT("Blasted"));
+        case EGHBuildAction::Winch: return Label(TEXT("已固定挂点"), TEXT("Winch attached"));
+        case EGHBuildAction::Reel: return Label(TEXT("已切换收绳状态"), TEXT("Reel toggled"));
+        case EGHBuildAction::Release: return Label(TEXT("已解除绞盘"), TEXT("Winch released"));
+        default: return Reason(Result);
         }
     }
 }

@@ -513,7 +513,7 @@ python Tests/verify_journey.py PoseMix ProductionPose DebugAnimation --max-fps 6
 5. **做斜撑和补件**　两点方式先指定一端，再选另一端。系统按实际跨度计算长度，端面始终垂直于方材轴线。长跨度可拼接，确认前可改接缝或单段材质。手动平截每次调整 20 cm。切下的余料损耗，不进背包。
 6. **组合与拆改**　框选保存组合，放置时只为新增成员扣料。新增或移位引发超载时需先补支撑。现场截短时选择保留端，原编号与保留部分损伤不变。拆除按剩余体积返还原料，小数累计，背包容量不足则保留原件。拆改和破坏可能导致失稳，完好连接的构件成组掉落，强撞可再次断裂。
 
-建造预览与专服共享[施工计划](Source/GalaxyHavenGameplay/Private/Building/GHConstructionPreview.cpp)。现场构件和同步快照共用 [FPieceState](Source/GalaxyHavenGameplay/Public/Building/GHHomeBuilding.h) 的字段定义。快照独立保存发布时的数据和修订号，刚体和运动状态留在现场。[专服裁决](Source/GalaxyHavenServer/Private/Building/GHBuildAuthority.cpp)重新检测射线、库存和场景版本，复核通过后统一提交几何和用料。个人组合库只接收当前格式。旧设计需重新搭建。
+施工拒绝原因分开返回：视线遮挡、当前动作不允许、星港保护区和燃烧残件各用自己的结果。提示文字只由客户端生成。建造预览与专服共享[施工计划](Source/GalaxyHavenGameplay/Private/Building/GHConstructionPreview.cpp)。现场构件和同步快照共用 [FPieceState](Source/GalaxyHavenGameplay/Public/Building/GHHomeBuilding.h) 的字段定义。快照独立保存发布时的数据和修订号，刚体和运动状态留在现场。[专服裁决](Source/GalaxyHavenServer/Private/Building/GHBuildAuthority.cpp)重新检测射线、库存和场景版本，复核通过后统一提交几何和用料。个人组合库只接收当前格式。旧设计需重新搭建。
 
 #### 建造验证
 

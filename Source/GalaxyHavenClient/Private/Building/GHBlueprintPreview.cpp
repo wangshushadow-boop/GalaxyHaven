@@ -1,4 +1,5 @@
 #include "Building/GHBlueprintPreview.h"
+#include "UI/Building/GHBuildText.h"
 #include "Camera/GHCamera.h"
 #include "Camera/GHCameraProjection.h"
 #include "Components/LineBatchComponent.h"
@@ -36,7 +37,7 @@ namespace GH::Building
                 return;
             }
             const auto& Detail = Reason == EPlacement::Occupied ? Plan.OccupiedHint : FText::GetEmpty();
-            Reasons.AddUnique(Detail.IsEmpty() ? PlacementMessage(Reason).ToString() : Detail.ToString());
+            Reasons.AddUnique(Detail.IsEmpty() ? BuildText::Reason(Reason).ToString() : Detail.ToString());
         };
         if (!Hint.IsEmpty()) Reasons.Add(Hint.ToString());
         else if (Result != EPlacement::Ready) AddReason(Result);

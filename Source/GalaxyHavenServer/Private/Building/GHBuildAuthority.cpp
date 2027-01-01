@@ -46,7 +46,7 @@ EPlacement FGHBuildAuthority::Decide(AGHPlanetCharacter& Player, const FGHBuildR
     if (Request.Action != EGHBuildAction::Release && (!GH::Planet::CanBuild(*Player.GetWorld()) ||
         !GH::Home::Allowed(Player, bBuild ? EGHHomeRight::Build : EGHHomeRight::Dismantle) ||
         !Player.Actions().Allows(EGHMotion::Tool)))
-        return EPlacement::Blocked;
+        return EPlacement::Denied;
     // 收绳和解除只依赖本人当前的绞盘，避免其他玩家施工导致无法松绳。
     if (Request.Action == EGHBuildAction::Reel || Request.Action == EGHBuildAction::Release)
         return Operation.UseWinch(PieceId);

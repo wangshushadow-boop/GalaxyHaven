@@ -75,7 +75,7 @@ namespace GH::Building
         const auto Check = AssemblyDraft ? EPlacement::Ready : Selected.Read(Selection,State());
         if (Check != EPlacement::Ready)
         {
-            Notice = PlacementMessage(Check).ToString();
+            Notice = BuildText::Reason(Check).ToString();
             return FReply::Handled();
         }
         if (!bCopy && Edited.Id.IsValid() && ConfirmOverwrite != Edited.Id)

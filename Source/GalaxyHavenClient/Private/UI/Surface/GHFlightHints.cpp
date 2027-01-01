@@ -183,7 +183,7 @@ FText SGHPlanetView::BuildFeedback() const
         using namespace GH::Building;
         const auto& Reply = Walker->Construction().GetBuildReply();
         if (Reply.Action != Modes.Action() || !Reply.Operation) return Tip;
-        if (Walker->WasToolRejected()) return BuildText::Reason(Reply.Result);
+        if (Walker->WasToolRejected()) return BuildText::Feedback(Reply.Action, Reply.Result);
         return Tip.IsEmpty() ? BuildText::Label(TEXT("已放置"),TEXT("Placed")) :
             FText::Format(BuildText::Label(TEXT("已放置    ·    下一件  {0}"),TEXT("Placed    ·    Next  {0}")),Tip);
     }

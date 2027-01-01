@@ -133,7 +133,7 @@ TArray<FIntVector> UGHPlanetInstance::CommitBrush(const GH::Planet::FBrushPlan& 
         }
         if (!bReady)
         {
-            if (Feedback) *Feedback = GH::Building::PlacementMessage(GH::Building::EPlacement::Pending);
+            if (Feedback) *Feedback = INVTEXT("施工区域正在加载，请稍后再试");
             return false;
         }
         Built = GH::Planet::BuildChunks(*HomeTerrain, Edit.Keys, &Edit.Samples);

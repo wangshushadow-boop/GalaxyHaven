@@ -67,7 +67,7 @@ bool FGHPlanetProtectionTest::RunTest(const FString&)
         for (auto Action : {EGHBuildAction::Place, EGHBuildAction::Blast, EGHBuildAction::Block, EGHBuildAction::Blueprint})
         {
             Build.Action = Action;
-            TestTrue(TEXT("直接请求施工被拒绝"), FGHBuildAuthority::Decide(*Pawn, Build, Piece) == GH::Building::EPlacement::Blocked);
+            TestTrue(TEXT("直接请求施工被拒绝"), FGHBuildAuthority::Decide(*Pawn, Build, Piece) == GH::Building::EPlacement::Denied);
         }
         FGHJourneyRequest Attack;
         Attack.Action = EGHAction::Charge;

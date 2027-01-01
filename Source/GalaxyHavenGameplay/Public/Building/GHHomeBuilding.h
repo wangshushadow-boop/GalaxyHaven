@@ -305,7 +305,7 @@ namespace GH::Building
     // 只读试算。仅当移除指定下标后其余构件都能保持固定时允许拆除。
     GALAXYHAVENGAMEPLAY_API bool CanRemoveWithoutCollapse(const TArray<FPiece>& Pieces, int32 Index, FLoadRules Rules);
 
-    enum class EPlacement : uint8 { Ready, Miss, TooFar, Blocked, NeedFloor, NeedSupport, Buried, Occupied, Overload, Stale, Invalid, Shortage, Undamaged, Cooldown, BrokenJoint, NeedPost, NoChange, Limit, Conflict, MillInUse, Pending };
+    enum class EPlacement : uint8 { Ready, Miss, TooFar, Blocked, NeedFloor, NeedSupport, Buried, Occupied, Overload, Stale, Invalid, Shortage, Undamaged, Cooldown, BrokenJoint, NeedPost, NoChange, Limit, Conflict, MillInUse, Pending, Denied, Protected, Burning };
 
     struct FStructureEdit
     {
@@ -329,7 +329,6 @@ namespace GH::Building
     GALAXYHAVENGAMEPLAY_API EPlacement CheckDismantle(UWorld& World, const FPiece& Target);
     // 批量拆改每笔仅遍历一次在用设施。
     GALAXYHAVENGAMEPLAY_API TSet<int32> ProtectedSupports(UWorld& World);
-    GALAXYHAVENGAMEPLAY_API FText PlacementMessage(EPlacement Result);
 
 }
 
