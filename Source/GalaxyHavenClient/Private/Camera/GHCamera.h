@@ -71,7 +71,6 @@ public:
 private:
     friend class FGHCameraEffects;
     friend class FGHTraversalTest;
-    friend class FGHArrivalTest;
     friend class FGHBrushTargetTest;
     friend class FGHStockHouseFullTest;
 
@@ -100,7 +99,7 @@ private:
     TSharedPtr<FGHCameraEffects, ESPMode::ThreadSafe> Effects;
     bool bSuspended = false;
     bool bResumeLook = false;
-    bool bPendingLanding = false;
+    bool bPendingLanding = true;
     bool bAutoManage = false;
     bool bClientView = false;
     TSharedPtr<const GH::Planet::FHomeTerrain> Terrain;

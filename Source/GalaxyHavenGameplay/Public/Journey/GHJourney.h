@@ -59,7 +59,9 @@ struct GALAXYHAVENGAMEPLAY_API FGHReceipt
     UPROPERTY() FGHActionFrame Motion;
 };
 
-DECLARE_DELEGATE_RetVal_TwoParams(EGHResult, FGHJourneyAuthority, UGHPlayerSession&, const FGHJourneyRequest&);
+class UGHJourney;
+// 等待工人、会话换绑或落盘失败时没有可发布的结果。
+DECLARE_DELEGATE_RetVal_TwoParams(TOptional<EGHResult>, FGHJourneyAuthority, UGHJourney&, const FGHJourneyRequest&);
 
 // 只处理请求、预测编号、去重和回执，既不持有玩家权益，也不负责业务提交。
 UCLASS()
@@ -85,12 +87,18 @@ public:
     const FGHJourneyRequest& LastRequest() const { return Sent; }
     UFUNCTION(Server, Reliable) void ServerAct(FGHJourneyRequest Request);
     static FGHJourneyAuthority Authority;
-    // 连接仅保留一笔等待工人到站的请求，最终结果仍走同一套持久化和回执。
-    bool HasPendingWork() const { return PendingWork.Id != 0; }
+    UGHPlayerSession* BoundSession() const
+    {
+        return Binding && IsRegistered() && IsValid(Session) && Binding == Session->BindingId() ? Session.Get() : nullptr;
+    }
+    // 每个连接仅保留一笔等待工人到站的请求，换绑后立即失效。
+    bool HasPendingWork() const { return PendingWork.Id && BoundSession(); }
+    bool HasPendingWork(int32 Id) const { return Id == PendingWork.Id && HasPendingWork(); }
     bool DeferWork(const FGHJourneyRequest& Request);
-    void FinishWork(int32 Id, EGHResult Result);
 
 private:
+    friend class FGHJourneyService;
+    void PublishWorkReceipt(int32 Id, EGHResult Result);
     bool IsCurrentRequest() const { return Sent.Id && Sent.Motion.Resolve(GetOwner()); }
     int32 Submit(FGHJourneyRequest Request, int32 PressId = 0, AActor* Target = nullptr);
     UPROPERTY(Transient) TObjectPtr<UGHPlayerSession> Session;

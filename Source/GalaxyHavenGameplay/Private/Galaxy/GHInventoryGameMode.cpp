@@ -18,6 +18,7 @@
 
 AGHInventoryGameMode::AGHInventoryGameMode()
 {
+    DefaultPawnClass = nullptr;
     PlayerControllerClass = AGHInventoryPlayerController::StaticClass();
     GameStateClass = AGHGalaxyGameState::StaticClass();
 }
@@ -37,17 +38,17 @@ FString AGHInventoryGameMode::InitNewPlayer(APlayerController* NewPlayerControll
 
 void AGHInventoryGameMode::HandleStartingNewPlayer_Implementation(APlayerController* NewPlayer)
 {
-    if (GetNetMode() != NM_DedicatedServer) return Super::HandleStartingNewPlayer_Implementation(NewPlayer);
+    if (GetNetMode() != NM_DedicatedServer) return;
     // 登录完成前不发物资、不打开场景。登录超时也走同一个断开入口。
     auto* Player = CastChecked<AGHInventoryPlayerController>(NewPlayer);
     if (Player->AuthenticatedSlot() == INDEX_NONE && !Player->Session->IsBound())
         GetWorldTimerManager().SetTimer(Player->LoginTimer, Player, &AGHInventoryPlayerController::Disconnect, 30.f, false);
 }
 
-bool AGHInventoryGameMode::PlayerCanRestart_Implementation(APlayerController* Player)
+bool AGHInventoryGameMode::PlayerCanRestart_Implementation(APlayerController*)
 {
     // 等待同步期间也会收到引擎的重生请求。专服只在现场确认后通过 Land 分配角色。
-    return GetNetMode() != NM_DedicatedServer && Super::PlayerCanRestart_Implementation(Player);
+    return false;
 }
 
 void AGHInventoryGameMode::Logout(AController* Exiting)

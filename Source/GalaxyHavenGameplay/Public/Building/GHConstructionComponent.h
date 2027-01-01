@@ -2,6 +2,7 @@
 
 #include "Action/GHActorIntent.h"
 #include "Interaction/GHSite.h"
+#include "Interaction/GHEditHistory.h"
 #include "Components/ActorComponent.h"
 #include "Building/GHBlockTypes.h"
 #include "Building/GHConstruction.h"
@@ -9,7 +10,6 @@
 
 class AGHPlanetCharacter;
 struct FGHStockPayment;
-namespace GH::Building { struct FBlockPlan; }
 
 // 每次接管角色，建造、方块与绞盘共用新的操作序号和回执窗口。
 UCLASS()
@@ -35,8 +35,10 @@ public:
         GH::Building::FPiece& Plan, FGHBuildRequest& Request, FVector* Marker = nullptr, int32* Total = nullptr) const;
     GH::Building::EPlacement PreviewBlast(FVector Eye, FVector Aim, GH::Building::FPiece& Plan,
         FGHBuildRequest& Request, TArray<int32>* Targets = nullptr) const;
+    // 预览返回现场构件。传入结算单时，修复返回修好的构件，试射只需命中下标。
     GH::Building::EPlacement PreviewBlock(FVector Eye, FVector Aim, GH::Building::Block::ETool Tool,
-        GH::Building::FPiece& Plan, FGHBuildRequest& Request) const;
+        GH::Building::FPiece& Plan, FGHBuildRequest& Request, FGHStockPayment* Payment = nullptr,
+        int32* TargetIndex = nullptr) const;
 
     int32 SubmitWinchControl(EGHBuildAction Action);
     int32 SubmitBuild(const FGHBuildRequest& Request);
@@ -49,7 +51,7 @@ public:
     void ServerQueryBuild(const FGHActionEpoch& Epoch, int32 Operation);
 
     // 由服务端模块注册。共享模块不依赖专属模块。
-    DECLARE_DELEGATE_RetVal_ThreeParams(GH::Building::EPlacement, FBuildDecision,
+    DECLARE_DELEGATE_RetVal_ThreeParams(TOptional<GH::Building::EPlacement>, FBuildDecision,
         AGHPlanetCharacter&, const FGHBuildRequest&, int32&);
     static FBuildDecision BuildAuthority;
 
@@ -64,30 +66,17 @@ private:
 
     friend class FGHHomeSceneTest;
     friend class FGHBuildAuthority;
-    friend class UGHBlueprintComponent;
     GH::Building::EPlacement PreviewTarget(FVector Eye, FVector Aim, GH::Building::FPiece& Plan,
         FGHBuildRequest& Request, EGHBuildAction Action) const;
-    GH::Building::EPlacement CommitPlacement(const FGHActorIntent& Builder, const FGHBuildRequest& Request,
-        GH::Building::FConstructionPlan& Plan, FGHStockPayment&& Payment, int32& PieceId);
-
-    GH::Building::EPlacement DecideBlock(const FGHActorIntent& Builder, const FGHBuildRequest& Request, int32& PieceId);
     double NextBlockShot = 0;
-    GH::Building::EPlacement PlanBlocks(FVector Eye, FVector Aim, GH::Building::Block::ETool Tool,
-        GH::Building::FPiece& Preview, FGHBuildRequest& Actual, GH::Building::FBlockPlan* Out) const;
 
     UFUNCTION(Client, Reliable)
     void ClientBuildResult(const FGHActionEpoch& Epoch, int32 Operation, int32 PieceId, int32 Revision, uint8 Result,
         bool bReplay, EGHBuildAction Action, int32 InventoryRevision);
 
-    int32 LastOperation = 0;
+    GH::Interaction::TEditHistory<FGHBuildRequest, FGHBuildReply> History;
 #if WITH_DEV_AUTOMATION_TESTS
     TMap<int32,TPair<double,EGHBuildPattern>> BuildSent;
 #endif
-    struct FBuildReceipt
-    {
-        FGHBuildReply Reply;
-        FGHBuildRequest Request;
-    };
-    TMap<int32, FBuildReceipt> BuildReceipts;
     FGHBuildReply LastBuildReply;
 };

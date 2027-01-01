@@ -211,7 +211,7 @@ namespace GH::Building
             int32 Piece = 0;
             const auto Result = UGHConstructionComponent::BuildAuthority.Execute(*Pawn, Request, Piece);
             World->RemoveOnActorPreSpawnInitialization(Hook);
-            const bool bRolledBack = Result == EPlacement::Stale && !Piece && !Pending.IsExplicitlyNull() &&
+            const bool bRolledBack = Result && *Result == EPlacement::Stale && !Piece && !Pending.IsExplicitlyNull() &&
                 !Pending.IsValid() && !Original.Matches(*Pawn) && Next->GetPawn() == Pawn &&
                 Buildings.Revision() == Revision && Buildings.Pieces()[Index].Body == Target.Body && Target.Body.IsValid() &&
                 FGHInventorySnapshot::StaticStruct()->CompareScriptStruct(&Before, &Bag.GetSnapshot(), 0);
@@ -398,7 +398,7 @@ namespace GH::Building
             if (!bCommit) return true;
             int32 First = 0;
             const auto Receipt = UGHConstructionComponent::BuildAuthority.Execute(Pawn,Actual,First);
-            if (!Test.TestTrue(TEXT("专服只为成功落位的方材结算"),Receipt==EPlacement::Ready && First>0 &&
+            if (!Test.TestTrue(TEXT("专服只为成功落位的方材结算"),Receipt && *Receipt==EPlacement::Ready && First>0 &&
                 State.Planet().Structures().Revision()==Revision+1 && State.Planet().Structures().Pieces().Num()==Size+Added &&
                 Bag.GetSnapshot().Revision==InventoryVersion+1 &&
                 Bag.GetSnapshot().StockCount(2,EGHShape::Cube)==Before-Added)) return false;
@@ -466,15 +466,17 @@ namespace GH::Building
             State.Planet().Structures().Pieces().Num()==Start && State.Planet().Structures().Revision()==Version &&
             Bag.GetSnapshot().Revision==StockRevision && Bag.GetSnapshot().StockCount(2,EGHShape::Rod4)==2)) return false;
         int32 First = 0;
+        const auto Placed = UGHConstructionComponent::BuildAuthority.Execute(Pawn,Actual,First);
         if (!Test.TestTrue(TEXT("正常施工只发布一次，按两根实扣"),
-            UGHConstructionComponent::BuildAuthority.Execute(Pawn,Actual,First)==EPlacement::Ready &&
+            Placed && *Placed==EPlacement::Ready &&
             First==Plan.Added[0].Id && State.Planet().Structures().Revision()==Version+1 &&
             State.Planet().Structures().Pieces().Num()==Start+2 && Bag.GetSnapshot().Revision==StockRevision+1 &&
             Bag.GetSnapshot().StockCount(2,EGHShape::Rod4)==0)) return false;
         const auto& Parts = State.Planet().Structures().Pieces();
         int32 Replay = 0;
+        const auto Repeated = UGHConstructionComponent::BuildAuthority.Execute(Pawn,Actual,Replay);
         if (!Test.TestTrue(TEXT("重放施工请求不能再扣费或创建残件"),
-            UGHConstructionComponent::BuildAuthority.Execute(Pawn,Actual,Replay)!=EPlacement::Ready &&
+            Repeated && *Repeated!=EPlacement::Ready &&
             !Replay && State.Planet().Structures().Revision()==Version+1 && Bag.GetSnapshot().Revision==StockRevision+1 &&
             Parts[Start].Fixed() && Parts[Start+1].Fixed() && !State.Planet().Scene()->FindDebris(First))) return false;
         if (!VerifyStockDismantle(Test,State,Bag,FootIndex,EquipGun)) return false;
@@ -887,8 +889,13 @@ bool FGHHomeSceneTest::RunTest(const FString&)
                 };
                 const FGHActionEpoch Previous(*Walker);
                 Submit(Previous);
-                if (!TestTrue(TEXT("建造与地形各自记录首次请求"), Build.BuildReceipts.Contains(1) &&
-                    Build.LastOperation == 1 && Tool.LastOperation == 1)) return true;
+                if (!TestTrue(TEXT("建造与地形各自记录首次请求"), Build.History.Receipts.Contains(1) &&
+                    Build.History.Last == 1 && Tool.History.Last == 1 && Tool.History.Receipts.Contains(1))) return true;
+                Tool.ServerEditTerrain_Implementation(Previous, {}, 2);
+                Tool.LastReply = {};
+                Tool.ClientBrushResult_Implementation(Previous, {false, INVTEXT("第一笔回执"), 1});
+                if (!TestTrue(TEXT("长按时在途的后续操作不应吞掉首笔反馈"),
+                    Tool.History.Last == 2 && Tool.GetTerrainReply().Operation == 1)) return true;
                 Tool.LastCut.Id = 7;
                 const double Until = VisitWorld.GetTimeSeconds() + 5.;
                 Build.NextBlockShot = Tool.NextEditTime = Until;
@@ -898,16 +905,17 @@ bool FGHHomeSceneTest::RunTest(const FString&)
                 const FGHActionEpoch Rebound(*Walker);
                 Submit({Rebound.Control, Rebound.Life - 1});
                 Walker->ShowToolFeedback(true, FText::GetEmpty(), 0.);
-                Tool.ClientBrushResult_Implementation(Previous, false, INVTEXT("旧笔刷回执"));
+                Tool.ClientBrushResult_Implementation(Previous, {false, INVTEXT("旧笔刷回执"), 1});
                 Build.ServerQueryBuild_Implementation(Previous, 1);
                 Build.ClientBuildResult_Implementation(Previous, 1, 7, 1, uint8(GH::Building::EPlacement::Ready),
                     true, EGHBuildAction::Place, 1);
                 if (!TestTrue(TEXT("旧施工与迟到回执不能占号或恢复钻切笔画"), Previous.Control != Rebound.Control &&
-                    !Build.LastOperation && Build.BuildReceipts.IsEmpty() && !Build.GetBuildReply().Operation &&
-                    !Tool.LastOperation && !Tool.LastCut.Id && !Walker->WasToolRejected())) return true;
+                    !Build.History.Last && Build.History.Receipts.IsEmpty() && !Build.GetBuildReply().Operation &&
+                    !Tool.History.Last && Tool.History.Receipts.IsEmpty() && !Tool.GetTerrainReply().Operation &&
+                    !Tool.LastCut.Id && !Walker->WasToolRejected())) return true;
                 Submit(Rebound);
-                if (!TestTrue(TEXT("同人重绑重置首号但保留施工冷却"), Build.BuildReceipts.Contains(1) &&
-                    Build.LastOperation == 1 && Tool.LastOperation == 1 &&
+                if (!TestTrue(TEXT("同人重绑重置首号但保留施工冷却"), Build.History.Receipts.Contains(1) &&
+                    Build.History.Last == 1 && Tool.History.Last == 1 && Tool.History.Receipts.Contains(1) &&
                     Build.NextBlockShot == Until && Tool.NextEditTime == Until)) return true;
                 auto* Next = VisitWorld.SpawnActor<AGHInventoryPlayerController>();
                 if (!TestNotNull(TEXT("新施工者"), Next)) return true;
@@ -915,7 +923,7 @@ bool FGHHomeSceneTest::RunTest(const FString&)
                 Next->Possess(Walker);
                 Submit(Rebound);
                 TestTrue(TEXT("新施工者不继承前任的冷却和请求"), Walker->GetController() == Next &&
-                    !Build.NextBlockShot && !Tool.NextEditTime && !Build.LastOperation && !Tool.LastOperation);
+                    !Build.NextBlockShot && !Tool.NextEditTime && !Build.History.Last && !Tool.History.Last);
                 Next->UnPossess();
                 Player->Possess(Walker);
                 Next->Destroy();
@@ -947,7 +955,14 @@ bool FGHHomeSceneTest::RunTest(const FString&)
             if (!TestTrue(TEXT("前一生命不能投放当前方材"), Bag->GetSnapshot().Revision == StockRevision &&
                 Bag->GetSnapshot().StockCount(1, EGHShape::Cube) == Initial + 2)) return true;
             FHitResult Before, After;
-            TestTrue(TEXT("远端伪造视点无效"), Walker->TerrainTool().EditTerrain(ETool::Dig, Eye + Up * 3000, Aim).IsEmpty());
+            const auto& Brush = UGHTerrainToolComponent::TestBrush;
+            if (!TestTrue(TEXT("地形裁决已注册"), Brush.IsBound())) return true;
+            const auto Edit = [&](ETool ToolType, FVector Origin, FVector Direction, const FVector* Expected = nullptr)
+            {
+                FText Feedback;
+                return Brush.Execute(Walker->TerrainTool(), ToolType, Origin, Direction, Expected, Feedback);
+            };
+            TestTrue(TEXT("远端伪造视点无效"), !Edit(ETool::Dig, Eye + Up * 3000, Aim));
             if (TestTrue(TEXT("服务端独立命中地表"), Walker->TerrainTool().TraceBrush(ETool::Dig, Eye, Aim, Before) == GH::Interaction::ESiteResult::Ready))
             {
                 FHitResult FillHit;
@@ -967,7 +982,7 @@ bool FGHHomeSceneTest::RunTest(const FString&)
                 Full[Soil] = DefaultLimit(Soil);
                 FText Error;
                 TestTrue(TEXT("准备满背包"), Bag->ApplyMaterials(Full, PaidRevision, Error));
-                TestTrue(TEXT("满背包拒绝整次挖掘"), Walker->TerrainTool().EditTerrain(ETool::Dig, Eye, Aim).IsEmpty() &&
+                TestTrue(TEXT("满背包拒绝整次挖掘"), !Edit(ETool::Dig, Eye, Aim) &&
                     State->Planet().HomeTerrain->GetChanges().IsEmpty() && Stock.Revision == PaidRevision + 1 && Stock.Quantity(Stone) == 0);
                 Full[Soil] *= -1;
                 TestFalse(TEXT("拒绝过期扣料请求"), Bag->ApplyMaterials(Full, PaidRevision, Error));
@@ -979,19 +994,19 @@ bool FGHHomeSceneTest::RunTest(const FString&)
                 if (TestNotNull(TEXT("在施工点旁加入另一名角色"), Visitor))
                 {
                     TestTrue(TEXT("填土不能覆盖其他角色"), Walker->TerrainTool().TraceBrush(ETool::Fill, Eye, FillAim, FillHit) == GH::Interaction::ESiteResult::Overlap &&
-                        Walker->TerrainTool().EditTerrain(ETool::Fill, Eye, FillAim).IsEmpty());
+                        !Edit(ETool::Fill, Eye, FillAim));
                     Visitor->Destroy();
                 }
                 const FVector Stale = Before.ImpactPoint + Aim * 80;
-                TestTrue(TEXT("过期命中不会挖到后面的洞壁"), Walker->TerrainTool().EditTerrain(ETool::Dig, Eye, Aim, &Stale).IsEmpty());
-                TestTrue(TEXT("拒绝未知工具且地形不变"), Walker->TerrainTool().EditTerrain(static_cast<ETool>(255), Eye, Aim).IsEmpty() &&
+                TestTrue(TEXT("过期命中不会挖到后面的洞壁"), !Edit(ETool::Dig, Eye, Aim, &Stale));
+                TestTrue(TEXT("拒绝未知工具且地形不变"), !Edit(static_cast<ETool>(255), Eye, Aim) &&
                     State->Planet().HomeTerrain->GetChanges().IsEmpty());
                 const auto Revision = Stock.Revision;
                 TestTrue(TEXT("普通服零材料也能填土，且不改动背包"),
                     Stock.Quantity(Soil) == 0 && Stock.Quantity(Stone) == 0 &&
-                    !Walker->TerrainTool().EditTerrain(ETool::Fill, Eye, FillAim).IsEmpty() &&
+                    Edit(ETool::Fill, Eye, FillAim) &&
                     Stock.Revision == Revision && Stock.Quantity(Soil) == 0 && Stock.Quantity(Stone) == 0);
-                TestFalse(TEXT("挖掘产生脏块"), Walker->TerrainTool().EditTerrain(ETool::Dig, Eye, Aim).IsEmpty());
+                TestTrue(TEXT("挖掘产生脏块"), Edit(ETool::Dig, Eye, Aim));
                 TestTrue(TEXT("挖掘成功后采集到泥土"), Stock.Revision == PaidRevision + 3 && Stock.Quantity(Soil) > 0);
                 const auto Result = Walker->TerrainTool().TraceBrush(ETool::Dig, Eye, Aim, After);
                 TestTrue(TEXT("同帧碰撞反映挖掘结果"), Result == GH::Interaction::ESiteResult::Miss || After.Distance > Before.Distance + 100);
@@ -1003,7 +1018,13 @@ bool FGHHomeSceneTest::RunTest(const FString&)
             FConstructionPlan Plan;
             int32 Id = 0;
             const auto& Authority = UGHConstructionComponent::BuildAuthority;
-            if (!TestTrue(TEXT("权威入口已注册"),Authority.IsBound())) return true;
+            if (!TestTrue(TEXT("权威入口已注册"), Authority.IsBound())) return true;
+            const auto Build = [&](const FGHBuildRequest& Request, int32& PieceId)
+            {
+                const auto Decision = Authority.Execute(*Walker, Request, PieceId);
+                TestTrue(TEXT("施工应返回明确裁决"), Decision.IsSet());
+                return Decision ? *Decision : EPlacement::Invalid;
+            };
             for (int32 Angle = 0; Angle < 360 && !Id; Angle += 15)
             {
                 Input.Aim = Aim.RotateAngleAxis(Angle,Up);
@@ -1011,7 +1032,7 @@ bool FGHHomeSceneTest::RunTest(const FString&)
                 auto Forged = Quote;
                 Forged.Kind = uint8(EPart::None);
                 int32 FakeId = 0;
-                TestTrue(TEXT("篡改构件类型被拒且未计费"),Authority.Execute(*Walker,Forged,FakeId)!=EPlacement::Ready &&
+                TestTrue(TEXT("篡改构件类型被拒且未计费"),Build(Forged,FakeId)!=EPlacement::Ready &&
                     !FakeId && State->Planet().Structures().HomePieces.IsEmpty() && Bag->GetSnapshot().StockCount(1,EGHShape::Cube)==Initial+2);
                 if (!TestTrue(TEXT("单件预览应只有一个落位"),Plan.Added.Num()==1)) return true;
                 // 两根合法平端方材必须能进入碰撞暂存阶段，避免在规格校验时就提前返回。
@@ -1070,12 +1091,12 @@ bool FGHHomeSceneTest::RunTest(const FString&)
                         Remains.IsEmpty() && State->Planet().Structures().HomePieces.IsEmpty() && State->Planet().Structures().BuildRevision==Baseline &&
                         Bag->GetSnapshot().Revision==BagVersion && Bag->GetSnapshot().StockCount(1,EGHShape::Cube)==Initial+2)) return true;
                 }
-                if (Authority.Execute(*Walker,Quote,Id)!=EPlacement::Ready) Id=0;
+                if (Build(Quote,Id)!=EPlacement::Ready) Id=0;
             }
             if (!TestTrue(TEXT("实扣一根且立即有碰撞"),Id && State->Planet().Structures().HomePieces.Num()==1 &&
                 State->Planet().Structures().HomePieces[0].Body.IsValid() && Bag->GetSnapshot().StockCount(1,EGHShape::Cube)==Initial+1)) return true;
             int32 Second = 0;
-            TestTrue(TEXT("重放不能再扣一次"),Authority.Execute(*Walker,Quote,Second)!=EPlacement::Ready &&
+            TestTrue(TEXT("重放不能再扣一次"),Build(Quote,Second)!=EPlacement::Ready &&
                 !Second && Bag->GetSnapshot().StockCount(1,EGHShape::Cube)==Initial+1);
             // 斜射线瞄准顶面。射向中心容易先命中侧面，使第二件恰与起伏地表相交。
             const auto FirstPose = State->Planet().Structures().HomePieces[0].Pose();
@@ -1083,7 +1104,7 @@ bool FGHHomeSceneTest::RunTest(const FString&)
             Input.Eye = FirstPose.TransformPosition(FVector(-40.,0.,110.));
             Input.Aim = (Top-Input.Eye).GetSafeNormal();
             if (!TestTrue(TEXT("沿首件顶面添加第二件"),Walker->Construction().PreviewStock(Input,Plan,Quote)==EPlacement::Ready &&
-                Quote.TargetId == Id && Authority.Execute(*Walker,Quote,Second)==EPlacement::Ready && Second>Id &&
+                Quote.TargetId == Id && Build(Quote,Second)==EPlacement::Ready && Second>Id &&
                 Bag->GetSnapshot().StockCount(1,EGHShape::Cube)==Initial &&
                 State->Planet().Structures().HomePieces[1].Pose().GetLocation().Equals(FirstPose.TransformPosition(FVector(0.,0.,20.)),.01)))
                 return true;

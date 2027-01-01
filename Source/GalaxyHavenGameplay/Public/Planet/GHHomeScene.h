@@ -65,7 +65,6 @@ public:
     FTreeSlotsChanged OnTreeSlotsChanged;
     int32 TreeId(const UPrimitiveComponent* Body) const;
     bool IsTreeActive(int32 Id) const;
-    AGHPlanetCharacter* Land(APlayerController& Player);
     const auto& GetRocks() const { return Rocks; }
 
     // 游戏线程通知可选的客户端表现层。无订阅者时仍会完整创建碰撞。
@@ -93,6 +92,8 @@ private:
     friend class AGHBuildingDebris;
     friend class UGHBuildingBox;
     friend class UGHWinchComponent;
+    friend class FGHPlayerAuthority;
+    AGHPlanetCharacter* Land(APlayerController& Player);
     bool bStepStructures = false;
     GH::Building::FImpactQueue Impacts;
     UGHBuildingBox* MakeStockBody(const GH::Building::FPiece& Part);
@@ -100,13 +101,13 @@ private:
     void ActivateBuilding(UGHBuildingBox& Root, int32 Index);
 #if WITH_DEV_AUTOMATION_TESTS
     friend class FGHHomeSceneTest;
+    friend struct FGHBuildingFireTest;
     friend class FGHSurfacePathTest;
     friend class FGHWildPopulationTest;
     friend class FGHHouseSceneTest;
     int32 FailBlueprintPart = INDEX_NONE;
     double NextPerfSample = 0.;
 #endif
-    friend class FGHHomeTest;
     void Start(AGHGalaxyGameState& OwnerState, bool bReopen);
     void TickStreaming();
     void StepStructures(float DeltaSeconds);
@@ -154,7 +155,7 @@ private:
     };
     TArray<FContactRegion> Contacts;
     TMap<FIntVector, TArray<int32>> ContactsByKey;
-    TMap<TWeakObjectPtr<AGHPlanetCharacter>, TWeakObjectPtr<APawn>> PreviousPawns;
+    TSet<TWeakObjectPtr<AGHPlanetCharacter>> LandedPlayers;
     TSharedPtr<GH::Planet::FChunkStreaming> Streaming;
     uint32 InitialPlateauCRC = 0;
     bool bLoading = true;

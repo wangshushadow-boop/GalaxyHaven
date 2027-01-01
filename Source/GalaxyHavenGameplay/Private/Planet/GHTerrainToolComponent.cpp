@@ -1,22 +1,21 @@
 #include "Planet/GHTerrainToolComponent.h"
-#include "Home/GHHome.h"
 #include "Planet/GHPlanetCatalog.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Interaction/GHSiteRay.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHFallenRock.h"
 #include "Building/GHBuildingDebris.h"
-#include "Building/GHBuildingSync.h"
-#include "Building/GHBuildGeometry.h"
 #include "Building/GHPartShape.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
-#include "Galaxy/GHPlayerIdentity.h"
-#include "GameFramework/Controller.h"
-#include "Inventory/GHInventoryComponent.h"
 
 using GH::Interaction::ESiteResult;
+
+UGHTerrainToolComponent::FDecision UGHTerrainToolComponent::Authority;
+#if WITH_DEV_AUTOMATION_TESTS
+UGHTerrainToolComponent::FTestBrush UGHTerrainToolComponent::TestBrush;
+#endif
 
 static ESiteResult TraceTerrain(const AGHPlanetCharacter& Pawn, FVector Eye, FVector Aim,
     FHitResult& Hit, const GH::Planet::FDrillStroke* Stroke)
@@ -196,243 +195,47 @@ ESiteResult UGHTerrainToolComponent::TraceBrush(GH::Planet::FTerrainBrush Brush,
 int32 UGHTerrainToolComponent::SubmitTerrain(const FGHTerrainRequest& Request)
 {
     const auto& Pawn = Character();
-    if (!Pawn.CanSendInput() || LastOperation == MAX_int32) return 0;
-    ServerEditTerrain(FGHActionEpoch(Pawn), Request, ++LastOperation);
-    return LastOperation;
+    if (!Pawn.CanSendInput() || History.Last == MAX_int32) return 0;
+    ServerEditTerrain(FGHActionEpoch(Pawn), Request, ++History.Last);
+    return History.Last;
+}
+
+TOptional<FGHTerrainReply> UGHTerrainToolComponent::BeginEdit(const FGHTerrainRequest& Request, int32 Operation)
+{
+    if (History.Begin(Operation)) return {};
+    const auto* Previous = History.Receipts.Find(Operation);
+    if (!Previous)
+        return FGHTerrainReply{false, INVTEXT("施工请求已过期或序号无效"), Operation, true};
+    // 已销毁的两个移动目标都可能解析成空指针，仍要核对原来的对象标识。
+    if (!Previous->Request.MovingTarget.HasSameIndexAndSerialNumber(Request.MovingTarget) ||
+        !FGHTerrainRequest::StaticStruct()->CompareScriptStruct(&Previous->Request, &Request, 0))
+        return FGHTerrainReply{false, INVTEXT("同一操作号的施工内容不一致"), Operation, true};
+    auto Reply = Previous->Reply;
+    Reply.bReplay = true;
+    return Reply;
 }
 
 void UGHTerrainToolComponent::ServerEditTerrain_Implementation(const FGHActionEpoch& Epoch, const FGHTerrainRequest& Request, int32 Operation)
 {
     auto& Walker = Character();
     if (Walker.GetNetMode() != NM_DedicatedServer || !Epoch.Matches(Walker)) return;
-
-    // 同一角色上的可靠 RPC 按序到达。即使本次被拒绝，也不能在冷却结束或现场改变后重放。
-    if (LastOperation == MAX_int32 || Operation != LastOperation + 1) return;
-    LastOperation = Operation;
-    if (!GH::Home::Allowed(Walker, Request.TargetPiece > 0 ? EGHHomeRight::Dismantle : EGHHomeRight::Build))
-        return ClientBrushResult(Epoch, false, INVTEXT("需要家园协作权限。"));
-
-    const auto Active = GH::Planet::TerrainTool(Walker.HeldItem());
-    if (!Walker.Actions().Allows(EGHMotion::Tool))
-    {
-        ClientBrushResult(Epoch, false, INVTEXT("请先停止当前动作或下车"));
-        return;
-    }
-    if (!Active || uint8(*Active) != Request.Tool)
-    {
-        ClientBrushResult(Epoch, false, NSLOCTEXT("GHPlanet", "WrongTool", "请先装备对应的地形工具"));
-        return;
-    }
-    GH::Planet::FTerrainBrush Brush(*Active, Request.RadiusSteps);
-    Brush.Tune(GetWorld());
-    if (Request.TuningRevision < 0 || Brush.Revision != Request.TuningRevision)
-    {
-        ClientBrushResult(Epoch, false, INVTEXT("施工参数已变更，请重新瞄准"));
-        return;
-    }
-    if (!Brush.IsValid())
-    {
-        ClientBrushResult(Epoch, false, NSLOCTEXT("GHPlanet","InvalidRadius","工具半径超出范围"));
-        return;
-    }
-    auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    auto* Scene = State ? State->Planet().Scene() : nullptr;
-    if (!Scene || !Scene->IsReady() || !State->Planet().Structures().IsReady() ||
-        Request.Eye.ContainsNaN() || !Request.Aim.IsNormalized() || Request.ImpactPoint.ContainsNaN()) return;
-    const double Now = GetWorld()->GetTimeSeconds();
-    if (Now < NextEditTime) return;
-    auto* Controller = Walker.GetController();
-    const auto Applied = [&](FVector Point)
-    {
-        // 地基变更可能触发换控，提交后的存档仍归原操作者。
-        if (State->Planet().Role() == EGHPlanetRole::Home && IsValid(Controller) &&
-            !GH::Players::CommitCharacter(Controller)) return false;
-        if (!Epoch.Matches(Walker)) return false;
-        NextEditTime = Now + GH::Debug::Read(GetWorld(), EGHParam::TerrainInterval) / 1000.;
-        Walker.Hands().StartUse(Point);
-        return true;
-    };
-    // 由角色和当前工具限定作用区。区外修改不影响射线，区内仍须重新瞄准。
-    auto& Structures = State->Planet().Structures();
-    Structures.AdvanceBurns();
+    if (const auto Previous = BeginEdit(Request, Operation))
+        return ClientBrushResult(Epoch, *Previous);
+    auto Reply = Authority.IsBound() ? Authority.Execute(*this, Epoch, Request) :
+        FGHTerrainReply{false, INVTEXT("地形服务未就绪")};
+    // 施工、结算或重生可能切换控制期，旧操作不能污染新会话的回执。
     if (!Epoch.Matches(Walker)) return;
-    const double Extra = Brush.Tool == GH::Planet::ETool::Tunnel ? Brush.LengthM * 100. :
-        GH::Debug::Read(GetWorld(), EGHParam::TerrainClearance);
-    const double Margin = Request.TargetPiece > 0 ?
-        Brush.CuttingRadiusCm() + GH::Building::Module::PitchCm + GH::Building::Geometry::DrillStepCm :
-        Brush.RadiusCm() + Extra;
-    const FBox Area = FBox::BuildAABB(Walker.GetActorLocation(), FVector(Brush.RangeCm + Margin)) +
-        Request.Eye;
-    const auto* Sync = Controller->FindComponentByClass<UGHBuildingSync>();
-    if (!Sync || !Sync->CanEdit(Request.TerrainRevision, Request.BuildRevision, Request.CoverageGeneration) ||
-        !Sync->Covers(Area) || !State->Planet().IsCurrentSite(Request.TerrainRevision, Request.BuildRevision, Area) ||
-        Structures.Revision() == MAX_int32)
-    {
-        ClientBrushResult(Epoch, false, INVTEXT("施工现场已改变，请重新瞄准"));
-        return;
-    }
-    if (Request.TreeId != INDEX_NONE || Request.TargetPiece || Request.MovingTarget.IsValid())
-    {
-        FHitResult Hit;
-        FText Feedback;
-        // 先复核真实射线与命中偏差。由 DrillObject 核对对象和设施保护，保留具体拒绝原因。
-        auto* MovingTarget = Request.MovingTarget.Get();
-        const auto* Stroke = Request.DrillStroke && Request.DrillStroke == LastCut.Id &&
-            Request.TargetPiece == LastCut.TargetId && !Request.MovingTarget.IsStale() &&
-            Request.MovingTarget == LastCut.Moving && Request.TreeId == INDEX_NONE ? &LastCut : nullptr;
-        const auto Result = TraceBrush(Brush, Request.Eye, Request.Aim, Hit, Stroke);
-        if (Result == ESiteResult::Protected) Feedback = INVTEXT("保护区禁止采集或破坏");
-        if (Result == ESiteResult::Pending)
-            Feedback = GH::Building::PlacementMessage(GH::Building::EPlacement::Pending);
-        const bool bApplied = Walker.HeldItem() == EGHHeldItem::Drill && Result == ESiteResult::Ready &&
-            (Hit.GetComponent() || Stroke) &&
-            FVector::DistSquared(Request.ImpactPoint,Hit.ImpactPoint) <= FMath::Square(MovingTarget ? 60. : 2.) &&
-            Epoch.Matches(Walker) && DrillObject(Epoch, Hit, Request, Brush, Feedback);
-        if (bApplied && !Applied(Hit.ImpactPoint)) return;
-        if (!bApplied && Feedback.IsEmpty()) Feedback = INVTEXT("目标已变化，请重新瞄准");
-        ClientBrushResult(Epoch, bApplied, Feedback);
-        return;
-    }
-    const auto* Inventory = UGHInventoryComponent::ForPlayer(Walker);
-    if (!Inventory || ((Brush.bPaidFill || Brush.Tool != GH::Planet::ETool::Fill) && !Inventory->GetSnapshot().bFreeTerrain &&
-        (Request.InventoryRevision <= 0 || Inventory->GetSnapshot().Revision != Request.InventoryRevision)))
-    {
-        ClientBrushResult(Epoch, false, NSLOCTEXT("GHPlanet", "StaleBag", "库存已变化，请重新瞄准施工"));
-        return;
-    }
-    FText Message;
-    if (!Epoch.Matches(Walker)) return;
-    const bool bSuccess = !EditTerrain(Brush, Request.Eye, Request.Aim, &Request.ImpactPoint, &Message).IsEmpty();
-    if (!bSuccess && Message.IsEmpty())
-        Message = NSLOCTEXT("GHPlanet", "Rejected", "施工未生效，请检查目标与周围玩家后重试");
-    if (bSuccess && !Applied(Request.ImpactPoint)) return;
-    ClientBrushResult(Epoch, bSuccess, Message);
+    Reply.Operation = Operation;
+    History.Record(Request, Reply);
+    ClientBrushResult(Epoch, Reply);
 }
 
-void UGHTerrainToolComponent::ClientBrushResult_Implementation(const FGHActionEpoch& Epoch, bool bSuccess, const FText& Message)
+void UGHTerrainToolComponent::ClientBrushResult_Implementation(const FGHActionEpoch& Epoch, const FGHTerrainReply& Reply)
 {
-    if (!Epoch.Matches(Character())) return;
-    Character().ShowToolFeedback(bSuccess, Message,
+    if (!Epoch.Matches(Character()) || Reply.Operation <= LastReply.Operation || Reply.Operation > History.Last) return;
+    LastReply = Reply;
+    // 长按时可有多笔在途，按到达顺序反馈首次结果，重放不再次提示。
+    if (Reply.bReplay) return;
+    Character().ShowToolFeedback(Reply.bSuccess, Reply.Message,
         GH::Debug::Read(GetWorld(), EGHParam::TerrainFeedback) / 1000.);
-}
-
-TArray<FIntVector> UGHTerrainToolComponent::EditTerrain(GH::Planet::FTerrainBrush Brush, FVector Eye, FVector Aim,
-    const FVector* ExpectedHit, FText* Feedback)
-{
-    const auto& Walker = Character();
-    if (!Walker.HasAuthority() || !Walker.Actions().Allows(EGHMotion::Tool)) return {};
-    const FGHActionEpoch Epoch(Walker);
-    Brush.Tune(GetWorld());
-    FHitResult Hit;
-    const auto Result = TraceBrush(Brush, Eye, Aim, Hit);
-    if (Result != ESiteResult::Ready || !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface")))
-    {
-        if (Feedback && Result == ESiteResult::Protected) *Feedback = INVTEXT("保护区禁止地形编辑");
-        if (Feedback && Result == ESiteResult::Pending)
-            *Feedback = GH::Building::PlacementMessage(GH::Building::EPlacement::Pending);
-        UE_LOG(LogTemp, Verbose, TEXT("GalaxyHaven terrain rejected tool=%d result=%d"), int32(Brush.Tool), int32(Result));
-        return {};
-    }
-    if (ExpectedHit || Walker.HeldItem() == EGHHeldItem::Drill) Brush.FitSurface(Hit,Aim);
-    const auto Tool = Brush.Tool;
-    // 服务端仍独立求交。只容许射线网络量化带来的小误差，避免斜坡上滑到别的面。
-    if (ExpectedHit && (ExpectedHit->ContainsNaN() || FVector::DistSquared(*ExpectedHit, Hit.ImpactPoint) > FMath::Square(2.)))
-    {
-        UE_LOG(LogTemp, Verbose, TEXT("GalaxyHaven terrain rejected stale target"));
-        return {};
-    }
-    auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    if (!State || !State->Planet().Terrain()) return {};
-    auto* Bag = UGHInventoryComponent::ForPlayer(Walker);
-    if (!Bag) return {};
-    using namespace GH::Inventory;
-    const int32 InventoryRevision = Bag->GetSnapshot().Revision;
-    // 正式家园回填先用泥土，再用石材。原料不足整笔拒绝，挖回时按实际回填材料结算。
-    const bool bFill = Tool == GH::Planet::ETool::Fill;
-    const bool bFreeFill = bFill && !Brush.bPaidFill;
-    const auto Plan = State->Planet().Terrain()->PlanBrush(Brush, State->Planet().Frame().ToLocal(Hit.ImpactPoint),
-        Aim, bFill && Brush.bPaidFill ? Bag->GetSnapshot().Quantity(Soil) : MAX_int32);
-    // 游戏线程内同步结算。库存拒绝时不改密度、承重、碰撞或同步队列。
-    FText Error;
-    auto Dirty = State->Planet().CommitBrush(Plan, [&]
-    {
-        if (!Epoch.Matches(Walker) || !IsValid(Bag)) return false;
-        return bFreeFill || Bag->ApplyMaterials(Plan.Amounts, InventoryRevision, Error, bFill ? EGrant::Materials : EGrant::Gather);
-    }, &Error);
-    if (Dirty.IsEmpty())
-    {
-        if (Feedback && !Error.IsEmpty()) *Feedback = Error;
-        return {};
-    }
-    if (Feedback && bFreeFill) *Feedback = NSLOCTEXT("GHPlanet","FreeFill","已填充 · 不消耗材料");
-    else if (Feedback)
-    {
-        FString Summary;
-        for (int32 I = 0; I < ResourceCount; ++I)
-            if (Plan.Amounts[I]) Summary += FString::Printf(TEXT("%s %+d   "), GH::Inventory::MaterialName(I), Plan.Amounts[I]);
-        *Feedback = FText::FromString(Summary.TrimEnd());
-    }
-    UE_LOG(LogTemp, Display, TEXT("GalaxyHaven terrain committed player=%s tool=%d samples=%d chunks=%d total=%d radius=%.1fm"),
-        *Walker.GetName(), int32(Tool), Plan.Samples.Num(), Dirty.Num(), State->Planet().Terrain()->GetChanges().Num(), Brush.RadiusM());
-    return Dirty;
-}
-
-bool UGHTerrainToolComponent::DrillObject(const FGHActionEpoch& Epoch, const FHitResult& Hit, const FGHTerrainRequest& Request,
-    const GH::Planet::FTerrainBrush& Brush, FText& Feedback)
-{
-    using namespace GH::Building;
-    auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    auto* Scene = State ? State->Planet().Scene() : nullptr;
-    const auto Current = [&] { return Epoch.Matches(Character()); };
-    const int32 TargetPiece = Request.TargetPiece;
-    auto* MovingTarget = Request.MovingTarget.Get();
-    if (!GetOwner()->HasAuthority() || !Scene || !Scene->IsReady() || (MovingTarget && Hit.GetActor() != MovingTarget))
-        return false;
-    if (Request.TreeId != INDEX_NONE)
-    {
-        // 一次只能伐掉射线实际命中的那棵树。木材入包失败时保留树木与地形修订。
-        if (TargetPiece || MovingTarget || Scene->TreeId(Hit.GetComponent()) != Request.TreeId) return false;
-        auto* Bag = UGHInventoryComponent::ForPlayer(Character());
-        if (!Bag) return false;
-        GH::Inventory::FAmounts Reward{};
-        Reward[GH::Inventory::Wood] = State->Planet().Terrain()->TreeWood();
-        if (!State->Planet().ChopTree(Request.TreeId, [&]
-            { return Current() && Bag->ApplyMaterials(Reward, Request.InventoryRevision, Feedback, GH::Inventory::EGrant::Gather); })) return false;
-        Feedback = FText::Format(INVTEXT("木材 +{0}"), FText::AsNumber(Reward[GH::Inventory::Wood]));
-        return true;
-    }
-    const FVector Point = Hit.ImpactPoint;
-    if (TargetPiece == INDEX_NONE)
-    {
-        auto* Rock = Cast<AGHFallenRock>(MovingTarget);
-        return Rock && State->Planet().ChipRock(*Rock, Point, Brush.RadiusCm(), Current);
-    }
-    auto& Structures = State->Planet().Structures();
-    if (TargetPiece <= 0 || !GH::Planet::CanBuild(*GetWorld())) return false;
-    auto Cut = LastCut;
-    if (!Cut.Advance(Request.DrillStroke,Hit,Brush.CuttingRadiusCm())) return false;
-    // 笔画只连接服务端已确认且仍在当前施工范围内的落点。
-    if (FVector::DistSquared(Character().GetActorLocation(),Cut.Frame().TransformPosition(Cut.Start)) >
-        FMath::Square(Brush.RangeCm)) Cut.Start = Cut.End;
-    EPlacement Status;
-    if (MovingTarget)
-    {
-        auto* Group = Cast<AGHBuildingDebris>(MovingTarget);
-        if (!Group) return false;
-        Status = Structures.CutDebris(*Group, TargetPiece, Cut, Current);
-    }
-    else
-    {
-        const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent());
-        if (Hit.GetComponent() && !Box) return false;
-        Status = Structures.Drill(Box, TargetPiece, Cut, Current);
-    }
-    if (Status != EPlacement::Ready)
-        Feedback = Status == EPlacement::MillInUse ? INVTEXT("请先完成支撑上的生产工单") : PlacementMessage(Status);
-    else if (Current())
-    {
-        Cut.TargetId = TargetPiece;
-        LastCut = Cut;
-    }
-    return Status == EPlacement::Ready;
 }

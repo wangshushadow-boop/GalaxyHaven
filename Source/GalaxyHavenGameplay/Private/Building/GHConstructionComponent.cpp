@@ -21,8 +21,7 @@ void UGHConstructionComponent::ResetSession(bool bSameOwner)
     if (!bSameOwner) NextBlockShot = 0.;
     BuildCenter.Reset();
     BuildSession = 0;
-    LastOperation = 0;
-    BuildReceipts.Reset();
+    History.Reset();
     LastBuildReply = {};
 #if WITH_DEV_AUTOMATION_TESTS
     BuildSent.Reset();
@@ -41,7 +40,7 @@ void UGHConstructionComponent::SetBuildMode(bool bActive)
 
 void UGHConstructionComponent::ServerSetBuildMode_Implementation(const FGHActionEpoch& Epoch, bool bActive, uint32 Session)
 {
-    if (!Epoch.Matches(Character())) return;
+    if (GetNetMode() != NM_DedicatedServer || !Epoch.Matches(Character())) return;
     if (!bActive || !GH::Planet::CanBuild(*GetWorld()) || !GH::Home::Allowed(*GetOwner(), EGHHomeRight::Build))
     {
         BuildCenter.Reset();

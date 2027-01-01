@@ -1,5 +1,6 @@
 #include "Galaxy/GHTransitRules.h"
 #include "Galaxy/GHHandoffRules.h"
+#include "Galaxy/GHArrival.h"
 #include <climits>
 #include <initializer_list>
 #include <gametools/economy/trade.hpp>

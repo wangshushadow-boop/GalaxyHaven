@@ -168,11 +168,11 @@ FReply SGHRootLayout::ShowChart(bool bSelectHome)
     return GH::UI::FocusPanel(ChartFocus());
 }
 
-void SGHRootLayout::VisitPlanet(const FGHChartPlanet& Home, bool bLand)
+void SGHRootLayout::VisitPlanet(const FGHChartPlanet& Home)
 {
     if (!Player.IsValid() || Pages->GetActiveWidgetIndex() != ChartPage) return;
     const auto Surface = SNew(SGHPlanetView, Player.Get(), Home, Memory, Hotbar)
-        .AutoLand(bLand).OnReturn(this, &SGHRootLayout::ShowChart);
+        .OnReturn(this, &SGHRootLayout::ShowChart);
     PlanetSlot->SetContent(Surface);
     Header->SetVisibility(EVisibility::Collapsed);
     Pages->SetActiveWidgetIndex(PlanetPage);

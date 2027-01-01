@@ -112,7 +112,7 @@ FVector SGHPlanetView::CombatForward() const
 
 bool SGHPlanetView::CycleCombatTarget()
 {
-    if (!bNetworkPlayer || !Walker.IsValid() || !Player.IsValid() || !IsMouseLook() ||
+    if (!Walker.IsValid() || !Player.IsValid() || !IsMouseLook() ||
         Modes.Building() || BlueprintControlsInput() || !CanLockOn(*Walker.Get())) return false;
     TArray<AActor*,TInlineAllocator<8>> Candidates;
     GH::Combat::VisitEligible(*Walker.Get(),nullptr,[&](AActor& Actor, IGHCombatTarget&)

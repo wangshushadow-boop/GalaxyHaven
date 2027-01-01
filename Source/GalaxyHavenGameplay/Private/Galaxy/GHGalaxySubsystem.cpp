@@ -11,10 +11,7 @@ GH::Time::FCalendar GH::Time::Calendar;
 void UGHGalaxySubsystem::OnWorldBeginPlay(UWorld& InWorld)
 {
     Super::OnWorldBeginPlay(InWorld);
-    if (InWorld.GetNetMode() == NM_Client)
-    {
-        return;
-    }
+    if (InWorld.GetNetMode() != NM_DedicatedServer) return;
 
     std::optional<uint32> Seed = GH::Galaxy::DefaultSeed;
     if (const TCHAR* Option = InWorld.URL.GetOption(TEXT("GalaxySeed="), nullptr))

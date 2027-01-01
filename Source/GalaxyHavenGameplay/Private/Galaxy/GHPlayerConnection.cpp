@@ -48,7 +48,9 @@ FText FGHPlayerHandoff::Join(const FString& Ticket)
     if (!Host || !State || !State->Planet().Terrain()) return INVTEXT("目标星球未就绪，请重新连接。");
     const auto& Planet = State->GetChart().Generation.PlanetId;
     if (Host->Worlds.FindRef(Planet).Get() != PC.GetWorld()) return INVTEXT("目标星球已关闭，请重新连接。");
-    if (FGHCharacterRecord::Read.IsBound() && Host->Homes.Names.IsEmpty())
+    if (!AGHInventoryPlayerController::Persist.IsBound() ||
+        FGHCharacterRecord::Read.IsBound() != FGHCharacterRecord::Write.IsBound() ||
+        (FGHCharacterRecord::Read.IsBound() && Host->Homes.Names.IsEmpty()))
         return INVTEXT("无法读取银河存档，请确认主库与到期库配套、版本正确且未被其他专服占用。");
     auto& Slot = Host->Players.FindOrAdd(Id);
     if (auto Error = Slot.Load(Host->Seed, Id, Host->Entry); !Error.IsEmpty()) return Error;
@@ -150,7 +152,7 @@ void AGHInventoryPlayerController::ReceivedPlayer()
 
 void AGHInventoryPlayerController::ServerIdentify_Implementation(const FString& Ticket, int32 ItemsVersion)
 {
-    if (!LoginTimer.IsValid()) return;
+    if (GetNetMode() != NM_DedicatedServer || !LoginTimer.IsValid()) return;
     GetWorldTimerManager().ClearTimer(LoginTimer);
     // 必须在恢复库存前核对材料下标和装备能力。客户端不提交实际容量。
     if (!ItemsVersion || ItemsVersion != GH::Pack::ItemCatalogVersion())

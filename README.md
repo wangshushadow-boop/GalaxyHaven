@@ -8,7 +8,7 @@
 
 **主星 NPC**　靠近公共服务站的接引官、委托官、技能导师、商人或星球管理员，在姓名亮起时按 **E** 交谈。星港管理员在登船区。接引官会根据你的委托进度给出提示。服务角色的位置、制服和服务类型在 [GHHubStaff](Config/DefaultGame.ini) 中配置。**J** 和 **M** 仍能直接打开原面板，专服按原有站点和个人权限办理业务。
 
-**第一次远行**　找接引官或靠近服务站按 **J** 接取委托。走到星港登船区，按 **M** 选择 A1 初林，点击「免费乘航班」。到保护区外用钻机采一棵树，回星港乘航班返回 C。交单保留木材并得 10 星币，可学会疾步，按 **L** 使用。出售 2 份木材获得 4 星币。首航也可以选择 A2 或 B1，任务与余额不限制乘船。
+**第一次远行**　找接引官或靠近服务站按 **J** 接取委托。走到星港登船区，按 **M** 选择 A1 初林，点击「免费乘航班」。到保护区外用钻机采一棵树，回星港乘航班返回 C。采满 5 份木材后交单，保留木材并得 10 星币，可学会疾步，按 **L** 使用。出售 2 份木材获得 4 星币。首航也可以选择 A2 或 B1，任务与余额不限制乘船。后续可按[首租路线](docs/first-journey.md)试算收支。
 
 ## 工作区
 
@@ -30,6 +30,8 @@ Workspace/
 ## 构建与运行
 
 双击根目录的 [运行游戏.bat](运行游戏.bat)。输入 **1** 或直接回车启动一个客户端，输入 **2** 后回车启动两个客户端。脚本依次增量编译本地 GameTools 和游戏模块，用已编译的 UE 启动仅监听本机的专用服务器，所有窗口自动连接并降落到中央主星。按 **Tab** 查看基础物品。关闭最后一个游戏窗口后，启动器会请求专服保存并退出。正式专服仅在各会话的角色、家园和停服时钟均保存成功后写入回执。启动器发现回执缺失、不完整或进程异常退出时会报错，超过 30 秒仍未退出会强制停服。下次用同一银河种子和角色编号启动即可继续。
+
+**联机范围**　当前只支持本机开发联调。[专服](Source/GalaxyHavenServer/Private/Players/GHOnlineSession.cpp)只接受启动器分配的本机票据，换星和重登重定向也使用回环地址。正式角色指使用持久存档的角色。Shipping 和 Test 构建尚无可用登录通道。
 
 **全物品测试**　显式添加 `--all-items`。服务端按 [Items.csv](GameData/Items/Items.csv) 对应的已导入目录给每个玩家发放可用物品，保留初始穿戴，额外放入矿卫重剑、勘探背包等装备。每种原料发放容量的一半，至少 1 份。每档方材按[库存上限](Source/GalaxyHavenGameplay/Public/Inventory/GHStock.h)发满，需先消耗对应方材才能继续加工。该选项仅适用于开发环境的 `run play` 和 `run multiplayer`。要测试正常开局，在项目根目录运行 `python Scripts/workspace.py run play --seed 2026`，需要两个客户端时追加 `--clients 2`。
 
@@ -134,7 +136,7 @@ python Tests/verify_journey.py DebugDisabled DebugInspect --max-fps 60
 
 二段跳使用 A6 的 Quinn 骨骼，在客户端按起跳时间播放。光环沿当地切平面扩散，留在空中起跳点，不参与碰撞。修改[光环材质脚本](Scripts/create_air_step_material.py)后，使用下文地表材质的 UE PythonScript 命令替换脚本路径，生成 `Content/Characters/A6/M_AirStep.uasset`。
 
-在种子 2026 的全新会话中，让两名玩家保持初始位置，在两个客户端同时运行 `Automation RunTests GalaxyHaven.Network.Terrain`。测试通过 Shift + 滚轮设置 2.5 米半径，按服务端修订交替挖掘和填土，检查六处碰撞，再按 I 打开背包，建造箱子并在附近按 E 存取新采集的材料。对照两份客户端日志中的 `NetworkTerrain both players collision OK`，采样点数量和含回填材料的 CRC 应一致。平地允许没有落石，复制数量须与专服记录一致。`NetworkInventory` 记录各自实际采集和转移的数量。与移动测试分开启动，避免测试场地和角色位置相互影响。
+在种子 2026 的全新 H1 测试会话中，让两名玩家保持初始位置，在两个客户端同时运行 `Automation RunTests GalaxyHaven.Network.Terrain`。测试通过 Shift + 滚轮设置 2.5 米半径，按服务端修订交替挖掘和填土，检查六处碰撞，再按 I 打开背包，建造箱子并在附近按 E 存取新采集的材料。对照两份客户端日志中的 `NetworkTerrain both players collision OK`，采样点数量和含回填材料的 CRC 应一致。平地允许没有落石，复制数量须与专服记录一致。`NetworkInventory` 记录各自实际采集和转移的数量。与移动测试分开启动，避免测试场地和角色位置相互影响。
 
 验证晚加入时，在首个客户端启动参数中加 `-TerrainFirst` 并执行同一测试，等服务端记录三次施工后再启动第二个客户端执行测试。第二个客户端应在降落前收到已修改的采样点，后续操作应同步到第一个客户端。
 
@@ -148,7 +150,7 @@ python Tests/verify_journey.py DebugDisabled DebugInspect --max-fps 60
 - 左键点选星球会高亮从主星出发的途经航线，右侧显示编号、名称、类型、直径、资源或设施、通行规则和路线。球体插画只用于导航。
 - “定位选中星球”将星球移至画布中心，至少放大到 200%。“重置视图”恢复全图和 100% 缩放，保留当前选择。
 
-[客户端画布](Source/GalaxyHavenClient/Private/UI/Galaxy/SGHGalaxyCanvas.cpp)使用 Slate 局部坐标绘制和命中。背景星尘和球体纹理在收到星图时创建，拖动与缩放不重新生成。使用有渲染的 `-game` 实例，在控制台运行 `Automation RunTests GalaxyHaven.Chart.Mouse` 可检查星图鼠标操作。
+[客户端画布](Source/GalaxyHavenClient/Private/UI/Galaxy/SGHGalaxyCanvas.cpp)使用 Slate 局部坐标绘制和命中。背景星尘和球体纹理在收到星图时创建，拖动与缩放不重新生成。在已连接专服并完成降落的图形客户端控制台运行 `Automation RunTests GalaxyHaven.Chart.Mouse` 可检查星图鼠标操作。运行 `python Tests/verify_journey.py Arrival` 可检查一服双端切换全景、星图再返回地表时，现场、角色和控制权保持不变。
 
 #### 离线导出
 
@@ -289,13 +291,13 @@ F10 显示本机已接收数量、存活数和最近活兽距离。专服日志 
 
 #### 分散探索与恢复
 
-专服分别记录每个受控角色的需求。同一块按最高优先级加载一次，一人离开后，其他人和正在进行的操作仍可保留这块。客户端仅按本地角色、指定落点和现场交互加载。分块控制现场的生成与碰撞，当前沿用全局地形、建筑修订和活动实体复制。
+专服分别记录每个受控角色的需求。同一块按最高优先级加载一次，一人离开后，其他人和正在进行的操作仍可保留这块。客户端仅按本地角色、指定落点和现场交互加载。分块控制现场的生成与碰撞。地形和建筑分别按全星修订号同步，施工冲突按作用区域判断。
 
 [野怪](Source/GalaxyHavenServer/Private/Planet/GHWildActivity.cpp)在巢心或休眠位置进入任一玩家的活跃圈时激活。两处均在所有玩家的预取圈外，且没有战斗、持续伤害或下落时，撤下实体。休眠保留位置、生命、代次、倒地和恢复计时。临时占位时等待，施工埋住原位置时重新找落脚点。唤醒不会重复开启击败奖励。
 
 [AI 寻路](Source/GalaxyHavenServer/Private/AI/GHSurfacePath.cpp)只请求当前搜索需要的范围。脚下、视线、击退或搜索所需的碰撞尚未就绪时，保留目标并等待，缺块不计入失足或寻路受阻。AI 和施工申请的区块不会唤醒远处野怪。
 
-并发施工按专服提交顺序处理。地形或建筑任一修订过期时拒绝请求，即使两人相距很远也需重新瞄准。已扣料的地基复核按原构件编号重试，待释放残件所需的接触区随待办一起保留。
+并发施工按专服提交顺序处理。瞄准后若地形或建筑修订推进，专服检查[两份变更历史](Source/GalaxyHavenGameplay/Private/Planet/GHSiteHistory.cpp)。只要变更区域均与本次施工区域分离，就能继续复核。区域相交、范围不明、修订无效或超出历史窗口时须重新瞄准。已扣料的地基复核按原构件编号重试，待释放残件所需的接触区随待办一起保留。
 
 在 [GHPlanetCatalog](Config/DefaultGame.ini) 的 `Planets` 中登记已有星位，选择模板、加载策略和可选的野外物种。未登记的节点只供导航。用 `python Scripts/workspace.py run multiplayer --planet B1 --seed 2026 --diameter 500` 直达铜丘。运行 `python Tests/verify_planets.py --restore` 检查 2026、3141 两组种子的三端地表、落点、群落、采集与重连，覆盖初林和铜丘的 400、500、600 米直径。
 
@@ -461,20 +463,20 @@ python Tests/verify_journey.py PoseMix ProductionPose DebugAnimation --max-fps 6
 
 | 工具 | 操作 |
 | --- | --- |
-| 填土铲 | 测试阶段所有服均可零材料填土，默认半径 1.5 米，可调 1～3 米。若可能覆盖角色、建筑或落石，请调整位置。 |
+| 填土铲 | 正式家园回填先扣泥土，再扣石材。资源星和 H1 不扣料。默认半径 1.5 米，可调 1～3 米。避开角色、建筑和落石。 |
 | 钻机 | 对地面挖去球形区域，正对陡壁时沿瞄准方向开凿 5 米。两种方式共用当前半径，默认 1.5 米，可调 1～3 米。长按左键连续作业。对准方材时按地形半径的 40% 切削，切削半径限制在 20～100 cm。 |
 
 **观察坍塌**　找一块平地，装备填土铲，对准隆起的顶部连续堆出一根岩柱。退到侧面，用钻机横向切穿柱腰。若边缘仍有连接，用钻机切掉剩余连接。上半段会向球心掉落，碰到斜坡后可能翻滚。普通短隧道周围的岩层可以分担重量，不一定会塌。
 
-[施工请求](Source/GalaxyHavenGameplay/Private/Planet/GHTerrainToolComponent.cpp)保存瞄准时的工具、半径档位、射线、命中位置、目标及现场修订。角色按序提交请求，专服只处理下一个请求号。挖填和建造共用全局地形、建筑修订。两人同时瞄准同一块矿石时，第一笔成功后，另一笔过期请求必须重新瞄准。远处发生施工也可能使预览过期。
+[施工请求](Source/GalaxyHavenGameplay/Private/Planet/GHTerrainToolComponent.cpp)保存瞄准时的工具、半径档位、射线、命中位置、目标及现场修订。建造和地形各自连续编号，专服各保留最近 64 笔回执。相同请求返回首次结果，同号异内容、跳号或过期号均拒绝。[地形裁决](Source/GalaxyHavenServer/Private/Planet/GHTerrainAuthority.cpp)在冷却期间拒绝的操作，冷却结束后重发原号仍返回原结果。挖填和建造共用[区域冲突检查](#分散探索与恢复)。两人同时瞄准同一块矿石，第一笔成功后，另一人须重新瞄准。
 
-专服复核装备、工具参数、库存、遮挡和距离，填土另查所有玩家、落石和建筑。远景射线沿原方向从命中点前方最多 20 厘米处发出，地表命中偏移超过 2 厘米就拒绝施工。每名角色的请求处理间隔为 0.1 秒。专服先试算切口和断裂并准备落石，再结算采集。库存拒绝或落石生成失败时，丢弃本次试算。
+专服复核装备、工具参数、库存、遮挡和距离，填土另查所有玩家、落石和建筑。远景射线沿原方向从命中点前方最多 20 厘米处发出，地表命中偏移超过 2 厘米就拒绝施工。每名角色的施工冷却默认为 0.1 秒。专服先试算切口和断裂并准备落石，再结算采集。库存拒绝或落石生成失败时，丢弃本次试算。
 
 [地形同步](Source/GalaxyHavenGameplay/Private/Planet/GHTerrainSync.cpp)按连接发送快照和增量，每页最多 1024 个采样点，包含坐标、最终密度和回填材料。中间页只确认收件，末页校验通过后统一替换碰撞。缺页或基线不符时重新获取快照。在途版本保持不变，期间施工按采样点合并到下一批。服务端日志可查 `GalaxyHaven terrain committed`，客户端可查 `GalaxyHaven terrain applied`。
 
-晚加入的玩家先核对指定区域的天然几何、材料、地标和生态。每个连接独立固定本次地形和下一笔[建筑](Source/GalaxyHavenGameplay/Private/Building/GHBuildingSync.cpp)数据，确认地形后才发送带有对应地形修订的建筑页。收件确认与碰撞就绪分开，避免等待已经在后续版本被移除的残件。客户端与专服需同步更新，联机版本见 [DefaultGame.ini](Config/DefaultGame.ini) 的 `ProjectVersion`。
+晚加入的玩家先核对指定区域的天然几何、材料、地标和生态。每个连接独立固定本次地形和下一笔[建筑](Source/GalaxyHavenGameplay/Private/Building/GHBuildingSync.cpp)数据，确认地形后才发送带有对应地形修订的建筑页。收件确认与碰撞就绪分开，避免等待已经在后续版本被移除的残件。客户端与专服需同步更新。[DefaultGame.ini](Config/DefaultGame.ini) 的 `ProjectVersion` 为 UE 项目版本。除引擎网络握手外，登录还核对物品目录版本，降落前再核对星球生成描述和现场摘要。
 
-客户端核对指定区块内的地表、树干和固定构件，以及全局落石与残件组的碰撞，再回报区域号、两项修订和[现场摘要](Source/GalaxyHavenGameplay/Private/Planet/GHLandingCollision.cpp)。实时刚体姿态不参与摘要。[落地组件](Source/GalaxyHavenGameplay/Private/Galaxy/GHPlanetLanding.cpp)确认现场仍是这一版且地基复核已完成，才选择安全落点。天然地形核验前沿用航班期限，无票登录限时 60 秒。航费与目的地提交后重新计时 60 秒，专服仅在期限内收到首批快照的新分页回执或首次现场确认时续时 60 秒。同步停滞或安全落点持续被占用时断开连接，重登恢复已提交的地点，不重复收取航费。
+客户端核对指定区块内的地表、树干和固定构件，以及全局落石与残件组的碰撞，再回报区域号、两项修订和[现场摘要](Source/GalaxyHavenGameplay/Private/Planet/GHLandingCollision.cpp)。实时刚体姿态不参与摘要。[落地组件](Source/GalaxyHavenGameplay/Private/Galaxy/GHPlanetLanding.cpp)确认现场仍是这一版且地基复核已完成，[专服](Source/GalaxyHavenServer/Private/Players/GHPlayerAuthority.cpp)再核对角色归属和访问权，选择安全落点。天然地形核验前沿用航班期限，无票登录限时 60 秒。航费与目的地提交后重新计时 60 秒，专服仅在期限内收到首批快照的新分页回执或首次现场确认时续时 60 秒。同步停滞或安全落点持续被占用时断开连接，重登恢复已提交的地点，不重复收取航费。
 
 [星球实例](Source/GalaxyHavenGameplay/Public/Planet/GHPlanetInstance.h)随 GameState 存在。角色移动、攻击、建造、AI 与镜头共用[星球坐标](Source/GalaxyHavenGameplay/Public/Planet/GHPlanetFrame.h)，地表采样用星心局部米，UE 碰撞用世界厘米。角色预测和重力复制仍由 CharacterMovement 执行，野怪寻路的切面投影复用 GameTools。实例关联本星球的地形、植被和建筑，专服管理野怪群。
 
@@ -555,7 +557,7 @@ StockHouse 检查普通开局两人各自在工作台加工并接力拖建。Sto
 
 拾取、开箱和工坊使用[相同的交互查询](Source/GalaxyHavenGameplay/Public/Interaction/GHInteraction.h)。按键或点击时重新选择可用目标，专服复核距离、遮挡、权限和当前状态。目标消失时拒绝原请求，不会自动拾取另一件物品。建箱结果直接显示在发起操作的背包页。重复建造不扣料。若拾取或取箱后无法再领取工单成品或退料，界面会提前提示，拾取时优先选择其他可用包裹。
 
-[营地请求处理](Source/GalaxyHavenGameplay/Private/Journey/GHJourney.cpp)按连接缓存最近 32 次操作结果，重放原请求不会再次扣料。采集点、设施与训练兽状态公开，钱包、工单和个人奖励只发给本人。重复请求、对同一工单再次领取、超出回执窗口分别检查。家园和市场的操作见[家园经营与星际市场](#家园经营与星际市场)。
+[营地服务](Source/GalaxyHavenServer/Private/Journey/GHJourneyService.cpp)对即时操作和代工完工统一复核会话，提交成功后才确认完成。[营地组件](Source/GalaxyHavenGameplay/Private/Journey/GHJourney.cpp)按连接缓存最近 32 次操作结果，重放原请求不会再次扣料。采集点、设施与训练兽状态公开，钱包、工单和个人奖励只发给本人。重复请求、对同一工单再次领取、超出回执窗口分别检查。家园和市场的操作见[家园经营与星际市场](#家园经营与星际市场)。
 
 #### CSV 配置与 DataTable 导入
 
@@ -909,7 +911,7 @@ Item_129,129,练习头盔,Helmet,-,-,-,true,练习同槽换装
 - 单击选择，双击使用，右键打开[操作菜单](Source/GalaxyHavenClient/Private/UI/Inventory/GHBagPopup.cpp)。在地表把武器或工具拖到角色旁的手持栏即可装备，关包后使用，按 **X** 收起。穿戴件可拖到对应部位。
 - 普通拖放在松开左键时结束。若背包漏收松键或失去鼠标捕获，本次拖放自动取消，物品留在原位。用 **Shift** 或 **Ctrl** 单击拆出的材料仍可跟随光标，直到放下或取消。
 - 在右键菜单选「丢下」会在附近生成包裹，靠近后按 **F** 捡回。其他玩家也可拾取，背包不能重复拥有同一件工具或穿戴件。已穿戴或手持的物品要先卸下。「废弃」仅接受材料，确认后永久删除所选数量。
-- 在地表背包「全部」或「工具」页右键「私人箱子」，选「建造箱子」，消耗 2 份木材，在身旁空地建造一个空箱。每个玩家有一个箱子，站在自己箱子 3 米以内且无遮挡时按 **E** 存取。服务端检查归属、距离和库存版本。
+- 在自有家园或 H1 测试场景，打开地表背包「全部」或「工具」页，右键「私人箱子」，选「建造箱子」，消耗 2 份木材，在身旁空地建造一个空箱。站在自己箱子 3 米以内且无遮挡时按 **E** 存取。服务端检查归属、距离和库存版本。
 - 运行 `python Tests/verify_journey.py Hotbar` 验证两名玩家独立设置快捷格。
 - 在普通空服的两端执行 `Automation RunTests GalaxyHaven.Network.PackActions`，验证移动窗口、拆分、合并、穿戴、丢下、拾取、取消和确认废弃、右键菜单与双击使用。
 
@@ -931,7 +933,7 @@ Item_129,129,练习头盔,Helmet,-,-,-,true,练习同槽换装
 
 瞄准时显示命中表面附近的材料，实际收益按整次挖掘或隧道内被移除的实体采样点统计，每点一份。插值带和坍塌掉落的岩块不额外产出。
 
-正式家园回填先用泥土，再用石材，重新挖掘时每份回填最多返还一份。资源星和 H1 测试场景回填不扣料。普通服挖掘和开凿仍受背包容量约束，建造消耗方材，制作箱子使用原料。只有所属玩家收到[库存快照](Source/GalaxyHavenGameplay/Private/Inventory/GHInventoryComponent.cpp)。正式角色的背包随[角色存档](#角色存档)恢复。H1 建造测试中的私人箱子、建筑与地形改动只保留在本次专服进程中。
+正式家园重新挖掘时，每份[回填材料](#联机地形改造)最多返还一份。普通服挖掘和开凿仍受背包容量约束，建造消耗方材，制作箱子使用原料。只有所属玩家收到[库存快照](Source/GalaxyHavenGameplay/Private/Inventory/GHInventoryComponent.cpp)。正式角色的背包随[角色存档](#角色存档)恢复。H1 建造测试中的私人箱子、建筑与地形改动只保留在本次专服进程中。
 
 `Automation RunTests GalaxyHaven.Chart.Materials` 验证矿脉种子、重复挖掘、混合回填与材料守恒。服务端的 `GalaxyHaven.Server.HomeScene` 另检查满背包、缺料和重复扣料。
 
@@ -1012,7 +1014,7 @@ flowchart TD
 | [Source/GalaxyHaven](Source/GalaxyHaven) | 主模块与游戏入口 |
 | [Source/GalaxyHavenGameplay](Source/GalaxyHavenGameplay) | 双端共享的游戏逻辑和 GameTools 接入 |
 | [Source/GalaxyHavenClient](Source/GalaxyHavenClient) | 客户端输入、界面、表现和本地预览 |
-| [Source/GalaxyHavenServer](Source/GalaxyHavenServer) | 服务端专属校验、权威状态提交和会话内恢复 |
+| [Source/GalaxyHavenServer](Source/GalaxyHavenServer) | 服务端专属校验、权威状态提交、存档与恢复 |
 | [Config](Config) · [Content](Content) · [Plugins](Plugins) | 引擎配置、游戏资源与项目插件 |
 | [Scripts](Scripts) · [Tests](Tests) · [docs](docs) | 工作区脚本、工程检查和设计资料 |
 

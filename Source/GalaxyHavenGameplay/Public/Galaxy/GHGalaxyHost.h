@@ -18,18 +18,18 @@ struct FGHGalaxyHost
     bool bFrontierPublished = false;
     void AdvanceCoop();
     TSet<FString> FailedHomes; // 隔离或正在卸载的家园，在旧世界销毁前禁止复开。
-    void SetHomeIsolation(const FString& Planet, bool bIsolated);
+    GALAXYHAVENGAMEPLAY_API void SetHomeIsolation(const FString& Planet, bool bIsolated);
     struct FFare : GH::Transit::FQuote
     {
         int64 BalanceAfter = 0;
         int32 FuelAfter = 0;
-        void Apply(FGHJournal& Journal) const;
+        GALAXYHAVENGAMEPLAY_API void Apply(FGHJournal& Journal) const;
     };
     bool CanEnter(int32 Id, const FString& Planet) const
     {
         return !FailedHomes.Contains(Planet) && Homes.CanEnter(Id, Planet);
     }
-    FFare CheckFlight(int32 Id, const FString& From, const FString& To,
+    GALAXYHAVENGAMEPLAY_API FFare CheckFlight(int32 Id, const FString& From, const FString& To,
         const FGHFlightPlan& Plan, const FGHInventorySnapshot& Bag, const FGHJournal& Journal);
     void RefreshHomes();
     bool Vacant(const FString& Planet) const;
@@ -44,7 +44,7 @@ struct FGHGalaxyHost
     const FGHPlayerSlot* ActiveSlot(const AGHInventoryPlayerController& Player, const AGHGalaxyGameState* Game) const;
     UWorld* Open(const FString& Planet, const FString& NewTemplate = {});
     bool PrepareGateTarget(int32 Id, const FString& Planet);
-    static FGHGalaxyHost* For(const UWorld& World);
+    static GALAXYHAVENGAMEPLAY_API FGHGalaxyHost* For(const UWorld& World);
 };
 
 UCLASS()

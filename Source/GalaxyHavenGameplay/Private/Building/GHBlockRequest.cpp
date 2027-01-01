@@ -11,24 +11,8 @@
 #include "Inventory/GHInventoryComponent.h"
 #include "Planet/GHHomeScene.h"
 
-namespace GH::Building
-{
-    struct FBlockPlan
-    {
-        int32 TargetIndex = INDEX_NONE;
-        FPiece Repaired;
-        FGHStockPayment Payment;
-    };
-}
-
 GH::Building::EPlacement UGHConstructionComponent::PreviewBlock(FVector Eye, FVector Aim, GH::Building::Block::ETool Tool,
-    GH::Building::FPiece& Preview, FGHBuildRequest& Request) const
-{
-    return PlanBlocks(Eye,Aim,Tool,Preview,Request,nullptr);
-}
-
-GH::Building::EPlacement UGHConstructionComponent::PlanBlocks(FVector Eye, FVector Aim, GH::Building::Block::ETool Tool,
-    GH::Building::FPiece& Preview, FGHBuildRequest& Request, GH::Building::FBlockPlan* Out) const
+    GH::Building::FPiece& Preview, FGHBuildRequest& Request, FGHStockPayment* Payment, int32* TargetIndex) const
 {
     using namespace GH::Building;
     using namespace GH::Building::Block;
@@ -65,7 +49,7 @@ GH::Building::EPlacement UGHConstructionComponent::PlanBlocks(FVector Eye, FVect
             FVector(GH::Debug::Read(GetWorld(),EGHParam::ShellRadiusCm))), Module::ContactToleranceCm))
             return EPlacement::Pending;
     }
-    if (!Out || Tool != ETool::Repair) Preview = P;
+    if (!Payment) Preview = P;
     Request.Action = EGHBuildAction::Block;
     Request.Kind = uint8(EPart::Module);
     Request.BlockTool = uint8(Tool);
@@ -74,60 +58,13 @@ GH::Building::EPlacement UGHConstructionComponent::PlanBlocks(FVector Eye, FVect
     Request.Eye = Eye;
     Request.Aim = Aim;
     CapturePlacementVersions(Request,*State,*GetWorld());
-    if (Out) Out->TargetIndex = Box->PieceIndex;
+    if (TargetIndex) *TargetIndex = Box->PieceIndex;
     if (Ray != EPlacement::Ready || Tool != ETool::Repair) return Ray;
     FConstructionCost Cost;
-    const auto Status = PlanModuleRepair(P,Out ? &Out->Repaired : nullptr,Cost,GetWorld());
+    const auto Status = PlanModuleRepair(P, Payment ? &Preview : nullptr, Cost, GetWorld());
     if (Status != EPlacement::Ready) return Status;
     const auto* Bag = UGHInventoryComponent::ForPlayer(Pawn);
     if (!Bag) return EPlacement::Stale;
     Request.InventoryRevision = Bag->GetSnapshot().Revision;
-    return Construction::PaymentStatus(Bag->PrepareConstruction(Cost,Out ? &Out->Payment : nullptr));
-}
-
-GH::Building::EPlacement UGHConstructionComponent::DecideBlock(const FGHActorIntent& Builder, const FGHBuildRequest& Request, int32& PieceId)
-{
-    using namespace GH::Building;
-    using namespace GH::Building::Block;
-    const auto Tool = ETool(Request.BlockTool);
-    const auto& Pawn = Character();
-    auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    const double Now = GetWorld()->GetTimeSeconds();
-    if (!Pawn.HasAuthority() || !State || Request.GroupId || Request.Turns ||
-        Request.Kind != uint8(EPart::Module)) return EPlacement::Invalid;
-    if (IsShot(Tool) && Pawn.HeldItem() != EGHHeldItem::BlockGun) return EPlacement::Invalid;
-    if (IsShot(Tool) && Now < NextBlockShot) return EPlacement::Cooldown;
-
-    FPiece Preview;
-    FGHBuildRequest Actual;
-    FBlockPlan Plan;
-    const auto Result = PlanBlocks(Request.Eye,Request.Aim,Tool,Preview,Actual,&Plan);
-    if (Result != EPlacement::Ready) return Result;
-    // 几何、冲量和飞屑共用专服命中点。请求点只用于意图校验。
-    const FVector ImpactPoint = Actual.Hit;
-    const auto Intent = Request.CheckIntent(MoveTemp(Actual));
-    if (Intent != EPlacement::Ready) return Intent;
-    if (Tool == ETool::Repair)
-    {
-        auto* Bag = UGHInventoryComponent::ForPlayer(Pawn);
-        const auto Pay = [&]()
-        {
-            return IsValid(Bag) && Bag->CommitConstruction(MoveTemp(Plan.Payment), Builder);
-        };
-        const auto Status = State->Planet().Structures().CommitConstruction({.Updated = MakeArrayView(&Plan.Repaired, 1)}, Pay);
-        if (Status != EPlacement::Ready) return Status;
-    }
-    else
-    {
-        const bool bShell = Tool == ETool::Shell;
-        const double Radius = bShell ? GH::Debug::Read(GetWorld(),EGHParam::ShellRadiusCm) : 0.;
-        const int32 Power = int32(GH::Debug::Read(GetWorld(), bShell ? EGHParam::ShellDamage : EGHParam::ShotDamage));
-        const auto Current = [&] { return Builder.Matches(Pawn); };
-        const auto Status = State->Planet().Structures().HitModules(Plan.TargetIndex, ImpactPoint, Power, Radius, Current);
-        if (Status != EPlacement::Ready) return Status;
-        // 结构提交后的通知也可能换人，不能覆盖新操作者的冷却。
-        if (Current()) NextBlockShot = Now + GH::Debug::Read(GetWorld(), bShell ? EGHParam::ShellInterval : EGHParam::ShotInterval);
-    }
-    PieceId = Request.TargetId;
-    return EPlacement::Ready;
+    return Construction::PaymentStatus(Bag->PrepareConstruction(Cost, Payment));
 }

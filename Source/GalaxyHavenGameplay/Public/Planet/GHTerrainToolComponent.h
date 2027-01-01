@@ -4,6 +4,7 @@
 #include "Components/ActorComponent.h"
 #include "Engine/NetSerialization.h"
 #include "Interaction/GHSite.h"
+#include "Interaction/GHEditHistory.h"
 #include "Building/GHHomeBuilding.h"
 #include "Inventory/GHItemTypes.h"
 #include "Planet/GHHomeTerrain.h"
@@ -62,6 +63,17 @@ struct GALAXYHAVENGAMEPLAY_API FGHTerrainRequest
     UPROPERTY() TWeakObjectPtr<AActor> MovingTarget;
 };
 
+USTRUCT()
+struct GALAXYHAVENGAMEPLAY_API FGHTerrainReply
+{
+    GENERATED_BODY()
+
+    UPROPERTY() bool bSuccess = false;
+    UPROPERTY() FText Message;
+    UPROPERTY() int32 Operation = 0;
+    UPROPERTY() bool bReplay = false;
+};
+
 // 预览与服务端共用命中规则。只有服务端能提交地形变化和钻切结果。
 UCLASS()
 class GALAXYHAVENGAMEPLAY_API UGHTerrainToolComponent : public UActorComponent
@@ -71,31 +83,42 @@ public:
     UGHTerrainToolComponent();
     GH::Interaction::ESiteResult TraceBrush(GH::Planet::FTerrainBrush Brush, FVector Eye, FVector Aim, FHitResult& Hit,
         const GH::Planet::FDrillStroke* Stroke = nullptr) const;
-    TArray<FIntVector> EditTerrain(GH::Planet::FTerrainBrush Brush, FVector Eye, FVector Aim,
-        const FVector* ExpectedHit = nullptr, FText* Feedback = nullptr);
+    DECLARE_DELEGATE_RetVal_ThreeParams(FGHTerrainReply, FDecision, UGHTerrainToolComponent&,
+        const FGHActionEpoch&, const FGHTerrainRequest&);
+    static FDecision Authority;
+#if WITH_DEV_AUTOMATION_TESTS
+    // 场景测试直接检查满仓、碰撞和过期命中，不经过工具冷却。
+    DECLARE_DELEGATE_RetVal_SixParams(bool, FTestBrush, UGHTerrainToolComponent&, GH::Planet::FTerrainBrush,
+        FVector, FVector, const FVector*, FText&);
+    static FTestBrush TestBrush;
+#endif
 
     int32 SubmitTerrain(const FGHTerrainRequest& Request);
+    const FGHTerrainReply& GetTerrainReply() const { return LastReply; }
+    UFUNCTION(Server, Reliable)
+    void ServerEditTerrain(const FGHActionEpoch& Epoch, const FGHTerrainRequest& Request, int32 Operation);
+
     void ResetSession(bool bSameOwner)
     {
         if (!bSameOwner) NextEditTime = 0.;
-        LastOperation = 0;
+        History.Reset();
+        LastReply = {};
         LastCut = {};
     }
 
 private:
+    friend class FGHTerrainAuthority;
     friend class FGHHomeSceneTest;
     friend class FGHFirstFlightTest;
+    friend class FGHTerrainReceiptTest;
     AGHPlanetCharacter& Character() const;
 
-    UFUNCTION(Server, Reliable)
-    void ServerEditTerrain(const FGHActionEpoch& Epoch, const FGHTerrainRequest& Request, int32 Operation);
-
     UFUNCTION(Client, Reliable)
-    void ClientBrushResult(const FGHActionEpoch& Epoch, bool bSuccess, const FText& Message);
+    void ClientBrushResult(const FGHActionEpoch& Epoch, const FGHTerrainReply& Reply);
 
-    bool DrillObject(const FGHActionEpoch& Epoch, const FHitResult& Hit, const FGHTerrainRequest& Request,
-        const GH::Planet::FTerrainBrush& Brush, FText& Feedback);
-    int32 LastOperation = 0;
+    TOptional<FGHTerrainReply> BeginEdit(const FGHTerrainRequest& Request, int32 Operation);
+    FGHTerrainReply LastReply;
+    GH::Interaction::TEditHistory<FGHTerrainRequest, FGHTerrainReply> History;
     GH::Planet::FDrillStroke LastCut;
     double NextEditTime = 0;
 };

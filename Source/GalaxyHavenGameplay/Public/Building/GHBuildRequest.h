@@ -74,7 +74,7 @@ struct FGHGrip
 
 // 只描述射线、构件选择和预览所见。命中与接面供复核，不能指定新构件的姿态和 ID。
 USTRUCT()
-struct FGHBuildRequest
+struct GALAXYHAVENGAMEPLAY_API FGHBuildRequest
 {
     GENERATED_BODY()
 

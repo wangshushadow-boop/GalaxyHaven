@@ -86,7 +86,7 @@ int32 UGHWinchComponent::GetPoints(FVector& A, FVector& B) const
 }
 
 EPlacement UGHWinchComponent::Preview(FVector Eye, FVector Aim, FGHBuildRequest& Request,
-    FGHWinchPoint* Point) const
+    FGHWinchPoint* Point, double* Length) const
 {
     Request = {};
     if (Winch.B.Id) return EPlacement::Occupied;
@@ -130,6 +130,7 @@ EPlacement UGHWinchComponent::Preview(FVector Eye, FVector Aim, FGHBuildRequest&
         }
     }
     if (!Target) return EPlacement::Miss;
+    if (Length) *Length = 0.;
     if (Winch.A.Id)
     {
         if (SameBody(Winch.A, Anchor)) return EPlacement::Occupied;
@@ -137,6 +138,7 @@ EPlacement UGHWinchComponent::Preview(FVector Eye, FVector Aim, FGHBuildRequest&
         if (!First.Resolve(*WorldState, Winch.A)) return EPlacement::Stale;
         if (FVector::DistSquared(First.Position, Hit.ImpactPoint) > FMath::Square(1800.)) return EPlacement::TooFar;
         if (!WorldState->Planet().Scene()->EnsureSight(First.Position, Hit.ImpactPoint, 1.)) return EPlacement::Pending;
+        if (Length) *Length = FVector::Dist(First.Position, Hit.ImpactPoint);
     }
     Request.Action = EGHBuildAction::Winch;
     Request.Eye = Eye;
@@ -151,48 +153,20 @@ EPlacement UGHWinchComponent::Preview(FVector Eye, FVector Aim, FGHBuildRequest&
     return EPlacement::Ready;
 }
 
-EPlacement UGHWinchComponent::Decide(const FGHBuildRequest& Request, int32& PieceId)
+void UGHWinchComponent::Attach(AGHGalaxyGameState& WorldState, const FGHWinchPoint& Point, double Length)
 {
-    if (Request.WinchSerial != Winch.Serial) return EPlacement::Stale;
-    if (Request.Action == EGHBuildAction::Release)
+    if (!Winch.A.Id)
     {
-        if (!Winch.A.Id) return EPlacement::Invalid;
-        Release(TEXT("manual"));
-        return EPlacement::Ready;
-    }
-    if (Winch.Serial >= MAX_int32 - 1) return EPlacement::Invalid;
-    if (Request.Action == EGHBuildAction::Reel)
-    {
-        if (!Winch.B.Id) return EPlacement::Invalid;
-        Winch.bReeling = !Winch.bReeling;
+        WorldState.Planet().Structures().OnPartsChanged.AddUObject(this, &ThisClass::RefreshAnchors);
+        Winch.A = Point;
     }
     else
     {
-        FGHBuildRequest Actual;
-        FGHWinchPoint Point;
-        const auto Status = Preview(Request.Eye, Request.Aim, Actual, &Point);
-        if (Status != EPlacement::Ready) return Status;
-        if (Actual.GroupId != Request.GroupId || Actual.Kind != Request.Kind ||
-            !Request.SameHit(Actual,Actual.GroupId ? 15. : 1.)) return EPlacement::Stale;
-        if (!Winch.A.Id)
-        {
-            auto& Model = GetWorld()->GetGameState<AGHGalaxyGameState>()->Planet().Structures();
-            Model.OnPartsChanged.AddUObject(this, &ThisClass::RefreshAnchors);
-            Winch.A = Point;
-        }
-        else
-        {
-            auto* WorldState = GetWorld()->GetGameState<AGHGalaxyGameState>();
-            FCableEnd First;
-            if (!First.Resolve(*WorldState, Winch.A)) return EPlacement::Stale;
-            Winch.B = Point;
-            CableLength = FVector::Dist(First.Position, Actual.Hit);
-            WorldState->Planet().Scene()->bStepStructures = true;
-        }
-        PieceId = Point.Id;
+        Winch.B = Point;
+        CableLength = Length;
+        WorldState.Planet().Scene()->bStepStructures = true;
     }
     Publish();
-    return EPlacement::Ready;
 }
 
 void UGHWinchComponent::Publish()

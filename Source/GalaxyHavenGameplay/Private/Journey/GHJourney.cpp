@@ -1,5 +1,4 @@
 #include "Journey/GHJourney.h"
-#include "Galaxy/GHPlayerIdentity.h"
 #include "Data/GHOfferCatalog.h"
 #include "Journey/GHJourneyPlans.h"
 #include "Engine/World.h"
@@ -133,25 +132,23 @@ void UGHJourney::ServerAct_Implementation(FGHJourneyRequest Request)
         return Respond(Request, {});
     }
     Highest = Request.Id;
-    const uint32 Original = Binding;
-    const auto Result = Authority.Execute(*Session, Request);
-    if (Session->BindingId() == Original && PendingWork.Id != Request.Id) Respond(Request, Result);
+    if (const auto Result = Authority.Execute(*this, Request)) Respond(Request, Result);
 }
 
 bool UGHJourney::DeferWork(const FGHJourneyRequest& Request)
 {
     if (HasPendingWork() || Request.Id <= 0 || Request.Id != Highest || Request.Action != EGHAction::StartRecipe ||
-        GetNetMode() != NM_DedicatedServer || !IsValid(Session) || !Session->IsBound()) return false;
+        GetNetMode() != NM_DedicatedServer || !BoundSession()) return false;
     PendingWork = Request;
     return true;
 }
 
-void UGHJourney::FinishWork(int32 Id, EGHResult Result)
+void UGHJourney::PublishWorkReceipt(int32 Id, EGHResult Result)
 {
-    if (!Id || PendingWork.Id != Id) return;
+    if (!HasPendingWork(Id)) return;
     const auto Request = PendingWork;
     PendingWork = {};
-    if (IsRegistered() && IsValid(Session) && Session->BindingId() == Binding) Respond(Request, Result);
+    Respond(Request, Result);
 }
 
 void UGHJourney::Respond(const FGHJourneyRequest& Request, TOptional<EGHResult> Result)
@@ -175,8 +172,6 @@ void UGHJourney::Respond(const FGHJourneyRequest& Request, TOptional<EGHResult> 
     else
     {
         Response.Result = *Result;
-        // 同一调用中的扣料、进度和付款全部完成后再落盘，成功回执必须在事务之后。
-        if (!GH::Players::CommitCharacter(GetOwner())) return;
         Response.Revision = Journal.Revision;
         if (const auto* Inventory = GetOwner()->FindComponentByClass<UGHInventoryComponent>())
         {

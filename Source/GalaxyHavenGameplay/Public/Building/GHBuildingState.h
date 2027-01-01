@@ -95,7 +95,6 @@ public:
 private:
     friend class AGHHomeScene;
     friend class UGHPlanetInstance;
-    friend class FGHHomeTest;
     friend class FGHHomeSceneTest;
     friend class FGHDebugStructureTest;
 #if WITH_DEV_AUTOMATION_TESTS

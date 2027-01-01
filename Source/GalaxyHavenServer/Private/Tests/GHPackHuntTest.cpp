@@ -61,6 +61,11 @@ bool FGHPackHuntTest::RunTest(const FString&)
         Input.Eye = Player.GetActorLocation() + Player.GetActorUpVector() * 50.;
         FConstructionPlan Plan;
         int32 PieceId = 0;
+        const auto Commit = [&]
+        {
+            const auto Result = Authority.Execute(Player, Quote, PieceId);
+            return Result && *Result == EPlacement::Ready;
+        };
         if (!Run->Flank)
         {
             if (!Pin || !Flank) return false;
@@ -72,7 +77,7 @@ bool FGHPackHuntTest::RunTest(const FString&)
             Input.Spec.Material = 1;
             Input.Spec.Shape = EGHShape::Rod2;
             if (!TestTrue(TEXT("封锁侧翼位置"), Player.Construction().PreviewStock(Input, Plan, Quote) == EPlacement::Ready &&
-                Plan.Added.Num() == 1 && Authority.Execute(Player, Quote, PieceId) == EPlacement::Ready)) return true;
+                Plan.Added.Num() == 1 && Commit())) return true;
             Run->Wall = Plan.Added[0].Pose().GetLocation();
             Run->Revision = Game->Planet().Structures().Revision();
             return false;
@@ -84,7 +89,7 @@ bool FGHPackHuntTest::RunTest(const FString&)
             Input.Action = EGHBuildAction::Dismantle;
             Input.Aim = (Run->Wall - Input.Eye).GetSafeNormal();
             if (!TestTrue(TEXT("拆除障碍"), Player.Construction().PreviewStock(Input, Plan, Quote) == EPlacement::Ready &&
-                Authority.Execute(Player, Quote, PieceId) == EPlacement::Ready &&
+                Commit() &&
                 Game->Planet().Structures().Revision() > Run->Revision)) return true;
             Run->bRemoved = true;
             return false;

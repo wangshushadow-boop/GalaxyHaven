@@ -2,8 +2,14 @@
 
 #include "CoreMinimal.h"
 
+class AController;
+
 namespace GH::Interaction
 {
+    GALAXYHAVENGAMEPLAY_API bool CanEdit(const AController* Player, int32 Terrain, int32 Building,
+        uint32 Generation, const FBox& Area, double Margin = 0.);
+    GALAXYHAVENGAMEPLAY_API bool RequireTarget(AController* Player, const FBox& Area);
+
     enum class ESiteResult { Ready, Miss, TooFar, Overlap, Blocked, Pending, Protected };
 
     // 观察视点可以在操作球外，球心与半径由各工具决定。

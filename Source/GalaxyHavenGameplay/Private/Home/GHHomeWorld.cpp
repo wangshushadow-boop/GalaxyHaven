@@ -1,4 +1,5 @@
 #include "Home/GHHomeWorld.h"
+#include "Home/GHHomeStore.h"
 #include "Home/GHHomeFixtures.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"

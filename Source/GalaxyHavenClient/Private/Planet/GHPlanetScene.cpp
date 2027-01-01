@@ -39,7 +39,6 @@ void SGHPlanetView::OpenScene(APlayerController& Controller)
 {
     auto* World = Controller.GetWorld();
     ConfigureBuildTools(*World);
-    bNetworkPlayer = Controller.GetNetMode() == NM_Client;
     auto* State = World->GetGameState<AGHGalaxyGameState>();
     TerrainMaterial.Reset(GH::Visual::VertexMaterial());
     auto* Ground = LoadObject<UMaterialInterface>(nullptr,
@@ -50,38 +49,35 @@ void SGHPlanetView::OpenScene(APlayerController& Controller)
     if (State && TerrainMaterial.IsValid() && GroundMaterial.IsValid() && SceneryMaterial.IsValid())
     {
         Terrain = State->Planet().Terrain();
-        Scene = State->Planet().Open();
+        Scene = State->Planet().Scene();
     }
     if (Scene.IsValid())
     {
         InstallPlanetSun(*Scene);
-        if (bNetworkPlayer)
+        for (auto* Character : TActorRange<AGHPlanetCharacter>(World)) DecorateActor(Character);
+        for (auto* Item : TActorRange<AGHGroundItem>(World)) DecorateActor(Item);
+        for (auto* Chest : TActorRange<AGHStorageChest>(World)) DecorateActor(Chest);
+        for (auto* Station : TActorRange<AGHFieldStation>(World)) DecorateActor(Station);
+        SpawnHandle = World->AddOnActorSpawnedHandler(
+            FOnActorSpawned::FDelegate::CreateSP(this, &SGHPlanetView::DecorateActor));
+        // 地表可以先于视图就绪。重回星图后复用已有的地表与角色。
+        const auto RestoreSurface = [this](UDynamicMeshComponent* Surface, FIntVector Origin)
         {
-            for (auto* Character : TActorRange<AGHPlanetCharacter>(World)) DecorateActor(Character);
-            for (auto* Item : TActorRange<AGHGroundItem>(World)) DecorateActor(Item);
-            for (auto* Chest : TActorRange<AGHStorageChest>(World)) DecorateActor(Chest);
-            for (auto* Station : TActorRange<AGHFieldStation>(World)) DecorateActor(Station);
-            SpawnHandle = World->AddOnActorSpawnedHandler(
-                FOnActorSpawned::FDelegate::CreateSP(this, &SGHPlanetView::DecorateActor));
-            // 地表可以先于视图就绪。重回星图后复用已有的地表与角色。
-            const auto RestoreSurface = [this](UDynamicMeshComponent* Surface, FIntVector Origin)
-            {
-                if (!Surface) return;
-                // 重回星球时保留已有顶点色，但必须换到本次视图的材质实例。
-                Surface->SetMaterial(0, Surface->ComponentHasTag(TEXT("HomeSurface")) ? GroundMaterial.Get() : SceneryMaterial.Get());
-                if (Surface->GetMesh()->Attributes()->HasPrimaryColors()) return;
-                GH::Planet::ColorSurface(*Surface->GetMesh(), Origin, *Terrain, Surface->ComponentHasTag(TEXT("HomeSurface")));
-                Surface->NotifyMeshUpdated();
-            };
-            TInlineComponentArray<UDynamicMeshComponent*> Surfaces(Scene.Get());
-            for (auto* Surface : Surfaces)
-                if (Surface->ComponentHasTag(TEXT("HomeSurface"))) RestoreSurface(Surface, FIntVector(0));
-            for (auto* Actor : TActorRange<AGHFallenRock>(World))
-                if (const auto* Rock = Actor->GetRock())
-                    RestoreSurface(Cast<UDynamicMeshComponent>(Actor->GetRootComponent()), Rock->Origin);
-            for (auto* Group : TActorRange<AGHBuildingDebris>(World))
-                Buildings.AddDebris(*Group, TerrainMaterial.Get());
-        }
+            if (!Surface) return;
+            // 重回星球时保留已有顶点色，但必须换到本次视图的材质实例。
+            Surface->SetMaterial(0, Surface->ComponentHasTag(TEXT("HomeSurface")) ? GroundMaterial.Get() : SceneryMaterial.Get());
+            if (Surface->GetMesh()->Attributes()->HasPrimaryColors()) return;
+            GH::Planet::ColorSurface(*Surface->GetMesh(), Origin, *Terrain, Surface->ComponentHasTag(TEXT("HomeSurface")));
+            Surface->NotifyMeshUpdated();
+        };
+        TInlineComponentArray<UDynamicMeshComponent*> Surfaces(Scene.Get());
+        for (auto* Surface : Surfaces)
+            if (Surface->ComponentHasTag(TEXT("HomeSurface"))) RestoreSurface(Surface, FIntVector(0));
+        for (auto* Actor : TActorRange<AGHFallenRock>(World))
+            if (const auto* Rock = Actor->GetRock())
+                RestoreSurface(Cast<UDynamicMeshComponent>(Actor->GetRootComponent()), Rock->Origin);
+        for (auto* Group : TActorRange<AGHBuildingDebris>(World))
+            Buildings.AddDebris(*Group, TerrainMaterial.Get());
         Scene->OnSurfaceBuilt.AddSPLambda(this,
             [this](UDynamicMeshComponent& Surface, UE::Geometry::FDynamicMesh3& Mesh, FIntVector Origin)
             {
@@ -109,11 +105,5 @@ void SGHPlanetView::CloseScene()
     {
         Player->GetWorld()->RemoveOnActorSpawnedHandler(SpawnHandle);
         SpawnHandle.Reset();
-    }
-    if (Scene.IsValid() && !bNetworkPlayer)
-    {
-        auto* State = Scene->GetWorld()->GetGameState<AGHGalaxyGameState>();
-        if (State && State->Planet().Scene() == Scene.Get()) State->Planet().Close();
-        Scene.Reset();
     }
 }

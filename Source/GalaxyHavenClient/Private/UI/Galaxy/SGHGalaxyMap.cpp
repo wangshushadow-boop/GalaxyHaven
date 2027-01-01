@@ -176,7 +176,7 @@ void SGHGalaxyMap::Tick(const FGeometry&, double, float)
     if (auto* Homes = Player->FindComponentByClass<UGHHomeComponent>())
         Homes->OnHomesChanged.AddSP(this, &SGHGalaxyMap::UpdateDetails);
     Canvas->SelectHome();
-    VisitHome(true);
+    VisitHome();
 }
 
 void SGHGalaxyMap::SelectResidence()
@@ -191,7 +191,7 @@ void SGHGalaxyMap::SelectResidence()
 FReply SGHGalaxyMap::EnterSelected()
 {
     if (!Player.IsValid() || !Canvas->HasSelection()) return FReply::Handled();
-    if (Canvas->IsActiveSelected()) VisitHome(Player->GetNetMode() == NM_Client);
+    if (Canvas->IsActiveSelected()) VisitHome();
     else if (Viewer.Resolve(Player.Get()))
     {
         if (auto* Travel = Player->FindComponentByClass<UGHPlanetTravel>()) Travel->Visit(Canvas->Selected().Id);
@@ -199,10 +199,10 @@ FReply SGHGalaxyMap::EnterSelected()
     return FReply::Handled();
 }
 
-void SGHGalaxyMap::VisitHome(bool bLand)
+void SGHGalaxyMap::VisitHome()
 {
     if (Player.IsValid() && Canvas->IsActiveSelected())
-        OnVisit.ExecuteIfBound(Canvas->Selected(), bLand);
+        OnVisit.ExecuteIfBound(Canvas->Selected());
 }
 
 void SGHGalaxyMap::UpdateDetails()

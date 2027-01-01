@@ -12,7 +12,7 @@ class SGHGalaxyCanvas;
 class SGHGalaxyMap : public SCompoundWidget
 {
 public:
-    DECLARE_DELEGATE_TwoParams(FOnVisit, const FGHChartPlanet&, bool);
+    DECLARE_DELEGATE_OneParam(FOnVisit, const FGHChartPlanet&);
     SLATE_BEGIN_ARGS(SGHGalaxyMap) {}
         SLATE_EVENT(FOnVisit, OnVisit)
     SLATE_END_ARGS()
@@ -29,7 +29,7 @@ private:
     int32 JournalRevision = -1;
     int32 InventoryRevision = -1;
     FReply EnterSelected();
-    void VisitHome(bool bLand);
+    void VisitHome();
     FOnVisit OnVisit;
     TWeakObjectPtr<APlayerController> Player;
     TSharedPtr<SGHGalaxyCanvas> Canvas;

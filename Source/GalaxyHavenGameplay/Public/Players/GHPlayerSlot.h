@@ -41,9 +41,9 @@ struct FGHPlayerSlot
 
     FText Load(uint32 Seed, int32 Id, const FString& Entry);
     void Restore(FGHCharacterRecord&& Record);
-    bool RestoreHome(UWorld& World, const FString& Planet);
+    GALAXYHAVENGAMEPLAY_API bool RestoreHome(UWorld& World, const FString& Planet);
     void FinishRecovery(const FString& Id, UGHPlayerSession& Session, FGHCharacterRecord&& Saved);
-    FGHCharacterRecord Capture(const UGHPlayerSession& Session, const FGHInventorySnapshot& Bag,
+    GALAXYHAVENGAMEPLAY_API FGHCharacterRecord Capture(const UGHPlayerSession& Session, const FGHInventorySnapshot& Bag,
         const FGHAmmunition& Ammo, const FGHJournal& Journal) const;
     struct FAdmission
     {
@@ -52,8 +52,8 @@ struct FGHPlayerSlot
         TOptional<FGHFlightPlan> Plan{};
     };
     FAdmission Admit(const FString& Planet, const FString& Entry, FGuid FlightId, double Now);
-    FString CheckArrival(const UWorld& World, const FString& Planet, const FGHInventorySnapshot& Bag,
+    GALAXYHAVENGAMEPLAY_API FString CheckArrival(const UWorld& World, const FString& Planet, const FGHInventorySnapshot& Bag,
         const FGHJournal& Journal) const;
     void RebuildAway(FGHProductionState& Local) const;
-    void Arrive(const FString& Planet, FGHOfflinePlayer& Data);
+    GALAXYHAVENGAMEPLAY_API void Arrive(const FString& Planet, FGHOfflinePlayer& Data);
 };

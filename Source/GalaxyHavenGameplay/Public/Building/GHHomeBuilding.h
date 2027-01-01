@@ -117,6 +117,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHBuildTuning
 
 namespace GH::Building
 {
+    namespace Geometry { inline constexpr double DrillStepCm = 5.; }
     class FBuildingGrid;
 
     GALAXYHAVENGAMEPLAY_API FGHBuildTuning Tuning(const UWorld& World);

@@ -20,13 +20,14 @@ public:
     const FGHWinchState& State() const { return Winch; }
     int32 GetPoints(FVector& A, FVector& B) const;
     GH::Building::EPlacement Preview(FVector Eye, FVector Aim, FGHBuildRequest& Request,
-        FGHWinchPoint* Point = nullptr) const;
+        FGHWinchPoint* Point = nullptr, double* Length = nullptr) const;
     void Release(const TCHAR* Reason);
 
 private:
     friend class FGHBuildAuthority;
     friend class AGHHomeScene;
-    GH::Building::EPlacement Decide(const FGHBuildRequest& Request, int32& PieceId);
+    void Attach(AGHGalaxyGameState& WorldState, const FGHWinchPoint& Point, double Length);
+    void ToggleReel() { Winch.bReeling = !Winch.bReeling; Publish(); }
     void RefreshAnchors(const TArray<GH::Building::FPiece>& Parts, TConstArrayView<int32> Changed,
         const TMap<int32,int32>* FragmentSources);
     bool Step(const AGHGalaxyGameState& WorldState, double Seconds, int32 Budget, TArray<GH::Building::FImpact>& Batch);

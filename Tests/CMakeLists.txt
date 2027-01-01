@@ -12,7 +12,7 @@ if(MSVC)
 endif()
 
 add_executable(transit_test transit_test.cpp)
-target_include_directories(transit_test PRIVATE ../Source/GalaxyHavenGameplay/Public)
+target_include_directories(transit_test PRIVATE ../Source/GalaxyHavenGameplay/Public ../Source/GalaxyHavenServer/Private)
 target_link_libraries(transit_test PRIVATE game_rules)
 add_test(NAME GalaxyHaven.Galaxy.Transit COMMAND transit_test)
 

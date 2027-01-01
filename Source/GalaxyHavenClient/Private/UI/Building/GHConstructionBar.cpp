@@ -132,7 +132,6 @@ TSharedRef<SWidget> SGHPlanetView::BuildConstructionBar()
         [
             SNew(SButton).Tag("RecordSelection").ButtonStyle(Button()).TextStyle(Action())
             .ContentPadding(FMargin(8,5)).IsFocusable(false).Text(BuildText::Label(TEXT("框选保存"),TEXT("Save set")))
-            .Visibility_Lambda([this]{ return bNetworkPlayer ? EVisibility::Visible : EVisibility::Collapsed; })
             .ButtonColorAndOpacity(Ink).ForegroundColor(Cyan).OnClicked(this,&SGHPlanetView::OpenBlueprints)
         ];
     return SNew(SBorder).Tag(TEXT("ConstructionBar")).BorderImage(Frame()).Padding(5)

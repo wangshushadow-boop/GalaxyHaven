@@ -32,12 +32,13 @@ namespace GH::Home
             return Sites.FindByPredicate([&](const auto& Site){ return Site.Id == Id; });
         }
         void Advance(int64 Now);
-        bool CanEnter(int32 Slot, const FString& Id) const;
+        GALAXYHAVENGAMEPLAY_API bool CanEnter(int32 Slot, const FString& Id) const;
     private:
         int64 LastCheck = -1;
     };
 
     // 签约把初始世界、产权与扣款一次提交。其后只有改动世界才需要再次写入快照。
+    GALAXYHAVENGAMEPLAY_API bool CaptureWorld(UWorld& World, TArray<uint8>& Out);
     struct FCommit
     {
         const FDeed& Site;

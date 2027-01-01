@@ -4,8 +4,6 @@
 
 namespace GH::Building::Geometry
 {
-    inline constexpr double DrillStepCm = 5.;
-
     // 瞄准和切削都沿用碰撞组件的中心与半尺寸，保留临界舍入。
     inline FBox CollisionBounds(const FBox& Box)
     {

@@ -56,7 +56,7 @@ void UGHPlanetInstance::Initialize(const FGHGalaxyChart& Chart, TSharedPtr<GH::P
     UE_LOG(LogTemp, Display, TEXT("GalaxyHaven planet id=%s version=%d seed=%u diameter=%d template=%s config=%08x candidate=%d material=%08x landmarks=%08x environment=%08x trees=%d"),
         *G.PlanetId, G.GeneratorVersion, G.TerrainSeed, G.DiameterM, *G.TemplateId, G.ConfigCRC, G.Candidate,
         HomeTerrain->MaterialCRC(), HomeTerrain->LandmarkCRC(), HomeTerrain->EnvironmentCRC(), HomeTerrain->Trees().Num());
-    if (GetNetMode() == NM_Client) Open();
+    if (GetNetMode() == NM_Client && !Open()) Fail(INVTEXT("地表场景创建失败，请重新连接。"));
 }
 
 AGHHomeScene* UGHPlanetInstance::Scene() const
@@ -81,7 +81,7 @@ AGHHomeScene* UGHPlanetInstance::Open()
 
 void UGHPlanetInstance::Close()
 {
-    if (!GetOwner()->HasAuthority() || !HomeScene.IsValid()) return;
+    if (GetNetMode() != NM_DedicatedServer || !HomeScene.IsValid()) return;
     // 空服才卸载场景。重开时恢复残件姿态，不清空地形、构件和同步历史。
     for (auto It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
         if (auto* Player = It->Get(); Player && Player->GetNetConnection()) return;
@@ -98,7 +98,7 @@ void UGHPlanetInstance::Close()
 
 UGHBuildingState* UGHPlanetInstance::EditableStructures() const
 {
-    if (!GetOwner()->HasAuthority() || !HomeTerrain || !HomeScene.IsValid() || !HomeScene->IsReady()) return nullptr;
+    if (GetNetMode() != NM_DedicatedServer || !HomeTerrain || !HomeScene.IsValid() || !HomeScene->IsReady()) return nullptr;
     auto& Buildings = Structures();
     return Buildings.IsReady() && Buildings.FootingsReady() && !Buildings.bCommitting ? &Buildings : nullptr;
 }

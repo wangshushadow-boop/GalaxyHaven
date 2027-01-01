@@ -35,7 +35,7 @@ bool UGHPlanetLanding::CanCommit() const
 void UGHPlanetLanding::Start(double FlightDeadline)
 {
     auto& Player = *CastChecked<AGHInventoryPlayerController>(GetOwner());
-    if (!Player.HasAuthority() || LandingRegion || Deadline.bCommitted) return;
+    if (GetNetMode() != NM_DedicatedServer || !Player.HasAuthority() || LandingRegion || Deadline.bCommitted) return;
     Deadline.Timer.until = FlightDeadline > 0. ? FlightDeadline : FPlatformTime::Seconds() + GH::Transit::TransferSeconds;
     auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     const auto Terrain = State ? State->Planet().Terrain() : nullptr;
@@ -85,7 +85,7 @@ void UGHPlanetLanding::Stop()
 
 void UGHPlanetLanding::PollLanding()
 {
-    if (!LandingRegion) return;
+    if (!LandingRegion || (GetNetMode() != NM_Client && GetNetMode() != NM_DedicatedServer)) return;
     auto& Player = *CastChecked<AGHInventoryPlayerController>(GetOwner());
     auto* BuildingSync = Player.FindComponentByClass<UGHBuildingSync>();
     if (Player.HasAuthority() && !GH::Home::Allowed(Player, EGHHomeRight::Visit)) return Player.Handoff.ReturnToHub();
@@ -148,7 +148,9 @@ void UGHPlanetLanding::PollLanding()
             !Scene->LandingDigest(Player, LandingRegion, true, CRC)) return;
         if (*NaturalCRC != CRC)
             return Player.RejectLanding(INVTEXT("降落区域的天然地形不一致，请检查游戏版本。"));
-        if (!Player.Handoff.CommitLanding()) return;
+        if (!FGHPlayerHandoff::CommitLanding.IsBound() || !FGHPlayerHandoff::Land.IsBound())
+            return Player.RejectLanding(INVTEXT("降落服务未就绪。"));
+        if (!FGHPlayerHandoff::CommitLanding.Execute(Player)) return;
         Deadline.Commit(FPlatformTime::Seconds());
         UE_LOG(LogTemp, Display, TEXT("GalaxyHaven landing region player=%s region=%d natural=%08x"),
             *Player.GetName(), LandingRegion, CRC);
@@ -178,7 +180,7 @@ void UGHPlanetLanding::ServerSurfaceReady_Implementation(int32 InRegion,
     uint32 EnvironmentCRC)
 {
     auto& Player = *CastChecked<AGHInventoryPlayerController>(GetOwner());
-    if (!LandingRegion || InRegion != LandingRegion || NaturalCRC || Player.GetPawn()) return;
+    if (GetNetMode() != NM_DedicatedServer || !LandingRegion || InRegion != LandingRegion || NaturalCRC || Player.GetPawn()) return;
     auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     const auto Field = State ? State->Planet().Terrain() : nullptr;
     if (!Field || !(Generation == State->GetChart().Generation) || MaterialCRC != Field->MaterialCRC() ||
@@ -190,7 +192,7 @@ void UGHPlanetLanding::ServerSurfaceReady_Implementation(int32 InRegion,
 void UGHPlanetLanding::ServerSceneReady_Implementation(int32 InRegion, uint32 Batch, uint32 RegionCRC)
 {
     auto* BuildingSync = GetOwner()->FindComponentByClass<UGHBuildingSync>();
-    if (!LandingRegion || InRegion != LandingRegion || !Deadline.bCommitted || !Batch ||
+    if (GetNetMode() != NM_DedicatedServer || !LandingRegion || InRegion != LandingRegion || !Deadline.bCommitted || !Batch ||
         Batch == ConfirmedBatch || Batch != BuildingSync->ReadyBatch()) return;
     Deadline.Progress(FPlatformTime::Seconds(), 0, true);
     // 版本对来自专服冻结的批次。同修订换区时，上一批的落点确认不能复用。
@@ -203,11 +205,12 @@ void UGHPlanetLanding::ServerSceneReady_Implementation(int32 InRegion, uint32 Ba
 void UGHPlanetLanding::LandOnSurface()
 {
     auto& Player = *CastChecked<AGHInventoryPlayerController>(GetOwner());
-    if (!GH::Home::Allowed(Player, EGHHomeRight::Visit)) return Player.Handoff.ReturnToHub();
+    if (!FGHPlayerHandoff::Land.IsBound()) return Player.RejectLanding(INVTEXT("降落服务未就绪。"));
     auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     auto* Scene = LandingScene.Get();
-    if (!Scene->Land(Player))
+    if (!Scene || !FGHPlayerHandoff::Land.Execute(Player, *Scene))
     {
+        if (!LandingRegion) return;
         // 归属已提交。保留落地区订阅，等站点就绪或其他玩家腾出位置后重新检查现场。
         GetWorld()->GetTimerManager().SetTimer(LandingTimer, this, &ThisClass::PollLanding, .5f, true);
         return;

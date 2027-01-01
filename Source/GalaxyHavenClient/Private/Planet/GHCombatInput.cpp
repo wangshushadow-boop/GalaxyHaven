@@ -12,7 +12,7 @@
 
 bool SGHPlanetView::CanAttackWithPointer() const
 {
-    if (!Camera.OnSurface() || !bNetworkPlayer || Modes.Building() || !Walker.IsValid() || !Player.IsValid()) return false;
+    if (!Camera.OnSurface() || Modes.Building() || !Walker.IsValid() || !Player.IsValid()) return false;
     return HasAimWeapon() || (IsMouseLook() && GH::Planet::CanMelee(Walker->HeldItem()));
 }
 

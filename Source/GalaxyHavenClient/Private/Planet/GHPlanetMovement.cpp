@@ -24,7 +24,7 @@ bool SGHPlanetView::HandleMovementKey(const FKeyEvent& Event)
 {
     if (Walker->IsShipLanding()) return false;
     const auto Key = Event.GetKey();
-    if (Key == EKeys::P && bNetworkPlayer)
+    if (Key == EKeys::P)
     {
         if (!Event.IsRepeat() && (Walker->AntiGravity().Active() ||
             (!Modes.Building() && !Modes.BagOpen() && !BlueprintControlsInput() && !EntryDrag().Pressed())))

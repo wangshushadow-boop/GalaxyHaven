@@ -33,14 +33,13 @@ void SGHPlanetView::Construct(const FArguments& Args, APlayerController* Control
         if (auto Window = Viewport->GetWindow())
             Window->GetOnWindowDeactivatedEvent().AddSP(this, &SGHPlanetView::InterruptInput, GH::Planet::EInputLoss::Focus);
     OpenScene(*Controller);
-    Camera.RequestLanding(Args._AutoLand);
     ReturnToChart = Args._OnReturn;
     BuildSurfaceLayout(Home, Memory, Bindings);
 }
 
 bool SGHPlanetView::WaitingForOrbit() const
 {
-    // 只有首次打开全景需要整球外壳。自动降落由本地现场与受控角色决定。
+    // 全景模式重建镜头时等待整球外壳。跟随角色只需要本地现场与专服分配的角色。
     return !Camera.PendingLanding() && !Camera.Actor() && DistantPlanet.IsValid() && !DistantPlanet->IsReady();
 }
 
@@ -54,7 +53,7 @@ void SGHPlanetView::Tick(const FGeometry& Geometry, double, float DeltaSeconds)
         if (WaitingForOrbit()) return;
     }
     UpdateSceneCamera(Geometry);
-    if (bNetworkPlayer) Buildings.UpdateWinches();
+    Buildings.UpdateWinches();
     if (!Camera.Active()) return;
     if (EntryDrag().Pressed())
     {

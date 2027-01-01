@@ -27,10 +27,10 @@ JOURNEY = ("AirCombo", "HitFeedback", "HitControl", "HitRace", "MeleeInput", "Me
            "Actions", "Mount", "BeastAI", "PackHunt", "FieldHunt", "GatherQuest", "GatherOff", "WorkOrder", "Guard", "MultiHit", "JourneyIsolation", "Catalog", "CatalogReject")
 RECOVERY = ("FlightRecovery", "HomeTransfer")
 PUBLIC_CASES = ("AntiGravity", *PLAYER_SAVE_CASES, "Freight", "CharacterStore", "PlanetTravel", "FlightRecovery", "HubProtection", "FieldProtection", "Plaza", "A2Restore")
-NETWORK_CASES = ("AntiGravity", "Freight", "PlanetTravel", *RECOVERY, "PlayerSettings", "PoseFallback", "WorkPose", "ToolPose", "Traversal", "Gait", "Climb", "PackActions", "Terrain", "HomeReopen", "FieldPack", "Hotbar", "Wildlife")
+NETWORK_CASES = ("AntiGravity", "Freight", "PlanetTravel", *RECOVERY, "PlayerSettings", "PoseFallback", "WorkPose", "ToolPose", "Arrival", "Traversal", "Gait", "Climb", "PackActions", "Terrain", "HomeReopen", "FieldPack", "Hotbar", "Wildlife")
 ITEM_RULES = ("Inventory.ItemCatalog", "Inventory.ItemReferences", "Inventory.EquipmentCraft")
 SERVER = (*ITEM_RULES, "Server.Expedition", "Server.Guild", "Server.Frontier", "Server.CoopRecovery", "Planet.GravityCell", "Server.SaveIsolation", "Server.CalendarRecovery", "Server.HomeRights", "Server.Farm", "Server.MarketTrade", "Inventory.Layout", "Inventory.EquipmentSlots", "Server.Philox", "Server.PlanetTravel", "Server.TrainingFight", "Server.OrderLoss",
-          "Server.ProductionPose", "Server.JourneyRoutes", "Journey.CatalogRules")
+          "Server.TerrainReceipts", "Server.ProductionPose", "Server.JourneyRoutes", "Journey.CatalogRules")
 
 
 DEBUG_CASES = ("DebugSave", "HitDebug", "DebugAnimation", "DebugAnimationJoin", "DebugDisabled", "DebugWorld", "DebugCatalog", "DebugRace", "DebugServer", "DebugLocal", "DebugAuthority", "DebugPlacement", "DebugLateJoin",
@@ -470,7 +470,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
                     elif case == "UnifiedGUI":
                         display = ["-ResX=900", "-ResY=600"]  # 与运行游戏.bat 的双端窗口一致
                     display.append(f"-GHBuildFrames={session / case}")
-                if case in ("Traversal", "Terrain", "ArcheryInput"):
+                if case in ("Arrival", "Traversal", "Terrain", "ArcheryInput"):
                     # 窗口移动、界面缩放都不应改变屏幕准星和鼠标射线的对应关系。
                     display = (["-ResX=1280", "-ResY=720"] if client == "Client1" else
                                ["-ResX=1600", "-ResY=900"]) + ["-WinX=143", "-WinY=81"]

@@ -6,7 +6,7 @@
 #include "GameFramework/Controller.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "Settings/GHRuleDefaults.h"
-#include "Journey/GHJourney.h"
+#include "Journey/GHJourneyService.h"
 #include "Planet/GHPlanetCharacter.h"
 
 UGHWorkApproach::UGHWorkApproach()
@@ -26,7 +26,9 @@ bool UGHWorkApproach::Start(const FWorkTicket& Work, UGHJourney& Journey, const 
     Walk->Recipient = &Journey;
     Walk->Origin = Worker->GetActorLocation();
     Walk->RegisterComponent();
-    if (!IsValid(Walk) || !Walk->IsRegistered() || !Journey.DeferWork(Request)) return false;
+    auto* Session = Work.Session.Get();
+    if (!IsValid(Walk) || !Walk->IsRegistered() || !Session || Session != Journey.BoundSession() ||
+        Work.Binding != Session->BindingId() || !Journey.DeferWork(Request)) return false;
     Walk->RequestId = Request.Id;
     Owner->OnPossessedPawnChanged.AddDynamic(Walk, &ThisClass::OnEmployerChanged);
     Worker->GetCharacterMovement()->AddTickPrerequisiteComponent(Walk);
@@ -85,7 +87,7 @@ void UGHWorkApproach::TickComponent(float Delta, ELevelTick Type, FActorComponen
     const auto Id = RequestId;
     RequestId = 0;
     const auto Result = FGHProductionService::PerformWork(Ticket.JobId, *Worker);
-    if (auto* Journey = Recipient.Get()) Journey->FinishWork(Id, Result);
+    if (auto* Journey = Recipient.Get()) FGHJourneyService::FinishWork(*Journey, Ticket, Id, Result);
     if (Result == EGHResult::Success) Elapsed = 0.f;
     else if (IsValid(Worker) && !Worker->GetController()) Worker->Destroy();
 }
@@ -97,7 +99,7 @@ void UGHWorkApproach::EndPlay(const EEndPlayReason::Type Reason)
         if (auto* Controller = Cast<AController>(Journey->GetOwner()))
             Controller->OnPossessedPawnChanged.RemoveDynamic(this, &ThisClass::OnEmployerChanged);
         if (RequestId && (Reason == EEndPlayReason::Destroyed || Reason == EEndPlayReason::RemovedFromWorld))
-            Journey->FinishWork(RequestId, EGHResult::Stale);
+            FGHJourneyService::FinishWork(*Journey, Ticket, RequestId, EGHResult::Stale);
     }
     Super::EndPlay(Reason);
 }

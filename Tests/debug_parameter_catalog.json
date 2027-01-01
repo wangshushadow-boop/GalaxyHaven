@@ -128,7 +128,7 @@
       "scenario": "StockEdit",
       "consumers": [
         "GalaxyHavenClient/Private/Building/GHBlockTool.cpp",
-        "GalaxyHavenGameplay/Private/Building/GHBlockRequest.cpp"
+        "GalaxyHavenServer/Private/Building/GHBuildAuthority.cpp"
       ]
     },
     {
@@ -141,7 +141,7 @@
       "definition": "GHBuildParams.inl",
       "scenario": "StockEdit",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Building/GHBlockRequest.cpp"
+        "GalaxyHavenServer/Private/Building/GHBuildAuthority.cpp"
       ]
     },
     {
@@ -183,7 +183,7 @@
       "scenario": "DebugPlacement",
       "consumers": [
         "GalaxyHavenClient/Private/Building/GHBlockTool.cpp",
-        "GalaxyHavenGameplay/Private/Building/GHBlockRequest.cpp"
+        "GalaxyHavenServer/Private/Building/GHBuildAuthority.cpp"
       ]
     },
     {
@@ -196,7 +196,7 @@
       "definition": "GHBuildParams.inl",
       "scenario": "DebugPlacement",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Building/GHBlockRequest.cpp"
+        "GalaxyHavenServer/Private/Building/GHBuildAuthority.cpp"
       ]
     },
     {
@@ -1483,7 +1483,7 @@
       "scenario": "Terrain",
       "consumers": [
         "GalaxyHavenClient/Private/Planet/GHBrushInput.cpp",
-        "GalaxyHavenGameplay/Private/Planet/GHTerrainToolComponent.cpp"
+        "GalaxyHavenServer/Private/Planet/GHTerrainAuthority.cpp"
       ]
     },
     {
@@ -1496,7 +1496,8 @@
       "definition": "GHWorldParams.inl",
       "scenario": "Terrain",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Planet/GHTerrainToolComponent.cpp"
+        "GalaxyHavenGameplay/Private/Planet/GHTerrainToolComponent.cpp",
+        "GalaxyHavenServer/Private/Planet/GHTerrainAuthority.cpp"
       ]
     },
     {

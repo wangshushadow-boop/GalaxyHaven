@@ -219,7 +219,7 @@ AGHPlanetCharacter* AGHPlanetCharacter::Land(APlayerController& Player, const UG
 {
     auto* World = Player.GetWorld();
     const auto Field = Instance.Terrain();
-    if (!World || !Player.HasAuthority() || Instance.GetWorld() != World || !Field) return nullptr;
+    if (!World || World->GetNetMode() != NM_DedicatedServer || !Player.HasAuthority() || Instance.GetWorld() != World || !Field) return nullptr;
     const auto& Coordinates = Instance.Frame();
 
     const auto* Capsule = GetDefault<AGHPlanetCharacter>()->GetCapsuleComponent();

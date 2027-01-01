@@ -68,7 +68,7 @@ int32 SGHPlanetView::OnPaint(const FPaintArgs& Args, const FGeometry& Geo, const
     if (Camera.OnSurface() && Walker.IsValid())
     {
         const auto Projection = Camera.RenderProjection(Geo);
-        if (Projection && bNetworkPlayer && !Modes.PanelOpen())
+        if (Projection && !Modes.PanelOpen())
         {
             if (!Modes.Building())
             {

@@ -125,7 +125,7 @@ FReply SGHPlanetView::ToggleCamp()
 
 FReply SGHPlanetView::OpenCamp(EGHHubService Service)
 {
-    if (!CanSwitchPanel() || Modes.PanelOpen() || !bNetworkPlayer || !Player.IsValid()) return FReply::Handled();
+    if (!CanSwitchPanel() || Modes.PanelOpen() || !Player.IsValid()) return FReply::Handled();
     auto* Journey = Player->FindComponentByClass<UGHJourney>();
     if (!Journey || !Walker.IsValid()) return FReply::Handled();
     if (!AGHFieldStation::Nearby(*Walker.Get()))
@@ -157,14 +157,14 @@ FReply SGHPlanetView::SwitchBlueprintMode(bool bEntering)
 
 FReply SGHPlanetView::OpenBlueprints()
 {
-    if (!CanSwitchPanel() || !bNetworkPlayer || (!Modes.BagOpen() && !Modes.Building()) || !HasBuildAccess() ||
+    if (!CanSwitchPanel() || (!Modes.BagOpen() && !Modes.Building()) || !HasBuildAccess() ||
         !Blueprints || EntryDrag().Active() || Construction.Draft().Stroke || Placements.Pending()) return FReply::Handled();
     return Blueprints->Open(true);
 }
 
 FReply SGHPlanetView::ToggleConstruction()
 {
-    if (!CanSwitchPanel() || !bNetworkPlayer || !Walker.IsValid() || !Blueprints || EntryDrag().Active()) return FReply::Handled();
+    if (!CanSwitchPanel() || !Walker.IsValid() || !Blueprints || EntryDrag().Active()) return FReply::Handled();
     if (BlueprintActive() && !Blueprints->Quick()) return Blueprints->Exit();
     if (!HasBuildAccess())
     {
@@ -203,9 +203,9 @@ FReply SGHPlanetView::RoutePanelKey(const FKeyEvent& Event)
     const FKey Key = Event.GetKey();
     if (Key == EKeys::Tab)
         return Event.IsRepeat() ? FReply::Handled() : ToggleBag();
-    if (bNetworkPlayer && Key == EKeys::J)
+    if (Key == EKeys::J)
         return Event.IsRepeat() ? FReply::Handled() : ToggleCamp();
-    if (bNetworkPlayer && Key == EKeys::B)
+    if (Key == EKeys::B)
         return Event.IsRepeat() ? FReply::Handled() : ToggleConstruction();
 
     // 地表、背包和建造目录共用数字键映射。
@@ -227,7 +227,7 @@ FReply SGHPlanetView::RoutePanelKey(const FKeyEvent& Event)
     if (Key == EKeys::M) return LeaveHome();
     if (Key == EKeys::E)
     {
-        if (Walker.IsValid() && CanSwitchPanel() && bNetworkPlayer && GH::Planet::Role(*Walker->GetWorld()) == EGHPlanetRole::Hub)
+        if (Walker.IsValid() && CanSwitchPanel() && GH::Planet::Role(*Walker->GetWorld()) == EGHPlanetRole::Hub)
         {
             // 名牌只提示。按键时重新选择，并沿用站点视线及服务端各业务提交检查。
             for (auto Site : {EGHStationSite::Service, EGHStationSite::Port})

@@ -15,7 +15,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampShortcut()
     const TWeakObjectPtr<UGHJourney> Journal = Player->FindComponentByClass<UGHJourney>();
     return SNew(SVerticalBox)
         .Visibility_Lambda([this,Journal]{
-            return bNetworkPlayer && Camera.OnSurface() && !Modes.UsingTool() && Journal.IsValid() ?
+            return Camera.OnSurface() && !Modes.UsingTool() && Journal.IsValid() ?
                 EVisibility::SelfHitTestInvisible : EVisibility::Collapsed;
         })
         + SVerticalBox::Slot().AutoHeight()

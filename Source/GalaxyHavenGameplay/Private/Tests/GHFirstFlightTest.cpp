@@ -209,8 +209,20 @@ bool FGHFirstFlightTest::RunTest(const FString&)
                 Request.CoverageGeneration = Sync->Generation();
                 Request.InventoryRevision = Stock.Revision;
                 Request.TreeId = Site.Tree;
-                Tool.ServerEditTerrain_Implementation(FGHActionEpoch(*Pawn), Request, ++Run->Operation);
+                const FGHActionEpoch Epoch(*Pawn);
+                Tool.ServerEditTerrain_Implementation(Epoch, Request, ++Run->Operation);
                 if (Stock.Revision == Request.InventoryRevision) return false;
+                const int32 Awarded = Stock.Revision;
+                const double Until = Tool.NextEditTime;
+                Tool.ServerEditTerrain_Implementation(Epoch, Request, Run->Operation);
+                const auto* Receipt = Tool.History.Receipts.Find(Run->Operation);
+                if (!TestTrue(TEXT("同号采集重放保留成功回执，不重复入包或延长冷却"), Receipt &&
+                    Receipt->Reply.bSuccess && Stock.Revision == Awarded && Tool.NextEditTime == Until)) return true;
+                Tool.ServerEditTerrain_Implementation(Epoch, Request, ++Run->Operation);
+                const auto* Blocked = Tool.History.Receipts.Find(Run->Operation);
+                if (!TestTrue(TEXT("冷却中下一笔返回原因，现场与库存不变"), Blocked && !Blocked->Reply.bSuccess &&
+                    Blocked->Reply.Message.ToString().Contains(TEXT("冷却")) && Stock.Revision == Awarded &&
+                    Tool.NextEditTime == Until)) return true;
                 const int32 Ore = Stock.Quantity(GH::Inventory::CopperOre);
                 const auto& After = Session->State().Quest.Get(GH::Quests::FirstVoyage);
                 if (!TestTrue(TEXT("真实采集只提交一次并更新委托"), Planet.Revision() == 1 &&

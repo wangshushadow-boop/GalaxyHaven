@@ -38,7 +38,7 @@ FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
     if (Walker.IsValid() && !Modes.CampOpen() && HandleMovementKey(Event)) return FReply::Handled();
     // 组合瞄准只透传移动和视角键，不能同时发动武器、疾步或翻滚。
     if (BlueprintControlsInput()) return FReply::Handled();
-    if (Walker.IsValid() && bNetworkPlayer && (Key == EKeys::L || Key == EKeys::Z) && !Event.IsRepeat())
+    if (Walker.IsValid() && (Key == EKeys::L || Key == EKeys::Z) && !Event.IsRepeat())
     {
         const auto* Game = Walker->GetWorld()->GetGameState<AGHGalaxyGameState>();
         const auto* Journey = Player.IsValid() ? Player->FindComponentByClass<UGHJourney>() : nullptr;
@@ -51,7 +51,7 @@ FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
         return FReply::Handled();
     }
     if (EntryDrag().Pressed()) return FReply::Handled();
-    if (bNetworkPlayer && !Modes.BagOpen() && !Event.IsRepeat())
+    if (!Modes.BagOpen() && !Event.IsRepeat())
     {
         if (Key == EKeys::F9 && !Modes.CampOpen() && !Modes.Building() && Walker.IsValid())
         {
@@ -89,14 +89,14 @@ FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
     if (Modes.BagOpen())
     {
         const auto Pack = PackWidget.Pin();
-        if (Event.IsRepeat() || !bNetworkPlayer || !Pack || Pack->BlocksHotbar()) return FReply::Handled();
+        if (Event.IsRepeat() || !Pack || Pack->BlocksHotbar()) return FReply::Handled();
         using GH::Pack::EEntry;
         if (Key == EKeys::X) return UseEntry(EEntry::Empty,true);
         if (Key == EKeys::T) return UseEntry(EEntry::Winch);
         if (Key == EKeys::Y) return SelectAction(EGHBuildAction::StrikeJoint);
         if (Key != EKeys::K && Key != EKeys::U) return FReply::Handled();
     }
-    if (bNetworkPlayer && !Event.IsRepeat() && (Key == EKeys::K || Key == EKeys::U))
+    if (!Event.IsRepeat() && (Key == EKeys::K || Key == EKeys::U))
         return UseEntry(Key == EKeys::K ? GH::Pack::EEntry::Sword : GH::Pack::EEntry::Bow);
     if (!Walker.IsValid()) return FReply::Unhandled();
     if (Key == EKeys::V)

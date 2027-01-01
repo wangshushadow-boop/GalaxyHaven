@@ -97,19 +97,21 @@ void AGHHomeScene::FinishStart(uint32 MeshCRC, int32 Surfaces, double StartTime,
 
 AGHPlanetCharacter* AGHHomeScene::Land(APlayerController& Player)
 {
-    if (!bReady || !State.IsValid() || !State->HasAuthority() || Player.GetWorld() != GetWorld()) return nullptr;
-    if (auto* Existing = Cast<AGHPlanetCharacter>(Player.GetPawn()))
-        return PreviousPawns.Contains(Existing) ? Existing : nullptr;
+    if (GetNetMode() != NM_DedicatedServer || !bReady || !State.IsValid() || Player.GetWorld() != GetWorld()) return nullptr;
+    if (Player.GetPawn())
+    {
+        auto* Existing = Player.GetPawn<AGHPlanetCharacter>();
+        return Existing && LandedPlayers.Contains(Existing) ? Existing : nullptr;
+    }
     const auto Center = LandingCenter(Player);
     if (!Center || !AGHFieldStation::Ready(*GetWorld())) return nullptr;
-    APawn* Previous = Player.GetPawn();
     auto* Walker = AGHPlanetCharacter::Land(Player, State->Planet(), *Center);
     if (Walker)
     {
         // 大厅可一直有人在线，往返旅客的旧角色不等场景关闭才清理。
-        for (auto It = PreviousPawns.CreateIterator(); It; ++It)
-            if (!It.Key().IsValid()) It.RemoveCurrent();
-        PreviousPawns.Add(Walker, Previous);
+        for (auto It = LandedPlayers.CreateIterator(); It; ++It)
+            if (!It->IsValid()) It.RemoveCurrent();
+        LandedPlayers.Add(Walker);
     }
     return Walker;
 }
@@ -121,15 +123,11 @@ void AGHHomeScene::EndPlay(const EEndPlayReason::Type Reason)
     Streaming.Reset();
     if (Reason == EEndPlayReason::Destroyed)
     {
-        for (const auto& Pair : PreviousPawns)
+        for (const auto& Player : LandedPlayers)
         {
-            auto* Walker = Pair.Key.Get();
+            auto* Walker = Player.Get();
             if (!Walker) continue;
-            if (auto* Controller = Walker->GetController())
-            {
-                if (Pair.Value.IsValid()) Controller->Possess(Pair.Value.Get());
-                else Controller->UnPossess();
-            }
+            if (auto* Controller = Walker->GetController()) Controller->UnPossess();
             Walker->Destroy();
         }
         for (const auto& Rock : Rocks)

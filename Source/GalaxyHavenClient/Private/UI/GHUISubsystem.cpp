@@ -12,7 +12,7 @@ void UGHUISubsystem::PlayerControllerChanged(APlayerController* NewPlayerControl
 {
     DetachRoot();
     UGameViewportClient* Client = GetLocalPlayer()->ViewportClient;
-    if (!Client || !NewPlayerController) return;
+    if (!Client || !NewPlayerController || NewPlayerController->GetNetMode() != NM_Client) return;
     auto* Inventory = NewPlayerController->FindComponentByClass<UGHInventoryComponent>();
     if (!Inventory) return;
 

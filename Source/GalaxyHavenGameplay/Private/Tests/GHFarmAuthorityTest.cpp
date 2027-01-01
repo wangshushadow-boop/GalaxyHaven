@@ -35,6 +35,7 @@ bool FGHFarmAuthorityTest::RunTest(const FString&)
         int32 Journal = 0;
         FGHActorIntent Departure;
         FGHProductionOrder Manual;
+        FGHJourneyRequest Dispatch;
         FGHAssetVersion BeforeWork;
         int32 Wood = 0;
         int64 Balance = 0;
@@ -218,6 +219,7 @@ bool FGHFarmAuthorityTest::RunTest(const FString&)
         };
         if (Run->Manual.Id)
         {
+            Journey->ServerAct(Run->Dispatch);
             const auto& Job = Log.Production.Places[0].Order;
             TestTrue(TEXT("正式家园代工与手动的投入、产出、工时、交付和退料预留、版本增量一致"),
                 Started() && Job.DurationMs == Run->Manual.DurationMs &&
@@ -266,12 +268,16 @@ bool FGHFarmAuthorityTest::RunTest(const FString&)
         Run->Balance = Log.Wallet.Balance;
         Run->BeforeWork = FGHAssetVersion(Log, Stock);
         Journey->ServerAct(Owner.Request(EGHAction::StartRecipe, 1));
-        if (!TestTrue(TEXT("未雇工时由玩家直接开工"), !Log.Production.Farm.bHired && Started())) return true;
+        Site = ReadHome();
+        if (!TestTrue(TEXT("手动开工同步保存工单和扣料"), !Log.Production.Farm.bHired && Started() &&
+            Site && Site->Places.Num() == 1 && Site->Places[0].Order.Stage == EGHOrder::Running &&
+            Saved.Bag.Quantity(Wood) == Run->Wood - 2)) return true;
         Run->Manual = Log.Production.Places[0].Order;
         Session->ReleasePlayer(Discard.Session);
         Bag->ReleasePlayer(Discard.Inventory);
         Owner.Restore(MoveTemp(Baseline.Session), MoveTemp(Baseline.Inventory));
-        if (!TestTrue(TEXT("恢复同一授权、材料、工位和版本"), Current.Resolve(PC) == Pawn && Log.Camp == Station &&
+        if (!TestTrue(TEXT("恢复相同状态后旧请求不能再绑定工单"), !Journey->BoundSession() &&
+            !Journey->DeferWork(Owner.Request(EGHAction::StartRecipe, 1)) && Current.Resolve(PC) == Pawn && Log.Camp == Station &&
             !Station->IsOperating() && Stock.Quantity(Wood) == Run->Wood && Log.Wallet.Balance == Run->Balance &&
             Run->BeforeWork == FGHAssetVersion(Log, Stock))) return true;
         Order.FarmAction = EGHFarmAction::Hire;
@@ -283,8 +289,13 @@ bool FGHFarmAuthorityTest::RunTest(const FString&)
             Log.Revision == Order.Assets.Journal + 1 && Stock.Revision == Order.Assets.Inventory + 1 &&
             Stock.Layout.Version == Order.Assets.Layout)) return true;
         Run->BeforeWork = FGHAssetVersion(Log, Stock);
-        Journey->ServerAct(Owner.Request(EGHAction::StartRecipe, 2));
-        return !TestTrue(TEXT("工人到站前不扣料、不开工"), Journey->HasPendingWork() && !Station->IsOperating() &&
+        Run->Dispatch = Owner.Request(EGHAction::StartRecipe, 2);
+        Journey->ServerAct(Run->Dispatch);
+        Journey->ServerAct(Run->Dispatch);
+        Site = ReadHome();
+        return !TestTrue(TEXT("重放代工请求仍等待原工人，到站前不扣料、不开工"),
+            Journey->HasPendingWork(Run->Dispatch.Id) && !Station->IsOperating() && Site &&
+            Site->Places.Num() == 1 && !Site->Places[0].Order.Id && Saved.Bag.Quantity(Wood) == Run->Wood &&
             Run->BeforeWork == FGHAssetVersion(Log, Stock) && Stock.Quantity(Wood) == Run->Wood);
     }));
     return true;

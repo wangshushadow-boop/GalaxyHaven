@@ -35,7 +35,6 @@ public:
     void Fail(const FText& Reason) { HomeError = Reason; RefreshRegions({}); }
     FSimpleMulticastDelegate OnGenerated;
 
-    void Initialize(const FGHGalaxyChart& Chart, TSharedPtr<GH::Planet::FHomeTerrain> Field);
     AGHHomeScene* Scene() const;
     AGHHomeScene* Open();
     void Close();
@@ -62,11 +61,11 @@ public:
 private:
     friend class AGHHomeScene;
     friend class UGHBuildingState;
-    friend class FGHHomeTest;
     friend class FGHHomeSceneTest;
     friend class FGHSurfacePathTest;
     friend class FGHWildPopulationTest;
     friend class AGHGalaxyGameState;
+    void Initialize(const FGHGalaxyChart& Chart, TSharedPtr<GH::Planet::FHomeTerrain> Field);
     friend class AGHFieldStation;
     TMap<EGHStationSite, TWeakObjectPtr<AGHFieldStation>> Stations;
     friend class UGHRegionPresence;

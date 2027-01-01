@@ -222,7 +222,7 @@ bool FGHClientResourceRace::RunTest(const FString&)
     {
         double Start = FPlatformTime::Seconds(), Next = 0.;
         EStage Stage = EStage::Land;
-        int32 Wood = 0, Soil = 0, Round = 0;
+        int32 Wood = 0, Soil = 0, Round = 0, Operation = 0;
         FGHTerrainRequest Request;
     };
     const auto Run = MakeShared<FSession>();
@@ -302,14 +302,16 @@ bool FGHClientResourceRace::RunTest(const FString&)
                 if (Peer->GetLocalRole() == ROLE_SimulatedProxy && Peer->HeldItem() == Signal) bPeerReady = true;
             if (!bPeerReady && Rev == Run->Round) return false;
             if (!bTree) Pawn->Hands().EquipEntry(EEntry::Tunnel);
-            if (Pawn->HeldItem() != EGHHeldItem::Drill || !Pawn->TerrainTool().SubmitTerrain(Run->Request))
-                return Fail(TEXT("未发出施工意图"));
+            if (Pawn->HeldItem() != EGHHeldItem::Drill) return Fail(TEXT("钻机未就绪"));
+            Run->Operation = Pawn->TerrainTool().SubmitTerrain(Run->Request);
+            if (!Run->Operation) return Fail(TEXT("未发出施工意图"));
             Run->Stage = EStage::Submitted;
             return false;
         }
 
-        if (Pawn->GetToolFeedback().IsEmpty() || Rev == Run->Round) return false;
-        const bool bWon = !Pawn->WasToolRejected();
+        const auto& Reply = Pawn->TerrainTool().GetTerrainReply();
+        if (Reply.Operation != Run->Operation || Rev == Run->Round) return false;
+        const bool bWon = Reply.bSuccess;
         const int32 Delta = Stock.Revision - Run->Request.InventoryRevision;
         if (Delta < int32(bWon)) return false;
         if (Delta != int32(bWon) || !Field->TreeRemoved(Tree->Id)) return Fail(TEXT("回执、库存或树号不一致"));

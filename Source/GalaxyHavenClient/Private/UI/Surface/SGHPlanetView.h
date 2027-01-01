@@ -36,8 +36,7 @@ class SGHPlanetView : public GH::Building::SBuildSurface
 {
 public:
     DECLARE_DELEGATE_RetVal_OneParam(FReply, FOnReturn, bool /*选择家园*/);
-    SLATE_BEGIN_ARGS(SGHPlanetView) : _AutoLand(false) {}
-        SLATE_ARGUMENT(bool, AutoLand)
+    SLATE_BEGIN_ARGS(SGHPlanetView) {}
         SLATE_EVENT(FOnReturn, OnReturn)
     SLATE_END_ARGS()
 
@@ -133,7 +132,6 @@ private:
     void UpdateEntryDrag(FVector2D Point);
     void ResetEntryDrag();
     void AbortEntryDrag();
-    friend class FGHHomeTest;
     friend class FGHNetworkTerrainTest;
     friend class FGHUnifiedGUITest;
     friend struct FGHStockUITestRun;
@@ -172,7 +170,6 @@ private:
     FReply ToggleCamp();
     FReply OpenCamp(EGHHubService Service);
     void DrawInstruments(const FGeometry& Geo, FSlateWindowElementList& Out, int32 Layer) const;
-    bool bNetworkPlayer = false;
     FDelegateHandle SpawnHandle;
     void DecorateActor(AActor* Actor);
     FOnReturn ReturnToChart;
@@ -323,7 +320,6 @@ private:
     GH::Planet::FExplorerSuit Suit;
     GH::Planet::FWalkInput Walk;
     bool bCharacterFailed = false;
-    bool bLandingFailed = false;
     TSharedPtr<const GH::Planet::FHomeTerrain> Terrain;
     FVector2D LastPoint = FVector2D::ZeroVector;
 };

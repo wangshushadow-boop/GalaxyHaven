@@ -1,7 +1,10 @@
 #pragma once
 
 #include "Action/GHActorIntent.h"
-#include "Building/GHBuildRequest.h"
+#include "Building/GHConstruction.h"
+
+class UGHBlueprintComponent;
+struct FGHStockPayment;
 
 class AGHGalaxyGameState;
 class AGHPlanetCharacter;
@@ -10,6 +13,7 @@ class AGHPlanetCharacter;
 class FGHBuildAuthority
 {
 public:
+    static TOptional<GH::Building::EPlacement> Submit(AGHPlanetCharacter& Player, const FGHBuildRequest& Request, int32& PieceId);
     static GH::Building::EPlacement Decide(AGHPlanetCharacter& Player, const FGHBuildRequest& Request, int32& PieceId);
 
 private:
@@ -19,7 +23,10 @@ private:
 
     EPlacement StrikeJoint(int32& PieceId) const;
     EPlacement Blast(int32& PieceId) const;
-    EPlacement Place(int32& PieceId) const;
+    EPlacement EditBlock(int32& PieceId) const;
+    EPlacement UseWinch(int32& PieceId) const;
+    EPlacement Place(int32& PieceId, const UGHBlueprintComponent* Blueprint = nullptr) const;
+    EPlacement CommitPlacement(GH::Building::FConstructionPlan& Plan, FGHStockPayment&& Payment, int32& PieceId) const;
 
     AGHPlanetCharacter& Player;
     AGHGalaxyGameState& State;

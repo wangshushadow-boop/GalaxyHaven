@@ -1,4 +1,6 @@
 #include "Journey/GHJourneyService.h"
+#include "AI/GHWorkBoard.h"
+#include "Galaxy/GHPlayerIdentity.h"
 #include "Home/GHHome.h"
 #include "Journey/GHJourneyHandlers.h"
 #include "Action/GHMotionCommands.h"
@@ -8,6 +10,32 @@
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
+
+namespace
+{
+    // 同步裁决和代工完成共用提交点。处理器和保存回调都可能触发会话交接。
+    bool CommitJourney(UGHJourney& Journey, UGHPlayerSession* Session, uint32 Binding)
+    {
+        const auto Current = [&] { return Session && Journey.BoundSession() == Session && Session->BindingId() == Binding; };
+        return Current() && GH::Players::CommitCharacter(Journey.GetOwner()) && Current();
+    }
+}
+
+TOptional<EGHResult> FGHJourneyService::Submit(UGHJourney& Journey, const FGHJourneyRequest& Request)
+{
+    auto* Session = Journey.BoundSession();
+    if (!Session) return {};
+    const auto Binding = Session->BindingId();
+    const auto Result = Decide(*Session, Request);
+    if (Journey.HasPendingWork(Request.Id) || !CommitJourney(Journey, Session, Binding)) return {};
+    return Result;
+}
+
+void FGHJourneyService::FinishWork(UGHJourney& Journey, const FWorkTicket& Ticket, int32 Id, EGHResult Result)
+{
+    if (Journey.HasPendingWork(Id) && CommitJourney(Journey, Ticket.Session.Get(), Ticket.Binding))
+        Journey.PublishWorkReceipt(Id, Result);
+}
 
 EGHResult FGHJourneyService::Decide(UGHPlayerSession& Session, const FGHJourneyRequest& Request)
 {

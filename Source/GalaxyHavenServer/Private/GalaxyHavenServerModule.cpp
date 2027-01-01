@@ -4,11 +4,14 @@
 #include "HAL/PlatformMisc.h"
 #include "Rewards/GHQuestRewards.h"
 #include "Building/GHBuildAuthority.h"
+#include "Planet/GHTerrainAuthority.h"
 #include "Debug/GHDebugAuthority.h"
 #include "Building/GHConstructionComponent.h"
 #include "Combat/GHTrainingBeast.h"
 #include "Galaxy/GHPlayerIdentity.h"
 #include "Players/GHOnlineSession.h"
+#include "Players/GHPlayerAuthority.h"
+#include "Galaxy/GHInventoryGameMode.h"
 #include "Players/GHCharacterRecord.h"
 #include "Players/GHCharacterStore.h"
 #include "Players/GHBootClock.h"
@@ -53,10 +56,17 @@ public:
             FGHCharacterRecord::Write.BindRaw(Store.Get(), &FGHCharacterStore::Write);
             FGHCharacterRecord::FinalSaveFailed.BindRaw(Store.Get(), &FGHCharacterStore::MarkFinalSaveFailed);
         }
+        FGHPlayerHandoff::CommitLanding.BindStatic(&FGHPlayerAuthority::CommitLanding);
+        FGHPlayerHandoff::Land.BindStatic(&FGHPlayerAuthority::Land);
+        AGHInventoryPlayerController::Persist.BindStatic(&FGHPlayerAuthority::Save);
         GH::Players::Identify.BindStatic(&GH::Players::IdentifyPlayer);
         GH::Debug::StartAuthority();
-        UGHConstructionComponent::BuildAuthority.BindStatic(&FGHBuildAuthority::Decide);
-        UGHJourney::Authority.BindStatic(&FGHJourneyService::Decide);
+        UGHConstructionComponent::BuildAuthority.BindStatic(&FGHBuildAuthority::Submit);
+        UGHTerrainToolComponent::Authority.BindStatic(&FGHTerrainAuthority::Decide);
+#if WITH_DEV_AUTOMATION_TESTS
+        UGHTerrainToolComponent::TestBrush.BindStatic(&FGHTerrainAuthority::EditTerrain);
+#endif
+        UGHJourney::Authority.BindStatic(&FGHJourneyService::Submit);
         DefeatHandle = AGHTrainingBeast::Defeated.AddStatic(&FGHQuestRewards::Defeated);
         FGHRewardQueue::Resume.BindStatic(&FGHQuestRewards::Retry);
     }
@@ -85,8 +95,15 @@ public:
             UE_LOG(LogTemp, Error, TEXT("无法写入停服回执。"));
         Store.Reset();
         GH::Players::Identify.Unbind();
+        FGHPlayerHandoff::CommitLanding.Unbind();
+        FGHPlayerHandoff::Land.Unbind();
+        AGHInventoryPlayerController::Persist.Unbind();
         GH::Debug::StopAuthority();
         UGHConstructionComponent::BuildAuthority.Unbind();
+        UGHTerrainToolComponent::Authority.Unbind();
+#if WITH_DEV_AUTOMATION_TESTS
+        UGHTerrainToolComponent::TestBrush.Unbind();
+#endif
         UGHJourney::Authority.Unbind();
         AGHTrainingBeast::Defeated.Remove(DefeatHandle);
         FGHRewardQueue::Resume.Unbind();

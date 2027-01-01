@@ -46,7 +46,7 @@ FText SGHPlanetView::HeldItemHint() const
         !Character->Mount().IsMounted() && Character->CanFlyHere())
         return FText::FromString(FString::Printf(TEXT("P 反重力    续航 %.1f 秒    保护区外起飞"),
             Character->AntiGravity().SecondsLeft()));
-    if (bNetworkPlayer && IsMouseLook() && Character &&
+    if (IsMouseLook() && Character &&
         GH::Planet::CanMelee(Held) && !Character->Mount().IsMounted())
     {
         if (FPlatformTime::Seconds() < MeleeNoticeUntil) return MeleeNotice;
@@ -124,8 +124,7 @@ FText SGHPlanetView::BowHint() const
 FText SGHPlanetView::SurfaceStatus() const
 {
     if (bCharacterFailed) return LOCTEXT("NoCharacter","角色资源加载失败，请重新构建项目。");
-    if (bLandingFailed) return LOCTEXT("NoGround","未找到安全落点，请稍后重试。");
-    if (bNetworkPlayer && Scene.IsValid() && Scene->IsReady())
+    if (Scene.IsValid() && Scene->IsReady())
     {
         const auto* State = Scene->GetWorld()->GetGameState<AGHGalaxyGameState>();
         if (State && !State->Planet().Error().IsEmpty()) return State->Planet().Error();

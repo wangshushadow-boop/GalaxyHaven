@@ -10,7 +10,7 @@
 #include "GHInventoryGameMode.generated.h"
 
 UCLASS()
-class AGHInventoryPlayerController : public APlayerController
+class GALAXYHAVENGAMEPLAY_API AGHInventoryPlayerController : public APlayerController
 {
     GENERATED_BODY()
 
@@ -21,6 +21,9 @@ public:
     virtual void Destroyed() override;
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
     int32 AuthenticatedSlot() const { return Handoff.SlotId; }
+    DECLARE_DELEGATE_RetVal_FourParams(bool, FSave, AGHInventoryPlayerController&,
+        const FGHInventorySnapshot&, const FGHJournal&, bool);
+    static FSave Persist;
     bool WriteCharacter(const FGHInventorySnapshot& Bag, const FGHJournal& Journal, bool bForce);
     bool SaveCharacter(bool bLeaving = false);
     void RejectLanding(const FText& Reason);
@@ -30,7 +33,7 @@ private:
     friend class UGHPlanetLanding;
     friend struct FGHPlayerHandoff;
     FGHPlayerHandoff Handoff{*this};
-    bool Persist(const FGHPlayerSlot& Slot, const FGHInventorySnapshot& Bag, const FGHJournal& Journal, bool bForce);
+    friend class FGHPlayerAuthority;
     friend class UGHPlanetTravel;
     friend class UGHHomeComponent;
     friend class UGHCommerceComponent;
@@ -63,7 +66,7 @@ private:
 };
 
 UCLASS()
-class AGHInventoryGameMode : public AGameModeBase
+class GALAXYHAVENGAMEPLAY_API AGHInventoryGameMode : public AGameModeBase
 {
     GENERATED_BODY()
 

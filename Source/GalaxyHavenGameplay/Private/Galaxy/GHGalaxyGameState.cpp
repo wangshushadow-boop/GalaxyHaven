@@ -47,7 +47,7 @@ void GH::Coop::PublishFrontier(FGHGalaxyHost& Host, const FGHFrontier* Zone)
 
 void AGHGalaxyGameState::PublishChart()
 {
-    if (!HasAuthority() || !Chart.Planets.IsEmpty()) return;
+    if (GetNetMode() != NM_DedicatedServer || !Chart.Planets.IsEmpty()) return;
     FGHGalaxyChart Next;
     TArray<uint8> WorldData;
     auto Field = Next.Generate(*GetWorld(), WorldData);

@@ -33,7 +33,7 @@ private:
     FReply RouteChartKey(FKey Physical, const FInputEvent& Event);
     FReply ToggleChartBag();
     FReply ShowChart(bool bSelectHome = false);
-    void VisitPlanet(const FGHChartPlanet& Home, bool bLand);
+    void VisitPlanet(const FGHChartPlanet& Home);
 
     TWeakObjectPtr<APlayerController> Player;
     TSharedPtr<SWidgetSwitcher> Pages;

@@ -308,28 +308,3 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
     }
     return Out.Added.IsEmpty() ? Failure : EPlacement::Ready;
 }
-
-EPlacement UGHBlueprintComponent::Decide(const FGHActorIntent& Builder, const FGHBuildRequest& Request, int32& PieceId)
-{
-    auto* Bag=GetOwner()->FindComponentByClass<UGHInventoryComponent>();
-    auto* State=GetWorld()->GetGameState<AGHGalaxyGameState>();
-    if (!GetOwner()->HasAuthority() || !State || !State->Planet().Scene() || !Bag || Size ||
-        Request.BlueprintId!=Key || Bag->GetSnapshot().Revision!=Request.InventoryRevision)
-        return EPlacement::Stale;
-    FConstructionPlan Plan;
-    FGHBuildRequest Actual;
-    FGHStockPayment Payment;
-    const auto Result=Preview(Request.Eye,Request.Aim,Request.Turns,Request.bMirror,Plan,Actual,Request.Drag,
-        Request.Grip,Request.Twist,Request.Pattern,Request.Layers,Request.SnapTargets.X,&Payment);
-    if (Result!=EPlacement::Ready) return Result;
-    const auto Intent = Request.CheckIntent(MoveTemp(Actual));
-    if (Intent != EPlacement::Ready) return Intent;
-    // 改建预演已核对返料空间。普通组合只做过逐组择料，在此结算实际接受的整批。
-    if (Refit.Ids.IsEmpty() && Plan.Cost.HasCharge())
-    {
-        const auto CostStatus = Construction::PaymentStatus(Bag->PrepareConstruction(Plan.Cost,&Payment));
-        if (CostStatus != EPlacement::Ready) return CostStatus;
-    }
-    auto* Pawn = Builder.Resolve(GetOwner());
-    return Pawn ? Pawn->Construction().CommitPlacement(Builder, Request, Plan, MoveTemp(Payment), PieceId) : EPlacement::Stale;
-}

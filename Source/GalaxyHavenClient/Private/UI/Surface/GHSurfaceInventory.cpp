@@ -74,7 +74,7 @@ FReply SGHPlanetView::SelectUnavailable(FText Reason)
 
 bool SGHPlanetView::ShowsHotbar() const
 {
-    return bNetworkPlayer && Camera.OnSurface() && Walker.IsValid() && !Modes.CampOpen() &&
+    return Camera.OnSurface() && Walker.IsValid() && !Modes.CampOpen() &&
         (!BlueprintActive() || Blueprints->Quick() || Blueprints->Browsing());
 }
 

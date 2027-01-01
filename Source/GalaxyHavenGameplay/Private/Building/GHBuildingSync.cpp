@@ -3,6 +3,7 @@
 #include "Galaxy/GHInventoryGameMode.h"
 #include "Building/GHBuildingWire.h"
 #include "Engine/World.h"
+#include "Interaction/GHSite.h"
 #include "Planet/GHChunkStreaming.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -80,6 +81,19 @@ bool UGHBuildingSync::CanEdit(int32 Terrain, int32 Building, uint32 CoverageGene
 {
     return Ready() && CoverageGeneration == Active.Generation && Terrain >= 0 && Terrain <= AcceptedTerrain &&
         Building >= 0 && Building <= AcceptedBuilding;
+}
+
+bool GH::Interaction::CanEdit(const AController* Player, int32 Terrain, int32 Building,
+    uint32 Generation, const FBox& Area, double Margin)
+{
+    const auto* Sync = Player ? Player->FindComponentByClass<UGHBuildingSync>() : nullptr;
+    return Sync && Sync->CanEdit(Terrain, Building, Generation) && (!Area.IsValid || Sync->Covers(Area, Margin));
+}
+
+bool GH::Interaction::RequireTarget(AController* Player, const FBox& Area)
+{
+    auto* Sync = Player ? Player->FindComponentByClass<UGHBuildingSync>() : nullptr;
+    return Sync && Sync->RequireTarget(Area);
 }
 
 bool UGHBuildingSync::AimAt(FVector Eye, FVector Direction, FVector Hit)
