@@ -1,5 +1,6 @@
 #include "UI/Surface/SGHPlanetView.h"
 #include "UI/Building/GHBuildText.h"
+#include "UI/Journey/SGHCampPanel.h"
 #include "Planet/GHGunPresentation.h"
 #include "UI/Building/SGHBlueprintPanel.h"
 #include "UI/GHUIStyle.h"
@@ -547,7 +548,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home,
             ]
         ]
         + SOverlay::Slot()[Pack->DragLayer()]
-        + SOverlay::Slot()[BuildCampPanel()]
+        + SOverlay::Slot()[CampPanel.ToSharedRef()]
         + SOverlay::Slot()[Catalog]
         + SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Bottom).Padding(20,0,20,132)
         [

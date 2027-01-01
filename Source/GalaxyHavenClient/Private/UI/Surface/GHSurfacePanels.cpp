@@ -135,8 +135,7 @@ FReply SGHPlanetView::OpenCamp(EGHHubService Service)
             INVTEXT("请靠近服务站或训练场，并避开遮挡") : INVTEXT("请靠近公共服务站，并避开遮挡"), 1.5);
         return FReply::Handled();
     }
-    CampService = Service;
-    CampPage = ECampPage::Services;
+    CampPanel->Show(Service);
     OpenPanel(FSurfaceInteraction::EPanel::Camp);
     if (!IsValid(Journey->State().Camp)) Journey->Send(EGHAction::Open);
     return MouseLook(false, true);

@@ -19,6 +19,7 @@
 #include "UI/Inventory/GHFieldPack.h"
 #include "UI/Inventory/GHHotbar.h"
 #include "Settings/GHPlayerSettings.h"
+#include "UI/Journey/SGHCampPanel.h"
 
 namespace GH::Building { class SBlueprintPanel; struct FConstructionTarget; }
 namespace GH::Building::FreeBuildTest { struct FRun; }
@@ -162,11 +163,8 @@ private:
     FText BuildFeedback() const;
     FLinearColor BuildFeedbackColor() const;
     FLinearColor StrokeColor() const;
-    enum class ECampPage : uint8 { Services, Commerce, Coop };
-    ECampPage CampPage = ECampPage::Services;
-    TSharedRef<SWidget> BuildCampPanel();
+    TSharedPtr<SGHCampPanel> CampPanel;
     TSharedRef<SWidget> BuildCampShortcut();
-    EGHHubService CampService = EGHHubService::None;
     FReply ToggleCamp();
     FReply OpenCamp(EGHHubService Service);
     void DrawInstruments(const FGeometry& Geo, FSlateWindowElementList& Out, int32 Layer) const;

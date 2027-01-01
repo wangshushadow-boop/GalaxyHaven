@@ -34,6 +34,9 @@ void SGHPlanetView::Construct(const FArguments& Args, APlayerController* Control
             Window->GetOnWindowDeactivatedEvent().AddSP(this, &SGHPlanetView::InterruptInput, GH::Planet::EInputLoss::Focus);
     OpenScene(*Controller);
     ReturnToChart = Args._OnReturn;
+    SAssignNew(CampPanel, SGHCampPanel).Player(Controller).Preferences(Preferences)
+        .Walker_Lambda([this]{ return Walker.Get(); }).IsOpen_Lambda([this]{ return Modes.CampOpen(); })
+        .OnClose(this, &SGHPlanetView::ToggleCamp);
     BuildSurfaceLayout(Home, Memory, Bindings);
 }
 
@@ -129,4 +132,12 @@ SGHPlanetView::~SGHPlanetView()
 {
     FWorldDelegates::OnWorldTickStart.Remove(ReleaseTick);
     CloseScene();
+}
+
+TSharedRef<SWidget> SGHPlanetView::BuildCampShortcut()
+{
+    return GH::Camp::Shortcut(Player.Get(), Preferences, FGHCampWalker::CreateLambda([this]{ return Walker.Get(); }),
+        TAttribute<bool>::CreateLambda([this]{ return Camera.OnSurface() && !Modes.UsingTool(); }),
+        TAttribute<const AActor*>::CreateLambda([this]() -> const AActor* { return RangedTarget.Get(); }),
+        FOnClicked::CreateSP(this, &SGHPlanetView::ToggleCamp), CampButton);
 }

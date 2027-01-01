@@ -1,5 +1,5 @@
 #include "UI/GHResultText.h"
-#include "UI/Surface/SGHPlanetView.h"
+#include "UI/Journey/SGHCampPanel.h"
 #include "UI/Journey/GHCampWidgets.h"
 #include "Journey/GHCampView.h"
 #include "Debug/GHDebug.h"
@@ -59,7 +59,23 @@ namespace GH::Camp
     }
 }
 
-TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
+void SGHCampPanel::Construct(const FArguments& Args)
+{
+    Player = Args._Player;
+    Preferences = Args._Preferences;
+    Walker = Args._Walker;
+    IsOpen = Args._IsOpen;
+    OnClose = Args._OnClose;
+
+    using namespace GH::Camp;
+    using namespace GH::UIStyle;
+    ChildSlot
+    [
+        Build()
+    ];
+}
+
+TSharedRef<SWidget> SGHCampPanel::Build()
 {
     using namespace GH::Camp;
     using namespace GH::UIStyle;
@@ -102,7 +118,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
         [
             Line([this,bHub,bHome,Journal]{
                 if (bHome) return INVTEXT("仅家园主人能放置箱子、建厂与操作工单。\n在星港按 M 选择中央主星 C 免费返程。");
-                if (CampService == EGHHubService::Guide && Journal.IsValid())
+                if (Service == EGHHubService::Guide && Journal.IsValid())
                 {
                     const auto& Task = Journal->State().Quest.Get(GH::Quests::FirstVoyage);
                     if (Task.Settled()) return Preferences->Hint(INVTEXT("旅程顺利！前往技能区学习疾步，按 L 施放。"),true);
@@ -186,7 +202,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
             [
                 SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",15)).Text(Title)
                 .ColorAndOpacity_Lambda([this,Service]() -> FSlateColor {
-                    const auto Focus = CampService == EGHHubService::Guide ? EGHHubService::Quests : CampService;
+                    const auto Focus = this->Service == EGHHubService::Guide ? EGHHubService::Quests : this->Service;
                     return Focus != EGHHubService::None && Focus == Service ? Gold : Cyan;
                 })
             ]
@@ -211,27 +227,27 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
     const TWeakObjectPtr<UGHCommerceComponent> Trade = Role == EGHPlanetRole::TestHome ? nullptr :
         Player->FindComponentByClass<UGHCommerceComponent>();
     const auto Switch = ActionButton("CampCommerce", TAttribute<FText>::CreateLambda([this,bHome]{
-        if (CampPage == ECampPage::Commerce) return INVTEXT("返回服务站");
+        if (Page == EPage::Commerce) return INVTEXT("返回服务站");
         return bHome ? INVTEXT("家园经营") : INVTEXT("星际市场");
     }), [this,Trade]{
-        CampPage = CampPage == ECampPage::Commerce ? ECampPage::Services : ECampPage::Commerce;
-        if (CampPage == ECampPage::Commerce && Trade.IsValid()) Trade->Request({});
+        Page = Page == EPage::Commerce ? EPage::Services : EPage::Commerce;
+        if (Page == EPage::Commerce && Trade.IsValid()) Trade->Request({});
         return FReply::Handled();
     }, Cyan);
     if (!Trade.IsValid()) Switch->SetVisibility(EVisibility::Collapsed);
     const TWeakObjectPtr<UGHCoopComponent> Coop = bHome ? nullptr : Player->FindComponentByClass<UGHCoopComponent>();
     const auto Group = ActionButton("CampCoop", TAttribute<FText>::CreateLambda([this]{
-        return CampPage == ECampPage::Coop ? INVTEXT("返回服务站") : INVTEXT("银河协作");
+        return Page == EPage::Coop ? INVTEXT("返回服务站") : INVTEXT("银河协作");
     }), [this,Coop]{
-        CampPage = CampPage == ECampPage::Coop ? ECampPage::Services : ECampPage::Coop;
-        if (CampPage == ECampPage::Coop && Coop.IsValid()) Coop->Request({Coop->Current});
+        Page = Page == EPage::Coop ? EPage::Services : EPage::Coop;
+        if (Page == EPage::Coop && Coop.IsValid()) Coop->Request({Coop->Current});
         return FReply::Handled();
     }, Gold);
     if (!Coop.IsValid()) Group->SetVisibility(EVisibility::Collapsed);
 
     return SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
         .BorderBackgroundColor(Ink.CopyWithNewOpacity(.52f)).Padding(16).Cursor(EMouseCursor::Default)
-        .Visibility_Lambda([this]{return Modes.CampOpen() ? EVisibility::Visible : EVisibility::Collapsed;})
+        .Visibility_Lambda([this]{return IsOpen() ? EVisibility::Visible : EVisibility::Collapsed;})
         [
             SNew(SScaleBox).Stretch(EStretch::ScaleToFit).StretchDirection(EStretchDirection::DownOnly)
             [
@@ -247,7 +263,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
                             [
                                 SNew(STextBlock).Tag("CampTitle").Font(FCoreStyle::GetDefaultFontStyle("Bold",20)).ColorAndOpacity(Light)
                                 .Text_Lambda([this,bHub] {
-                                    if (CampService != EGHHubService::None) return GH::Camp::Title(CampService);
+                                    if (Service != EGHHubService::None) return GH::Camp::Title(Service);
                                     return bHub ? INVTEXT("中央主星 · 公共服务站") : INVTEXT("地表服务站");
                                 })
                             ]
@@ -255,11 +271,11 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
                             [
                                 Line([this,Journal]{
                                     const auto* Camp = Journal.IsValid() ? Journal->State().Camp.Get() : nullptr;
-                                    if (!IsValid(Camp) || !Walker.IsValid()) return INVTEXT("尚未连接");
+                                    if (!IsValid(Camp) || !Walker()) return INVTEXT("尚未连接");
                                     if (AGHFieldStation::StationAt(*Camp->GetWorld(), EGHStationSite::Training) &&
-                                        AGHFieldStation::AtTraining(*Walker.Get()))
+                                        AGHFieldStation::AtTraining(*Walker()))
                                         return INVTEXT("训练场    ·    交易、领货与交单请回服务站");
-                                    return FText::FromString(Distance(*Walker.Get(),*Camp) +
+                                    return FText::FromString(Distance(*Walker(),*Camp) +
                                         FString::Printf(TEXT("    ·    %g 米内可交互"),Camp->ReachCm()/100.));
                                 },Cyan)
                             ]
@@ -290,7 +306,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
                             [
                                 SNew(SButton).Tag("CampClose").IsFocusable(false).ButtonStyle(Button()).TextStyle(Action())
                                 .ButtonColorAndOpacity(Ink).ForegroundColor(Light).ContentPadding(FMargin(12,7))
-                                .Text_Lambda([this]{return Preferences->Hint(INVTEXT("J / Esc   关闭"),true);}).OnClicked(this,&SGHPlanetView::ToggleCamp)
+                                .Text_Lambda([this]{return Preferences->Hint(INVTEXT("J / Esc   关闭"),true);}).OnClicked(OnClose)
                             ]
                         ]
                         + SVerticalBox::Slot().AutoHeight().Padding(6,4,6,9)
@@ -312,14 +328,14 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
                             + SHorizontalBox::Slot().AutoWidth()
                             [
                                 Line([this,Journal]{
-                                    return Walker.IsValid() && Journal.IsValid() ?
-                                        Vitals(*Walker.Get(),Journal->State()) : FText::GetEmpty();
+                                    return Walker() && Journal.IsValid() ?
+                                        Vitals(*Walker(),Journal->State()) : FText::GetEmpty();
                                 })
                             ]
                         ]
                         + SVerticalBox::Slot()
                         [
-                            SNew(SWidgetSwitcher).WidgetIndex_Lambda([this]{return int32(CampPage);})
+                            SNew(SWidgetSwitcher).WidgetIndex_Lambda([this]{return int32(Page);})
                             + SWidgetSwitcher::Slot()[Services]
                             + SWidgetSwitcher::Slot()[CommercePanel(Trade, bHome)]
                             + SWidgetSwitcher::Slot()[GH::Coop::CoopPanel(Coop)]
@@ -331,10 +347,10 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
                             [
                                 SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular",12))
                                 .ColorAndOpacity(Gold).AutoWrapText(true).Text_Lambda([this,Journal,Trade,Coop]{
-                                    if (CampPage == ECampPage::Coop && Coop.IsValid())
+                                    if (Page == EPage::Coop && Coop.IsValid())
                                         return Coop->IsWaiting() ? INVTEXT("正在同步协作进度…") :
                                         Coop->Result == EGHResult::Success ? Coop->Feedback : UI::ResultText(Coop->Result);
-                                    if (CampPage == ECampPage::Commerce && Trade.IsValid())
+                                    if (Page == EPage::Commerce && Trade.IsValid())
                                         return Trade->IsWaiting() ? INVTEXT("正在与服务站同步…") : Trade->Feedback;
                                     return Journal.IsValid() ? ReplyText(*Journal.Get()) : INVTEXT("正在同步营地信息");
                                 })
