@@ -255,8 +255,8 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
                                 Line([this,Journal]{
                                     const auto* Camp = Journal.IsValid() ? Journal->State().Camp.Get() : nullptr;
                                     if (!IsValid(Camp) || !Walker.IsValid()) return INVTEXT("尚未连接");
-                                    if (const auto* Field = AGHFieldStation::StationAt(*Camp->GetWorld(), EGHStationSite::Training);
-                                        Field && Field->InRange(*Walker.Get()))
+                                    if (AGHFieldStation::StationAt(*Camp->GetWorld(), EGHStationSite::Training) &&
+                                        AGHFieldStation::AtTraining(*Walker.Get()))
                                         return INVTEXT("训练场    ·    交易、领货与交单请回服务站");
                                     return FText::FromString(Distance(*Walker.Get(),*Camp) +
                                         FString::Printf(TEXT("    ·    %g 米内可交互"),Camp->ReachCm()/100.));

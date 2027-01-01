@@ -56,7 +56,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampShortcut()
                 const auto* Field = AGHFieldStation::StationAt(World, EGHStationSite::Training);
                 FString Hint = Riding ? TEXT("独轮车    H  下车") :
                     Port && Port->InRange(*Walker.Get()) ? TEXT("M  选择目的地 · 免费乘航班") :
-                    Field && Field->InRange(*Walker.Get()) ? TEXT("J  训练场 · 召唤讨伐目标") :
+                    Field && AGHFieldStation::AtTraining(*Walker.Get()) ? TEXT("J  训练场 · 召唤讨伐目标") :
                     Service && Service->InRange(*Walker.Get()) ? TEXT("J  打开服务站    H  骑乘") :
                     Port ? TEXT("星港 ") + GH::Camp::Distance(*Walker.Get(), *Port) + TEXT("    M  查看星图") : FString();
                 const auto& Guide = State.Quest.Get(GH::Quests::FirstVoyage);
