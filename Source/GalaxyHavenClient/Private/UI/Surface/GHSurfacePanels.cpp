@@ -189,9 +189,9 @@ FReply SGHPlanetView::HandleSurfaceBack(const FKeyEvent& Event)
         if (auto Pack = PackWidget.Pin(); Pack && Pack->DismissSplit()) return SetViewCapture(false);
     }
     if (Modes.PanelOpen()) return ClosePanel();
-    if (LockedEncounter)
+    if (Combat.LockedEncounter)
     {
-        SetCombatTarget(nullptr);
+        Combat.SetTarget(nullptr);
         return FReply::Handled();
     }
     if (Construction.Draft().Stroke) return MouseLook(IsMouseLook());

@@ -47,7 +47,7 @@ FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
         const auto* Skill = Journey->State().Skills.SelectDash(Game->Catalogs().Skills(), Preferences->SelectedDash, bCycle);
         if (!Skill) return FReply::Handled();
         if (bCycle) Preferences->SelectedDash = Skill->Id;
-        else if (!Melee.QueueDash(Skill->Id)) Walker->Actions().Input(EGHMotion::Dash, Skill->Id);
+        else if (!Combat.Melee.QueueDash(Skill->Id)) Walker->Actions().Input(EGHMotion::Dash, Skill->Id);
         return FReply::Handled();
     }
     if (EntryDrag().Pressed()) return FReply::Handled();
@@ -58,7 +58,7 @@ FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
             const FText Levels[] = {INVTEXT("战斗镜震与闪光已恢复"), INVTEXT("战斗镜震与闪光已减弱"), INVTEXT("战斗镜震与闪光已关闭")};
             const int32 Next = (int32(Preferences->Get(GH::Options::EId::Comfort)) + 1) % 3;
             Preferences->Set(GH::Options::EId::Comfort, Next);
-            NotifyMelee(Levels[Next]);
+            Combat.Notify(Levels[Next]);
             return FReply::Handled();
         }
         if (Key == EKeys::O && !Modes.CampOpen() && !Modes.Building() && Walker.IsValid() && Player.IsValid())
@@ -81,13 +81,13 @@ FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
         if (auto* Item = Pickup.Selected<AGHGroundItem>())
         {
             const int32 DrawRequest = Walker->Ranged().BowRequest();
-            CancelBowInput();
+            Combat.CancelBow();
             Walker->ServerPickUp(FGHActionEpoch(*Walker.Get()), Item, DrawRequest);
         }
         else if (Walker.IsValid()) Walker->ShowToolFeedback(false, GH::UI::ResultText(Pickup.Verb, Pickup.Status()), 2.);
         return FReply::Handled();
     }
-    if (!Modes.BagOpen() && Key == EKeys::Q && !Event.IsRepeat() && CycleCombatTarget())
+    if (!Modes.BagOpen() && Key == EKeys::Q && !Event.IsRepeat() && Combat.CycleTarget())
         return FReply::Handled();
     if (Modes.BagOpen())
     {
@@ -109,7 +109,7 @@ FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
     }
     if (!Modes.Building() && Key == EKeys::X && !Event.IsRepeat())
         return UseEntry(GH::Pack::EEntry::Empty);
-    if (Key == EKeys::R && !Modes.Building() && !Event.IsRepeat()) return ReloadWeapon();
+    if (Key == EKeys::R && !Modes.Building() && !Event.IsRepeat()) return Combat.ReloadWeapon();
     if (Modes.Building() && !Event.IsRepeat())
     {
         if (Key == EKeys::T) return UseEntry(GH::Pack::EEntry::Winch);
@@ -144,19 +144,19 @@ void SGHPlanetView::TryRoll(bool bPressed)
     }
     if (Walker->HasPendingRoll() || Walker->GetTraversal() != EGHTraversal::None ||
         !Walker->GetCharacterMovement()->IsMovingOnGround() || Walker->bIsCrouched ||
-        Construction.Draft().Stroke || (PointerInput.IsPressed() && !Bow.Held())) return;
+        Construction.Draft().Stroke || (PointerInput.IsPressed() && !Combat.Bow.Held())) return;
     const bool bCooling = Walker->RollCooldown() > 0.f;
-    if (bCooling && Melee.HasRequest())
+    if (bCooling && Combat.Melee.HasRequest())
     {
-        if (bPressed) NotifyMelee(INVTEXT("翻滚冷却中，仍可松手出招"));
+        if (bPressed) Combat.Notify(INVTEXT("翻滚冷却中，仍可松手出招"));
         return;
     }
     // 续滚只在能起步时提交，不反复刷新轻按缓存，松手后不会额外多滚一次。
     if (!bPressed && (bCooling || !Walker->Actions().Allows(EGHMotion::Roll))) return;
-    SetAim(false);
+    Combat.SetAim(false);
     Walker->Actions().Input(EGHMotion::Roll);
-    if (bPressed && Melee.HasRequest() && !Walker->HasPendingRoll() && !Walker->Actions().View().bHasBuffer)
-        NotifyMelee(INVTEXT("当前动作尚不能翻滚"));
+    if (bPressed && Combat.Melee.HasRequest() && !Walker->HasPendingRoll() && !Walker->Actions().View().bHasBuffer)
+        Combat.Notify(INVTEXT("当前动作尚不能翻滚"));
 }
 
 FReply SGHPlanetView::KeyUp(FKey Key)

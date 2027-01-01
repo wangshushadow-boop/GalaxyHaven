@@ -1,10 +1,14 @@
+#include "Planet/GHCombat.h"
 #include "UI/Surface/SGHPlanetView.h"
+
 #include "Combat/GHCombatTarget.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Combat/GHSwordGuard.h"
 #include "Planet/GHPlanetCharacter.h"
+
+using GH::Planet::FCombat;
 
 namespace
 {
@@ -28,38 +32,38 @@ namespace
     }
 }
 
-void SGHPlanetView::SetSwordGuard(bool bRaised)
+void FCombat::SetSwordGuard(bool bRaised)
 {
     if (bRaised == (GuardActor.Control != 0)) return;
     if (bRaised)
     {
-        if (!Walker.IsValid() || !CanLockOn(*Walker.Get()) || Walker->HeldItem() != EGHHeldItem::Sword ||
-            Walker->GetTraversal() != EGHTraversal::None) return;
-        GuardActor.Capture(*Walker.Get());
-        GuardEntry = Walker->Hands().HeldEntry();
+        if (!Walker() || !CanLockOn(*Walker()) || Walker()->HeldItem() != EGHHeldItem::Sword ||
+            Walker()->GetTraversal() != EGHTraversal::None) return;
+        GuardActor.Capture(*Walker());
+        GuardEntry = Walker()->Hands().HeldEntry();
         UpdateSwordGuard();
         return;
     }
-    if (Walker.IsValid() && GuardPress)
+    if (Walker() && GuardPress)
     {
-        if (auto* Guard = Player.IsValid() ? Player->FindComponentByClass<UGHSwordGuard>() : nullptr)
+        if (auto* Guard = Player() ? Player()->FindComponentByClass<UGHSwordGuard>() : nullptr)
             Guard->EndSwordGuard(GuardActor, GuardPress, GuardEntry);
     }
     ClearSwordGuard();
 }
 
-void SGHPlanetView::ClearSwordGuard()
+void FCombat::ClearSwordGuard()
 {
-    if (GuardPress && Walker.IsValid()) Walker->SetAiming(bAiming || LockedTarget.IsValid());
+    if (GuardPress && Walker()) Walker()->SetAiming(bAiming || LockedTarget.IsValid());
     GuardActor = {};
     GuardPress = 0;
     bGuardConfirmed = false;
 }
 
-void SGHPlanetView::UpdateSwordGuard()
+void FCombat::UpdateSwordGuard()
 {
-    auto& Moves = Walker->Actions();
-    auto* Guard = Player.IsValid() ? Player->FindComponentByClass<UGHSwordGuard>() : nullptr;
+    auto& Moves = Walker()->Actions();
+    auto* Guard = Player() ? Player()->FindComponentByClass<UGHSwordGuard>() : nullptr;
     if (!Guard) return ClearSwordGuard();
     if (GuardPress)
     {
@@ -70,7 +74,7 @@ void SGHPlanetView::UpdateSwordGuard()
         const auto& Frame = Moves.AuthorityFrame();
         if (Frame.Serial < Ack.Serial || Frame.bGuardQueued) return;
         if (Frame.Motion != EGHMotion::Guard || !Frame.bSword) return ClearSwordGuard();
-        if (!bGuardConfirmed) Walker->SetAiming(true);
+        if (!bGuardConfirmed) Walker()->SetAiming(true);
         bGuardConfirmed = true;
         return;
     }
@@ -86,38 +90,38 @@ void SGHPlanetView::UpdateSwordGuard()
         if (Melee.HasRequest()) return;
         if (Melee.IsHeld() || (!bPreviousGuard && !Moves.Allows(EGHMotion::Guard))) return ClearSwordGuard();
     }
-    GuardPress = Guard->BeginSwordGuard(*Walker.Get());
+    GuardPress = Guard->BeginSwordGuard(*Walker());
     if (!GuardPress) return ClearSwordGuard();
-    if (!bAttacking) Walker->SetAiming(true);
+    if (!bAttacking) Walker()->SetAiming(true);
 }
 
-void SGHPlanetView::SetCombatTarget(AActor* Target)
+void FCombat::SetTarget(AActor* Target)
 {
     LockedTarget = Target;
     LockedEncounter = GH::Combat::Generation(Target);
-    if (!Walker.IsValid()) return;
+    if (!Walker()) return;
     // 只借用移动组件已有的朝向同步和侧移，不触发右键变焦。
-    Walker->SetAiming(bAiming || bGuardConfirmed || Target != nullptr);
-    Camera.SyncFacing(CombatForward());
+    Walker()->SetAiming(bAiming || bGuardConfirmed || Target != nullptr);
+    View.Camera.SyncFacing(CombatForward());
 }
 
-FVector SGHPlanetView::CombatForward() const
+FVector FCombat::CombatForward() const
 {
     const auto* Target = LockedTarget.Get();
-    if (!Target || !Walker.IsValid()) return Camera.Forward();
-    const FVector Up = -Walker->GetCharacterMovement()->GetGravityDirection();
-    return FVector::VectorPlaneProject(Target->GetActorLocation()-Walker->GetActorLocation(),Up)
-        .GetSafeNormal(UE_SMALL_NUMBER,Camera.Forward());
+    if (!Target || !Walker()) return View.Camera.Forward();
+    const FVector Up = -Walker()->GetCharacterMovement()->GetGravityDirection();
+    return FVector::VectorPlaneProject(Target->GetActorLocation()-Walker()->GetActorLocation(),Up)
+        .GetSafeNormal(UE_SMALL_NUMBER,View.Camera.Forward());
 }
 
-bool SGHPlanetView::CycleCombatTarget()
+bool FCombat::CycleTarget()
 {
-    if (!Walker.IsValid() || !Player.IsValid() || !IsMouseLook() ||
-        Modes.Building() || BlueprintControlsInput() || !CanLockOn(*Walker.Get())) return false;
+    if (!Walker() || !Player() || !View.IsMouseLook() ||
+        View.Modes.Building() || View.BlueprintControlsInput() || !CanLockOn(*Walker())) return false;
     TArray<AActor*,TInlineAllocator<8>> Candidates;
-    GH::Combat::VisitEligible(*Walker.Get(),nullptr,[&](AActor& Actor, IGHCombatTarget&)
+    GH::Combat::VisitEligible(*Walker(),nullptr,[&](AActor& Actor, IGHCombatTarget&)
     {
-        if (FocusVisible(*Walker.Get(),Actor)) Candidates.Add(&Actor);
+        if (FocusVisible(*Walker(),Actor)) Candidates.Add(&Actor);
     });
     if (Candidates.IsEmpty()) return false;
 
@@ -126,43 +130,43 @@ bool SGHPlanetView::CycleCombatTarget()
     const int32 Index = Candidates.IndexOfByKey(LockedTarget.Get());
     if (Index != INDEX_NONE)
     {
-        SetCombatTarget(Candidates.Num() == 1 ? nullptr : Candidates[(Index+1)%Candidates.Num()]);
+        SetTarget(Candidates.Num() == 1 ? nullptr : Candidates[(Index+1)%Candidates.Num()]);
         return true;
     }
     AActor* Best = nullptr;
     double BestScore = TNumericLimits<double>::Lowest();
     for (auto* Actor : Candidates)
     {
-        const FVector Offset = Actor->GetActorLocation() - Walker->GetActorLocation();
+        const FVector Offset = Actor->GetActorLocation() - Walker()->GetActorLocation();
         const double Distance = Offset.Size();
-        const double Score = Camera.Forward().Dot(Offset.GetSafeNormal()) - Distance/FocusRangeCm;
+        const double Score = View.Camera.Forward().Dot(Offset.GetSafeNormal()) - Distance/FocusRangeCm;
         if (Score > BestScore)
         {
             BestScore = Score;
             Best = Actor;
         }
     }
-    SetCombatTarget(Best);
+    SetTarget(Best);
     return true;
 }
 
-void SGHPlanetView::UpdateCombatFocus()
+void FCombat::UpdateFocus()
 {
     if (!GuardActor.Control && !LockedEncounter) return;
-    const bool bCombat = Walker.IsValid() && UsesLookCamera() && !Modes.Building() && !BlueprintControlsInput() &&
-        CanLockOn(*Walker.Get());
+    const bool bCombat = Walker() && View.UsesLookCamera() && !View.Modes.Building() && !View.BlueprintControlsInput() &&
+        CanLockOn(*Walker());
     if (GuardActor.Control)
     {
-        if (!bCombat || Walker->Hands().HeldEntry() != GuardEntry ||
-            !GuardActor.Matches(*Walker.Get()) || Walker->GetTraversal() != EGHTraversal::None ||
-            (Walker->Actions().IsPredicting() && Walker->Actions().Current() == EGHMotion::Dash))
+        if (!bCombat || Walker()->Hands().HeldEntry() != GuardEntry ||
+            !GuardActor.Matches(*Walker()) || Walker()->GetTraversal() != EGHTraversal::None ||
+            (Walker()->Actions().IsPredicting() && Walker()->Actions().Current() == EGHMotion::Dash))
             SetSwordGuard(false);
         else UpdateSwordGuard();
     }
 
     if (!LockedEncounter) return;
     auto* Actor = LockedTarget.Get();
-    const auto* Target = bCombat ? GH::Combat::Eligible(Actor,*Walker.Get()) : nullptr;
-    if (!Target || Target->Encounter() != LockedEncounter || !FocusVisible(*Walker.Get(),*Actor))
-        SetCombatTarget(nullptr);
+    const auto* Target = bCombat ? GH::Combat::Eligible(Actor,*Walker()) : nullptr;
+    if (!Target || Target->Encounter() != LockedEncounter || !FocusVisible(*Walker(),*Actor))
+        SetTarget(nullptr);
 }

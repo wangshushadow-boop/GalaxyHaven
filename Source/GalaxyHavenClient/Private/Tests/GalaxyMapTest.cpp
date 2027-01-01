@@ -504,7 +504,7 @@ bool FGHTraversalTest::RunTest(const FString&)
                 Local->Hands().EquipEntry(Entry);
                 if (Local->Hands().HeldEntry() != uint8(Entry)) return Fail(TEXT("未能切换空手或钻机"));
                 View->OnMouseButtonDown(Geo,FPointerEvent(0,Point,Point,{Right},Right,0,FModifierKeysState()));
-                if (View->bAiming) return Fail(TEXT("空手或持钻机时右键误入瞄准"));
+                if (View->Combat.bAiming) return Fail(TEXT("空手或持钻机时右键误入瞄准"));
                 View->OnMouseButtonUp(Geo,FPointerEvent(0,Point,Point,{},Right,0,FModifierKeysState()));
             }
             Local->Hands().EquipEntry(GH::Pack::EEntry::Gun);
@@ -534,14 +534,14 @@ bool FGHTraversalTest::RunTest(const FString&)
             if (Manual >= Tight || View->Camera.TargetDistance != Manual) return Fail(TEXT("手动缩放后仍自动构图"));
             Tap(EKeys::Home);
             View->OnMouseButtonDown(Geo,FPointerEvent(0,Point,Point,{Right},Right,0,FModifierKeysState()));
-            if (View->bAiming) return Fail(TEXT("镜头尚未回到近景就允许瞄准"));
+            if (View->Combat.bAiming) return Fail(TEXT("镜头尚未回到近景就允许瞄准"));
             View->OnMouseButtonUp(Geo,FPointerEvent(0,Point,Point,{},Right,0,FModifierKeysState()));
             View->UpdateFollowCamera(2.);
             View->OnMouseButtonDown(Geo,FPointerEvent(0,Point,Point,{Right},Right,0,FModifierKeysState()));
         }
             break;
         case 2:
-            if (!View->bAiming || !View->IsMouseLook() || View->Camera.ArmFraction < .90 || PC->PlayerCameraManager->GetFOVAngle() > 72 ||
+            if (!View->Combat.bAiming || !View->IsMouseLook() || View->Camera.ArmFraction < .90 || PC->PlayerCameraManager->GetFOVAngle() > 72 ||
                 FVector::Dist(View->Camera.Actor()->GetActorLocation(),Local->GetActorLocation()) > 280)
                 return Fail(TEXT("右键未进入过肩瞄准"));
             FVector Eye, Ray;
@@ -578,7 +578,7 @@ bool FGHTraversalTest::RunTest(const FString&)
             break;
         case 4:
             if (!CheckCloseViews(*PC, *Local->GetMesh())) return Fail(TEXT("贴身隐藏影响了背包捕获或主视图未隐藏"));
-            if (!View->Modes.BagOpen() || View->bAiming || View->IsMouseLook()) return Fail(TEXT("背包未释放鼠标"));
+            if (!View->Modes.BagOpen() || View->Combat.bAiming || View->IsMouseLook()) return Fail(TEXT("背包未释放鼠标"));
             Tap(EKeys::Tab);
             Tap(EKeys::Home);
             Tap(EKeys::C);
@@ -688,10 +688,10 @@ bool FGHTraversalTest::RunTest(const FString&)
             View->Tick(Geo,Now,.1f);
             const bool bAutoManage = View->Camera.bAutoManage;
             const bool bClientView = View->Camera.bClientView;
-            View->RangedFlash = View->RangedFlashDuration = .5f;
-            View->NotifyMelee(INVTEXT("靠近后出招"));
+            View->Combat.RangedFlash = View->Combat.RangedFlashDuration = .5f;
+            View->Combat.Notify(INVTEXT("靠近后出招"));
             View->LeaveHome();
-            if (View->RangedFlash || View->RangedFlashDuration || View->MeleeNoticeUntil)
+            if (View->Combat.RangedFlash || View->Combat.RangedFlashDuration || View->Combat.MeleeNoticeUntil)
                 return Fail(TEXT("解绑后残留命中准星或距离提示"));
             if (PC->GetViewTarget() != Other || PC->bAutoManageActiveCameraTarget != bAutoManage ||
                 PC->PlayerCameraManager->bClientSimulatingViewTarget != bClientView)
@@ -1974,7 +1974,7 @@ bool FGHBrushTargetTest::RunTest(const FString&)
         else if (Run->Step == 15)
         {
             if (!EquipAndClosePack("PackGun")) return false;
-            if (!TestTrue(TEXT("装备试射枪"),View->UsingBlockGun() && HasModel())) return true;
+            if (!TestTrue(TEXT("装备试射枪"),View->Combat.UsingBlockGun() && HasModel())) return true;
         }
         else if (Run->Step == 16)
         {

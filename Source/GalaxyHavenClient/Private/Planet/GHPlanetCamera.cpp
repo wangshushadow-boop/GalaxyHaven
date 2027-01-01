@@ -86,7 +86,7 @@ void SGHPlanetView::ReleaseCamera()
     DismissPanel();
     ChangeTool({});
     InterruptInput(GH::Planet::EInputLoss::SwitchMode);
-    RangedFlash = RangedFlashDuration = 0.f;
+    Combat.RangedFlash = Combat.RangedFlashDuration = 0.f;
     if (Walker.IsValid()) Walker->Hands().PreviewCarry(false);
     Pickup = GH::Interaction::FOption(GH::Interaction::EVerb::PickUp);
     Walker.Reset();
@@ -102,7 +102,7 @@ FReply SGHPlanetView::RestoreFollow()
 
 FReply SGHPlanetView::ShowPlanet()
 {
-    SetAim(false);
+    Combat.SetAim(false);
     Camera.FramePlanet();
     return FReply::Handled();
 }
@@ -143,7 +143,7 @@ void SGHPlanetView::RotateView(FVector2D Delta)
 {
     if (Camera.OnSurface() && !Walker.IsValid()) return;
     const FVector Up = Walker.IsValid() ? -Walker->GetCharacterMovement()->GetGravityDirection() : FVector::UpVector;
-    Camera.Rotate(Delta, Up, bAiming, LockedTarget.IsValid(), IsMouseLook() && HasTerrainTool());
+    Camera.Rotate(Delta, Up, Combat.bAiming, Combat.LockedTarget.IsValid(), IsMouseLook() && HasTerrainTool());
 }
 
 FReply SGHPlanetView::ZoomCamera(double Delta)
@@ -157,17 +157,17 @@ void SGHPlanetView::UpdateFollowCamera(double DeltaSeconds)
     if (!Camera.OnSurface() || !Walker.IsValid() || !Camera.Active()) return;
     Camera.AlignToGravity(-Walker->GetCharacterMovement()->GetGravityDirection());
     FGHCamera::FFollowInput Input;
-    Input.Facing = CombatForward();
-    if (const auto* Target = LockedTarget.Get())
+    Input.Facing = Combat.Forward();
+    if (const auto* Target = Combat.LockedTarget.Get())
     {
         Input.LockPoint = Target->GetActorLocation();
         Input.bOffsetLock = GH::Planet::IsRanged(Walker->HeldItem());
     }
-    Input.bAiming = bAiming;
-    Input.bRangedView = UsesLookCamera() && HasAimWeapon();
+    Input.bAiming = Combat.bAiming;
+    Input.bRangedView = UsesLookCamera() && Combat.HasAimWeapon();
     Input.bWorkLift = UsesLookCamera() && HasTerrainTool();
     Input.bCombatView = IsMouseLook() && HasKeyboardFocus();
-    Input.bBowHeld = Bow.Held();
+    Input.bBowHeld = Combat.Bow.Held();
     if (Input.bCombatView) Input.RecoilDegrees = GH::Planet::GunRecoil(*Walker).CameraDeg;
     Camera.Follow(*Walker.Get(), Input, DeltaSeconds);
 }

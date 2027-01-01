@@ -11,13 +11,13 @@ FVector2D SGHPlanetView::AimPoint() const
     const auto& Geo = GetTickSpaceGeometry();
     if (!IsMouseLook()) return LastPoint;
     // 所有远程武器的绘制、预览和发射使用同一落点，地形工具仍走视口中心。
-    const FVector2f Anchor(.5f,HasAimWeapon() ? RangedReticleY : .5f);
+    const FVector2f Anchor(.5f,Combat.HasAimWeapon() ? RangedReticleY : .5f);
     return FVector2D(Geo.LocalToAbsolute(FVector2f(Geo.GetLocalSize()) * Anchor));
 }
 
 bool SGHPlanetView::HasRangedAimPoint() const
 {
-    return HasAimWeapon() && !Modes.BagOpen() && !Menu->Active() &&
+    return Combat.HasAimWeapon() && !Modes.BagOpen() && !Menu->Active() &&
         (IsMouseLook() || ((IsHovered() || HasMouseCapture()) && IsWorldPoint(LastPoint)));
 }
 
@@ -35,12 +35,12 @@ FReply SGHPlanetView::OnMouseButtonDoubleClick(const FGeometry& Geo, const FPoin
     if (UsingBuildView() || (HasTerrainTool() && Walker->HeldItem() == EGHHeldItem::Drill))
         return OnMouseButtonDown(Geo, Mouse);
     if (BlueprintControlsInput()) return FReply::Handled();
-    if (CanAttackWithPointer())
+    if (Combat.CanAttackWithPointer())
     {
         // 快速连射、切换瞄准或重新防御时，Slate 可能将第二次按下派发为双击。
         const auto Key = Preferences->Resolve(Mouse.GetEffectingButton(),Mouse.GetModifierKeys());
         if (Key == EKeys::LeftMouseButton ||
-            (Key == EKeys::RightMouseButton && (HasAimWeapon() || Walker->HeldItem() == EGHHeldItem::Sword)))
+            (Key == EKeys::RightMouseButton && (Combat.HasAimWeapon() || Walker->HeldItem() == EGHHeldItem::Sword)))
             return OnMouseButtonDown(Geo, Mouse);
     }
     return SCompoundWidget::OnMouseButtonDoubleClick(Geo, Mouse);
@@ -87,7 +87,7 @@ FReply SGHPlanetView::PointerDown(const FPointerEvent& Mouse)
         if (auto Pack = PackWidget.Pin(); Pack && Pack->DismissSplit()) return FReply::Handled();
         if (EntryDrag().Pressed()) return CancelEntry();
     }
-    if (Button == EKeys::LeftMouseButton && CanAttackWithPointer())
+    if (Button == EKeys::LeftMouseButton && Combat.CanAttackWithPointer())
     {
         const bool bLook = IsMouseLook();
         if (!bLook)
@@ -95,9 +95,9 @@ FReply SGHPlanetView::PointerDown(const FPointerEvent& Mouse)
             LastPoint = Mouse.GetScreenSpacePosition();
             if (PointerInput.IsPressed() || !IsWorldPoint(LastPoint)) return FReply::Handled();
         }
-        BeginAttack();
+        Combat.BeginAttack();
         // 环视沿用镜头捕获。自由光标只为等待松手的射击临时捕获，单发无需捕获。
-        return !bLook && IsAttackHeld() ? CapturePress() : FReply::Handled();
+        return !bLook && Combat.IsAttackHeld() ? CapturePress() : FReply::Handled();
     }
     if (Button == EKeys::RightMouseButton)
     {
@@ -115,9 +115,9 @@ FReply SGHPlanetView::PointerDown(const FPointerEvent& Mouse)
         }
         auto Reply = IsMouseLook() ? FReply::Handled() : MouseLook(true);
         if (Walker.IsValid() && Walker->HeldItem() == EGHHeldItem::Sword && !Modes.Building())
-            SetSwordGuard(true);
-        else if (Camera.CanAim() && HasAimWeapon())
-            SetAim(!bAiming || !Preferences->On(GH::Options::EId::AimToggle));
+            Combat.SetSwordGuard(true);
+        else if (Camera.CanAim() && Combat.HasAimWeapon())
+            Combat.SetAim(!Combat.bAiming || !Preferences->On(GH::Options::EId::AimToggle));
         return Reply;
     }
     if (Button != EKeys::LeftMouseButton) return FReply::Unhandled();
@@ -177,24 +177,24 @@ FReply SGHPlanetView::PointerUp(const FPointerEvent& Mouse)
         return FReply::Handled().ReleaseMouseCapture();
     }
     if (BlueprintControlsInput()) return FReply::Handled();
-    if (bRight && GuardActor.Control)
+    if (bRight && Combat.GuardActor.Control)
     {
-        SetSwordGuard(false);
+        Combat.SetSwordGuard(false);
         return FReply::Handled();
     }
     if (Modes.CampOpen()) return FReply::Handled();
     if (Modes.BagOpen()) return FReply::Handled();
-    if (bLeft && (HasAimWeapon() || IsAttackHeld()))
+    if (bLeft && (Combat.HasAimWeapon() || Combat.IsAttackHeld()))
     {
         const bool bTemporary = PointerInput.IsPressed();
         if (bTemporary) LastPoint = Mouse.GetScreenSpacePosition();
-        if (IsAttackHeld()) EndAttack(HasMouseCapture() && HasRangedAimPoint());
+        if (Combat.IsAttackHeld()) Combat.EndAttack(HasMouseCapture() && HasRangedAimPoint());
         // 只归还左键自己申请的捕获，松手不能释放环视或重置右键瞄准。
         return bTemporary ? FReply::Handled().ReleaseMouseCapture() : FReply::Handled();
     }
     if (bRight)
     {
-        if (!Preferences->On(GH::Options::EId::AimToggle)) SetAim(false);
+        if (!Preferences->On(GH::Options::EId::AimToggle)) Combat.SetAim(false);
         return FReply::Handled();
     }
     if (!bLeft) return UsingBuildView() ? FReply::Handled() : FReply::Unhandled();
@@ -275,7 +275,7 @@ FReply SGHPlanetView::OnMouseMove(const FGeometry&, const FPointerEvent& Mouse)
         if (BlueprintControlsInput()) BuildFocus.Reset();
         else UnlockPlacement();
     }
-    if (PointerInput.IsPressed() && (Modes.Building() || HasAimWeapon()))
+    if (PointerInput.IsPressed() && (Modes.Building() || Combat.HasAimWeapon()))
     {
         LastPoint = Mouse.GetScreenSpacePosition();
         return FReply::Handled();
@@ -353,7 +353,7 @@ FReply SGHPlanetView::OnMouseWheel(const FGeometry&, const FPointerEvent& Mouse)
             }
             return FReply::Handled();
         }
-        if (bAiming || (PointerInput.IsPressed() && HasTerrainTool())) return FReply::Handled();
+        if (Combat.bAiming || (PointerInput.IsPressed() && HasTerrainTool())) return FReply::Handled();
     }
     return ZoomCamera(Mouse.GetWheelDelta());
 }

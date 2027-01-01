@@ -1,4 +1,6 @@
+#include "Planet/GHCombat.h"
 #include "UI/Surface/SGHPlanetView.h"
+
 #include "Components/AudioComponent.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
@@ -6,9 +8,11 @@
 #include "Kismet/GameplayStatics.h"
 #include "Sound/SoundWaveProcedural.h"
 
-void SGHPlanetView::BowSound(EBowSound Cue) const
+using GH::Planet::FCombat;
+
+void FCombat::BowSound(EBowSound Cue) const
 {
-    auto* World = Player.IsValid() ? Player->GetWorld() : nullptr;
+    auto* World = Player() ? Player()->GetWorld() : nullptr;
     if (!World || !World->AllowAudioPlayback()) return;
     const float Volume = float(GH::Debug::Read(World,EGHParam::BowVolume));
     if (Volume <= 0.f) return;

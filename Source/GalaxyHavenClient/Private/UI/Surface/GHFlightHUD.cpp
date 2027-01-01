@@ -594,11 +594,11 @@ void SGHPlanetView::DrawInstruments(const FGeometry& Geo, FSlateWindowElementLis
         const FVector2f A(LocalPointer(PointerInput.PressPoint)), B(LocalPointer(LastPoint));
         Stroke({A,FVector2f(B.X,A.Y),B,FVector2f(A.X,B.Y),A},Cyan,1.5f);
     }
-    const bool bRanged = HasAimWeapon();
+    const bool bRanged = Combat.HasAimWeapon();
     const bool bReticle = IsMouseLook() && (bRanged || (HasTerrainTool() && !BrushInput.Target()));
     // 命中回执与发射共用瞄准点。自由光标下保留指针，只短暂绘制命中提示。
-    const bool bBlockShot = UsingBlockGun();
-    const float Flash = bBlockShot ? BlockGun.Flash() : RangedFlash > 0 ? RangedFlash/RangedFlashDuration : 0.f;
+    const bool bBlockShot = Combat.UsingBlockGun();
+    const float Flash = bBlockShot ? BlockGun.Flash() : Combat.RangedFlash > 0 ? Combat.RangedFlash/Combat.RangedFlashDuration : 0.f;
     if (Flash > 0 && HasRangedAimPoint())
     {
         const FVector2f Aim(LocalPointer(AimPoint()));
@@ -612,13 +612,13 @@ void SGHPlanetView::DrawInstruments(const FGeometry& Geo, FSlateWindowElementLis
         const int32 Style = int32(Preferences->Get(HUDOption::Reticle));
         const float Scale = Preferences->Get(HUDOption::Size);
         const int32 Color = int32(Preferences->Get(HUDOption::Tint));
-        const auto Tint = bOutsideBowSeat ? Alert : RangedTarget.IsValid() ? Gold : Color ? GH::Options::Swatch(Color) :
+        const auto Tint = Combat.bOutsideBowSeat ? Alert : Combat.RangedTarget.IsValid() ? Gold : Color ? GH::Options::Swatch(Color) :
             bRanged ? FLinearColor::White : Light;
         // 中心留空隙观察落点，举枪时等比例收拢，深色衬边保证亮背景上的对比度。
         const float Spread = GH::Planet::GunRecoil(*Walker).Spread * (1.f-.35f*float(Camera.AimWeight()));
         const float Gap = Scale*(bRanged ? FMath::Lerp(7.f,4.5f,float(Camera.AimWeight()))+Spread : 4.f);
         const float End = Gap + Scale*(bRanged ? 6.f : 5.f);
-        const auto Accent = bRanged && !Color && !bOutsideBowSeat && !RangedTarget.IsValid() ? Cyan : Tint;
+        const auto Accent = bRanged && !Color && !Combat.bOutsideBowSeat && !Combat.RangedTarget.IsValid() ? Cyan : Tint;
         if (Style==2 || (Style==1 && Spread>.1f))
         {
             auto Circle = GH::UI::RingPoints(Aim, Gap + Scale*2.f, 32);

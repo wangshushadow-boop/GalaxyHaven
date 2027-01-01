@@ -65,7 +65,7 @@ void SGHPlanetView::Tick(const FGeometry& Geometry, double, float DeltaSeconds)
     }
     if (Hotbar && Camera.OnSurface())
         Hotbar->Refresh(ActiveEntry(), Modes.Placing() ? Construction.Part() : FGHPartSpec{});
-    UpdateCombatInput();
+    Combat.Update();
     if (Walker.IsValid())
     {
         Suit.UpdateShadow(*Walker.Get());
@@ -91,7 +91,7 @@ void SGHPlanetView::UpdateWalking(float DeltaSeconds)
     }
     if (bHoldingBrush) Camera.StopFeedback();
     else UpdateFollowCamera(DeltaSeconds);
-    UpdateAimFeedback(DeltaSeconds);
+    Combat.UpdateAimFeedback(DeltaSeconds);
     Placements.Update(*Walker.Get(), Player.Get());
     BlockGun.Update(Walker->Construction().GetBuildReply(), DeltaSeconds);
 
@@ -115,7 +115,7 @@ void SGHPlanetView::UpdateWalking(float DeltaSeconds)
     }
     else
     {
-        if (bTraversing) SetAim(false);
+        if (bTraversing) Combat.SetAim(false);
         Construction.CancelStroke();
         ClearBuildPreview();
         ClearBrush();
@@ -130,7 +130,6 @@ void SGHPlanetView::UpdateWalking(float DeltaSeconds)
 
 SGHPlanetView::~SGHPlanetView()
 {
-    FWorldDelegates::OnWorldTickStart.Remove(ReleaseTick);
     CloseScene();
 }
 
@@ -138,6 +137,6 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampShortcut()
 {
     return GH::Camp::Shortcut(Player.Get(), Preferences, FGHCampWalker::CreateLambda([this]{ return Walker.Get(); }),
         TAttribute<bool>::CreateLambda([this]{ return Camera.OnSurface() && !Modes.UsingTool(); }),
-        TAttribute<const AActor*>::CreateLambda([this]() -> const AActor* { return RangedTarget.Get(); }),
+        TAttribute<const AActor*>::CreateLambda([this]() -> const AActor* { return Combat.RangedTarget.Get(); }),
         FOnClicked::CreateSP(this, &SGHPlanetView::ToggleCamp), CampButton);
 }

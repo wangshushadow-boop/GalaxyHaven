@@ -10,7 +10,7 @@ void SGHPlanetView::ApplyWalkInput()
     const auto* Movement = Walker->GetCharacterMovement();
     const FVector Up = -Movement->GetGravityDirection();
     const FVector Input = Walk.Axes(Movement->IsFlying());
-    const FVector Facing = CombatForward();
+    const FVector Facing = Combat.Forward();
     Walker->AddMovementInput((Facing * Input.X + Up.Cross(Facing) * Input.Y + Up * Input.Z).GetSafeNormal());
     // 同一帧松开前进并按空格时，跳离方向取本次移动输入。
     if (Walk.bClimbJumpQueued)

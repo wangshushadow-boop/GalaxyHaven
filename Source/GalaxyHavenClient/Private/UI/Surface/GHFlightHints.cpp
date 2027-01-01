@@ -49,17 +49,17 @@ FText SGHPlanetView::HeldItemHint() const
     if (IsMouseLook() && Character &&
         GH::Planet::CanMelee(Held) && !Character->Mount().IsMounted())
     {
-        if (FPlatformTime::Seconds() < MeleeNoticeUntil) return MeleeNotice;
+        if (FPlatformTime::Seconds() < Combat.MeleeNoticeUntil) return Combat.MeleeNotice;
         const auto View = Character->Actions().View();
         const auto& Move = View.Frame;
         if (Held == EGHHeldItem::Sword && Character->RiposteReady())
-            return GuardActor.Control ? INVTEXT("招架成功    松开右键，左键反击") :
+            return Combat.GuardActor.Control ? INVTEXT("招架成功    松开右键，左键反击") :
                 INVTEXT("反击就绪    左键出剑，下一刀强化");
-        if (bGuardConfirmed && Move.Motion == EGHMotion::Guard && Move.bSword)
+        if (Combat.bGuardConfirmed && Move.Motion == EGHMotion::Guard && Move.bSword)
             return INVTEXT("正面防御中    松开右键收剑    Ctrl 翻滚");
         if (View.NextLightStep > 1 && !View.bHasBuffer)
             return INVTEXT("现在轻点左键接招");
-        if (LockedTarget.IsValid())
+        if (Combat.LockedTarget.IsValid())
             return Held == EGHHeldItem::Sword ?
                 INVTEXT("右键防御    Q 切换目标    Esc 解除锁定") :
                 INVTEXT("左键连击    Q 切换目标    Esc 解除锁定");
@@ -98,9 +98,9 @@ FText SGHPlanetView::BowHint() const
     const auto& Seat = Walker->Mount();
     const int32 Count = Bag->ArrowCount();
     const FText Notice = Ranged.BowNotice();
-    if (Bow.Pending() && Count)
+    if (Combat.Bow.Pending() && Count)
         return FText::FromString(FString::Printf(TEXT("箭 %d    %s"),Count,
-            Bow.Pending()->Request ? TEXT("拉弓中") : TEXT("准备下一箭")));
+            Combat.Bow.Pending()->Request ? TEXT("拉弓中") : TEXT("准备下一箭")));
     if (Ranged.DrawingBow())
         return FText::FromString(FString::Printf(TEXT("箭 %d    蓄力 %d%%    剩 %.1f 秒    %s"),
             Count,FMath::RoundToInt(Ranged.BowCharge()*100),Ranged.BowRemaining(),
@@ -111,8 +111,8 @@ FText SGHPlanetView::BowHint() const
         return FText::FromString(FString::Printf(TEXT("箭 %d    再次开弓 %.1f 秒"),Count,Cooldown));
     const bool bMounted = Seat.IsMounted();
     const TCHAR* Hint = bMounted && !Seat.CanHoldBow() ? TEXT("当前座位不允许骑射") :
-        bOutsideBowSeat ? TEXT("超出骑射角度") : !Count ? TEXT("箭已用完") :
-        LockedTarget.IsValid() ? TEXT("Q 切换    Esc 解除    左键拉弓") :
+        Combat.bOutsideBowSeat ? TEXT("超出骑射角度") : !Count ? TEXT("箭已用完") :
+        Combat.LockedTarget.IsValid() ? TEXT("Q 切换    Esc 解除    左键拉弓") :
         !IsMouseLook() ? TEXT("按住左键拉弓    松开发射") :
         bMounted ? TEXT("按住左键拉弓    右键瞄准") : TEXT("左键拉弓    右键瞄准    Q 索敌");
     const int32 Cost = int32(GH::Debug::Read(Walker->GetWorld(),EGHParam::BowWood));
@@ -193,7 +193,7 @@ FText SGHPlanetView::BuildFeedback() const
         return Tip;
     if (Tip.IsEmpty()) return Feedback;
     if (Modes.Action() == EGHBuildAction::Winch || Modes.Action() == EGHBuildAction::StrikeJoint ||
-        Modes.Action() == EGHBuildAction::Shorten || Modes.Action() == EGHBuildAction::Dismantle || UsingBlockGun())
+        Modes.Action() == EGHBuildAction::Shorten || Modes.Action() == EGHBuildAction::Dismantle || Combat.UsingBlockGun())
         return FText::Format(LOCTEXT("ToolNotice","{0}   ·   {1}"), Feedback, Tip);
     if (Modes.Action() == EGHBuildAction::Blast && Construction.Shown())
         return FText::Format(LOCTEXT("RemovalNotice","{0}   ·   {1}"), Feedback, Tip);

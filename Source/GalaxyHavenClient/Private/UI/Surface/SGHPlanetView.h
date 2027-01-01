@@ -19,6 +19,7 @@
 #include "UI/Inventory/GHFieldPack.h"
 #include "UI/Inventory/GHHotbar.h"
 #include "Settings/GHPlayerSettings.h"
+#include "Planet/GHCombat.h"
 #include "UI/Journey/SGHCampPanel.h"
 
 namespace GH::Building { class SBlueprintPanel; struct FConstructionTarget; }
@@ -98,6 +99,7 @@ private:
     FReply ToggleConstruction();
     FReply CancelConstruction();
     friend class FGHSettingsTest;
+    friend struct GH::Planet::FCombat;
     float SmoothedFPS = 0.f;
     UGHPlayerSettings* Preferences = nullptr;
     TSharedPtr<SGHSettingsMenu> Menu;
@@ -114,12 +116,6 @@ private:
     FReply Dispatch(FKey Physical, const FInputEvent& Event, bool bDown, const FPointerEvent* Mouse=nullptr);
     FReply KeyDown(const FKeyEvent& Event);
     FReply KeyUp(FKey Key);
-    bool CanAttackWithPointer() const;
-    bool IsAttackHeld() const { return Bow.Held() || Melee.IsHeld(); }
-    void BeginAttack();
-    void EndAttack(bool bValidAim);
-    FReply ReloadWeapon();
-    void CancelAttacks(GH::Planet::EInputLoss Reason);
     FReply CapturePress();
     FReply FinishToolPress(bool bFreeze);
     bool HandleMovementKey(const FKeyEvent& Event);
@@ -206,47 +202,12 @@ private:
     void MoveBuildAdjustment(FVector2D Delta, bool bFine, double Wheel = 0.);
     void DrawBuildAngle(const FGeometry& Geo, FSlateWindowElementList& Out, int32 Layer) const;
     void RefreshAlignment();
-    TWeakObjectPtr<AActor> LockedTarget;
-    int32 LockedEncounter = 0;
-    FGHActorIntent GuardActor;
-    uint8 GuardEntry = 0;
-    int32 GuardPress = 0;
-    bool bGuardConfirmed = false;
-    void SetSwordGuard(bool bRaised);
-    void UpdateSwordGuard();
-    void ClearSwordGuard();
-    void SetCombatTarget(AActor* Target);
-    bool CycleCombatTarget();
-    void UpdateCombatFocus();
-    void UpdateCombatInput();
-    void UpdateAimFeedback(float DeltaSeconds);
-    FVector CombatForward() const;
-    GH::Planet::FMeleeInput Melee;
-    FDelegateHandle ReleaseTick;
-    FText MeleeNotice;
-    double MeleeNoticeUntil = 0.;
-    GH::Planet::FBowInput Bow;
-    void UpdateQueuedBow();
-    void ReleaseArrow(FVector TargetPoint);
-    bool bOutsideBowSeat = false;
-    void CancelBowInput();
-    enum class EBowSound { Draw, Release, Hit };
-    void BowSound(EBowSound Cue) const;
-    float RangedFlash = 0.f, RangedFlashDuration = 0.f;
-    void CancelMelee();
-    void UpdateMelee();
-    void NotifyMelee(const FText& Notice);
+    GH::Planet::FCombat Combat{*this};
     void DrawImpacts(const FGHCameraProjection& Projection, const FGeometry& Geo, FSlateWindowElementList& Out, int32 Layer) const;
     void DrawWildlife(const FGHCameraProjection& Projection, const FGeometry& Geo, FSlateWindowElementList& Out, int32 Layer) const;
     bool UsesLookCamera() const { return Modes.BagOpen() ? Camera.Controls.ResumeLook() : IsMouseLook(); }
-    bool bAiming = false;
-    bool HasAimWeapon() const;
-    bool UsingBlockGun() const;
-    TWeakObjectPtr<AActor> RangedTarget;
-    TOptional<FVector> RangedAimPoint(AActor** OutHit = nullptr) const;
     bool IsWorldPoint(FVector2D Position) const;
     bool HasRangedAimPoint() const;
-    void SetAim(bool bEnable);
     void ResetPointerInput();
     FReply SetViewCapture(bool bEnable);
     void ApplyViewReply(const FReply& Reply);
@@ -275,7 +236,7 @@ private:
     FReply ControlWinch(EGHBuildAction Action);
     bool IsDestructive() const
     {
-        return UsingBlockGun() || Modes.Action() == EGHBuildAction::Dismantle;
+        return Combat.UsingBlockGun() || Modes.Action() == EGHBuildAction::Dismantle;
     }
     FReply NextJoint();
     GH::Building::FBlockGun BlockGun;

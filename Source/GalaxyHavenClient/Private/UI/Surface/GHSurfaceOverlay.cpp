@@ -118,16 +118,16 @@ void SGHPlanetView::DrawWildlife(const FGHCameraProjection& Projection, const FG
     TRACE_CPUPROFILER_EVENT_SCOPE(GHUI_DrawWildlife);
     using namespace GH::UIStyle;
     const bool bRanged = GH::Planet::IsRanged(Walker->HeldItem());
-    auto* Locked = LockedTarget.Get();
+    auto* Locked = Combat.LockedTarget.Get();
     const AGHWildBeast* Selected;
     {
         TRACE_CPUPROFILER_EVENT_SCOPE(GHUI_WildlifeSelection);
-        auto* Aim = Locked ? Locked : bRanged ? RangedTarget.Get() : GH::Melee::SelectTarget(*Walker.Get());
+        auto* Aim = Locked ? Locked : bRanged ? Combat.RangedTarget.Get() : GH::Melee::SelectTarget(*Walker.Get());
         Selected = Cast<AGHWildBeast>(Aim);
     }
     constexpr double LabelHeightCm = 135.;
     // 只标记 Q 锁定的目标。野怪的双箭头紧贴血条下沿，训练兽没有血条，直接指向头顶。
-    if (const auto* Target = GH::Combat::Eligible(Locked,*Walker.Get()); Target && Target->Encounter() == LockedEncounter)
+    if (const auto* Target = GH::Combat::Eligible(Locked,*Walker.Get()); Target && Target->Encounter() == Combat.LockedEncounter)
     {
         FVector2f Tip;
         const bool bHasLabel = Selected != nullptr;

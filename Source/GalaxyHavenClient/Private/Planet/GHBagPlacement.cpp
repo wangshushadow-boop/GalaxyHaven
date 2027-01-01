@@ -75,14 +75,14 @@ FReply SGHPlanetView::UseEntry(GH::Pack::EEntry Entry, bool bKeepBagOpen, TOptio
     SetBuildAction({});
     if (bKeepBagOpen || (Modes.BagOpen() && !bUseSoil))
         return FReply::Handled().ReleaseMouseCapture();
-    return CloseForTool(bLook || Hand == EGHHeldItem::Sword || HasAimWeapon());
+    return CloseForTool(bLook || Hand == EGHHeldItem::Sword || Combat.HasAimWeapon());
 }
 
 void SGHPlanetView::ClearSelection()
 {
     if (Hotbar) Hotbar->Model().Select({});
     if (auto Pack = PackWidget.Pin()) Pack->Notify(FText::GetEmpty());
-    if (Bow.Held() || Bow.Pending()) CancelBowInput();
+    if (Combat.Bow.Held() || Combat.Bow.Pending()) Combat.CancelBow();
     SelectionNoticeUntil = 0.;
 }
 
