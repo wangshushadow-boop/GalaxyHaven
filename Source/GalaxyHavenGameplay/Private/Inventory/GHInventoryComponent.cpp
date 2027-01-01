@@ -407,7 +407,8 @@ void UGHInventoryComponent::ServerMove_Implementation(const FGHActorIntent& Inte
 
 void UGHInventoryComponent::ClientMoveRejected_Implementation(const FGHActorIntent& Intent, EGHResult Reason)
 {
-    if (!Intent.Control || Intent.Resolve(GetOwner())) MoveFailure = Reason;
+    const FMoveFailure Failure{Intent, Reason};
+    if (Failure.AppliesTo(GetOwner())) MoveFailure = Failure;
 }
 
 void UGHInventoryComponent::ServerSort_Implementation(int32 LayoutVersion)
@@ -537,7 +538,7 @@ void UGHInventoryComponent::ResetClientRequests()
 {
     PendingTransfer.Reset();
     ConfirmedRevision = 0;
-    MoveFailure = EGHResult::Success;
+    MoveFailure = {};
     DropFailures.Reset();
 }
 

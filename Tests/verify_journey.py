@@ -168,7 +168,7 @@ def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traff
 def server_flags(case, automation, server_tests, build_traffic):
     # 旧建造、战斗样本保留在显式测试家园，公共流程使用正式默认入口。
     flags = []
-    if case in ("FieldProtection", "Freight", "AntiGravity"):
+    if case in ("FieldProtection", "Freight", "AntiGravity", "RewardReconnect"):
         flags.append("-GHPlanet=A1")
     elif case not in PUBLIC_CASES:
         flags.extend(["-GHTestHome", "-GHPlanet=H1"])
@@ -371,7 +371,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
                     env["GH_DEBUG_TICKET_2"] = second
                     args.append("-GHDebugRace")
         else:
-            returning = name == "Client1Return" or (case in RECOVERY and name.startswith("Client"))
+            returning = name == "Client1Return" or ((restart or case in RECOVERY) and name.startswith("Client"))
             env = workspace.player_env("Client1" if returning else name, players)
         process = subprocess.Popen(args, cwd=ROOT, env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         processes.append(process)
@@ -396,23 +396,24 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
         server, log = start("Server", f"/Engine/Maps/Entry?GalaxySeed={seed}", "-server", "-nullrhi",
                             f"-port={port}", "-MULTIHOME=127.0.0.1", *server_options)
         address = workspace.wait_for_server(server, log)
-        if restart:
-            if step:
-                start("Client1", address, "-game", "-windowed", "-RenderOffscreen", "-ResX=1000", "-ResY=720")
-            return wait_for_tests([(log, f"GalaxyHaven.Server.{case}")], processes, timeout=180)
-        if case in RECOVERY:
-            # 延迟客户端确认，确保专服可在提交前和提交后落地前分别注入断线。
-            for visit in range(1, 5):
+        if restart or case in RECOVERY:
+            if case in RECOVERY:
+                # 延迟客户端确认，分别覆盖落地提交前后断线。
+                test, visits, extra = "FlightRecovery", 4, (f"-PktLag={max(lag_ms, 250)}",)
+            else:
+                test, visits, extra = case, 2 if case == "RewardReconnect" else int(bool(step)), ()
+            for visit in range(1, visits + 1):
                 client, _ = start(f"Client{visit}", address, "-game", "-windowed", "-RenderOffscreen",
-                                  "-ResX=1000", "-ResY=720", f"-PktLag={max(lag_ms, 250)}")
-                if visit == 4:
-                    return wait_for_tests([(log, "GalaxyHaven.Server.FlightRecovery")], processes, timeout=150)
-                if not wait_for_marker(log, f"FlightRecovery offline={visit}", [server], timeout=150):
+                                  "-ResX=1000", "-ResY=720", *extra)
+                if visit == visits:
+                    break
+                if not wait_for_marker(log, f"{test} offline={visit}", [server], timeout=150):
                     return False
                 if client.poll() is None:
                     client.terminate()
                 client.wait(timeout=30)
                 processes.remove(client)
+            return wait_for_tests([(log, f"GalaxyHaven.Server.{test}")], processes, timeout=180 if restart else 150)
         if case == "HomeReopen" and not wait_for_marker(log, "ServerReopen ready", processes):
             return False
         if server_tests:

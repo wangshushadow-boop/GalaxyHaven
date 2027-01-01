@@ -119,11 +119,28 @@ bool FGHWorkOrderNetworkTest::RunTest(const FString&)
             Other.Source = Run->Peer;
             PreviousLife.Life = PreviousLife.Life == 1 ? 2 : 1;
             PreviousControl.Control = PreviousControl.Control == 1 ? 2 : 1;
+            const auto FailItems = [&]
+            {
+                Inventory->ClientMoveRejected_Implementation(Sent.Motion, EGHResult::Blocked);
+                Inventory->ClientDropResult_Implementation(Sent.Motion, EGHDropSource::Bag, false);
+                Inventory->ClientDropResult_Implementation(Sent.Motion, EGHDropSource::Stock, false);
+            };
+            const auto NoItemFailures = [&]
+            {
+                return Inventory->ConsumeMoveFailure() == EGHResult::Success &&
+                    !Inventory->ConsumeDropFailure(EGHDropSource::Bag) && !Inventory->ConsumeDropFailure(EGHDropSource::Stock);
+            };
             FGHReceipt Failure;
             Failure.Action = Sent.Action;
             Failure.Result = EGHResult::Blocked;
             for (const auto& Old : {Other, PreviousLife, PreviousControl})
             {
+                FailItems();
+                Inventory->ClientMoveRejected_Implementation(Old, EGHResult::Stale);
+                Inventory->ClientDropResult_Implementation(Old, EGHDropSource::Bag, true);
+                TestTrue(TEXT("迟到的旧回执不覆盖当前穿戴和丢弃提示，每项仅消费一次"),
+                    Inventory->ConsumeMoveFailure() == EGHResult::Blocked && Inventory->ConsumeDropFailure(EGHDropSource::Bag) &&
+                    Inventory->ConsumeDropFailure(EGHDropSource::Stock) && NoItemFailures());
                 Failure.Id = ++Sent.Id;
                 TestTrue(TEXT("仅当前操作等待确认"), Session->AwaitingReceipt() && !Session->Feedback());
                 Session->ClientReceipt_Implementation(Failure);
@@ -145,8 +162,15 @@ bool FGHWorkOrderNetworkTest::RunTest(const FString&)
                 Local->ControlEpoch = Initial;
                 Local->SyncClientBinding();
             };
+            FailItems();
+            {
+                TGuardValue<int32> NewLife(Local->Actions().LifeId, PreviousLife.Life);
+                TestTrue(TEXT("复活后不显示原生命未读的穿戴和丢弃提示"), NoItemFailures());
+            }
+            FailItems();
             Local->AdvanceControl();
             Local->OnRep_ControlEpoch(Initial);
+            TestTrue(TEXT("换控后不显示旧角色未读的穿戴和丢弃提示"), NoItemFailures());
             TestTrue(TEXT("换控保留业务版本，隐藏旧提示"), Session->LastInSession() == &Reply &&
                 Reply.Id == Failure.Id && !Session->Feedback());
             Failure.bReplay = true;
@@ -161,8 +185,10 @@ bool FGHWorkOrderNetworkTest::RunTest(const FString&)
             Completed.Id = ++Sent.Id;
             Completed.Revision = J.Revision;
             const auto Repossessed = Local->ControlEpoch;
+            Inventory->ClientMoveRejected_Implementation({}, EGHResult::NoRoom);
             Local->AdvanceControl();
             Local->OnRep_ControlEpoch(Repossessed);
+            TestTrue(TEXT("同会话换控保留背包整理提示"), Inventory->ConsumeMoveFailure() == EGHResult::NoRoom);
             Session->ClientReceipt_Implementation(Completed);
             TestTrue(TEXT("重控后才送达的成功工单只更新原会话记录"), !Session->AwaitingReceipt() &&
                 !Session->Feedback() && Session->LastInSession() == &Reply && Reply.Id == Completed.Id &&
@@ -183,9 +209,11 @@ bool FGHWorkOrderNetworkTest::RunTest(const FString&)
             if (!TestTrue(TEXT("本地等待按压确认，闪避在缓存中"), Moves.IsPredicting() &&
                 Moves.IsComponentTickEnabled())) return true;
             const auto Previous = Local->ControlEpoch;
+            Inventory->ClientMoveRejected_Implementation({}, EGHResult::NoRoom);
             Local->AdvanceControl();
             ++Local->ControlEpoch.Binding;
             Local->OnRep_ControlEpoch(Previous);
+            TestTrue(TEXT("换绑后旧会话的背包整理提示失效"), NoItemFailures());
             TestTrue(TEXT("换绑解除等待、丢弃预测和缓存，保留旧业务记录"), !Session->AwaitingReceipt() &&
                 !Session->Feedback() && !Session->LastInSession() && Reply.Id == PreviousReply &&
                 Sent.Id == Failure.Id && !Sent.Motion.Resolve(PC) && !Moves.IsPredicting() &&

@@ -6,9 +6,12 @@
 #include "Combat/GHTrainingBeast.h"
 #include "Facility/GHFieldStation.h"
 #include "Galaxy/GHGalaxyGameState.h"
+#include "Galaxy/GHGalaxyHost.h"
+#include "Engine/NetConnection.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerState.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Inventory/GHMaterials.h"
 #include "Journey/GHJourney.h"
@@ -21,6 +24,8 @@
 #include "Players/GHPlayerSession.h"
 #include "Planet/GHWildBeast.h"
 #include "Tests/AutomationCommon.h"
+#include "Tests/GHPlayerSave.h"
+#include "TimerManager.h"
 
 namespace
 {
@@ -66,6 +71,16 @@ namespace
             Observer.State().Revision == Before && !Observer.State().Loot.Pending && !Observer.RewardQueue().HasDeferred();
     }
 
+    AGHTrainingBeast* PoisonTrainingBeast(AGHPlanetCharacter& Pawn, AGHFieldStation& Camp)
+    {
+        if (Camp.SummonBeast(Pawn, 6001) != EGHResult::Success) return nullptr;
+        auto* Beast = Camp.Beast.Get();
+        const auto Point = Beast->GetActorLocation();
+        Beast->RangedHit(Pawn, Point, Beast->Health() - 1, Beast->Encounter(), EGHImpactSource::Arrow,
+            (Point - Pawn.GetActorLocation()).GetSafeNormal(), false, {FGHArrowEffect::EKind::Poison, 3, 3000, 1000, 2});
+        return Beast->Health() == 1 && Beast->NextPoisonTime().IsSet() ? Beast : nullptr;
+    }
+
     // 仅在同一专服帧内替换测试玩家的委托。退出时恢复原野外任务，训练兽不会留在联机场景中。
     bool TrainingRecovery(FAutomationTestBase& Test, AGHPlanetCharacter& Pawn, UGHPlayerSession& Session,
         AGHPlanetCharacter& Peer, UGHPlayerSession& PeerSession, const UGHWorldCatalogs& Catalogs)
@@ -92,20 +107,15 @@ namespace
         };
         {
             // 在定时器唤醒前交接。保存回调和离线快照都必须包含最后一跳带来的委托与掉落。
-            if (Camp->SummonBeast(Pawn, 6001) != R::Success) return false;
-            auto& Beast = *Camp->Beast;
-            const auto Point = Beast.GetActorLocation();
             const FGHArrowSource Source(Pawn);
-            Beast.RangedHit(Pawn, Point, Beast.Health() - 1, Beast.Encounter(), EGHImpactSource::Arrow,
-                (Point - Pawn.GetActorLocation()).GetSafeNormal(), false, {FGHArrowEffect::EKind::Poison, 3, 3000, 1000, 2});
-            const auto Tick = Beast.NextPoisonTime();
-            if (!Test.TestTrue(TEXT("直击留一血，毒跳尚未结算"), Beast.Health() == 1 && Tick.IsSet())) return false;
-            TGuardValue<double> Clock(Pawn.GetWorld()->TimeSeconds, *Tick + .01);
+            auto* Beast = PoisonTrainingBeast(Pawn, *Camp);
+            if (!Test.TestNotNull(TEXT("直击留一血，毒跳尚未结算"), Beast)) return false;
+            TGuardValue<double> Clock(Pawn.GetWorld()->TimeSeconds, Beast->NextPoisonTime().GetValue() + .01);
             FGHSessionSnapshot Offline, Nested;
             const bool bSaved = Session.ReleasePlayer(Offline, [&]
             {
                 const auto& Live = Session.State();
-                return !Beast.Health() && Source.Get() == &Pawn && !Session.ReleasePlayer(Nested) &&
+                return !Beast->Health() && Source.Get() == &Pawn && !Session.ReleasePlayer(Nested) &&
                     Live.Revision == 2 && Live.Quest.Get(5001).Stage == EGHQuest::Ready && Live.Loot.Pending == 1 &&
                     Session.RewardQueue().CanCollect(Live.Loot);
             });
@@ -114,7 +124,7 @@ namespace
                 bSaved && !Session.IsBound() && !Source.Get() && !Session.ReleasePlayer(Nested) &&
                 Offline.Journal.Revision == 2 && Offline.Journal.Quest.Get(5001).Stage == EGHQuest::Ready &&
                 Offline.Journal.Loot.Pending == 1 && Offline.Journal.Loot.TableId == 7001)) return false;
-            Beast.Destroy();
+            Beast->Destroy();
             Session.RestorePlayer(FGHSessionSnapshot(PeerTraining));
         }
         const auto Kill = [&]
@@ -212,6 +222,108 @@ namespace
             FGHJourneyService::Decide(Session, Intent) == R::Stale && J.Revision == 4 && J.Loot.Pending == 1 &&
             Stock.Quantity(GH::Inventory::Metal) == Metal + Amount);
     }
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHRewardReconnectTest, "GalaxyHaven.Server.RewardReconnect",
+    EAutomationTestFlags::ServerContext | EAutomationTestFlags::EngineFilter)
+
+bool FGHRewardReconnectTest::RunTest(const FString&)
+{
+    if (!GH::PlayerTests::HasIsolatedSave()) return false;
+    enum class EStep { Shoot, Disconnect, Offline, Rejoin };
+    struct FRun
+    {
+        double Start = FPlatformTime::Seconds();
+        EStep Step = EStep::Shoot;
+        FGHDeferredReward Event;
+        FGHRewardDrop Drop;
+    };
+    const auto Run = MakeShared<FRun>();
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Run]
+    {
+        if (FPlatformTime::Seconds() - Run->Start > 150.)
+        {
+            AddError(FString::Printf(TEXT("等待击败奖励断线恢复超时 step=%d"), int32(Run->Step)));
+            return true;
+        }
+        for (const auto& Context : GEngine->GetWorldContexts())
+        {
+            auto* World = Context.World();
+            if (!World || World->GetNetMode() != NM_DedicatedServer) continue;
+            auto* Host = FGHGalaxyHost::For(*World);
+            const auto* Slot = Host ? Host->Players.Find(0) : nullptr;
+            if (!Slot) continue;
+            if (Run->Step == EStep::Offline)
+            {
+                if (!Slot->Online.IsExplicitlyNull()) return false;
+                // 同服重登优先复用离线快照，另读一次真实存档才能发现漏写。
+                FGHCharacterRecord Saved;
+                if (!TestTrue(TEXT("断线最后一跳的任务和唯一掉落已落库"),
+                    Slot->Offline && FGHCharacterRecord::Read.Execute(Host->Seed, 0, Saved) &&
+                    Saved.Journal.Quest.Get(5001).Stage == EGHQuest::Ready && Saved.Deferred.IsEmpty() &&
+                    Saved.Drops.Num() == 1 && Run->Event.Matches(Saved.Drops[0]))) return true;
+                Run->Drop = Saved.Drops[0];
+                Run->Step = EStep::Rejoin;
+                UE_LOG(LogTemp, Display, TEXT("RewardReconnect offline=1"));
+                return false;
+            }
+
+            auto* PC = Slot->Online.Get();
+            auto* Pawn = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
+            auto* Session = GH::Players::FindOnlineSession(Pawn, World);
+            if (!Session) continue;
+            const auto& Journal = Session->State();
+            if (Run->Step == EStep::Rejoin)
+            {
+                const auto& Loot = Journal.Loot;
+                bool bDrew = false;
+                const auto* Duplicate = Session->DeferReward(Run->Event, [&](const FGHDeferredReward&)
+                {
+                    bDrew = true;
+                    return TOptional<FGHRewardDrop>(Run->Drop);
+                });
+                TestTrue(TEXT("同槽重登只恢复原掉落，重放原击败序号在抽取前被拒绝"),
+                    Run->Event.Valid(Journal.Quest.Entries.Num()) && !Duplicate && !bDrew &&
+                    !Session->RewardQueue().HasDeferred() && Session->RewardQueue().CanCollect(Loot) &&
+                    Journal.Quest.Get(5001).Stage == EGHQuest::Ready && Loot.Pending == 1 &&
+                    Loot.TableId == Run->Drop.TableId && Loot.Version == Run->Drop.TableVersion &&
+                    Loot.Material == Run->Drop.Material && Loot.Amount == Run->Drop.Amount);
+                return true;
+            }
+            if (Run->Step == EStep::Disconnect)
+            {
+                auto* Beast = IsValid(Journal.Camp) ? Journal.Camp->Beast.Get() : nullptr;
+                const auto Tick = IsValid(Beast) ? Beast->NextPoisonTime() : TOptional<double>{};
+                if (!TestTrue(TEXT("断线前毒跳尚未提交"), Tick.IsSet() && Beast->Health() == 1 &&
+                    !Journal.Loot.Pending && !Journal.Quest.Get(5001).Progress)) return true;
+                if (World->GetTimeSeconds() < *Tick + .01) return false;
+                Run->Step = EStep::Offline;
+                PC->GetNetConnection()->Close();
+                return false;
+            }
+
+            auto* Training = AGHFieldStation::StationAt(*World, EGHStationSite::Training);
+            auto* Camp = AGHFieldStation::StationAt(*World, EGHStationSite::Service);
+            if (!Camp || !Training || !GH::PlayerTests::ReachStation(*Pawn, *Training)) return false;
+            Session->EnterCamp(*Camp);
+            auto Quest = Journal.Quest;
+            const auto& Catalogs = World->GetGameState<AGHGalaxyGameState>()->Catalogs();
+            if (!TestTrue(TEXT("接取训练兽委托"), Journal.Camp == Camp &&
+                GH::Quests::AcceptQuest(Quest, Catalogs.Quests().Find(5001)) == EGHResult::Success)) return true;
+            Session->CommitQuest(MoveTemp(Quest), Journal.Wallet);
+            auto* Beast = PoisonTrainingBeast(*Pawn, *Camp);
+            if (!TestNotNull(TEXT("训练兽直击后剩一血"), Beast)) return true;
+            // 只冻结测试目标的常规唤醒，保留毒伤和真实连接，由引擎断线清理触发补算。
+            Beast->SetActorTickEnabled(false);
+            World->GetTimerManager().ClearAllTimersForObject(Beast);
+            Run->Event = {EGHMonsterSite::Camp, Beast->MonsterId(), Beast->Encounter(), Beast->Encounter(),
+                Pawn->GetPlayerState()->GetPlayerId(), Journal.Quest.Entries.Num(), 7001, Camp->SessionSeed, {}};
+            Run->Step = EStep::Disconnect;
+            return false;
+        }
+        return false;
+    }));
+    return true;
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHFieldHuntTest, "GalaxyHaven.Server.FieldHunt",

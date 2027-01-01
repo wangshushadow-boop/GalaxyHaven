@@ -56,6 +56,26 @@ os._exit(73)
         for invalid in ("a,A", "a", "a,b,c", "a,", "a,+b", "bad/name,b", "a," + "b"*33):
             self.assertRaises(argparse.ArgumentTypeError, workspace.character_names, invalid)
 
+    def test_reward_reconnect_waits_for_disk_check(self):
+        for saved in (False, True):
+            with self.subTest(saved=saved), patch.object(journey, "ROOT", self.folder), redirect_stdout(StringIO()), \
+                    patch.object(workspace, "log_directory", return_value=self.folder), \
+                    patch.object(workspace, "wait_for_server", return_value="127.0.0.1:7777"), \
+                    patch.object(journey.subprocess, "Popen", side_effect=lambda *a, **kw: Mock()) as launch, \
+                    patch.object(journey, "wait_for_marker", return_value=saved) as offline, \
+                    patch.object(journey, "wait_for_tests", return_value=True) as finish:
+                self.assertEqual(journey.run_case("Editor", "RewardReconnect", 7777), saved)
+                server, *clients = launch.call_args_list
+                self.assertIn("-GHPlanet=A1", server.args[0])
+                self.assertTrue(any(str(a).startswith("-GHSaveTest=") for a in server.args[0]))
+                self.assertIn("-ExecCmds=Automation RunTests ^GalaxyHaven.Server.RewardReconnect$", server.args[0])
+                self.assertEqual(offline.call_args.args[1], "RewardReconnect offline=1")
+                self.assertEqual(len(clients), 2 if saved else 1)
+                self.assertEqual(finish.called, saved)
+                for client in clients:
+                    self.assertEqual(client.kwargs["env"]["GH_PLAYER_TICKET"], server.kwargs["env"]["GH_PLAYER_TICKETS"])
+                self.assertFalse(any((self.folder / "Saved/Automation").iterdir()))
+
     def test_restart_uses_new_tickets_and_isolated_save(self):
         def start(args, **kwargs):
             if "-server" in args:

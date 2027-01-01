@@ -8,8 +8,8 @@ from typing import NamedTuple
 from journey_building import BUILDING, GROUPS
 
 EFFECT_CASES = ("RiposteKill", "PoisonArchery", "FireArchery")
-# 使用隔离存档，单个正式角色登录即可完成，不跨进程重启。
-PLAYER_SAVE_CASES = ("ShipPilot", "FarmAuthority", "WorkTransfer")
+# 使用隔离存档，一个角色在同一专服完成，可用原槽重登。
+PLAYER_SAVE_CASES = ("ShipPilot", "FarmAuthority", "WorkTransfer", "RewardReconnect")
 
 
 class _Suite(NamedTuple):
@@ -36,12 +36,12 @@ SUITES = {
         ("MeleeInput", "ArcheryInput"),
         ("SkillServer", "SkillVariant", "WildServer", "AirCombo", "MeleeCancel", "Guard", "MultiHit", "HitControl",
          "HitFeedback", "HitRace", "Actions", "WeaponArt", "Archery", "ArcheryParty", "ArcheryQuiver",
-         "ArcheryInterrupt", "Firearms", "WildArchery", "WildCombat", *EFFECT_CASES)),
+         "ArcheryInterrupt", "Firearms", "WildArchery", "WildCombat", "RewardReconnect", *EFFECT_CASES)),
     "inventory": _Suite(
         ("Inventory", "Equipment", "Crafting", "Economy"),
         ("Server", "ItemServer"),
         ("Hotbar", "FieldPack"),
-        ("PackActions", "ItemVariant", "AllItems", "CraftAndWear", "TransactionReplay", "Mill", "Catalog", "BridgeWorkshop")),
+        ("PackActions", "ItemVariant", "AllItems", "CraftAndWear", "TransactionReplay", "Mill", "Catalog", "WorkOrder", "BridgeWorkshop")),
 }
 
 # 仅登记启动条件相同、不读写跨场次档案、能在新世界独立开始的用例。

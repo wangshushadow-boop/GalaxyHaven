@@ -787,6 +787,8 @@ L0 至 L2 可加 `--changed-since building-p10`，覆盖暂存、未暂存和未
 | HarvestRace、TransactionReplay | 两人争抢、资源代次、重复回执、改参和过期报价 |
 | FightAndLoot、QuestTradeSkill | 围观无奖励、共同击败、个人掉落、交单与疾步 |
 | FieldHuntServer、FieldHunt | 追加野外委托，核对野兽击败者掉落与符合条件的参战者任务进度 |
+| RewardReconnect | 在隔离存档中关闭真实连接，核对离场毒伤、任务与掉落落库、原槽重登及击败去重 |
+| WorkOrder | 核对派工回执重放、换控时穿戴和丢弃提示失效，以及普通背包整理提示的会话归属 |
 | ContactServer | 专服几何边界、跨帧、重复、遮挡、换代和争抢最后一击 |
 | ItemVariant、RiposteKill | 换剑取消、同帧松防再举、迟到松键和重放。反击场把训练兽生命设为 52，先命中两刀，再用强化剑击实扣 12、吸血 2，双端核对一次击败与个人掉落 |
 | PoisonArchery | 本局把毒伤设为每跳 20。射手只放一箭，双端核对野兽生命从 80 降到 40、20、0，只有射手获得掉落 |

@@ -230,10 +230,14 @@ public:
     EGHResult ConsumeMoveFailure()
     {
         const auto Failure = MoveFailure;
-        MoveFailure = EGHResult::Success;
-        return Failure;
+        MoveFailure = {};
+        return Failure.AppliesTo(GetOwner()) ? Failure.Reason : EGHResult::Success;
     }
-    bool ConsumeDropFailure(EGHDropSource Source) { return DropFailures.Remove(Source) != 0; }
+    bool ConsumeDropFailure(EGHDropSource Source)
+    {
+        FGHActorIntent Actor;
+        return DropFailures.RemoveAndCopyValue(Source, Actor) && Actor.Resolve(GetOwner());
+    }
     GH::Interaction::FOption PickupOption() const;
     EGHResult PickUp(AGHGroundItem* Item);
     int32 ArrowCount() const { return Ammo.Arrows; }
@@ -282,6 +286,7 @@ private:
     void PublishLayout();
     friend struct FGHInventoryPlacement;
     friend class FGHFlightRecoveryTest;
+    friend class FGHWorkOrderNetworkTest;
     EGHResult BuildChest(const FGHActorIntent& Intent, int32 ExpectedRevision, int32 ExpectedWoodCost);
 
     UPROPERTY(Replicated) FGHAmmunition Ammo;
@@ -295,7 +300,14 @@ private:
     void ClientChestResult(const FGHActorIntent& Intent, EGHResult Result);
     UFUNCTION(Client, Reliable)
     void ClientMoveRejected(const FGHActorIntent& Intent, EGHResult Reason);
-    EGHResult MoveFailure = EGHResult::Success;
+    // 穿戴失败仅提示原角色，普通移堆和整理随背包。收到和显示时都要核对归属。
+    struct FMoveFailure
+    {
+        FGHActorIntent Actor;
+        EGHResult Reason = EGHResult::Success;
+        bool AppliesTo(const AActor* Owner) const { return !Actor.Control || Actor.Resolve(Owner); }
+    };
+    FMoveFailure MoveFailure;
 
     bool TryDrop(const FGHActorIntent& Intent, int32 Index, int32 Count, int32 LayoutVersion, bool bDiscard);
     bool TryDropStock(const FGHActorIntent& Intent, uint8 Material, EGHShape Shape, int32 Count, int32 ExpectedRevision);
@@ -303,7 +315,7 @@ private:
     void ClientDropResult(const FGHActorIntent& Intent, EGHDropSource Source, bool bSuccess);
 
     // 可靠回执按来源保留最近一次未读失败，切页或库存同步不影响消费。
-    TSet<EGHDropSource> DropFailures;
+    TMap<EGHDropSource, FGHActorIntent> DropFailures;
 
     UFUNCTION(Server, Reliable)
     void ServerTransfer(const FGHActorIntent& Intent, uint32 RequestId, uint8 Item, bool bToChest, int32 Amount, int32 ExpectedRevision);

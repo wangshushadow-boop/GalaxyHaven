@@ -185,7 +185,7 @@ void UGHInventoryComponent::ClientDropResult_Implementation(const FGHActorIntent
 {
     if (!Intent.Resolve(GetOwner())) return;
     if (bSuccess) DropFailures.Remove(Source);
-    else DropFailures.Add(Source);
+    else DropFailures.Add(Source, Intent);
 }
 
 EGHResult UGHInventoryComponent::PickUp(AGHGroundItem* Item)

@@ -57,7 +57,7 @@ bool UGHWildlife::AdvanceAttack(FStepContext& Frame)
                 *StaticEnum<EGHDefenseOutcome>()->GetNameStringByValue(int64(Outcome)));
 #endif
         UE_LOG(LogTemp, Display, TEXT("Wild bite id=%d generation=%d hp=%d"),
-            Beast.GetNumber(), Encounter, Target->Health());
+            Beast.GetNumber(), Beast.Encounter(), Target->Health());
     }
     Beast.SetPhase(Phase::Recover);
     return true;
