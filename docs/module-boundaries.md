@@ -273,7 +273,7 @@ python3 Tests/verify_journey.py --quick Catalog CatalogReject CatalogLateJoin
 ### P2 物品、制作、装备与库存
 
 - **P2.1**　[物品目录](../Source/GalaxyHavenGameplay/Private/Inventory/GHItemCatalog.cpp)合并 UE 数据表和配置，定义稳定编号、堆叠、穿戴部位与能力。库存负责初始摆放和部位到格号的转换。商店、配方、设施和掉落共用目录。[报价绑定](../GameData/README.md#offer-tuning)通过 UE 配置声明用途和材料，默认值来自 Business 表。相同用途新增独立键无需改代码。
-- **P2.2**　[制作](../Source/GalaxyHavenGameplay/Private/Production/GHProductionPlans.cpp)计算投入和产物。[装备规则](../Source/GalaxyHavenGameplay/Private/Inventory/GHEquipmentRules.cpp)计算新容量。[库存](../Source/GalaxyHavenGameplay/Private/Inventory/GHBagSlots.cpp)负责入格、换装与缩容。营地与背包共用角色穿戴条件，切换手持物仍可收弓。沿用 GameTools 的配方、装备、整理和缩容计算。临近版本上限时先用 `minimum_clears` 检查逐堆移出的可行性，必要时在副本上调用实际整理，再核算剩余操作和交付空间。整理只消耗格位版本。
+- **P2.2**　[制作](../Source/GalaxyHavenGameplay/Private/Production/GHProductionPlans.cpp)计算投入和产物。[装备规则](../Source/GalaxyHavenGameplay/Private/Inventory/GHEquipmentRules.cpp)计算新容量。[库存](../Source/GalaxyHavenGameplay/Private/Inventory/GHBagSlots.cpp)负责入格、换装与缩容。营地与背包共用角色穿戴条件，切换手持物仍可收弓。沿用 GameTools 的配方、装备、整理和缩容计算。临近版本上限时先用 `required_writes` 核算逐件入库和腾格次数，必要时在副本上调用实际整理，再核对剩余操作和交付空间。整理只消耗格位版本。
 - **P2.3**　删除按型号发放、穿脱和提示的专用入口。营地按操作与定义编号定位，显示实际用料、库存、缺口和容量。两款背包共用扩容外观。营地和直接操作分别提示空间不足、工单交付受阻、版本耗尽或状态过期。[联机用例](../Source/GalaxyHavenClient/Private/Tests/JourneyNetworkTest.cpp)在剩一个空格时卸下大背包，随后填满再换小背包，两次均验证拒绝后格位、实例、数量和版本保持原样。整理后再换回和卸下。
 
 Linux 离线验证通过 GameTools 108 项、GalaxyHaven 独立 C++ 5 项。模拟 UE 容器与会话回调运行实际规则，覆盖双背包制作与缩容、合堆交付及调价重置。另将正式材料增至 16 种、删除可选商品 1005 和工单 2008、把正式背包改为扩容四格，并加入 65 个新报价键。[独立物品样例](../Tests/GameData/ItemVariant/)仍能单独加载。当前缺少 UE 5.9 编辑器与 Linux v26 SDK，引擎编译、数据表复核及一服双端实测尚未完成。
@@ -368,7 +368,7 @@ GameTools 通过 111 项单测、34 项示例和 27 项独立验证。游戏通�
 
 ### P6 日常回归
 
-**P6.1**　运行 `python3 -B Tests/check_layout.py`。检查 UE 模块声明、构建依赖、实际 include、导出宏、动态加载与 `/Script/` 引用。Client 和 Server 只通过 Gameplay 共享玩法，只有 Gameplay 接入 GameTools。工程内依赖均为私有，公开头不得包含私有头或转引私有依赖。按 `GAMETOOLS_ROOT` 或依赖目录检查规则库的公开头，仅允许 C++20 标准头和本模块公开头，按类型命名约定拦截引擎和游戏类型。静态检查与负例能在无 UE 环境运行，宏展开与链接仍由构建验证。
+**P6.1**　运行 `python3 -B Tests/check_layout.py`。检查 UE 模块声明、构建依赖、实际 include、导出宏、动态加载与 `/Script/` 引用。Client、Server 和 Editor 只通过 Gameplay 共享玩法，Gameplay 不引用这三端，只有 Gameplay 接入 GameTools。工程内依赖均为私有，公开头不得包含私有头或转引私有依赖。按 `GAMETOOLS_ROOT` 或依赖目录检查规则库的公开头，仅允许 C++20 标准头和本模块公开头，按类型命名约定拦截引擎和游戏类型。静态检查与负例能在无 UE 环境运行，宏展开与链接仍由构建验证。
 
 **P6.2**　沿用现有测试表和正式登陆目录。新增变体时，在下表记录触及的玩法和保留改动的理由。先运行 `python3 -B Tests/test_extension_examples.py` 和 `python3 -B Tests/test_item_definitions.py`，再运行 `python3 -B Tests/verify_journey.py --suite extensions`。可用 `--level 0` 先测规则库，`--level 1` 仅跑专服检查，`--plan` 只列调度。按 `--changed-since` 筛选时，学习、制作与采集场景中的交易覆盖 Economy，星球分区覆盖 Math。
 
