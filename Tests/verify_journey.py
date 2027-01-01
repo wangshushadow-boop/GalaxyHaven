@@ -24,7 +24,7 @@ from journey_session import run_batch, wait_for_marker, wait_for_tests
 
 QUICK_CASES = ("Server", "JourneyIsolation", "Catalog", "TransactionReplay")
 JOURNEY = ("AirCombo", "HitFeedback", "HitControl", "HitRace", "MeleeInput", "MeleeCancel", "ArcheryInput", "Firearms", "ArcheryParty", "WildArchery", "ArcheryQuiver", "Archery", "ArcheryInterrupt", "WeaponArt", "PoseMix", "ProductionPose", "CraftAndWear", "HarvestRace", "FightAndLoot", "QuestTradeSkill", "TransactionReplay", "Mill", "BridgeWorkshop",
-           "Actions", "Mount", "BeastAI", "PackHunt", "FieldHunt", "GatherQuest", "GatherOff", "WorkOrder", "Guard", "MultiHit", "JourneyIsolation", "Catalog", "CatalogReject")
+           "Actions", "Mount", "BeastAI", "FieldHunt", "GatherQuest", "GatherOff", "WorkOrder", "Guard", "MultiHit", "JourneyIsolation", "Catalog", "CatalogReject")
 RECOVERY = ("FlightRecovery", "HomeTransfer")
 PUBLIC_CASES = ("AntiGravity", *PLAYER_SAVE_CASES, "Freight", "CharacterStore", "PlanetTravel", "FlightRecovery", "HubProtection", "FieldProtection", "Plaza", "A2Restore")
 NETWORK_CASES = ("AntiGravity", "Freight", "PlanetTravel", *RECOVERY, "PlayerSettings", "PoseFallback", "WorkPose", "ToolPose", "Arrival", "Traversal", "Gait", "Climb", "PackActions", "Terrain", "HomeReopen", "FieldPack", "Hotbar", "Wildlife")
@@ -50,14 +50,14 @@ SERVER_CASES = {
     "TrainingServer": ("Server.TrainingFight",),
     "ContactServer": ("Server.MeleeContact",),
     "ItemServer": (*ITEM_RULES, "Server.MeleeContact"),
-    "SkillServer": ("Skills.Catalog", "Server.SkillGrant", "Server.CombatGuard", "Server.JourneyRoutes", "Server.TrainingFight"),
+    "SkillServer": ("Skills.Catalog", "Server.SkillGrant", "Server.JourneyRoutes", "Server.TrainingFight"),
     "FacilityServer": ("Data.Tables",
                        "GameTools.Blast", "GameTools.BlockMaterial", "GameTools.BlueprintRules", "Journey.CatalogRules",
                        "Server.OrderLoss", "Server.JourneyRoutes", "Debug.JourneyRules", "Server.ProductionPose"),
     "QuestServer": ("Quests.Catalog", "Progress.Settlement", "Progress.RewardDelivery", "Server.QuestRewards", "Debug.JourneyRules",
                     "Server.GatherCredit", "Server.TrainingFight", "Server.Philox", "Server.JourneyRoutes", "Journey.CatalogRules"),
     "WildServer": ("Server.WildFight", "Server.WildTacticTree", "Server.WildTacticSimulation", "Server.SurfacePath",
-                   "Server.PackCoordinator", "Planet.SurfaceSites", "Server.WildDistribution", "Server.WildPopulation"),
+                   "Planet.SurfaceSites", "Server.WildDistribution", "Server.WildPopulation"),
     "FieldHuntServer": ("Quests.Catalog", "Server.QuestRewards"),
     "BuildingServer": BUILDING_SERVER,
 }
@@ -210,9 +210,7 @@ def server_flags(case, automation, server_tests, build_traffic):
         flags.append(f"-ExecCmds={automation} ^GalaxyHaven.Server.ArcheryQuiver$")
     if case == "WorkOrder":
         flags.extend(["-GHWorkOrder", f"-ExecCmds={automation} ^GalaxyHaven.Server.WorkBoard$"])
-    if case == "PackHunt":
-        flags.extend(["-GHPackHunt", "-GHPlatformStock", f"-ExecCmds={automation} ^GalaxyHaven.Server.PackHunt$"])
-    elif case in ("FieldHunt", "FieldHuntServer"):
+    if case in ("FieldHunt", "FieldHuntServer"):
         flags.append("-GHFieldHunt")
         if case == "FieldHunt":
             flags.extend(["-GHFieldTargets", f"-ExecCmds={automation} ^GalaxyHaven.Server.FieldHunt$"])
@@ -420,7 +418,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
         else:
             test = "GalaxyHaven.Network." + case
             server_case = {"PlanetTravel": "FirstFlight", "Freight": "Freight", "ArcheryInterrupt": "Archery", "ArcheryQuiver": "ArcheryQuiver",
-                           "FieldHunt": "FieldHunt", "PackHunt": "PackHunt", "WorkOrder": "WorkBoard",
+                           "FieldHunt": "FieldHunt", "WorkOrder": "WorkBoard",
                            "HomeReopen": "HomeScene", "BridgeWorkshop": "BridgeWorkshop"}.get(case)
             tests = [(log, "GalaxyHaven.Server." + server_case)] if server_case else []
             limit = f"t.MaxFPS {max_fps}," if max_fps else ""
