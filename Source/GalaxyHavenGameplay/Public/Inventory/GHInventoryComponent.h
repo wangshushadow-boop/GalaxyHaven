@@ -263,6 +263,21 @@ public:
     bool CommitConstruction(FGHStockPayment&& Payment, const FGHActorIntent& Builder);
     bool ApplyMaterials(const GH::Inventory::FAmounts& Amounts, int32 ExpectedRevision, FText& Error,
         GH::Inventory::EGrant Grant = GH::Inventory::EGrant::Materials);
+    int32 TransferBatch(uint8 Item) const;
+    int32 ChestMovePreview(uint8 Item, bool bToChest) const;
+    GH::Inventory::EChange ApplyChestMove(FGHInventorySnapshot& Stock, uint8 Item, bool bToChest, int32 Amount, int32 Expected) const;
+    DECLARE_DELEGATE_SixParams(FDropAuthority, UGHInventoryComponent&, const FGHActorIntent&, int32, int32, int32, bool);
+    DECLARE_DELEGATE_SixParams(FDropStockAuthority, UGHInventoryComponent&, const FGHActorIntent&, uint8, EGHShape, int32, int32);
+    DECLARE_DELEGATE_FourParams(FChestAuthority, UGHInventoryComponent&, const FGHActorIntent&, int32, int32);
+    DECLARE_DELEGATE_SixParams(FMoveAuthority, UGHInventoryComponent&, const FGHActorIntent&, int32, int32, int32, int32);
+    DECLARE_DELEGATE_TwoParams(FSortAuthority, UGHInventoryComponent&, int32);
+    DECLARE_DELEGATE_SixParams(FTransferAuthority, UGHInventoryComponent&, const FGHActorIntent&, uint8, bool, int32, int32);
+    static FDropAuthority DropAuthority;
+    static FDropStockAuthority DropStockAuthority;
+    static FChestAuthority ChestAuthority;
+    static FMoveAuthority MoveAuthority;
+    static FSortAuthority SortAuthority;
+    static FTransferAuthority TransferAuthority;
 
 protected:
     virtual void BeginPlay() override;
@@ -278,6 +293,7 @@ private:
     void PublishLayout();
     friend struct FGHInventoryPlacement;
     friend class FGHFlightRecoveryTest;
+    friend class FGHInventoryAuthority;
     EGHResult BuildChest(const FGHActorIntent& Intent, int32 ExpectedRevision, int32 ExpectedWoodCost);
 
     UPROPERTY(Replicated) FGHAmmunition Ammo;

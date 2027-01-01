@@ -42,7 +42,7 @@ struct FGHPlayerSlot
     FText Load(uint32 Seed, int32 Id, const FString& Entry);
     void Restore(FGHCharacterRecord&& Record);
     GALAXYHAVENGAMEPLAY_API bool RestoreHome(UWorld& World, const FString& Planet);
-    void FinishRecovery(const FString& Id, UGHPlayerSession& Session, FGHCharacterRecord&& Saved);
+    GALAXYHAVENGAMEPLAY_API void FinishRecovery(const FString& Id, UGHPlayerSession& Session, FGHCharacterRecord&& Saved);
     GALAXYHAVENGAMEPLAY_API FGHCharacterRecord Capture(const UGHPlayerSession& Session, const FGHInventorySnapshot& Bag,
         const FGHAmmunition& Ammo, const FGHJournal& Journal) const;
     struct FAdmission

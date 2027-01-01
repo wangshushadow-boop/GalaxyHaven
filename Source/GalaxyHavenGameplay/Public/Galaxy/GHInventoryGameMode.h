@@ -38,10 +38,10 @@ private:
     friend class UGHHomeComponent;
     friend class UGHCommerceComponent;
     friend class UGHCoopComponent;
-    UFUNCTION(Server, Reliable)
-    void ServerIdentify(const FString& Ticket, int32 ItemsVersion);
-    void Disconnect();
-    void AfterSimulation(UWorld* World, ELevelTick TickType, float Delta);
+    friend class FGHHomeAuthority;
+    friend class FGHCommerceAuthority;
+    friend class FGHCoopAuthority;
+    friend class FGHPortAuthority;
     void MarkCharacterSaved(const FGHInventorySnapshot& Bag, const FGHJournal& Journal);
     void PublishSettlement(FGHCharacterRecord&& Saved);
     void PublishSettlement(FGHInventorySnapshot&& Bag, const FGHJournal& Journal);
@@ -49,6 +49,10 @@ private:
     const AGHPlanetCharacter* ResolveOperator(const FGHActorIntent& Actor) const;
     bool AtService(const FGHActorIntent& Actor) const;
     bool CanCommitService(const FGHActorIntent& Actor, FGHAssetVersion Expected) const;
+    UFUNCTION(Server, Reliable)
+    void ServerIdentify(const FString& Ticket, int32 ItemsVersion);
+    void Disconnect();
+    void AfterSimulation(UWorld* World, ELevelTick TickType, float Delta);
     FGHAssetVersion SavedAssets;
     FGHAmmunition SavedAmmo;
     double NextClockSave = 0., NextHomeCheck = 0.;

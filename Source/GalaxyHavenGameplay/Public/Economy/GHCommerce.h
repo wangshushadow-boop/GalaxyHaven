@@ -112,10 +112,13 @@ public:
     FText Feedback;
     int32 Revision = 0;
     bool IsWaiting() const { return Pending.IsWaiting(GetOwner()); }
+    DECLARE_DELEGATE_ThreeParams(FAuthority, UGHCommerceComponent&, const FGHActorIntent&, const FGHCommerceRequest&);
+    static FAuthority Authority;
 
 private:
     friend class FGHFarmAuthorityTest;
     friend class FGHShipPilotTest;
+    friend class FGHCommerceAuthority;
     FGHPendingRequest Pending;
     double ClockOffset = 0.;
     UFUNCTION(Server, Reliable)

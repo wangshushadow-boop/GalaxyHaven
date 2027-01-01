@@ -48,14 +48,16 @@ public:
     void Request(const FGHActorIntent& Actor, const FString& Id, EGHHomeAction Action, const FString& TemplateId);
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
     void Refresh();
+    DECLARE_DELEGATE_EightParams(FAuthority, UGHHomeComponent&, const FGHActorIntent&, uint32, const FString&,
+        EGHHomeAction, const FString&, int64, int32);
+    static FAuthority Authority;
 private:
     friend class FGHFarmAuthorityTest;
+    friend class FGHHomeAuthority;
     FGHPendingRequest Pending;
     FText Feedback;
     UFUNCTION()
     void OnRep_Homes() { OnHomesChanged.Broadcast(); }
-    void Resolve(const FGHActorIntent& Actor, uint32 Binding, const FString& Id, EGHHomeAction Action,
-        const FString& TemplateId, int64 Revision, int32 Journal);
     UFUNCTION(Server, Reliable)
     void ServerRequest(const FGHActorIntent& Actor, const FString& Id, EGHHomeAction Action,
         const FString& TemplateId, int64 Revision, int32 Journal);

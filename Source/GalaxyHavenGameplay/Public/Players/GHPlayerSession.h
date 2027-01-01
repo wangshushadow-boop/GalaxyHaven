@@ -24,14 +24,14 @@ struct GALAXYHAVENGAMEPLAY_API FGHJournal
 {
     GENERATED_BODY()
     UPROPERTY() int32 Revision = 1;
-    bool CanAdvance(TOptional<EGHAction> Action = {}, const FGHQuestLog* NextQuest = nullptr) const;
+    GALAXYHAVENGAMEPLAY_API bool CanAdvance(TOptional<EGHAction> Action = {}, const FGHQuestLog* NextQuest = nullptr) const;
     // 只替换本次试算的工位或委托。工单材料视图只在同步试算期间有效。
     FGHInventoryReservation PendingGrants(const FGHWorkplace* Candidate = nullptr, const FGHQuestLog* NextQuest = nullptr) const;
     // 结算只试算背包与余额。必须用在线日志复核异地工单，存档快照已拆出这些预留。
-    EGHResult PlanSettlement(FGHInventorySnapshot& Bag, int64 Coins, const GH::Inventory::FAmounts& Materials,
+    GALAXYHAVENGAMEPLAY_API EGHResult PlanSettlement(FGHInventorySnapshot& Bag, int64 Coins, const GH::Inventory::FAmounts& Materials,
         int64& Balance) const;
     // 只在专服记录这些数据最后变更时的日志版本。客户端仍只提交自己读到的 Revision。
-    void SettleBalance(int64 Balance, int64 ElapsedMs);
+    GALAXYHAVENGAMEPLAY_API void SettleBalance(int64 Balance, int64 ElapsedMs);
     UPROPERTY(NotReplicated) int32 WalletChanged = 1;
     UPROPERTY(NotReplicated) int32 QuestChanged = 1;
     UPROPERTY(NotReplicated) int32 LootChanged = 1;
@@ -68,7 +68,7 @@ public:
     bool IsBound() const { return bBound; }
     // 同一组件重新承接角色时，离开前的异步作业和回执不再有效。
     uint32 BindingId() const { return bBound ? Binding : 0; }
-    int64 PlayedMs() const;
+    GALAXYHAVENGAMEPLAY_API int64 PlayedMs() const;
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
     const FGHJournal& State() const { return Journal; }
@@ -82,7 +82,7 @@ public:
     void CommitWallet(const FGHWallet& Wallet);
     void PublishSettlement(const FGHJournal& Saved);
     void PublishRewards(FGHCharacterRecord& Saved);
-    FString TendFarm(UGHInventoryComponent& Inventory, EGHFarmAction Action);
+    GALAXYHAVENGAMEPLAY_API FString TendFarm(UGHInventoryComponent& Inventory, EGHFarmAction Action);
     void FarmSaved() { PendingFarmEvents.Reset(); }
     void CommitLearning(FGHSkillBook&& Skills, const FGHWallet& Wallet);
     void CommitQuest(FGHQuestLog&& Quest, const FGHWallet& Wallet);

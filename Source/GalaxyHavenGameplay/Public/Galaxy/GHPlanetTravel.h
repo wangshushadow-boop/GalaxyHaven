@@ -16,7 +16,11 @@ public:
     void Port(EGHPortAction Action, const FString& Target, int32 Material = INDEX_NONE, int32 Quantity = 0);
     bool IsBoarding() const { return Pending.IsWaiting(GetOwner()); }
     FText Status() const;
+    DECLARE_DELEGATE_EightParams(FPortAuthority, UGHPlanetTravel&, const FGHActorIntent&, EGHPortAction, const FString&,
+        int32, int32, FGHAssetVersion, int64);
+    static FPortAuthority PortAuthority;
 private:
+    friend class FGHPortAuthority;
     friend class FGHFarmAuthorityTest;
     friend class FGHFlightRecoveryTest;
     friend class FGHShipPilotTest;
@@ -33,8 +37,6 @@ private:
     bool AtPort(const FGHActorIntent& Intent, bool bRequireGround) const;
     void ScheduleDeparture(const FGHActorIntent& Intent, const FString& Planet, const FGHFlightPlan& Plan, int32 Seconds);
     void Depart(const FGHActorIntent& Intent, const FString& Planet, const FGHFlightPlan& Plan, bool bReady);
-    void ResolvePort(const FGHActorIntent& Intent, EGHPortAction Action, const FString& Target, int32 Material, int32 Quantity,
-        FGHAssetVersion Assets, int64 Deed);
     FText Feedback;
     double ReadyAt = 0.;
     // 旧控制期的候船不阻塞新请求，延迟回调也只能结束自己的等待。

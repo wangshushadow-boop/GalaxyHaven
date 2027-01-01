@@ -16,7 +16,15 @@
 #include "Players/GHCharacterStore.h"
 #include "Players/GHBootClock.h"
 #include "Economy/GHCommerce.h"
+#include "Economy/GHCommerceAuthority.h"
 #include "Coop/GHCoopComponent.h"
+#include "Coop/GHCoopAuthority.h"
+#include "Home/GHHome.h"
+#include "Home/GHHomeAuthority.h"
+#include "Galaxy/GHPlanetTravel.h"
+#include "Galaxy/GHPortAuthority.h"
+#include "Inventory/GHInventoryComponent.h"
+#include "Inventory/GHInventoryAuthority.h"
 #include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
 #include "Journey/GHJourneyService.h"
@@ -67,6 +75,16 @@ public:
         UGHTerrainToolComponent::TestBrush.BindStatic(&FGHTerrainAuthority::EditTerrain);
 #endif
         UGHJourney::Authority.BindStatic(&FGHJourneyService::Submit);
+        UGHHomeComponent::Authority.BindStatic(&FGHHomeAuthority::Submit);
+        UGHCommerceComponent::Authority.BindStatic(&FGHCommerceAuthority::Submit);
+        UGHCoopComponent::Authority.BindStatic(&FGHCoopAuthority::Submit);
+        UGHPlanetTravel::PortAuthority.BindStatic(&FGHPortAuthority::Submit);
+        UGHInventoryComponent::DropAuthority.BindStatic(&FGHInventoryAuthority::Drop);
+        UGHInventoryComponent::DropStockAuthority.BindStatic(&FGHInventoryAuthority::DropStock);
+        UGHInventoryComponent::ChestAuthority.BindStatic(&FGHInventoryAuthority::BuildChest);
+        UGHInventoryComponent::MoveAuthority.BindStatic(&FGHInventoryAuthority::Move);
+        UGHInventoryComponent::SortAuthority.BindStatic(&FGHInventoryAuthority::Sort);
+        UGHInventoryComponent::TransferAuthority.BindStatic(&FGHInventoryAuthority::Transfer);
         DefeatHandle = AGHTrainingBeast::Defeated.AddStatic(&FGHQuestRewards::Defeated);
         FGHRewardQueue::Resume.BindStatic(&FGHQuestRewards::Retry);
     }
@@ -105,6 +123,16 @@ public:
         UGHTerrainToolComponent::TestBrush.Unbind();
 #endif
         UGHJourney::Authority.Unbind();
+        UGHHomeComponent::Authority.Unbind();
+        UGHCommerceComponent::Authority.Unbind();
+        UGHCoopComponent::Authority.Unbind();
+        UGHPlanetTravel::PortAuthority.Unbind();
+        UGHInventoryComponent::DropAuthority.Unbind();
+        UGHInventoryComponent::DropStockAuthority.Unbind();
+        UGHInventoryComponent::ChestAuthority.Unbind();
+        UGHInventoryComponent::MoveAuthority.Unbind();
+        UGHInventoryComponent::SortAuthority.Unbind();
+        UGHInventoryComponent::TransferAuthority.Unbind();
         AGHTrainingBeast::Defeated.Remove(DefeatHandle);
         FGHRewardQueue::Resume.Unbind();
     }

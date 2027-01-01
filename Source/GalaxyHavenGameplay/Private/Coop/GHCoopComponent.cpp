@@ -8,54 +8,6 @@
 
 namespace GH::Coop
 {
-    static const FGHPlayerSlot* Identify(const FGHGalaxyHost& Host, const AGHInventoryPlayerController& PC, FContext& C)
-    {
-        const auto* Game = PC.GetWorld()->GetGameState<AGHGalaxyGameState>();
-        const auto* Slot = Host.ActiveSlot(PC, Game);
-        if (!Slot) return nullptr;
-        const int32 Id = PC.AuthenticatedSlot();
-        const auto& Names = Host.Homes.Names;
-        C.Me = Names[Id];
-        if (Names.Num() == 2) C.Peer = Names[1 - Id];
-        C.Planet = Slot->Current;
-        C.bHub = Game->Planet().Role() == EGHPlanetRole::Hub;
-        C.bFrontier = C.bHub && Game->GetChart().HasFrontier();
-        C.bResource = Game->Planet().Role() == EGHPlanetRole::Resource;
-        return C.bHub || C.bResource ? Slot : nullptr;
-    }
-
-    static FString Apply(EGHCoopTopic Topic, FGHCoopState& S, const FContext& C, FEffect& Effect)
-    {
-        switch (Topic)
-        {
-        case EGHCoopTopic::Expedition: return ApplyExpedition(S.Expedition, C, Effect);
-        case EGHCoopTopic::Guild: return ApplyGuild(S.Guild, C, Effect);
-        case EGHCoopTopic::Frontier: return ApplyFrontier(S.Frontier, C, Effect);
-        default: return TEXT("未知协作请求。");
-        }
-    }
-
-    static FGHCoopState SnapshotFor(EGHCoopTopic Topic, const FGHCoopState& Live, const FContext& C)
-    {
-        FGHCoopState Snapshot;
-        Snapshot.Revision = Live.PublicRevision(Topic);
-        switch (Topic)
-        {
-        case EGHCoopTopic::Expedition:
-            Snapshot.Expedition = Live.Expedition;
-            FilterExpedition(Snapshot.Expedition, C.Me);
-            break;
-        case EGHCoopTopic::Guild:
-            Snapshot.Guild = GuildView(Live.Guild, C.Me, C.Peer);
-            break;
-        case EGHCoopTopic::Frontier:
-            Snapshot.Frontier = Live.Frontier;
-            FilterFrontier(Snapshot.Frontier, C.Me);
-            break;
-        }
-        return Snapshot;
-    }
-
     static const AGHInventoryPlayerController* RescueController(const FGHCombatSource& Player)
     {
         const auto* Pawn = Player.Recipient();
@@ -134,62 +86,12 @@ void UGHCoopComponent::ClientResult_Implementation(const FGHActorIntent& Actor, 
     ++Serial;
 }
 
+UGHCoopComponent::FAuthority UGHCoopComponent::Authority;
+
 void UGHCoopComponent::ServerRequest_Implementation(const FGHActorIntent& Actor, const FGHCoopIntent& Intent)
 {
-    using namespace GH::Coop;
-    auto* PC = Cast<AGHInventoryPlayerController>(GetOwner());
-    if (!PC || GetNetMode() != NM_DedicatedServer) return;
-    const auto Topic = Intent.Topic;
-    FContext C;
-    auto* Host = FGHGalaxyHost::For(*GetWorld());
-    const auto* Slot = Host ? Identify(*Host, *PC, C) : nullptr;
-    if (!Slot || !PC->AtService(Actor))
-        return ClientResult(Actor, Topic, {}, {}, {}, 0, INVTEXT("请在主星或资源星服务站重新连接。"));
-
-    const auto& Log = PC->Session->State();
-    C.bShip = Log.Ship.bOwned;
-    auto* Live = Synchronize(*Host, Topic, C);
-    const int32 Id = PC->AuthenticatedSlot();
-    if (!Live) return ClientResult(Actor, Topic, {}, {}, {}, 0, INVTEXT("协作进度暂时无法读取或保存，请稍后刷新。"));
-    auto Reply = [&](const FText& Message)
-    {
-        auto Snapshot = SnapshotFor(Topic, *Live, C);
-        if (Topic == EGHCoopTopic::Guild && Snapshot.Guild.Find(C.Me))
-        {
-            const int32 Page = !Intent.Action && Intent.Revision == Live->Revision ? Intent.Quantity : 0;
-            if (!ReadGuildLedger.IsBound() || !ReadGuildLedger.Execute(Host->Seed, Id, Page, Snapshot.Guild))
-                return ClientResult(Actor, Topic, Snapshot, C.Me, C.Peer, C.Now,
-                    FText::Format(INVTEXT("{0} 公会账目读取失败，请刷新。"), Message));
-        }
-        ClientResult(Actor, Topic, Snapshot, C.Me, C.Peer, C.Now, Message);
-    };
-
-    if (!Intent.Action) return Reply(FText::GetEmpty());
-    if (Intent.Action == uint8(EExpedition::Defeat) || Intent.Revision != Live->PublicRevision(Topic) ||
-        !PC->CanCommitService(Actor, Intent.Assets))
-        return Reply(INVTEXT("状态已变化或当前无法交互，请核对后重试。"));
-
-    auto Next = *Live;
-    C.Action = Intent.Action;
-    C.Material = Intent.Material;
-    C.Quantity = Intent.Quantity;
-    FEffect Effect;
-    if (const auto Error = Apply(Topic, Next, C, Effect); !Error.IsEmpty()) return Reply(FText::FromString(Error));
-
-    TOptional<FGHCharacterRecord> Assets;
-    if (Effect.ChangesAssets())
-    {
-        const auto& Inventory = *PC->Inventory;
-        auto& Record = Assets.Emplace(Slot->Capture(*PC->Session, Inventory.GetSnapshot(), Inventory.Ammunition(), Log));
-        int64 Balance = 0;
-        const auto Result = Log.CanAdvance() ?
-            Log.PlanSettlement(Record.Bag, Effect.Coins, Effect.Materials, Balance) : EGHResult::JournalLimit;
-        if (Result == EGHResult::JournalLimit || Result == EGHResult::Funds) return Reply(INVTEXT("余额不足或超过上限。"));
-        if (Result != EGHResult::Success) return Reply(INVTEXT("请检查材料、背包容量和交付预留。"));
-        Record.Journal.SettleBalance(Balance, Record.Journal.Wallet.PlayedMs);
-    }
-    if (!Commit(*Host, Topic, *Live, Next, Id, C, Effect, Assets ? &Assets.GetValue() : nullptr))
-        return Reply(INVTEXT("保存失败，未结算，请重试。"));
-    if (Assets) PC->PublishSettlement(MoveTemp(*Assets));
-    Reply(INVTEXT("操作已完成。"));
+    if (GetNetMode() != NM_DedicatedServer) return;
+    if (!Authority.IsBound())
+        return ClientResult(Actor, Intent.Topic, {}, {}, {}, 0, INVTEXT("协作服务未就绪。"));
+    Authority.Execute(*this, Actor, Intent);
 }

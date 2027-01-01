@@ -122,7 +122,9 @@ static bool PlaceParcel(FGHInventoryPlacement& Plan, AGHPlanetCharacter& Pawn, c
 
 void UGHInventoryComponent::ServerDrop_Implementation(const FGHActorIntent& Intent, int32 Index, int32 Count, int32 LayoutVersion, bool bDiscard)
 {
-    if (Snapshot.Revision) ClientDropResult(Intent, EGHDropSource::Bag, TryDrop(Intent, Index, Count, LayoutVersion, bDiscard));
+    if (GetNetMode() != NM_DedicatedServer) return;
+    if (!DropAuthority.IsBound()) return ClientDropResult(Intent, EGHDropSource::Bag, false);
+    DropAuthority.Execute(*this, Intent, Index, Count, LayoutVersion, bDiscard);
 }
 
 bool UGHInventoryComponent::TryDrop(const FGHActorIntent& Intent, int32 Index, int32 Count, int32 LayoutVersion, bool bDiscard)
@@ -160,7 +162,9 @@ bool UGHInventoryComponent::TryDrop(const FGHActorIntent& Intent, int32 Index, i
 
 void UGHInventoryComponent::ServerDropStock_Implementation(const FGHActorIntent& Intent, uint8 Material, EGHShape Shape, int32 Count, int32 ExpectedRevision)
 {
-    if (Snapshot.Revision) ClientDropResult(Intent, EGHDropSource::Stock, TryDropStock(Intent, Material, Shape, Count, ExpectedRevision));
+    if (GetNetMode() != NM_DedicatedServer) return;
+    if (!DropStockAuthority.IsBound()) return ClientDropResult(Intent, EGHDropSource::Stock, false);
+    DropStockAuthority.Execute(*this, Intent, Material, Shape, Count, ExpectedRevision);
 }
 
 bool UGHInventoryComponent::TryDropStock(const FGHActorIntent& Intent, uint8 Material, EGHShape Shape, int32 Count, int32 ExpectedRevision)

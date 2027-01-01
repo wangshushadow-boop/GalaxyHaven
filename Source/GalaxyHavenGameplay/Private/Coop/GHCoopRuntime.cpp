@@ -1,5 +1,7 @@
 #include "Coop/GHCoopRuntime.h"
+#include "Galaxy/GHGalaxyGameState.h"
 #include "Galaxy/GHGalaxyHost.h"
+#include "Galaxy/GHInventoryGameMode.h"
 
 void FGHCoopState::StartClock(const GH::Time::FBootClock& Clock, int64 Utc)
 {
@@ -132,6 +134,54 @@ namespace GH::Coop
         if (Live && Topic == EGHCoopTopic::Expedition && !FlushRescue(Host, *Live, C.Now)) return nullptr;
         return Live;
     }
+}
+
+const FGHPlayerSlot* GH::Coop::Identify(const FGHGalaxyHost& Host, const AGHInventoryPlayerController& PC, FContext& C)
+{
+    const auto* Game = PC.GetWorld()->GetGameState<AGHGalaxyGameState>();
+    const auto* Slot = Host.ActiveSlot(PC, Game);
+    if (!Slot) return nullptr;
+    const int32 Id = PC.AuthenticatedSlot();
+    const auto& Names = Host.Homes.Names;
+    C.Me = Names[Id];
+    if (Names.Num() == 2) C.Peer = Names[1 - Id];
+    C.Planet = Slot->Current;
+    C.bHub = Game->Planet().Role() == EGHPlanetRole::Hub;
+    C.bFrontier = C.bHub && Game->GetChart().HasFrontier();
+    C.bResource = Game->Planet().Role() == EGHPlanetRole::Resource;
+    return C.bHub || C.bResource ? Slot : nullptr;
+}
+
+FString GH::Coop::Apply(EGHCoopTopic Topic, FGHCoopState& S, const FContext& C, FEffect& Effect)
+{
+    switch (Topic)
+    {
+    case EGHCoopTopic::Expedition: return ApplyExpedition(S.Expedition, C, Effect);
+    case EGHCoopTopic::Guild: return ApplyGuild(S.Guild, C, Effect);
+    case EGHCoopTopic::Frontier: return ApplyFrontier(S.Frontier, C, Effect);
+    default: return TEXT("未知协作请求。");
+    }
+}
+
+FGHCoopState GH::Coop::SnapshotFor(EGHCoopTopic Topic, const FGHCoopState& Live, const FContext& C)
+{
+    FGHCoopState Snapshot;
+    Snapshot.Revision = Live.PublicRevision(Topic);
+    switch (Topic)
+    {
+    case EGHCoopTopic::Expedition:
+        Snapshot.Expedition = Live.Expedition;
+        FilterExpedition(Snapshot.Expedition, C.Me);
+        break;
+    case EGHCoopTopic::Guild:
+        Snapshot.Guild = GuildView(Live.Guild, C.Me, C.Peer);
+        break;
+    case EGHCoopTopic::Frontier:
+        Snapshot.Frontier = Live.Frontier;
+        FilterFrontier(Snapshot.Frontier, C.Me);
+        break;
+    }
+    return Snapshot;
 }
 
 void FGHGalaxyHost::AdvanceCoop()

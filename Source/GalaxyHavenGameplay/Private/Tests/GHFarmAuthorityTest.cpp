@@ -133,7 +133,7 @@ bool FGHFarmAuthorityTest::RunTest(const FString&)
                         if (!TestNotNull(TEXT("当前角色仍在线"), Walker)) return false;
                         const auto Rent = [&](const FGHActorIntent& Who, uint32 Binding)
                         {
-                            Home->Resolve(Who, Binding, HomeId, EGHHomeAction::Rent, TEXT("Home"), Run->Deed, Run->Journal);
+                            UGHHomeComponent::Authority.Execute(*Home, Who, Binding, HomeId, EGHHomeAction::Rent, TEXT("Home"), Run->Deed, Run->Journal);
                         };
                         const uint32 Binding = Session->BindingId();
                         auto OldLife = Current, Missing = Current;
@@ -181,7 +181,7 @@ bool FGHFarmAuthorityTest::RunTest(const FString&)
             }
             if (!Site->bOwner || !Site->bCanVisit) return false;
             // 退租不会开星或扣款，仍须拒绝开星时失效的操作者，哪怕报价已更新。
-            Home->Resolve(Home->Pending.Actor, Session->BindingId(), HomeId, EGHHomeAction::Release,
+            UGHHomeComponent::Authority.Execute(*Home, Home->Pending.Actor, Session->BindingId(), HomeId, EGHHomeAction::Release,
                 FString(), Site->Revision, Log.Revision);
             Site = Home->Find(HomeId);
             if (!TestTrue(TEXT("新接管只签约一次，旧角色不能退租"), Site && Site->bCanVisit &&

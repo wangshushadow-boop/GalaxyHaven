@@ -12,7 +12,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHPlanetAssets
     UPROPERTY() TArray<int32> Chest;
     UPROPERTY() TArray<FGHWorkplace> Places;
     UPROPERTY() FGHFarmState Farm;
-    static FString Manifest(const TArray<int32>& Stock, TConstArrayView<FGHWorkplace> Work,
+    GALAXYHAVENGAMEPLAY_API static FString Manifest(const TArray<int32>& Stock, TConstArrayView<FGHWorkplace> Work,
         const FGHFarmState& SiteFarm = {}, int64 Until = 0);
 };
 
@@ -34,7 +34,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHCharacterRecord
 
     bool Valid() const;
     bool RecoverRetired(uint32 Seed, int32 Slot, const FString& Entry);
-    bool RecoverHome(const FString& Id, int64 Until, int64 RecoveredAt);
+    GALAXYHAVENGAMEPLAY_API bool RecoverHome(const FString& Id, int64 Until, int64 RecoveredAt);
     DECLARE_DELEGATE_RetVal_ThreeParams(bool, FRead, uint32, int32, FGHCharacterRecord&);
     DECLARE_DELEGATE_RetVal_ThreeParams(bool, FWrite, uint32, int32, FGHCharacterRecord);
     static FRead Read;

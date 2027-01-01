@@ -386,23 +386,38 @@ void UGHInventoryComponent::EndPlay(const EEndPlayReason::Type Reason)
     Super::EndPlay(Reason);
 }
 
+UGHInventoryComponent::FDropAuthority UGHInventoryComponent::DropAuthority;
+UGHInventoryComponent::FDropStockAuthority UGHInventoryComponent::DropStockAuthority;
+UGHInventoryComponent::FChestAuthority UGHInventoryComponent::ChestAuthority;
+UGHInventoryComponent::FMoveAuthority UGHInventoryComponent::MoveAuthority;
+UGHInventoryComponent::FSortAuthority UGHInventoryComponent::SortAuthority;
+UGHInventoryComponent::FTransferAuthority UGHInventoryComponent::TransferAuthority;
+
+int32 UGHInventoryComponent::TransferBatch(uint8 Item) const
+{
+    return GH::Inventory::TransferLimit(GetWorld(), Item);
+}
+
+int32 UGHInventoryComponent::ChestMovePreview(uint8 Item, bool bToChest) const
+{
+    const auto Totals = Snapshot.Layout.Materials();
+    if (!Totals || !Snapshot.Chest.IsValidIndex(Item)) return 0;
+    const int32 Held = (*Totals)[Item], Stored = Snapshot.Chest[Item];
+    return GH::Inventory::Preview(bToChest ? Held : Stored, bToChest ? Stored : Held, Snapshot.Limit(Item), TransferBatch(Item));
+}
+
+GH::Inventory::EChange UGHInventoryComponent::ApplyChestMove(FGHInventorySnapshot& Stock, uint8 Item, bool bToChest,
+    int32 Amount, int32 Expected) const
+{
+    const auto Totals = Snapshot.Layout.Materials();
+    return Totals ? ApplyTransfer(Stock, *Totals, Item, bToChest, Amount, Expected) : GH::Inventory::EChange::Stale;
+}
+
 void UGHInventoryComponent::ServerMove_Implementation(const FGHActorIntent& Intent, int32 From, int32 To, int32 Amount, int32 LayoutVersion)
 {
-    // 普通移堆只依赖背包。触及穿戴槽的操作还须属于发起时的角色。
-    const bool bWear = GH::Pack::IsWearSlot(From) || GH::Pack::IsWearSlot(To);
-    if (bWear)
-    {
-        const auto* Pawn = InteractionPawn(Intent, EGHHomeRight::Visit);
-        if (!Pawn || !Pawn->Hands().CanChangeWearables())
-            return ClientMoveRejected(Intent, EGHResult::Blocked);
-    }
-    const auto Result = GH::Inventory::InventoryResult(ChangeInventory([&]
-    {
-        if (bWear && !Intent.Resolve(GetOwner())) return GH::Inventory::EChange::Stale;
-        return Snapshot.MoveSlot(From, To, Amount, LayoutVersion);
-    }));
-    if (Result == EGHResult::Success) PublishLayout();
-    else ClientMoveRejected(bWear ? Intent : FGHActorIntent{}, Result);
+    if (GetNetMode() != NM_DedicatedServer) return;
+    if (!MoveAuthority.IsBound()) return ClientMoveRejected(Intent, EGHResult::Blocked);
+    MoveAuthority.Execute(*this, Intent, From, To, Amount, LayoutVersion);
 }
 
 void UGHInventoryComponent::ClientMoveRejected_Implementation(const FGHActorIntent& Intent, EGHResult Reason)
@@ -412,11 +427,9 @@ void UGHInventoryComponent::ClientMoveRejected_Implementation(const FGHActorInte
 
 void UGHInventoryComponent::ServerSort_Implementation(int32 LayoutVersion)
 {
-    using namespace GH::Inventory;
-    if (!Snapshot.Revision) return;
-    const auto Result = InventoryResult(ChangeInventory([&] { return Snapshot.Layout.Sort(LayoutVersion); }));
-    if (Result == EGHResult::Success) GetOwner()->ForceNetUpdate();
-    else ClientMoveRejected({}, Result);
+    if (GetNetMode() != NM_DedicatedServer) return;
+    if (!SortAuthority.IsBound()) return ClientMoveRejected({}, EGHResult::Blocked);
+    SortAuthority.Execute(*this, LayoutVersion);
 }
 
 // 同一份移堆结果用于临界版本的预览和专服实际提交。调用前已核对箱子归属和材料下标。
@@ -522,10 +535,9 @@ EGHResult UGHInventoryComponent::BuildChest(const FGHActorIntent& Intent, int32 
 
 void UGHInventoryComponent::ServerBuildChest_Implementation(const FGHActorIntent& Intent, int32 ExpectedRevision, int32 ExpectedWoodCost)
 {
-    const auto Result = BuildChest(Intent, ExpectedRevision, ExpectedWoodCost);
-    UE_LOG(LogTemp,Display,TEXT("GalaxyHaven chest built=%d accessible=%d wood=%d"),
-        Result == EGHResult::Success,ChestOption().Available(),Snapshot.Quantity(GH::Inventory::Wood));
-    ClientChestResult(Intent, Result);
+    if (GetNetMode() != NM_DedicatedServer) return;
+    if (!ChestAuthority.IsBound()) return ClientChestResult(Intent, EGHResult::Blocked);
+    ChestAuthority.Execute(*this, Intent, ExpectedRevision, ExpectedWoodCost);
 }
 
 void UGHInventoryComponent::ClientChestResult_Implementation(const FGHActorIntent& Intent, EGHResult Result)
@@ -545,28 +557,10 @@ void UGHInventoryComponent::RequestTransfer(uint8 Item, bool bToChest, const FGH
 
 void UGHInventoryComponent::ServerTransfer_Implementation(const FGHActorIntent& Intent, uint8 Item, bool bToChest, int32 Amount, int32 ExpectedRevision)
 {
-    using namespace GH::Inventory;
-    const auto Reply = [&](EGHResult Result)
-    {
-        ClientTransferResult(Intent, Item, Result == EGHResult::Success ? Amount : 0, Snapshot.Revision, Result);
-    };
-    if (!Snapshot.Revision || !Intent.Resolve(GetOwner())) return Reply(EGHResult::Stale);
-    if (const auto Status = ChestOption().Status(); Status != EGHResult::Success) return Reply(Status);
-    const auto Totals = Snapshot.Layout.Materials();
-    if (!Totals || !GetOwner()->HasAuthority() || Item >= MaterialCount() || !Snapshot.CanTransfer() ||
-        Snapshot.Revision != ExpectedRevision || !CommitTransfer.IsBound() || Amount <= 0) return Reply(EGHResult::Stale);
-
-    // 先按原库存复核按钮数量，再在到期批次结算后的候选库存上精确转移。
-    const int32 Held = (*Totals)[Item], Stored = Snapshot.Chest[Item];
-    if (Amount != Preview(bToChest ? Held : Stored, bToChest ? Stored : Held,
-        Snapshot.Limit(Item), TransferLimit(GetWorld(), Item))) return Reply(EGHResult::Stale);
-    const auto Result = CommitTransfer.Execute(*this, [&](FGHInventorySnapshot& Next)
-    {
-        if (!Intent.Resolve(GetOwner())) return EGHResult::Stale;
-        return InventoryResult(ApplyTransfer(Next, *Totals, Item, bToChest, Amount, ExpectedRevision));
-    });
-    if (Result == EGHResult::Success && !GH::Players::CommitCharacter(GetOwner())) return;
-    Reply(Result);
+    if (GetNetMode() != NM_DedicatedServer) return;
+    if (!TransferAuthority.IsBound())
+        return ClientTransferResult(Intent, Item, 0, Snapshot.Revision, EGHResult::Blocked);
+    TransferAuthority.Execute(*this, Intent, Item, bToChest, Amount, ExpectedRevision);
 }
 
 void UGHInventoryComponent::ClientTransferResult_Implementation(const FGHActorIntent& Intent, uint8 Item, int32 Moved, int32 ServerRevision, EGHResult Result)

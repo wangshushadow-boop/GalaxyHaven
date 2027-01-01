@@ -90,8 +90,12 @@ public:
     UFUNCTION(Client, Reliable)
     void ClientChanged(EGHCoopTopic Topic, int64 Revision);
 
+    DECLARE_DELEGATE_ThreeParams(FAuthority, UGHCoopComponent&, const FGHActorIntent&, const FGHCoopIntent&);
+    static FAuthority Authority;
+
 private:
     friend class FGHShipPilotTest;
+    friend class FGHCoopAuthority;
     FGHPendingRequest Pending;
     double ClockOffset = 0.;
     UFUNCTION(Server, Reliable)

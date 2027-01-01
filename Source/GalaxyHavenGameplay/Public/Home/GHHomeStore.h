@@ -20,7 +20,7 @@ namespace GH::Home
 
         void Seal();
         bool Expired(int64 Now) const { return bSealed || bSealPending || (Until && Until <= Now); }
-        bool Allows(const FString& Name, EGHHomeRight Right, int64 Now) const;
+        GALAXYHAVENGAMEPLAY_API bool Allows(const FString& Name, EGHHomeRight Right, int64 Now) const;
     };
 
     struct FRegistry

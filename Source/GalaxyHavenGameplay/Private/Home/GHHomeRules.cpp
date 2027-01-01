@@ -1,4 +1,5 @@
 #include "Home/GHHomeRules.h"
+#include "Data/GHBusinessDefaults.h"
 #include "Economy/GHTradePlans.h"
 #include "Planet/GHPlanetCatalog.h"
 
@@ -91,5 +92,17 @@ namespace GH::Home
         }
         ++Site.Revision;
         return true;
+    }
+
+    FOffer CurrentOffer()
+    {
+        const auto& Tuning = *GetDefault<UGHOfferTuning>();
+        return {Tuning.FirstRentGoal, Tuning.HomePrice, Tuning.RentDays};
+    }
+
+    FString PeerName(const FRegistry& Registry, const FDeed& Site, int32 Slot)
+    {
+        if (!Site.Guest.IsEmpty()) return Site.Guest;
+        return Registry.Names.Num() == 2 ? Registry.Names[1 - Slot] : FString();
     }
 }
