@@ -119,6 +119,16 @@ class JourneyResultsTest(unittest.TestCase):
                 for process in launch.call_args_list:
                     self.assertEqual("-GHTestHome" in process.args[0], case == "HomeTransfer")
 
+    def test_inventory_shared_actions(self):
+        tools = ROOT.parent / "GameTools"
+        self.assertIn("Action", select_cases("inventory", 0, None, ROOT, tools))
+        cases = select_cases("inventory", 3, None, ROOT, tools)
+        for case in ("ItemServer", "FieldPack", "CraftAndWear", "TransactionReplay", "SkillServer",
+                     "WorkOrder", "ArcheryQuiver", "ArcheryInterrupt", "HomeTransfer", "HomeReopen", "CharacterStore"):
+            self.assertEqual(cases.count(case), 1, case)
+        self.assertIn("Inventory.EquipmentSlots", SERVER_CASES["Server"])
+        self.assertIn("Server.CombatGuard", SERVER_CASES["SkillServer"])
+
     def test_reopen_schedule(self):
         full = select_cases("building", 3, None, ROOT, ROOT.parent / "GameTools")
         self.assertEqual(full.count("HomeReopen"), 1)

@@ -65,7 +65,7 @@ bool FGHSkillGrantTest::RunTest(const FString&)
         if (!TestTrue(TEXT("测试角色可访问营地"), Session->IsBound() && Camp->InReach(*Pawn))) return false;
 
         if (!TestTrue(TEXT("玩家接管只绑定本人装备，不接受 AI 配装"),
-            BoundTo(*Pawn) && !Pawn->Hands().EquipMelee(GH::Pack::EEntry::Sword))) return false;
+            !Pawn->Hands().EquipLoadout(GH::Pack::EEntry::Sword, {}) && BoundTo(*Pawn))) return false;
         const auto& Journal = Session->State();
         int32 Sequence = 0;
         const auto Request = [&](A Action, int32 Id)

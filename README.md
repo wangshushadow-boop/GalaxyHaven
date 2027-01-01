@@ -407,7 +407,7 @@ H1 测试家园默认使用湿润地貌。用 `--planet H1 --planet-template Ari
 
 移动输入、确认和校正都携带原移动步的控制与生命代次。客户端先校验代次，再交给 UE 确认预测步、修正位置和攀附方向。时间戳相同也不能跨代使用。疾步、翻滚和滑铲先补算上一招，若结算中换控或倒地则停止，不再消耗体力或启动位移。
 
-玩家和试验场守卫共用疾步、近战、格挡、命中与伤害结算。玩家从技能簿和任务熟练度取得参数，守卫在专服按需搭配武器与疾步。守卫控制器的 `MeleeEntry` 默认为剑，`DashSkill` 设为 0 即可仅使用近战。守卫在星球切平面转向，按当前武器的实际攻击范围决定是否出手。守卫优先防御距离和视线允许、最早命中的扑咬。持剑时收招后复核本轮预警，空手时可在打断窗口用疾步闪避，施放成功才转身背离来敌。疾步共用 GameTools 施放检查和 GAS 提交，每个角色独立扣体力、计冷却。普通农工不自动获得战斗能力。
+玩家和试验场守卫共用疾步、近战、格挡、命中与伤害结算。玩家从技能簿和任务熟练度取得参数，守卫在专服按需搭配装备与疾步。`MeleeEntry` 默认为剑，`DashSkill` 设为 0 即可仅使用近战。`WearEntries` 默认只穿护甲，空数组表示不穿戴。守卫使用玩家的穿戴规则一次试装整套配置，成功后才应用外观与防护，无需玩家背包或存档。守卫在星球切平面转向，按当前武器的实际攻击范围决定是否出手。守卫优先防御距离和视线允许、最早命中的扑咬。持剑时收招后复核本轮预警，空手时可在打断窗口用疾步闪避，施放成功才转身背离来敌。疾步共用 GameTools 施放检查和 GAS 提交，每个角色独立扣体力、计冷却。普通农工不自动获得战斗能力。
 
 训练兽和野兽复核反击目标，追击、预警和编组许可随目标换控或复活失效。在途箭与持续伤害保留原来源。换星、断线或原地换绑时，先结清严格早于当前毫秒的毒伤与燃烧，再保存并解绑。同刻及后续跳点取消。守卫击杀不会把掉落转给旁人，满足条件的玩家仍可获得助攻进度。击败序号按世界去重后再抽取，已确认的补发资格和已抽出的物品随角色在帧末保存。存档成功后，换星或重启仍按原有资格补发，不计入后来接取的委托。
 
@@ -561,7 +561,7 @@ StockHouse 检查普通开局两人各自在工作台加工并接力拖建。Sto
 
 [营地面板](Source/GalaxyHavenClient/Private/UI/Journey/GHCampPanel.cpp)和专服共用[方材加工报价](Source/GalaxyHavenGameplay/Private/Inventory/GHStock.cpp)，按原料和对应规格的剩余仓位计算最大根数。`--all-items` 开局建材仓已满，先消耗该规格方材才能继续加工。[专服提交前](Source/GalaxyHavenServer/Private/Action/GHPlayerTransactions.cpp)复核报价和库存版本，再按当前库存重算用料。
 
-拾取、开箱和工坊使用[相同的交互查询](Source/GalaxyHavenGameplay/Public/Interaction/GHInteraction.h)。按键或点击时重新选择可用目标，专服复核距离、遮挡、权限和当前状态。目标消失时拒绝原请求，不会自动拾取另一件物品。建箱结果直接显示在发起操作的背包页。重复建造不扣料。若拾取或取箱后无法再领取工单成品或退料，界面会提前提示，拾取时优先选择其他可用包裹。
+拾取、开箱和工坊使用[相同的交互查询](Source/GalaxyHavenGameplay/Public/Interaction/GHInteraction.h)。按键或点击时重新选择可用目标，专服复核距离、遮挡、权限和当前状态。拾取请求绑定原包裹及剩余数量，部分拾取后要重新选择。存取只操作确认时的私人箱，预留检查后再次确认可达性。建箱结果直接显示在发起操作的背包页。重复建造不扣料。若拾取或取箱后无法再领取工单成品或退料，界面会提前提示，拾取时优先选择其他可用包裹。
 
 [营地服务](Source/GalaxyHavenServer/Private/Journey/GHJourneyService.cpp)对即时操作和代工完工统一复核会话，提交成功后才确认完成。[营地组件](Source/GalaxyHavenGameplay/Private/Journey/GHJourney.cpp)按连接缓存最近 32 次操作结果，重放原请求不会再次扣料。采集点、设施与训练兽状态公开，钱包、工单和个人奖励只发给本人。重复请求、对同一工单再次领取、超出回执窗口分别检查。家园和市场的操作见[家园经营与星际市场](#家园经营与星际市场)。
 
@@ -751,6 +751,7 @@ python Tests/verify_journey.py --suite building --level 2 --plan
 python Tests/verify_journey.py --suite building --level 0
 python Tests/verify_journey.py --suite combat --level 1
 python Tests/verify_journey.py --suite inventory --level 2
+python Tests/verify_journey.py --suite inventory --level 3
 python Tests/verify_journey.py --suite building --level 3
 python Tests/verify_journey.py --suite extensions
 python Tests/verify_journey.py --quick UnifiedRace StockFall BridgeWorkshop

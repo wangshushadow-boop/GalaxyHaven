@@ -430,16 +430,16 @@ void AGHPlanetCharacter::OnRep_Controller()
     Abilities->InitAbilityActorInfo(this, this);
 }
 
-void AGHPlanetCharacter::ServerPickUp_Implementation(const FGHActionEpoch& Epoch, AGHGroundItem* Item, int32 DrawRequest)
+void AGHPlanetCharacter::ServerPickUp_Implementation(const FGHActionEpoch& Epoch, AGHGroundItem* Item,
+    int32 ExpectedCount, int32 DrawRequest)
 {
     if (!Epoch.Matches(*this)) return;
-    // 旧拾取请求不能取消之后才开始的拉弓。
-    if (Ranged().DrawingBow() && Ranged().BowRequest() != DrawRequest) return ClientPickupFailed(Epoch, EGHResult::Stale);
     auto* Bag = UGHInventoryComponent::ForPlayer(*this);
-    if (!Bag) return ClientPickupFailed(Epoch, EGHResult::Stale);
-    const auto Result = Bag->PickUp(Item);
-    if (Result != EGHResult::Success) return ClientPickupFailed(Epoch, Result);
+    const auto Result = Bag ? Bag->PickUp(Item, ExpectedCount, DrawRequest) : EGHResult::Stale;
     if (!Epoch.Matches(*this)) return;
+    if (Result != EGHResult::Success) return ClientPickupFailed(Epoch, Result);
+    // 销毁包裹时也可能触发新的操作，只打断发起拾取时的那次拉弓。
+    if (!MatchesPickupDraw(DrawRequest)) return;
     Ranged().CancelBow();
     Hands().ShowGesture(EGHWorkGesture::Pickup);
 }

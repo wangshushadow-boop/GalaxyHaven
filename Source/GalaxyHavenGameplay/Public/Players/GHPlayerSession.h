@@ -117,7 +117,7 @@ private:
     int64 AuthorizedFarmTime(const UGHInventoryComponent& Inventory) const;
     FString ApplyFarm(UGHInventoryComponent& Inventory, TOptional<EGHFarmAction> Action, int64 Now);
     EGHResult CommitTransfer(UGHInventoryComponent& Inventory, const FGHActorAuthority& Author,
-        TFunctionRef<EGHResult(FGHInventorySnapshot&)> Transfer);
+        TFunctionRef<EGHResult(FGHInventorySnapshot&)> Transfer, TFunctionRef<bool()> InReach);
     EGHResult CommitHarvest(const FGHInventorySnapshot& Before, const FGHInventorySnapshot& Next);
     double JoinedAt = 0.;
     uint32 Binding = 0;

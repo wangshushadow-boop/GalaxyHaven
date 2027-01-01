@@ -14,15 +14,13 @@ int32 FGHInventorySnapshot::StockPickupQuantity(int32 Slot, int32 Count) const
 
 namespace
 {
-    // 选择和执行使用同一份可收纳性判断。实际提交只消耗通过本轮试算的数量。
+    // 两端按实际执行者查询，物资只在候选背包上试算。
     struct FPickupPlan
     {
+        FGHInventorySnapshot Next;
         int32 Count = 0;
-        int32 Stock = INDEX_NONE;
-        int32 Gear = INDEX_NONE;
-        uint8 Material = GH::Inventory::ResourceCount;
 
-        EGHResult Prepare(const AGHGroundItem& Item, const FGHInventorySnapshot& Bag)
+        EGHResult Add(const AGHGroundItem& Item)
         {
             using namespace GH::Pack;
             using namespace GH::Inventory;
@@ -30,65 +28,43 @@ namespace
             if (Stack.Count <= 0) return EGHResult::Stale;
             if (Stack.Item() == EEntry::Stock)
             {
-                if (Bag.Revision >= LastRegularVersion) return EGHResult::InventoryLimit;
-                Stock = GH::Stock::Index(Item.StockMaterial, Item.StockShape);
-                Count = Bag.StockPickupQuantity(Stock, Stack.Count);
+                if (Next.Revision >= LastRegularVersion) return EGHResult::InventoryLimit;
+                const int32 Slot = GH::Stock::Index(Item.StockMaterial, Item.StockShape);
+                Count = Next.StockPickupQuantity(Slot, Stack.Count);
+                if (!Count) return EGHResult::NoRoom;
+                Next.Stock[Slot] += Count;
+                ++Next.Revision;
+                return EGHResult::Success;
             }
-            else
+            if (!CanDrop(Stack.Item())) return EGHResult::Invalid;
+            if (Next.Layout.Version >= LastRegularVersion) return EGHResult::InventoryLimit;
+            const auto Material = MaterialIndex(Stack.Item());
+            if (Material != ResourceCount)
             {
-                if (!CanDrop(Stack.Item())) return EGHResult::Invalid;
-                if (Bag.Layout.Version >= LastRegularVersion) return EGHResult::InventoryLimit;
-                Material = MaterialIndex(Stack.Item());
-                if (Material != ResourceCount)
-                {
-                    if (Bag.Revision >= LastRegularVersion) return EGHResult::InventoryLimit;
-                    if (!Bag.CanReceiveMaterial(Material)) return EGHResult::NoRoom;
-                    Count = Bag.ReceiveAmount(Material, Stack.Count);
-                }
-                else
-                {
-                    if (Bag.Layout.Has(Stack.Item())) return EGHResult::Already;
-                    Gear = Bag.Layout.FreeSlot();
-                    if (Gear != INDEX_NONE) Count = Stack.Count;
-                }
-            }
-            return Count > 0 ? EGHResult::Success : EGHResult::NoRoom;
-        }
-
-        GH::Inventory::EChange Apply(FGHInventorySnapshot& Bag, const FGHBagSlot& Stack) const
-        {
-            using namespace GH::Inventory;
-            if (Stock != INDEX_NONE)
-            {
-                Bag.Stock[Stock] += Count;
-                ++Bag.Revision;
-            }
-            else if (Gear != INDEX_NONE)
-            {
-                Bag.Layout.Slots[Gear] = Stack;
-                ++Bag.Layout.Version;
-            }
-            else
-            {
+                if (Next.Revision >= LastRegularVersion) return EGHResult::InventoryLimit;
+                Count = Next.ReceiveAmount(Material, Stack.Count);
+                if (!Count) return EGHResult::NoRoom;
                 FAmounts Delta{};
                 Delta[Material] = Count;
-                return Bag.PlanMaterials(Delta);
+                return InventoryResult(Next.PlanMaterials(Delta));
             }
-            return EChange::Success;
+            if (Next.Layout.Has(Stack.Item())) return EGHResult::Already;
+            const int32 Slot = Next.Layout.FreeSlot();
+            if (Slot == INDEX_NONE) return EGHResult::NoRoom;
+            Next.Layout.Slots[Slot] = Stack;
+            ++Next.Layout.Version;
+            Count = Stack.Count;
+            return EGHResult::Success;
         }
 
-        // 可达性取决于实际角色，容量和预留取决于获准使用的资产。
         void Consider(GH::Interaction::FOption& Option, const AGHPlanetCharacter& Actor, AGHGroundItem& Item,
-            const FGHInventorySnapshot& Bag, const FGHInventoryReservation* Preview = nullptr)
+            const FGHInventorySnapshot& Bag, TFunctionRef<FGHInventoryReservation()> Pending)
         {
             Option.Consider(Actor, &Item, {EGHParam::PickupReach}, [&]
             {
-                using namespace GH::Inventory;
-                const auto Status = Prepare(Item, Bag);
-                if (Status != EGHResult::Success || !Preview || !Preview->NeedsCheckAfterWrite(Bag)) return Status;
-                auto Next = Bag;
-                const auto Result = Apply(Next, Item.Contents);
-                return InventoryResult(Result == EChange::Success ? Preview->Check(Next) : Result);
+                Next = Bag;
+                const auto Status = Add(Item);
+                return Status == EGHResult::Success ? GH::Inventory::InventoryResult(Pending().Check(Next)) : Status;
             });
         }
     };
@@ -99,9 +75,10 @@ GH::Interaction::FOption UGHInventoryComponent::PickupOption() const
     GH::Interaction::FOption Option(GH::Interaction::EVerb::PickUp);
     const auto* Pawn = InteractionPawn(FGHActorIntent::From(GetOwner()), EGHHomeRight::Visit);
     if (!Pawn) return Option;
-    const auto Pending = PendingGrants();
+    FPickupPlan Plan;
     for (auto* Item : TActorRange<AGHGroundItem>(GetWorld()))
-        if (Item->Contents.Count > 0) FPickupPlan{}.Consider(Option, *Pawn, *Item, Snapshot, &Pending);
+        if (Item->Contents.Count > 0 && !Item->bPickingUp)
+            Plan.Consider(Option, *Pawn, *Item, Snapshot, [this]{ return PendingGrants(); });
     return Option;
 }
 
@@ -188,27 +165,32 @@ void UGHInventoryComponent::ClientDropResult_Implementation(const FGHActorIntent
     else DropFailures.Add(Source, Intent);
 }
 
-EGHResult UGHInventoryComponent::PickUp(AGHGroundItem* Item)
+EGHResult UGHInventoryComponent::PickUp(AGHGroundItem* Item, int32 ExpectedCount, int32 DrawRequest)
 {
     const auto Author = FGHActorAuthority::From(GetOwner());
     auto* Pawn = GH::Home::AuthorizedPlayer(Author, EGHHomeRight::Visit);
-    if (!Snapshot.Revision || !GetOwner()->HasAuthority() || !Pawn || !IsValid(Item)) return EGHResult::Stale;
-    // 只复核请求指定的包裹。若它已被拿走，不能改捡附近的另一个包裹。
+    // 同一包裹的数量只减不增。旧请求不能再次收取余量，也不能改捡别的包裹。
+    if (!Snapshot.Revision || !Pawn || !Pawn->HasAuthority() || !Pawn->MatchesPickupDraw(DrawRequest) ||
+        !IsValid(Item) || Item->bPickingUp || ExpectedCount <= 0 || Item->Contents.Count != ExpectedCount) return EGHResult::Stale;
+    TGuardValue<bool> Claim(Item->bPickingUp, true);
+    const int32 Revision = Snapshot.Revision, Layout = Snapshot.Layout.Version;
+    const FVector From = Pawn->GetActorLocation(), To = Item->GetActorLocation();
     FPickupPlan Plan;
     GH::Interaction::FOption Option(GH::Interaction::EVerb::PickUp);
-    Plan.Consider(Option, *Pawn, *Item, Snapshot);
+    Plan.Consider(Option, *Pawn, *Item, Snapshot, [this]{ return PendingGrants(); });
     if (!Option.Available()) return Option.Status();
-    const auto Changed = ChangeInventory([&]
-    {
-        if (!GH::Home::AuthorizedPlayer(Author, EGHHomeRight::Visit) || !IsValid(Item)) return GH::Inventory::EChange::Stale;
-        return Plan.Apply(Snapshot, Item->Contents);
-    });
-    if (Changed != GH::Inventory::EChange::Success) return GH::Inventory::InventoryResult(Changed);
-    if (!GH::Players::CommitCharacter(Author)) return EGHResult::Blocked;
-    auto& Stack = Item->Contents;
-    Stack.Count -= Plan.Count;
+
+    // 碰撞准备和预留回调都可能重入。只提交原角色、原目标和原库存的试算。
+    if (GH::Home::AuthorizedPlayer(Author, EGHHomeRight::Visit) != Pawn || ForPlayer(*Pawn) != this ||
+        Snapshot.Revision != Revision || Snapshot.Layout.Version != Layout || Item->Contents.Count != ExpectedCount ||
+        Pawn->GetActorLocation() != From || Item->GetActorLocation() != To || !Pawn->Actions().Allows(EGHMotion::Pickup) ||
+        !Pawn->MatchesPickupDraw(DrawRequest)) return EGHResult::Stale;
+    if (!GH::Players::SaveCandidate(Author, Plan.Next)) return EGHResult::Blocked;
+
+    Snapshot = MoveTemp(Plan.Next);
+    Item->Contents.Count -= Plan.Count;
     GetOwner()->ForceNetUpdate();
-    if (!Stack.Count) Item->Destroy();
+    if (!Item->Contents.Count) Item->Destroy();
     else Item->ForceNetUpdate();
     return EGHResult::Success;
 }

@@ -13,12 +13,15 @@
 #include "Players/GHPlayerSession.h"
 #include "Production/GHProductionPlans.h"
 
-EGHResult FGHProductionService::CommitOrder(UGHPlayerSession& Session, UGHInventoryComponent& Inventory,
-    AGHPlanetCharacter& Actor, int32 PlaceId, EGHAction Action, const FGHOffer* Recipe,
+EGHResult FGHProductionService::CommitOrder(const GH::Players::FInventoryAction& Work, int32 PlaceId,
+    EGHAction Action, const FGHOffer* Recipe,
     const FWorkSnapshot& Expected, TFunctionRef<bool(const AGHFieldStation&)> Authorized)
 {
     using R = EGHResult;
-    const auto& J = Session.State();
+    auto* Session = Work.Owner.BoundSession();
+    const auto& Actor = Work.Actor;
+    if (!Session) return R::Stale;
+    const auto& J = Session->State();
     const auto CurrentPlace = [&]()
     {
         const auto* Place = J.Production.Find(PlaceId);
@@ -26,7 +29,7 @@ EGHResult FGHProductionService::CommitOrder(UGHPlayerSession& Session, UGHInvent
     };
     const auto* Place = CurrentPlace();
     if (!Place) return R::Stale;
-    if (!GH::Home::Allowed(*Session.GetOwner(), EGHHomeRight::Manage)) return R::Blocked;
+    if (!GH::Home::Allowed(*Session->GetOwner(), EGHHomeRight::Manage)) return R::Blocked;
     // 撤星后主星只代领本人的成品或退料，不能借失厂工位开新单。
     if (PlaceId && !GH::Planet::CanBuild(*Actor.GetWorld()) &&
         !(GH::Planet::Role(*Actor.GetWorld()) == EGHPlanetRole::Hub && Place->bLost &&
@@ -36,41 +39,36 @@ EGHResult FGHProductionService::CommitOrder(UGHPlayerSession& Session, UGHInvent
     const auto* Station = Option.Selected<AGHFieldStation>();
     // 视线查询可能同步加载场景。重新取工位并按发起来源复核授权，不能沿用回调前的对象。
     Place = CurrentPlace();
-    const auto Current = [&]{ return IsValid(Station) && Station->Serves(Session) && Authorized(*Station); };
-    if (!Place || !Current() ||
-        !GH::Players::TransactionMatches({Action, Expected.Journal, Expected.Inventory, Expected.Layout}, J,
-            &Inventory.GetSnapshot())) return R::Stale;
-    auto Bag = Inventory.GetSnapshot();
+    if (!Place || !IsValid(Station) || GH::Production::OrderStation(J, PlaceId) != Station) return R::Stale;
     auto Candidate = *Place;
-    auto& Order = Candidate.Order;
-    const auto Status = GH::Production::PlanOrder(Action, Recipe, Station->FacilityId, Bag, Order, Session.GetWorld());
-    if (Status != R::Success) return Status;
-    const auto Pending = J.PendingGrants(&Candidate);
-
-    // 玩家与工人竞争同一份库存。装备回调只能看到工单与库存都已提交的状态。
-    return Inventory.CommitSnapshot(MoveTemp(Bag), Expected.Inventory, Expected.Layout, [&]
-    {
-        Session.CommitOrder(PlaceId, MoveTemp(Order));
-    }, Action == EGHAction::Collect ? GH::Inventory::EGrant::Delivery : GH::Inventory::EGrant::Materials, &Pending, Current);
+    FGHInventoryReservation Pending;
+    return Work.Apply({Action, Expected.Journal, Expected.Inventory, Expected.Layout},
+        [&](FGHInventorySnapshot& Bag)
+        {
+            const auto Status = GH::Production::PlanOrder(Action, Recipe, Station->FacilityId, Bag, Candidate.Order, Session->GetWorld());
+            if (Status == R::Success) Pending = J.PendingGrants(&Candidate);
+            return Status;
+        },
+        [&]{ Session->CommitOrder(PlaceId, MoveTemp(Candidate.Order)); },
+        [&]{ return IsValid(Station) && Station->Serves(*Session) && Authorized(*Station); }, &Pending);
 }
 
 EGHResult FGHProductionService::Execute(UGHPlayerSession& Session, const GH::Journey::Server::FContext& C)
 {
     using R = EGHResult;
     auto* Inventory = UGHInventoryComponent::ForPlayer(C.Player);
-    if (!Inventory || Inventory->GetOwner() != Session.GetOwner()) return R::Invalid;
+    if (!Inventory || Inventory->GetOwner() != Session.GetOwner() || &Session.State() != &C.Journal) return R::Invalid;
     const auto Checked = GH::Players::CheckTransaction(C, &Inventory->GetSnapshot(), false);
     if (Checked != R::Success) return Checked;
 
     const auto& Intent = C.Intent;
     const auto& J = Session.State();
     if (Intent.Action != EGHAction::BuildMill)
-        return CommitOrder(Session, *Inventory, C.Player, Intent.PlaceId, Intent.Action, C.Selection.Line,
+        return CommitOrder({C.Player, C.Authority, *Inventory}, Intent.PlaceId, Intent.Action, C.Selection.Line,
             {Intent.Journal, Intent.Inventory, Intent.Layout, Intent.OrderId, Intent.OrderStage},
             [&](const AGHFieldStation&)
             {
-                return GH::Home::AuthorizedPlayer(C.Authority, EGHHomeRight::Manage) == &C.Player &&
-                    UGHInventoryComponent::ForPlayer(C.Player) == Inventory;
+                return GH::Home::AuthorizedPlayer(C.Authority, EGHHomeRight::Manage) == &C.Player;
             });
 
     if (!GH::Home::Allowed(*Session.GetOwner(), EGHHomeRight::Manage)) return R::Blocked;

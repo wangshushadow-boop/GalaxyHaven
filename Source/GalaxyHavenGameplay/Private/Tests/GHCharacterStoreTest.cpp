@@ -97,14 +97,18 @@ static bool DelayedFarmDeposit(FGHGalaxyHost& Host)
     const FGHActorAuthority Author(*Pawn);
     auto& Transfer = Inventory->CommitTransfer;
     const auto& Live = Session->State().Production.Farm;
-    if (!Transfer.IsBound() || Transfer.Execute(*Inventory, Author, [](FGHInventorySnapshot&){ return EGHResult::Stale; })
+    const auto InReach = []{ return true; };
+    if (!Transfer.IsBound() || Transfer.Execute(*Inventory, Author, [](FGHInventorySnapshot&){ return EGHResult::Stale; }, InReach)
         != EGHResult::Stale || Live.Field.Settled || Bag.Chest[Grain] || Bag.Revision != Revision) return false;
-    if (Transfer.Execute(*Inventory, Author, [&](FGHInventorySnapshot& Next)
+    const auto Deposit = [&](FGHInventorySnapshot& Next)
     {
         ++Next.Chest[Seed];
         Held[Seed] = -1;
         return InventoryResult(Next.PlanMaterials(Held));
-    }) != EGHResult::Success) return false;
+    };
+    if (Transfer.Execute(*Inventory, Author, Deposit, []{ return false; }) != EGHResult::Stale ||
+        Live.Field.Settled || Bag.Chest[Grain] || Bag.Revision != Revision || Bag.Quantity(Seed) != 1) return false;
+    if (Transfer.Execute(*Inventory, Author, Deposit, InReach) != EGHResult::Success) return false;
     FGHPlayerSlot Slot;
     Slot.Current = TEXT("H2");
     const auto Record = Slot.Capture(*Session, Bag, {}, Session->State());

@@ -102,8 +102,9 @@ public:
     UGHWinchComponent& WinchTool() const { return *Winch; }
     UGHTerrainToolComponent& TerrainTool() const { return *Terrain; }
     void CancelActions();
+    bool MatchesPickupDraw(int32 DrawRequest) const { return !Ranged().DrawingBow() || Ranged().BowRequest() == DrawRequest; }
     UFUNCTION(Server, Reliable)
-    void ServerPickUp(const FGHActionEpoch& Epoch, AGHGroundItem* Item, int32 DrawRequest = 0);
+    void ServerPickUp(const FGHActionEpoch& Epoch, AGHGroundItem* Item, int32 ExpectedCount, int32 DrawRequest = 0);
     UFUNCTION(Client, Reliable)
     void ClientPickupFailed(const FGHActionEpoch& Epoch, EGHResult Result);
     EGHHeldItem HeldItem() const { return Equipment->HeldItem(); }

@@ -2,6 +2,8 @@
 
 #include "Action/GHJourneyCommands.h"
 
+class UGHInventoryComponent;
+struct FGHInventoryReservation;
 struct FGHInventorySnapshot;
 
 namespace GH::Players
@@ -18,7 +20,17 @@ namespace GH::Players
     bool JournalMatches(FTransactionVersions Expected, const FGHJournal& Journal);
     bool TransactionMatches(FTransactionVersions Expected, const FGHJournal& Journal, const FGHInventorySnapshot* Bag);
     EGHResult CheckTransaction(const GH::Journey::Server::FContext& C, const FGHInventorySnapshot* Current, bool bRequireReach);
-    // 领域只改候选背包。库存版本再次核对成功后，才一起发布对应权益。
+    // 角色决定动作条件，资产所有者决定扣哪个背包。借用的对象仅在同步试算和提交期间有效。
+    struct FInventoryAction
+    {
+        const AGHPlanetCharacter& Actor;
+        const FGHActorAuthority& Owner;
+        UGHInventoryComponent& Inventory;
+
+        EGHResult Apply(FTransactionVersions Expected, TFunctionRef<EGHResult(FGHInventorySnapshot&)> Plan,
+            TFunctionRef<void()> Commit, TFunctionRef<bool()> Authorized, const FGHInventoryReservation* Pending = nullptr) const;
+    };
+
     EGHResult WithInventory(UGHPlayerSession& Session, const GH::Journey::Server::FContext& C, bool bRequireReach,
         TFunctionRef<EGHResult(FGHInventorySnapshot&)> Plan, TFunctionRef<void()> Commit);
 }

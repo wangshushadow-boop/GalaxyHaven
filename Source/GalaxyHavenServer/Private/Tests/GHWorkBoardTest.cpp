@@ -16,7 +16,7 @@
 #include "Players/GHOnlineSession.h"
 #include "Players/GHPlayerSession.h"
 #include "Journey/GHJourneyService.h"
-#include "Action/GHJourneyCommands.h"
+#include "Action/GHPlayerTransactions.h"
 #include "Production/GHProductionService.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/CommandLine.h"
@@ -214,6 +214,28 @@ bool FGHWorkBoardTest::RunTest(const FString&)
             if (!TestTrue(TEXT("不能将玩家或非工单操作授权给工作板"),
                 !Board.Authorize(FGHActorAuthority(*Owner.Pawn), *Owner.Pawn, Camp, A::StartRecipe, SawPlank) &&
                 !Board.Authorize(FGHActorAuthority(*Owner.Pawn), First, Camp, A::Harvest, SawPlank))) return true;
+
+            const auto Revocable = Board.Authorize(FGHActorAuthority(*Owner.Pawn), First, Camp, A::StartRecipe, SawPlank);
+            if (!TestTrue(TEXT("农工没有个人背包"), Revocable && !UGHInventoryComponent::ForPlayer(First))) return true;
+            bool bPlanned = false, bPublished = false;
+            const auto Trial = [&](UGHInventoryComponent& Materials)
+            {
+                const auto& Items = Materials.GetSnapshot();
+                return GH::Players::FInventoryAction{First, Revocable->Employer, Materials}.Apply(
+                    {A::StartRecipe, J.Revision, Items.Revision, Items.Layout.Version},
+                    [&](FGHInventorySnapshot& Next)
+                    {
+                        bPlanned = true;
+                        FAmounts Cost{};
+                        Cost[Wood] = -2;
+                        if (!Board.Revoke(Session, Revocable->JobId)) return R::Invalid;
+                        return InventoryResult(Next.PlanMaterials(Cost));
+                    }, [&]{ bPublished = true; }, [&]{ return Board.IsApproaching(*Revocable); });
+            };
+            if (!TestTrue(TEXT("不能试算旁观者材料，雇主在试算期间撤回任务也不能扣料或提交工单"),
+                Trial(*Observer.Bag) == R::Stale && !bPlanned && Trial(*Owner.Bag) == R::Stale && bPlanned &&
+                !bPublished && Bag.Revision == Run->Inventory && Bag.Quantity(Wood) == Run->InitialWood &&
+                J.Revision == Run->Journal && !Workplace.Order.Id)) return true;
 
             const auto Probe = Board.Authorize(FGHActorAuthority(*Owner.Pawn), First, Camp, A::StartRecipe, SawPlank);
             if (!TestTrue(TEXT("授权尚未占位时不创建工位组件"),
@@ -452,6 +474,9 @@ bool FGHWorkBoardTest::RunTest(const FString&)
         const auto Manual = Owner.Request(A::StartRecipe);
         const auto& State = *World->GetGameState<AGHGalaxyGameState>();
         const auto Recipe = GH::Journey::SelectDefinition(State, Manual.Action, SawPlank, Manual.CatalogVersion);
+        if (!TestTrue(TEXT("不能把旁观者日志与本人的库存拼成一次开工"),
+            FGHProductionService::Execute(Session, {*Owner.Pawn, State, Manual, Observer.Session->State(), Recipe, Rival->Employer})
+                == R::Invalid && J.Revision == Run->Journal + 3 && Bag.Revision == Run->Inventory + 4)) return true;
         if (!TestTrue(TEXT("角色和版本未变也不能用交接前的授权手动开工"),
             FGHProductionService::Execute(Session, {*Owner.Pawn, State, Manual, J, Recipe, Before->Employer}) == R::Stale &&
             J.Revision == Run->Journal + 3 && Bag.Revision == Run->Inventory + 4 && !Camp.IsOperating())) return true;

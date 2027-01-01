@@ -20,5 +20,6 @@ private:
     friend class FGHCombatGuardTest;
     virtual void OnPossess(APawn* InPawn) override;
     UPROPERTY(Config) uint8 MeleeEntry = uint8(GH::Pack::EEntry::Sword);
+    UPROPERTY(Config) TArray<uint8> WearEntries = {uint8(GH::Pack::EEntry::Armor)};
     UPROPERTY(Config) int32 DashSkill = GH::Skills::DefaultDash;
 };

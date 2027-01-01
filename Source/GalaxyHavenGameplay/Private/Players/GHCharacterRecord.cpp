@@ -265,6 +265,12 @@ bool GH::Players::SaveCandidate(AActor* Owner, const FGHInventorySnapshot& Bag, 
     return Player && Player->WriteCharacter(Bag, Journal, true);
 }
 
+bool GH::Players::SaveCandidate(const FGHActorAuthority& Author, const FGHInventorySnapshot& Bag)
+{
+    const auto* Session = Author.BoundSession();
+    return Session && Author.Player() && SaveCandidate(Session->GetOwner(), Bag, Session->State());
+}
+
 bool GH::Players::CommitCharacter(const FGHActorAuthority& Author)
 {
     // 场景提交后可以换控。只写原会话，失败时也不得断开后来绑定的角色。

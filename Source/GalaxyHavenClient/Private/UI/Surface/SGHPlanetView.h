@@ -188,8 +188,9 @@ private:
     GH::Pack::EEntry ActiveEntry() const;
     FText ActiveTool() const;
     GH::Interaction::FOption Pickup{GH::Interaction::EVerb::PickUp};
-    double NextPickupScan = 0.;
-    void RefreshPickup();
+    GH::Interaction::FOption ChestHint{GH::Interaction::EVerb::OpenChest};
+    double NextInteractionScan = 0.;
+    void RefreshInteractions();
     FText SelectionNotice;
     double SelectionNoticeUntil = 0.;
     struct FBuildAdjustment

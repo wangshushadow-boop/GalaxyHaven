@@ -221,10 +221,18 @@ bool FGHWorkBoard::Release(const FWorkClaim& Claim)
     return true;
 }
 
+bool FGHWorkBoard::HoldsSlot(const FJob& Job) const
+{
+    const auto& Ticket = Job.Work.Ticket;
+    return Job.Slot && IsAuthorized(Ticket) && World->GetTimeSeconds() < Job.Work.Claim.ExpiresAt &&
+        Slots.IsOccupied(*Job.Slot, *Ticket.Station.Get(), *Ticket.Worker.Get());
+}
+
 bool FGHWorkBoard::IsExecuting(const FWorkTicket& Ticket) const
 {
     const auto* Job = Jobs.Find(Ticket.JobId);
-    return Job && Job->bExecuting && Job->Work.Ticket == Ticket && IsAuthorized(Ticket);
+    return Job && Job->bExecuting && Job->Work.Ticket == Ticket && HoldsSlot(*Job) &&
+        (!Ticket.bDispatched || FGHWorkSlots::Arrived(*Ticket.Station.Get(), *Ticket.Worker.Get()));
 }
 
 EGHResult FGHWorkBoard::Submit(const FWorkTicket& Ticket, const FWorkSnapshot& Snapshot, const FWorkClaim& Claim,
@@ -239,15 +247,14 @@ EGHResult FGHWorkBoard::Submit(const FWorkTicket& Ticket, const FWorkSnapshot& S
         return GH::Players::IsOnlineSession(Ticket.Employer.BoundSession(), World.Get()) ? *Job->Receipt : EGHResult::Stale;
     if (Job->bExecuting) return EGHResult::Busy;
     // Sweep 释放其他工位时会同步派发事件，解引用前再确认本次授权仍有效。
-    if (!IsAuthorized(Ticket) || !Job->Slot || !Slots.IsOccupied(*Job->Slot, *Ticket.Station.Get(), *Claim.Worker.Get()))
+    if (!HoldsSlot(*Job))
     {
         Release(Claim);
         return EGHResult::Stale;
     }
     // 视线复核和库存提交都可能触发同步回调。先占有执行权，阻止重复提交或转交此票。
     Job->bExecuting = true;
-    const bool bReady = !Ticket.bDispatched || (Ticket.Station->InReach(*Ticket.Employer.Actor.Source.Get()) &&
-        IsExecuting(Ticket) && FGHWorkSlots::Arrived(*Ticket.Station.Get(), *Claim.Worker.Get()));
+    const bool bReady = !Ticket.bDispatched || (Ticket.Station->InReach(*Ticket.Employer.Actor.Source.Get()) && IsExecuting(Ticket));
     const auto Result = bReady ? Execute() : EGHResult::Stale;
 
     // 提交中的同步回调可能新建工单或重置场景，不能沿用先前的容器指针。

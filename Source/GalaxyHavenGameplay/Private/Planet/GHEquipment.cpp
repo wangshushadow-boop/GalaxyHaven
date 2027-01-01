@@ -116,12 +116,20 @@ bool UGHEquipmentComponent::SetHeldEntry(GH::Pack::EEntry Entry)
     return Bag && Bag->GetSnapshot().Layout.Has(Entry) && ApplyHeldEntry(Entry, Bag);
 }
 
-bool UGHEquipmentComponent::EquipMelee(GH::Pack::EEntry Entry)
+bool UGHEquipmentComponent::EquipLoadout(GH::Pack::EEntry Entry, TConstArrayView<uint8> Wear)
 {
     const auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
     const auto Item = GH::Pack::HandItem(Entry);
-    return Pawn.IsCombatAI() && GH::Planet::CanMelee(Item) && CanEquip(Item) &&
-        (uint8(Entry) == State.Entry || ApplyHeldEntry(Entry, nullptr));
+    if (!Pawn.IsCombatAI() || !GH::Planet::CanMelee(Item) || !CanEquip(Item) || !CanChangeWearables()) return false;
+    TOptional<FGHBagLayout> Layout;
+    if (!Wear.IsEmpty())
+    {
+        Layout = FGHInventorySnapshot::PlanLoadout(Wear);
+        if (!Layout) return false;
+    }
+    if (uint8(Entry) != HeldEntry() && !ApplyHeldEntry(Entry, nullptr)) return false;
+    SetWorn(Layout ? Layout->Worn() : 0, Layout && Layout->BonusSlots() > 0);
+    return true;
 }
 
 void UGHEquipmentComponent::ReleaseEquipment()
@@ -137,8 +145,10 @@ void UGHEquipmentComponent::ReleaseEquipment()
     }
     State.bCarrying = false;
     ApplyHeldEntry(GH::Pack::EEntry::Empty, nullptr);
-    // 清除原背包提供的穿戴与扩容外观，恢复角色初生时的基础装束。
-    SetWorn(GetDefault<UGHEquipmentComponent>()->Worn(), false);
+    // AI 接管从空装开始。玩家和无控制器的场景角色保留基础装束。
+    const auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
+    const bool bAI = Pawn.GetController() && !Pawn.IsPlayerControlled();
+    SetWorn(bAI ? 0 : GetDefault<UGHEquipmentComponent>()->Worn(), false);
 }
 
 void UGHEquipmentComponent::LoseControl()

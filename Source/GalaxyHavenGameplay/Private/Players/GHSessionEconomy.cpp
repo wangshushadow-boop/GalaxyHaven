@@ -43,12 +43,13 @@ void UGHPlayerSession::PublishRewards(FGHCharacterRecord& Saved)
 
 // 同一时刻先用旧库存结清到期批次，再存取，最后才允许新原料或腾出的空间触发复工。
 EGHResult UGHPlayerSession::CommitTransfer(UGHInventoryComponent& Inventory, const FGHActorAuthority& Author,
-    TFunctionRef<EGHResult(FGHInventorySnapshot&)> Transfer)
+    TFunctionRef<EGHResult(FGHInventorySnapshot&)> Transfer, TFunctionRef<bool()> InReach)
 {
     if (Author.BoundSession() != this || GetNetMode() != NM_DedicatedServer || Inventory.GetOwner() != GetOwner())
         return EGHResult::NotReady;
     const int64 Now = GH::Time::Now();
     if (!GH::Home::Allowed(*GetOwner(), EGHHomeRight::Manage, Now)) return EGHResult::Blocked;
+    const int32 Revision = Journal.Revision;
     const auto& Current = Inventory.GetSnapshot();
     auto Bag = Current;
     auto Next = Journal.Production.Farm;
@@ -74,7 +75,10 @@ EGHResult UGHPlayerSession::CommitTransfer(UGHInventoryComponent& Inventory, con
             InventoryChanged();
         }
         bFarmRetry = false;
-    }, GH::Inventory::EGrant::Materials, nullptr, [&]{ return GH::Home::AuthorizedPlayer(Author, EGHHomeRight::Manage) != nullptr; });
+    }, GH::Inventory::EGrant::Materials, nullptr, [&]
+    {
+        return InReach() && Journal.Revision == Revision && GH::Home::AuthorizedPlayer(Author, EGHHomeRight::Manage);
+    });
 }
 
 // 租期检查、批次推进和流水记录使用同一时刻。零表示没有经营权限。

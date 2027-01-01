@@ -216,13 +216,18 @@ bool FGHFlightRecoveryTest::RunTest(const FString&)
             if (!TestTrue(TEXT("前一生命建箱不得生成实体或扣料"), !Bag->HasChest() && Stock.Revision == BeforeChest)) return true;
             Bag->ServerBuildChest(Builder, BeforeChest, Bag->ChestCost());
             const int32 Revision = Stock.Revision;
-            Bag->ServerTransfer(Expired, 1, GH::Inventory::Stone, true, 1, Revision);
+            auto* Chest = Bag->Storage.Get();
+            if (!TestNotNull(TEXT("建成私人箱"), Chest)) return true;
+            Bag->ServerTransfer(FGHActorIntent(*Pawn), 1, nullptr, GH::Inventory::Stone, true, 1, Revision);
+            if (!TestTrue(TEXT("旧箱体失效后不能改用当前箱子"), Stock.Revision == Revision &&
+                !Stock.Chest[GH::Inventory::Stone])) return true;
+            Bag->ServerTransfer(Expired, 1, Chest, GH::Inventory::Stone, true, 1, Revision);
             if (!TestTrue(TEXT("旧请求不能操作当前私人箱"), Stock.Revision == Revision && !Stock.Chest[GH::Inventory::Stone])) return true;
             const auto First = Bag->PendingTransfer.Begin(Builder);
             Bag->ClientTransferResult_Implementation(Expired, First, GH::Inventory::Stone, 0, Revision, EGHResult::Stale);
             if (!TestTrue(TEXT("迟到回执不能结束新角色的存取等待"), Bag->IsPending())) return true;
             Rebind();
-            Bag->ServerTransfer(Builder, First, GH::Inventory::Stone, true, 1, Revision);
+            Bag->ServerTransfer(Builder, First, Chest, GH::Inventory::Stone, true, 1, Revision);
             PC->ResetClientRequests();
             if (!TestTrue(TEXT("原地换绑取消存取等待，拒绝旧请求"), !Bag->PendingTransfer.bWaiting && !Bag->IsPending() &&
                 Stock.Revision == Revision && !Stock.Chest[GH::Inventory::Stone])) return true;
@@ -236,9 +241,24 @@ bool FGHFlightRecoveryTest::RunTest(const FString&)
             Rebind();
             PC->ResetClientRequests();
             if (!TestTrue(TEXT("原会话的库存版本不阻塞新存取"), !Bag->ConfirmedRevision && !Bag->IsPending())) return true;
-            Bag->ServerTransfer(FGHActorIntent(*Pawn), 2, GH::Inventory::Stone, true, 2, Revision);
+            Bag->ServerTransfer(FGHActorIntent(*Pawn), 2, Chest, GH::Inventory::Stone, true, 2, Revision);
             if (!TestTrue(TEXT("拒绝与预览不符的数量，库存版本不变"),
                 Stock.Revision == Revision && !Stock.Chest[GH::Inventory::Stone])) return true;
+            {
+                const auto Before = Stock;
+                const auto Reservations = Bag->Reservations;
+                Bag->Reservations.BindLambda([&]
+                {
+                    Chest->SetOwner(nullptr);
+                    return Session->State().PendingGrants();
+                });
+                Bag->ServerTransfer(FGHActorIntent(*Pawn), 3, Chest, GH::Inventory::Stone, true, 1, Revision);
+                Bag->Reservations = Reservations;
+                const bool bRevoked = !Chest->GetOwner();
+                Chest->SetOwner(PC);
+                if (!TestTrue(TEXT("提交前失去箱子归属，背包和箱子不变"), bRevoked &&
+                    FGHInventorySnapshot::StaticStruct()->CompareScriptStruct(&Before, &Stock, 0))) return true;
+            }
             const auto InterruptTransfer = [&](bool bToChest, bool bRelease = false)
             {
                 const FGHActorAuthority Author(*Pawn);
@@ -255,7 +275,7 @@ bool FGHFlightRecoveryTest::RunTest(const FString&)
                     }
                     return Session->State().PendingGrants();
                 });
-                Bag->ServerTransfer(Author.Actor, 3, GH::Inventory::Stone, bToChest, 1, Stock.Revision);
+                Bag->ServerTransfer(Author.Actor, 3, Chest, GH::Inventory::Stone, bToChest, 1, Stock.Revision);
                 Bag->Reservations = Reservations;
                 if (bRelease) Session->RestorePlayer(MoveTemp(Saved));
                 return !Author.Player() && !Author.Actor.Matches(*Pawn) &&
@@ -264,7 +284,7 @@ bool FGHFlightRecoveryTest::RunTest(const FString&)
             };
             if (!TestTrue(TEXT("存箱结算时换会话或重控，背包和箱子不变"),
                 InterruptTransfer(true, true) && InterruptTransfer(true))) return true;
-            Bag->ServerTransfer(FGHActorIntent(*Pawn), 4, GH::Inventory::Stone, true, 1, Revision);
+            Bag->ServerTransfer(FGHActorIntent(*Pawn), 4, Chest, GH::Inventory::Stone, true, 1, Revision);
             if (!TestTrue(TEXT("新请求仅存入一份石材，取出时重控不变"),
                 Bag->HasChest() && Stock.Chest[GH::Inventory::Stone] == 1 && InterruptTransfer(false))) return true;
             Session->EnterCamp(*AGHFieldStation::StationAt(*World, EGHStationSite::Service));

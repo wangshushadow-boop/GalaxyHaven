@@ -72,8 +72,8 @@ public:
     EGHHeldItem HeldItem() const { return CachedHand; }
     uint8 HeldEntry() const { return Pose().Entry; }
     void EquipEntry(GH::Pack::EEntry Entry);
-    // 守卫的近战武器来自专服配置，不生成可转让物品。
-    bool EquipMelee(GH::Pack::EEntry Entry);
+    // 专服指定的近战武器和穿戴整套生效，不生成可转让物品。
+    bool EquipLoadout(GH::Pack::EEntry Entry, TConstArrayView<uint8> Wear);
     void ReleaseEquipment();
     void LoseControl();
     void ResetUse();

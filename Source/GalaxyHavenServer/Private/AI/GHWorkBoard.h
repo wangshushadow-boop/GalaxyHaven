@@ -89,6 +89,7 @@ private:
     };
 
     bool IsAuthorized(const FWorkTicket& Ticket) const;
+    bool HoldsSlot(const FJob& Job) const;
     void FreeSlot(FJob& Job);
     void Sweep();
     void Reset();

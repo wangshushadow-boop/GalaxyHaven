@@ -1,4 +1,5 @@
 #include "Interaction/GHInteraction.h"
+#include "Action/GHActorIntent.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
@@ -15,15 +16,17 @@ namespace GH::Interaction
         auto* World = Actor.GetWorld();
         if (!World || Target.GetWorld() != World || Actor.IsActorBeingDestroyed() || Target.IsActorBeingDestroyed())
             return R::Stale;
-        const FVector From = Actor.GetActorLocation() + Actor.GetActorUpVector() * Reach.EyeHeight;
-        const FVector To = Target.GetActorLocation() + Target.GetActorUpVector() * Reach.TargetHeight;
+        const auto Eye = [&]{ return Actor.GetActorLocation() + Actor.GetActorUpVector() * Reach.EyeHeight; };
+        const auto Aim = [&]{ return Target.GetActorLocation() + Target.GetActorUpVector() * Reach.TargetHeight; };
+        const FVector From = Eye(), To = Aim();
         if (FVector::DistSquared(From, To) > FMath::Square(Debug::Read(World, Reach.Limit))) return R::TooFar;
         const auto* State = World->GetGameState<AGHGalaxyGameState>();
         auto* Scene = State ? State->Planet().Scene() : nullptr;
         if (!Scene || !Scene->EnsureArea(FBox(ForceInit) + From + To + Target.GetActorLocation(), 1.)) return R::NotReady;
-        // 准备碰撞区会同步装载场景，原目标或执行者可能已退出。
-        if (!IsValid(&Actor) || !IsValid(&Target) || Actor.IsActorBeingDestroyed() || Target.IsActorBeingDestroyed())
-            return R::Stale;
+        // 装载碰撞会触发场景回调，不能用旧位置的射线批准新位置的交互。
+        if (!IsValid(&Actor) || !IsValid(&Target) || Actor.IsActorBeingDestroyed() || Target.IsActorBeingDestroyed() ||
+            !IsValid(State) || !IsValid(Scene) || State->Planet().Scene() != Scene ||
+            From != Eye() || To != Aim()) return R::Stale;
         FCollisionQueryParams Query(SCENE_QUERY_STAT(Interaction), Reach.bComplex, &Actor);
         Query.AddIgnoredActor(&Target);
         return World->LineTraceTestByChannel(From, To, ECC_Visibility, Query) ? R::TooFar : R::Success;
@@ -33,15 +36,22 @@ namespace GH::Interaction
         TFunctionRef<EGHResult()> Check)
     {
         using namespace gametools::action;
-        if (!IsValid(Candidate) || Candidate->IsActorBeingDestroyed() || Candidate->GetWorld() != Actor.GetWorld()) return false;
+        if (!IsValid(&Actor) || !IsValid(Candidate) || Candidate->IsActorBeingDestroyed() ||
+            Candidate->GetWorld() != Actor.GetWorld()) return false;
         const double Distance = FVector::DistSquared(Actor.GetActorLocation(), Candidate->GetActorLocation());
         std::optional<InteractionRank> Current;
         if (Target.IsValid()) Current = InteractionRank{Available(), DistanceSquared};
         // 已有更近的可用目标时，无须为其他候选请求碰撞或追踪射线。
         if (!prefer_interaction({true, Distance}, Current)) return false;
         const auto Motion = Verb == EVerb::PickUp ? EGHMotion::Pickup : EGHMotion::Interact;
+        const FGHActionEpoch Epoch(Actor);
         R Next = Actor.Actions().Allows(Motion) ? CheckReach(Actor, *Candidate, Reach) : R::Blocked;
-        if (Next == R::Success) Next = Check();
+        if (Next == R::Success)
+        {
+            // 工人可以没有控制器，仍需保持同一次接管与生命。
+            if (Epoch != FGHActionEpoch(Actor)) Next = R::Stale;
+            else Next = Actor.Actions().Allows(Motion) ? Check() : R::Blocked;
+        }
         if (!prefer_interaction({Next == R::Success, Distance}, Current)) return false;
         Target = Candidate;
         DistanceSquared = Distance;

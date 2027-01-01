@@ -14,13 +14,14 @@
 #include "UI/Settings/SGHSettingsMenu.h"
 #include "Widgets/SWindow.h"
 
-void SGHPlanetView::RefreshPickup()
+void SGHPlanetView::RefreshInteractions()
 {
     // 控制器持有库存，切换角色时不能借新角色的查询结果向旧角色发请求。
     const auto* Bag = Walker.IsValid() && Player.IsValid() && Walker->IsLocallyControlled() &&
         Player->GetPawn() == Walker.Get() ? Player->FindComponentByClass<UGHInventoryComponent>() : nullptr;
     Pickup = Bag ? Bag->PickupOption() : GH::Interaction::FOption(GH::Interaction::EVerb::PickUp);
-    NextPickupScan = FPlatformTime::Seconds() + .2;
+    ChestHint = Bag ? Bag->ChestOption() : GH::Interaction::FOption(GH::Interaction::EVerb::OpenChest);
+    NextInteractionScan = FPlatformTime::Seconds() + .2;
 }
 
 void SGHPlanetView::Construct(const FArguments& Args, APlayerController* Controller, const FGHChartPlanet& Home,
@@ -96,7 +97,7 @@ void SGHPlanetView::UpdateWalking(float DeltaSeconds)
     if (Blueprints) Blueprints->Update(Walker);
     if (Walk.bRollHeld) TryRoll(false);
     if (Modes.CampOpen() || (BlueprintControlsInput() && !Blueprints->Aiming())) return;
-    if (!Modes.BagOpen() && FPlatformTime::Seconds() >= NextPickupScan) RefreshPickup();
+    if (!Modes.BagOpen() && FPlatformTime::Seconds() >= NextInteractionScan) RefreshInteractions();
     // 背包只接管指针。移动与相机继续更新，场景操作仅允许主动拖出的物品预览。
     const auto Travel = Walker->GetTraversal();
     const bool bTraversing = Travel != EGHTraversal::None;

@@ -73,12 +73,12 @@ FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
     if (Modes.CampOpen() && Key != EKeys::LeftControl && Key != EKeys::RightControl) return FReply::Handled();
     if (!Modes.BagOpen() && Key == EKeys::F && !Event.IsRepeat())
     {
-        RefreshPickup(); // 按键重新查询，不能提交过期的提示目标。
+        RefreshInteractions(); // 按键重新查询，不能提交过期的提示目标。
         if (auto* Item = Pickup.Selected<AGHGroundItem>())
         {
             const int32 DrawRequest = Walker->Ranged().BowRequest();
             CancelBowInput();
-            Walker->ServerPickUp(FGHActionEpoch(*Walker.Get()), Item, DrawRequest);
+            Walker->ServerPickUp(FGHActionEpoch(*Walker.Get()), Item, Item->Contents.Count, DrawRequest);
         }
         else if (Walker.IsValid()) Walker->ShowToolFeedback(false, GH::Interaction::Failure(Pickup.Verb, Pickup.Status()), 2.);
         return FReply::Handled();

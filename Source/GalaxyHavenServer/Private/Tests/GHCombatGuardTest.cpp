@@ -64,16 +64,30 @@ bool FGHCombatGuardTest::RunTest(const FString&)
         Intent.CatalogVersion = Catalog.Version;
         Intent.Motion.Capture(*Player);
         const auto PlayerDash = [&]{ return FGHJourneyService::Decide(*Session, Intent); };
+        const auto Equip = [&](EEntry Entry) { return Guard->Hands().EquipLoadout(Entry, AI->WearEntries); };
         TestTrue(TEXT("未受控角色没有战斗授权，玩家不能自授 AI 权限"),
             !Guard->IsCombatant() && !Guard->GrantSkill(Dash) && !Guard->TryDash(FGHActorAuthority(*Guard), *Skill) &&
-            !Guard->Hands().EquipMelee(EEntry::Sword) && !Moves.TryAIStrike(*Second) &&
+            !Equip(EEntry::Sword) && !Moves.TryAIStrike(*Second) &&
             !Player->AuthorizeCombatAI(*PC, Dash) && !Human.TryAIStrike(*First));
 
         AI->DashSkill = 0;
+        AI->WearEntries = {uint8(EEntry::Armor), uint8(EEntry::Wood)};
         AI->Possess(Guard);
-        if (!TestTrue(TEXT("纯近战守卫能持剑，不能学习或使用疾步"),
+        if (!TestTrue(TEXT("首次配装失败不发放剑或默认护甲"), Guard->IsCombatAI() &&
+            Guard->HeldItem() == EGHHeldItem::Empty && !Guard->Hands().Appearance())) return false;
+        AI->UnPossess();
+        AI->WearEntries = {uint8(EEntry::Armor), uint8(EEntry::Pack)};
+        AI->Possess(Guard);
+        if (!TestTrue(TEXT("纯近战守卫仅穿配置装备，不能学习或使用疾步"),
             Guard->IsCombatAI() && Guard->HeldItem() == EGHHeldItem::Sword && !Guard->KnowsDash(Dash) &&
+            Guard->Hands().HasArmor() && (Guard->Hands().Worn() & (1u << uint8(GH::Pack::EWearSlot::Pack))) &&
+            !AI->FindComponentByClass<UGHInventoryComponent>() && !Guard->FindComponentByClass<UGHInventoryComponent>() &&
             !Guard->GrantSkill(Dash) && !AI->TryDash(FGHActorAuthority(*Guard), *Second))) return false;
+        const uint16 Equipped = Guard->Hands().Appearance();
+        const uint8 Invalid[] = {uint8(EEntry::Helmet), uint8(EEntry::Wood)};
+        if (!TestTrue(TEXT("后续穿戴件或手持物无效，原武器和穿戴整套保留"),
+            !Guard->Hands().EquipLoadout(EEntry::Empty, Invalid) && !Guard->Hands().EquipLoadout(EEntry::Wood, {}) &&
+            Guard->Hands().Appearance() == Equipped && Guard->HeldItem() == EGHHeldItem::Sword)) return false;
         Second->SetActorLocation(Lane + FVector(330, 0, 0));
         AI->Decide();
         if (!TestTrue(TEXT("可见但超出剑长，不起招、不产生命中事件"), Second->CanReach(*Guard) &&
@@ -90,14 +104,15 @@ bool FGHCombatGuardTest::RunTest(const FString&)
         Second->SetPhase(EGHWildPhase::Roam);
         AI->UnPossess();
         AI->MeleeEntry = uint8(EEntry::Empty);
+        AI->WearEntries.Reset();
         AI->DashSkill = Dash;
         AI->Possess(Guard);
         const FGHActorAuthority GuardAction(*Guard);
         if (!TestTrue(TEXT("守卫只使用指定技能和近战装备，不获得玩家会话或背包"),
             Guard->IsCombatAI() && Guard->KnowsDash(Dash) && !Guard->GrantSkill(3002) &&
             !Guard->TryDash(GuardAction, *Other) && !AI->TryDash(FGHActorAuthority(*Player), *Second) &&
-            Guard->HeldItem() == EGHHeldItem::Empty &&
-            !Guard->Hands().EquipMelee(EEntry::Bow) && !UGHInventoryComponent::ForPlayer(*Guard) &&
+            Guard->HeldItem() == EGHHeldItem::Empty && !Guard->Hands().Appearance() &&
+            !Equip(EEntry::Bow) && !UGHInventoryComponent::ForPlayer(*Guard) &&
             !GH::Players::FindOnlineSession(Guard, World) && !Moves.Press(1, Second) &&
             !Moves.TryAIStrike(*Probe))) return false;
 
@@ -197,8 +212,11 @@ bool FGHCombatGuardTest::RunTest(const FString&)
         auto* Bag = NewObject<UGHInventoryComponent>(PC);
         Bag->RegisterComponent();
         Bag->RestorePlayer({});
-        if (!TestTrue(TEXT("玩家背包装剑，守卫用同款专服武器"), Player->Hands().SetHeldEntry(EEntry::Sword) &&
-            Guard->Hands().EquipMelee(EEntry::Sword) && Human.Press(2, First) &&
+        Bag->BindEquipment(*Player);
+        for (int32 I = 0; I < GH::Pack::Wearables; ++I)
+            AI->WearEntries.Add(Bag->GetSnapshot().Layout.Slots[GH::Pack::Cells + I].Type);
+        if (!TestTrue(TEXT("玩家与守卫同款装备的穿戴外观与手持一致"), Player->Hands().SetHeldEntry(EEntry::Sword) &&
+            Equip(EEntry::Sword) && Guard->Hands().Appearance() == Player->Hands().Appearance() && Human.Press(2, First) &&
             Human.Release(2, First->Encounter(), First) && Moves.TryAIStrike(*Second))) return false;
         First->SetPhase(EGHWildPhase::Windup, Player);
         Second->SetPhase(EGHWildPhase::Windup, Guard);
@@ -251,7 +269,7 @@ bool FGHCombatGuardTest::RunTest(const FString&)
         Second->SetPhase(EGHWildPhase::Chase, Guard);
         Human.SetSwordGuard(false, Human.Life());
         Moves.SetSwordGuard(false, Moves.Life());
-        if (!Player->Hands().SetHeldEntry(EEntry::Empty) || !Guard->Hands().EquipMelee(EEntry::Empty)) return false;
+        if (!Player->Hands().SetHeldEntry(EEntry::Empty) || !Equip(EEntry::Empty)) return false;
 
         // 只登记守卫的贡献。临近的玩家没有参与本次野外委托，不能替守卫领取击败奖励。
         FGHFieldHunt Hunt;
@@ -275,7 +293,7 @@ bool FGHCombatGuardTest::RunTest(const FString&)
             !Encounter.Generation && Session->State().Revision == Revision && !Session->State().Loot.Pending);
 
         Moves.Clear();
-        if (!TestTrue(TEXT("守卫换剑后起招"), Guard->Hands().EquipMelee(EEntry::Sword) &&
+        if (!TestTrue(TEXT("守卫换剑后起招"), Equip(EEntry::Sword) &&
             Moves.TryAIStrike(*Second))) return false;
         Second->SetPhase(EGHWildPhase::Windup, Guard);
         AI->Decide();

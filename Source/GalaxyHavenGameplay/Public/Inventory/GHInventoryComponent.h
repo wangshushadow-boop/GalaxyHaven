@@ -22,6 +22,7 @@ enum class EGHDropSource : uint8 { Bag, Stock };
 // 按钮显示的数量和库存版本一起提交，专服复核原库存与生产结算后的可转移量。
 struct FGHChestPreview
 {
+    TWeakObjectPtr<AGHStorageChest> Target;
     FGHActorIntent Actor;
     int32 Revision = 0;
     GH::Inventory::FAmounts Held{}, Stored{}, Deposit{}, Withdraw{};
@@ -107,6 +108,8 @@ struct GALAXYHAVENGAMEPLAY_API FGHInventorySnapshot
         GH::Inventory::EGrant Grant = GH::Inventory::EGrant::Materials,
         GH::Pack::EEntry Product = GH::Pack::EEntry::Empty);
     GH::Inventory::EChange PlanEquipment(int32 From, bool bEquip);
+    // 配置装备只生成一次性的试算布局，不领取玩家初始物资。
+    static TOptional<FGHBagLayout> PlanLoadout(TConstArrayView<uint8> Wear);
     GH::Inventory::EChange MoveSlot(int32 From, int32 To, int32 Amount, int32 ExpectedVersion);
 
 private:
@@ -205,8 +208,8 @@ public:
     // 仅在角色与订单已共同落库后应用随身格位。存档内的空箱子不能覆盖当前星位。
     void PublishSavedLayout(FGHInventorySnapshot&& Saved);
     // 会话在同一份候选库存上处理存取前后的生产，库存组件统一校验并发布。
-    DECLARE_DELEGATE_RetVal_ThreeParams(EGHResult, FCommitTransfer, UGHInventoryComponent&, const FGHActorAuthority&,
-        TFunctionRef<EGHResult(FGHInventorySnapshot&)>);
+    DECLARE_DELEGATE_RetVal_FourParams(EGHResult, FCommitTransfer, UGHInventoryComponent&, const FGHActorAuthority&,
+        TFunctionRef<EGHResult(FGHInventorySnapshot&)>, TFunctionRef<bool()>);
     FCommitTransfer CommitTransfer;
     // 恢复或容量变动时允许复工，日常检查和离线保存只结清到期批次。
     DECLARE_DELEGATE_OneParam(FSyncStock, bool);
@@ -239,7 +242,7 @@ public:
         return DropFailures.RemoveAndCopyValue(Source, Actor) && Actor.Resolve(GetOwner());
     }
     GH::Interaction::FOption PickupOption() const;
-    EGHResult PickUp(AGHGroundItem* Item);
+    EGHResult PickUp(AGHGroundItem* Item, int32 ExpectedCount, int32 DrawRequest = 0);
     int32 ArrowCount() const { return Ammo.Arrows; }
     bool SpendArrow();
     // 一次扣除整批木材，按箭袋余量入袋。返回零时材料和箭数都不变。
@@ -318,7 +321,8 @@ private:
     TMap<EGHDropSource, FGHActorIntent> DropFailures;
 
     UFUNCTION(Server, Reliable)
-    void ServerTransfer(const FGHActorIntent& Intent, uint32 RequestId, uint8 Item, bool bToChest, int32 Amount, int32 ExpectedRevision);
+    void ServerTransfer(const FGHActorIntent& Intent, uint32 RequestId, AGHStorageChest* Target, uint8 Item,
+        bool bToChest, int32 Amount, int32 ExpectedRevision);
 
     UFUNCTION(Client, Reliable)
     void ClientTransferResult(const FGHActorIntent& Intent, uint32 RequestId, uint8 Item, int32 Moved, int32 ServerRevision, EGHResult Result);

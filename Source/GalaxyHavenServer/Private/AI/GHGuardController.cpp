@@ -8,7 +8,7 @@ void AGHGuardController::OnPossess(APawn* InPawn)
     Super::OnPossess(InPawn);
     auto* Fighter = GetPawn<AGHPlanetCharacter>();
     if (Fighter && Fighter->AuthorizeCombatAI(*this, DashSkill))
-        Fighter->Hands().EquipMelee(GH::Pack::EEntry(MeleeEntry));
+        Fighter->Hands().EquipLoadout(GH::Pack::EEntry(MeleeEntry), WearEntries);
 }
 
 bool AGHGuardController::TryDash(const FGHActorAuthority& Source, const AActor& Threat)

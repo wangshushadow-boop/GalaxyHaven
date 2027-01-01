@@ -22,4 +22,8 @@ public:
     // 方材包裹保留加工规格。数量与普通物品共用 Contents.Count，不折算成原料。
     UPROPERTY(Replicated) uint8 StockMaterial = 0;
     UPROPERTY(Replicated) EGHShape StockShape = EGHShape::None;
+
+private:
+    friend class UGHInventoryComponent;
+    bool bPickingUp = false;
 };

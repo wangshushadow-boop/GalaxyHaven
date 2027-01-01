@@ -38,9 +38,15 @@ namespace GH::Players
             (!Bag || (Expected.Inventory == Bag->Revision && Expected.Layout == Bag->Layout.Version));
     }
 
+    static bool CanAct(const AGHPlanetCharacter& Actor, EGHAction Action)
+    {
+        return Action == A::Wear || Action == A::Remove ?
+            Actor.Hands().CanChangeWearables() : Actor.Actions().Allows(EGHMotion::Interact);
+    }
+
     EGHResult CheckTransaction(const GH::Journey::Server::FContext& C, const FGHInventorySnapshot* Current, bool bRequireReach)
     {
-        if (C.Authority.Player() != &C.Player) return R::Stale;
+        if (C.Authority.Player() != &C.Player || &C.Authority.BoundSession()->State() != &C.Journal) return R::Stale;
         const auto& Intent = C.Intent;
         const auto Action = Intent.Action;
         const auto* World = C.Player.GetWorld();
@@ -48,9 +54,8 @@ namespace GH::Players
         const bool bQuoted = Intent.DefinitionId || Action == A::StockCraft;
         if (!TransactionMatches({Action, Intent.Journal, Intent.Inventory, Intent.Layout}, C.Journal, Current) ||
             (bQuoted && Intent.PriceVersion != GH::Offers::QuoteVersion(Action, World, Intent.CatalogVersion))) return R::Stale;
-        if (Action == A::Wear || Action == A::Remove)
-            return C.Player.Hands().CanChangeWearables() ? R::Success : R::Blocked;
-        if (!C.Player.Actions().Allows(EGHMotion::Interact)) return R::Blocked;
+        if (!CanAct(C.Player, Action)) return R::Blocked;
+        if (Action == A::Wear || Action == A::Remove) return R::Success;
         const auto* Camp = C.Journal.Camp.Get();
         if (!IsValid(Camp)) return R::NotReady;
         if (bRequireReach)
@@ -62,6 +67,32 @@ namespace GH::Players
         }
         return R::Success;
     }
+
+    EGHResult FInventoryAction::Apply(FTransactionVersions Expected, TFunctionRef<EGHResult(FGHInventorySnapshot&)> Plan,
+        TFunctionRef<void()> Commit, TFunctionRef<bool()> Authorized, const FGHInventoryReservation* Pending) const
+    {
+        const auto* Session = Owner.BoundSession();
+        if (!Session) return R::Stale;
+        const auto& Journal = Session->State();
+        // 请求仅需匹配相关字段。开始试算后，预留和业务提交必须基于同一份日志。
+        const int32 Revision = Journal.Revision;
+        const auto Current = [&]
+        {
+            const auto* Player = Owner.Player();
+            return Player && UGHInventoryComponent::ForPlayer(*Player) == &Inventory &&
+                Journal.Revision == Revision && Authorized() && CanAct(Actor, Expected.Action);
+        };
+        if (!Current() || !TransactionMatches(Expected, Journal, &Inventory.GetSnapshot())) return R::Stale;
+        auto Bag = Inventory.GetSnapshot();
+        const auto Result = Plan(Bag);
+        if (Result != R::Success) return Result;
+        if (!Current()) return R::Stale;
+        using GH::Inventory::EGrant;
+        const auto Grant = Expected.Action == A::Collect ? EGrant::Delivery :
+            Resource::CampSlot(Expected.Action) != INDEX_NONE ? EGrant::Gather : EGrant::Materials;
+        return Inventory.CommitSnapshot(MoveTemp(Bag), Expected.Inventory, Expected.Layout, Commit, Grant, Pending, Current);
+    }
+
     EGHResult WithInventory(UGHPlayerSession& Session, const GH::Journey::Server::FContext& C, bool bRequireReach,
         TFunctionRef<EGHResult(FGHInventorySnapshot&)> Plan, TFunctionRef<void()> Commit)
     {
@@ -70,19 +101,8 @@ namespace GH::Players
         if (!Inventory) return R::Invalid;
         const auto Status = CheckTransaction(C, &Inventory->GetSnapshot(), bRequireReach);
         if (Status != R::Success) return Status;
-        const int32 Revision = C.Journal.Revision;
-        auto Bag = Inventory->GetSnapshot();
-        const auto Result = Plan(Bag);
-        if (Result != R::Success) return Result;
-        // 试算和库存预留都可能同步回调。写入前只接受同一授权和同一份日志。
-        const auto Current = [&]
-        {
-            return C.Authority.Player() == &C.Player && C.Journal.Revision == Revision &&
-                UGHInventoryComponent::ForPlayer(C.Player) == Inventory;
-        };
-        if (!Current()) return R::Stale;
-        using GH::Inventory::EGrant;
-        return Inventory->CommitSnapshot(MoveTemp(Bag), C.Intent.Inventory, C.Intent.Layout, Commit,
-            Resource::CampSlot(C.Intent.Action) != INDEX_NONE ? EGrant::Gather : EGrant::Materials, nullptr, Current);
+        const auto& I = C.Intent;
+        return FInventoryAction{C.Player, C.Authority, *Inventory}.Apply({I.Action, I.Journal, I.Inventory, I.Layout},
+            Plan, Commit, [&]{ return C.Authority.Player() == &C.Player; });
     }
 }

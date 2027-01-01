@@ -234,7 +234,18 @@ bool FGHArcheryTest::RunTest(const FString&)
         if (!TestTrue(TEXT("空闲时用营地指令卸下头盔"),Remove() == EGHResult::Success &&
             BagState.Layout.Slots[Free] == Helmet)) return false;
         Bag->ServerMove(FGHActorIntent(*Pawn), Free, Head, 1, BagState.Layout.Version);
-        if (!TestTrue(TEXT("背包拖回头盔后步射拉弓"),BagState.Layout.Slots[Head] == Helmet && Begin(1))) return false;
+        const auto BeforeDraw = BagState;
+        const auto WearReservations = Bag->Reservations;
+        Bag->Reservations.BindLambda([&]
+        {
+            Begin(1);
+            return Session->State().PendingGrants();
+        });
+        const auto Interrupted = Remove();
+        Bag->Reservations = WearReservations;
+        if (!TestTrue(TEXT("背包拖回头盔后，营地卸装在预留期间开始拉弓，保留头盔和新动作"),
+            BeforeDraw.Layout.Slots[Head] == Helmet && Interrupted == EGHResult::Stale && Ranged.BowRequest() == 1 &&
+            FGHInventorySnapshot::StaticStruct()->CompareScriptStruct(&BeforeDraw, &BagState, 0))) return false;
         const auto BothRefuseRemoval = [&]
         {
             const int32 Revision = BagState.Revision, Layout = BagState.Layout.Version, Journal = Session->State().Revision;
@@ -354,6 +365,19 @@ bool FGHArcheryTest::RunTest(const FString&)
                 if (!TestTrue(TEXT("旧生命的制箭、换装、搬运和回执均失效"), !Bag->ArrowCount() &&
                     Bag->GetSnapshot().Revision == Revision && Gear.BowNotice().IsEmpty() &&
                     !Held.IsCarrying() && Held.HeldItem() == EGHHeldItem::Bow)) return true;
+                // 试算后可能在预留回调中收弓。拒绝的制箭不能扣木材、增加箭或发布箭袋外观。
+                const int32 Wood = Bag->GetSnapshot().Quantity(GH::Inventory::Wood);
+                const auto Reservations = Bag->Reservations;
+                Bag->Reservations.BindLambda([&]
+                {
+                    Held.SetHeldEntry(GH::Pack::EEntry::Empty);
+                    return FGHInventoryReservation{};
+                });
+                Gear.ServerMakeArrows_Implementation(FGHActionEpoch(*Pawn), Revision);
+                Bag->Reservations = Reservations;
+                if (!TestTrue(TEXT("收弓后取消制箭，材料与箭袋状态不变"), Held.HeldItem() == EGHHeldItem::Empty &&
+                    !Bag->ArrowCount() && !Gear.Bow.bHasArrow && Bag->GetSnapshot().Revision == Revision &&
+                    Bag->GetSnapshot().Quantity(GH::Inventory::Wood) == Wood && Held.SetHeldEntry(GH::Pack::EEntry::Bow))) return true;
                 Gear.ServerMakeArrows(FGHActionEpoch(*Pawn), Revision);
                 const int32 Refilled = Bag->ArrowCount();
                 Gear.ServerMakeArrows(FGHActionEpoch(*Pawn), Revision);

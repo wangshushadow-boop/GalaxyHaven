@@ -82,6 +82,32 @@ bool FGHEquipmentSlotsTest::RunTest(const FString&)
     const int32 BaseCapacity = Bag.Capacity();
     const int32 ExpandedCapacity = Cells + Expansion->ExtraSlots;
     const uint8 OriginalWorn = Bag.Worn();
+    {
+        const uint8 Conflict[] = {uint8(EEntry::Pack), uint8(Product)};
+        const uint8 Wear[] = {uint8(EEntry::Armor), uint8(Product)};
+        auto Gear = FGHInventorySnapshot::PlanLoadout(Wear);
+        if (!TestTrue(TEXT("配置穿戴按目录扩容，不领取初始物资，同部位冲突整套拒绝"),
+            Gear && Gear->ValidSlots() && Gear->Capacity() == ExpandedCapacity &&
+            Gear->Slots[BackSlot].Item() == Product && !Gear->Has(EEntry::Sword) &&
+            !FGHInventorySnapshot::PlanLoadout(Conflict))) return false;
+
+        FGHInventorySnapshot Trial;
+        Trial.Revision = 1;
+        Trial.Layout = MoveTemp(*Gear);
+        auto& Layout = Trial.Layout;
+        for (int32 I = 0; I < Cells; ++I)
+            Layout.Slots[I] = FGHBagSlot(EEntry::Soil, 1, Layout.NextInstance++);
+        const auto Full = Layout;
+        TestTrue(TEXT("仅扩展格有空位时，卸包缩容失败保留全部物品、编号和版本"),
+            Layout.FreeSlot() == BagSlot(Cells) && Trial.PlanEquipment(BackSlot, false) == EChange::NoSlot &&
+            Layout.Slots == Full.Slots && Layout.NextInstance == Full.NextInstance &&
+            Layout.Version == Full.Version && Trial.Revision == 1);
+        Layout.Slots[0] = {};
+        TestTrue(TEXT("腾出一格后重试，原背包实例只移入该格一次"),
+            Trial.PlanEquipment(BackSlot, false) == EChange::Success && Layout.ValidSlots() &&
+            Layout.Slots[0] == Full.Slots[BackSlot] && !Layout.Slots[BackSlot].Count &&
+            Layout.Capacity() == Cells && Trial.Quantity(Soil) == Cells - 1 && Trial.Revision == 2);
+    }
     TestTrue(TEXT("初始不可操作扩展格"), Bag.Capacity() == Cells &&
         Bag.Move(Find(EEntry::Soil),BagSlot(Cells),1,Bag.Version) == EChange::Invalid);
     const auto InitialState = Stock;

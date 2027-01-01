@@ -31,6 +31,7 @@
 #include "Serialization/MemoryReader.h"
 #include "Serialization/MemoryWriter.h"
 #include "Planet/GHPlanetCharacter.h"
+#include "Players/GHCharacterRecord.h"
 #include "Players/GHPlayerSession.h"
 #include "Building/GHBuildingSync.h"
 #include "Planet/GHHomeLayout.h"
@@ -74,7 +75,7 @@ namespace GH::Building
             Probe->ChestOption(&View).Available() && !View.Withdraw[Stone] &&
             View.Blocked[false][Stone] == EGHResult::DeliveryBlocked &&
             Probe->PickupOption().Status() == EGHResult::DeliveryBlocked &&
-            Probe->PickUp(&Parcel) == EGHResult::DeliveryBlocked && Parcel.Contents.Count == 2 &&
+            Probe->PickUp(&Parcel, 2) == EGHResult::DeliveryBlocked && Parcel.Contents.Count == 2 &&
             Probe->GetSnapshot().Revision == LastRegularVersion - 1)) return false;
         const APawn* Pawn = CastChecked<APlayerController>(Bag.GetOwner())->GetPawn();
         const FVector Pos = Parcel.GetActorLocation();
@@ -89,6 +90,44 @@ namespace GH::Building
         return Test.TestTrue(TEXT("解除交付预留后重新开放取箱和近处拾取"),
             Probe->ChestOption(&View).Available() && View.Withdraw[Stone] > 0 &&
             Probe->PickupOption().Selected<AGHGroundItem>() == &Parcel);
+    }
+
+    static bool VerifyPickupRace(FAutomationTestBase& Test, UGHInventoryComponent& Bag, AGHGroundItem& Parcel)
+    {
+        auto* World = Bag.GetWorld();
+        auto* Peer = World->SpawnActor<AGHInventoryPlayerController>();
+        if (!Test.TestNotNull(TEXT("第二名拾取者"), Peer)) return false;
+        ON_SCOPE_EXIT { Peer->Destroy(); };
+        auto* Other = Peer->FindComponentByClass<UGHInventoryComponent>();
+        Other->RestorePlayer({});
+        Peer->FindComponentByClass<UGHPlayerSession>()->RestorePlayer({});
+        const auto* Pawn = CastChecked<APlayerController>(Bag.GetOwner())->GetPawn();
+        FActorSpawnParameters Spawn;
+        Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+        auto* Visitor = World->SpawnActor<AGHPlanetCharacter>(
+            Parcel.GetActorLocation() + Pawn->GetActorUpVector() * 100., Pawn->GetActorRotation(), Spawn);
+        if (!Test.TestNotNull(TEXT("包裹旁的另一名角色"), Visitor)) return false;
+        ON_SCOPE_EXIT { Visitor->Destroy(); };
+        Visitor->SetActorEnableCollision(false);
+        Peer->Possess(Visitor);
+        if (!Test.TestTrue(TEXT("两名玩家选中同一个包裹"),
+            Bag.PickupOption().Selected<AGHGroundItem>() == &Parcel &&
+            Other->PickupOption().Selected<AGHGroundItem>() == &Parcel)) return false;
+
+        const auto Before = Other->GetSnapshot();
+        const auto Reservations = Bag.Reservations;
+        ON_SCOPE_EXIT { Bag.Reservations = Reservations; };
+        EGHResult Rival = EGHResult::Invalid;
+        Bag.Reservations.BindLambda([&]
+        {
+            Rival = Other->PickUp(&Parcel, 2);
+            return FGHInventoryReservation{};
+        });
+        return Test.TestTrue(TEXT("争抢、重入和重放只允许一次部分拾取"),
+            Bag.PickUp(&Parcel, 2) == EGHResult::Success && Rival == EGHResult::Stale &&
+            IsValid(&Parcel) && Parcel.Contents.Count == 1 &&
+            Other->PickUp(&Parcel, 2) == EGHResult::Stale &&
+            FGHInventorySnapshot::StaticStruct()->CompareScriptStruct(&Before, &Other->GetSnapshot(), 0));
     }
 
     static bool VerifyMaterialExchange(FAutomationTestBase& Test, UGHInventoryComponent& Bag)
@@ -163,24 +202,49 @@ namespace GH::Building
             Parcel && Parcel->Contents.Count == 2 && Parcel->Contents.InstanceId == StackId)) return false;
         const auto Reservations = Bag.Reservations;
         Bag.Reservations.BindLambda([&] { Rebind(); return FGHInventoryReservation{}; });
-        const auto Interrupted = Bag.PickUp(Parcel);
+        const auto Interrupted = Bag.PickUp(Parcel, 2);
         const bool bCredited = AddStone(1);
         Bag.Reservations = Reservations;
         if (!Test.TestTrue(TEXT("拾取和材料结算前换控，库存和包裹均不变"), !bCredited && Interrupted == EGHResult::Stale &&
             Stock.Revision == Revision + 1 && IsValid(Parcel) && Parcel->Contents.Count == 2)) return false;
         if (!VerifyReservedDelivery(Test, Bag, *Parcel)) return false;
         const FVector Origin = Parcel->GetActorLocation();
-        Parcel->SetActorLocation(Origin + FVector(0.,0.,100000.));
-        if (!Test.TestTrue(TEXT("提示后包裹移远，执行重新检查距离"), Bag.PickUp(Parcel) == EGHResult::TooFar &&
+        Bag.Reservations.BindLambda([&]
+        {
+            Parcel->SetActorLocation(Origin + FVector(0.,0.,100000.));
+            return FGHInventoryReservation{};
+        });
+        const auto Moved = Bag.PickUp(Parcel, 2);
+        Bag.Reservations = Reservations;
+        if (!Test.TestTrue(TEXT("预留回调移远包裹，原请求和重新查询均拒绝"),
+            Moved == EGHResult::Stale && Bag.PickUp(Parcel, 2) == EGHResult::TooFar &&
             Parcel->Contents.Count == 2 && Stock.Revision == Revision+1)) return false;
         Parcel->SetActorLocation(Origin);
-        if (!Test.TestTrue(TEXT("只拾取一份，满包提示与执行一致且不扣余量"), AddStone(1) &&
-            Bag.PickUp(Parcel) == EGHResult::Success && Stock.Quantity(Stone) == Limit && IsValid(Parcel) &&
-            Bag.PickupOption().Status() == EGHResult::NoRoom && Bag.PickUp(Parcel) == EGHResult::NoRoom &&
-            Parcel->Contents.Count == 1 && Stock.Revision == Revision+3 && Layout.Version == Version+3)) return false;
-        return Test.TestTrue(TEXT("腾出空间后拾完才销毁包裹，原提示同时失效"), AddStone(-1) &&
-            Bag.PickUp(Parcel) == EGHResult::Success && !IsValid(Parcel) && Option.Status() == EGHResult::Stale &&
-            Stock.Quantity(Stone) == Limit && AddStone(-Limit));
+        {
+            const auto Write = FGHCharacterRecord::Write;
+            const auto Save = AGHInventoryPlayerController::Persist;
+            ON_SCOPE_EXIT { FGHCharacterRecord::Write = Write; AGHInventoryPlayerController::Persist = Save; };
+            FGHCharacterRecord::Write.BindLambda([](uint32, int32, FGHCharacterRecord){ return false; });
+            bool bTried = false;
+            AGHInventoryPlayerController::Persist.BindLambda([&](AGHInventoryPlayerController&,
+                const FGHInventorySnapshot& Next, const FGHJournal&, bool)
+            {
+                bTried = Next.Quantity(Stone) == Limit && Stock.Quantity(Stone) == Limit-2 && Parcel->Contents.Count == 2;
+                return false;
+            });
+            if (!Test.TestTrue(TEXT("落库失败不发布库存和地上物变更"),
+                Bag.PickUp(Parcel, 2) == EGHResult::Blocked && bTried && Stock.Revision == Revision+1 &&
+                Layout.Version == Version+1 && Stock.Quantity(Stone) == Limit-2 && Parcel->Contents.Count == 2)) return false;
+        }
+        if (!AddStone(1) || !VerifyPickupRace(Test, Bag, *Parcel)) return false;
+        if (!Test.TestTrue(TEXT("只拾取一份，满包提示与执行一致且不扣余量"),
+            Stock.Quantity(Stone) == Limit && Bag.PickupOption().Status() == EGHResult::NoRoom &&
+            Bag.PickUp(Parcel, 1) == EGHResult::NoRoom && Parcel->Contents.Count == 1 &&
+            Stock.Revision == Revision+3 && Layout.Version == Version+3)) return false;
+        return Test.TestTrue(TEXT("腾出空间后旧请求不再收取余量，新请求拾完后原提示失效"), AddStone(-1) &&
+            Bag.PickUp(Parcel, 2) == EGHResult::Stale && Parcel->Contents.Count == 1 &&
+            Bag.PickUp(Parcel, 1) == EGHResult::Success && !IsValid(Parcel) && Option.Status() == EGHResult::Stale &&
+            Bag.PickUp(Parcel, 1) == EGHResult::Stale && Stock.Quantity(Stone) == Limit && AddStone(-Limit));
     }
 
     // 从平台外侧瞄准悬臂的唯一地脚。拆除和单发击毁都会先暂存同一组脱落件。

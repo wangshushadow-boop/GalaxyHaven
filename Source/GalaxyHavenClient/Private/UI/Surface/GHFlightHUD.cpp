@@ -408,8 +408,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home,
             .ShadowOffset(FVector2D(1,1)).ShadowColorAndOpacity(Ink).Text_Lambda([this]{return Preferences->Hint(INVTEXT("E   打开私人箱子"));})
             .Visibility_Lambda([this]
             {
-                auto* Bag = Player.IsValid() ? Player->FindComponentByClass<UGHInventoryComponent>() : nullptr;
-                return Camera.OnSurface() && !Modes.BagOpen() && Bag && Bag->ChestOption().Available() ?
+                return Camera.OnSurface() && !Modes.BagOpen() && ChestHint.Available() ?
                     EVisibility::HitTestInvisible : EVisibility::Collapsed;
             })
         ]

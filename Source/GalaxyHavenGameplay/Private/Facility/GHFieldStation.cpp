@@ -198,11 +198,15 @@ bool AGHFieldStation::InReach(const APawn& Player) const
     return InRange(Player) && GH::Interaction::CheckReach(Player, *this, StationReach) == EGHResult::Success;
 }
 
+static AGHFieldStation* WorkplaceStation(const FGHJournal& Journal, const FGHWorkplace& Place)
+{
+    return Place.Id && !Place.bLost ? Place.Station.Get() : Journal.Camp.Get();
+}
+
 AGHFieldStation* GH::Production::OrderStation(const FGHJournal& Journal, int32 PlaceId)
 {
     const auto* Place = Journal.Production.Find(PlaceId);
-    if (!Place) return nullptr;
-    return PlaceId && !Place->bLost ? Place->Station.Get() : Journal.Camp.Get();
+    return Place ? WorkplaceStation(Journal, *Place) : nullptr;
 }
 
 GH::Interaction::FOption GH::Production::WorkOption(const AGHPlanetCharacter* Actor,
@@ -215,13 +219,17 @@ GH::Interaction::FOption GH::Production::WorkOption(const AGHPlanetCharacter* Ac
     const auto& Places = Journal.Production.Places;
     for (int32 I = Places.Num() - 1; I >= 0; --I)
     {
-        const auto& Place = Places[I];
-        if (PlaceId != INDEX_NONE && Place.Id != PlaceId) continue;
-        if (!Place.Id && Option.Available()) break;
-        if (!Place.Selectable() || (Place.bLost && Action != EGHAction::Collect)) continue;
-        auto* Station = Place.Id && !Place.bLost ? Place.Station.Get() : Journal.Camp.Get();
+        const int32 Id = Places[I].Id;
+        if (PlaceId != INDEX_NONE && Id != PlaceId) continue;
+        if (!Id && Option.Available()) break;
+        if (!Places[I].Selectable() || (Places[I].bLost && Action != EGHAction::Collect)) continue;
+        auto* Station = WorkplaceStation(Journal, Places[I]);
         const bool bSelected = Option.Consider(*Actor, Station, StationReach, [&]
         {
+            // 视线检查会同步加载场景，数组可能已重新分配，不能继续借用先前的工位。
+            if (!Places.IsValidIndex(I) || Places[I].Id != Id || WorkplaceStation(Journal, Places[I]) != Station)
+                return R::Stale;
+            const auto& Place = Places[I];
             if (!Station->InRange(*Actor)) return R::TooFar;
             if (Action == EGHAction::StartRecipe)
             {
@@ -234,7 +242,8 @@ GH::Interaction::FOption GH::Production::WorkOption(const AGHPlanetCharacter* Ac
             if (!State || !State->Planet().Structures().FootingsReady()) return R::NotReady;
             return Station->HasSupport() ? R::Success : R::Stale;
         });
-        if (bSelected && SelectedId) *SelectedId = Place.Id;
+        if (bSelected && SelectedId) *SelectedId = Id;
+        if (PlaceId != INDEX_NONE || !Places.IsValidIndex(I)) break;
     }
     return Option;
 }

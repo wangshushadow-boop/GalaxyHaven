@@ -38,10 +38,12 @@ SUITES = {
          "HitFeedback", "HitRace", "Actions", "WeaponArt", "Archery", "ArcheryParty", "ArcheryQuiver",
          "ArcheryInterrupt", "Firearms", "WildArchery", "WildCombat", "RewardReconnect", *EFFECT_CASES)),
     "inventory": _Suite(
-        ("Inventory", "Equipment", "Crafting", "Economy"),
+        ("Inventory", "Equipment", "Crafting", "Economy", "Action"),
         ("Server", "ItemServer"),
         ("Hotbar", "FieldPack"),
-        ("PackActions", "ItemVariant", "AllItems", "CraftAndWear", "TransactionReplay", "Mill", "Catalog", "WorkOrder", "BridgeWorkshop")),
+        ("PackActions", "ItemVariant", "AllItems", "CraftAndWear", "TransactionReplay", "Mill", "Catalog",
+         "WorkOrder", "BridgeWorkshop", "WorkTransfer", "SkillServer", "ArcheryQuiver", "ArcheryInterrupt",
+         "HomeReopen", "HomeTransfer", "CharacterStore")),
 }
 
 # 仅登记启动条件相同、不读写跨场次档案、能在新世界独立开始的用例。

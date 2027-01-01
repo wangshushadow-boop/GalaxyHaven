@@ -43,7 +43,8 @@ EGHResult FGHProductionService::ProcessWork(FGHWorkBoard& Board, const FWorkTick
     const auto& J = Session.State();
     auto* World = Session.GetWorld();
     const auto* State = World->GetGameState<AGHGalaxyGameState>();
-    auto* Inventory = UGHInventoryComponent::ForPlayer(*Ticket.Employer.Actor.Source.Get());
+    const auto* Player = Ticket.Employer.Player();
+    auto* Inventory = Player ? UGHInventoryComponent::ForPlayer(*Player) : nullptr;
     if (!State || !Inventory) return R::Stale;
     const auto& Current = Inventory->GetSnapshot();
     if (!GH::Players::TransactionMatches({Ticket.Action, Snapshot.Journal, Snapshot.Inventory, Snapshot.Layout}, J, &Current))
@@ -55,11 +56,10 @@ EGHResult FGHProductionService::ProcessWork(FGHWorkBoard& Board, const FWorkTick
         if (Selection.Result != R::Success) return Selection.Result;
         if (GH::Offers::QuoteVersion(Ticket.Action, World, Selection.Version) != Snapshot.PriceVersion) return R::Stale;
     }
-    const auto Result = CommitOrder(Session, *Inventory, Worker, Ticket.PlaceId, Ticket.Action, Selection.Line,
+    const auto Result = CommitOrder({Worker, Ticket.Employer, *Inventory}, Ticket.PlaceId, Ticket.Action, Selection.Line,
         Snapshot, [&](const AGHFieldStation& Selected)
         {
-            return &Selected == &Station && Board.IsExecuting(Ticket) &&
-                UGHInventoryComponent::ForPlayer(*Ticket.Employer.Actor.Source.Get()) == Inventory;
+            return &Selected == &Station && Board.IsExecuting(Ticket);
         });
     if (Result == R::Success && Ticket.Employer.BoundSession())
     {

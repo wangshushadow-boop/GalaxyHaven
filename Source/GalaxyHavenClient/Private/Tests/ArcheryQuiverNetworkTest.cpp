@@ -29,7 +29,7 @@ namespace GH::QuiverTests
         TWeakObjectPtr<AGHPlanetCharacter> Partner;
         bool bDriver = false, bSawEmpty = false, bSawNew = false, bSawSeat = false;
         double Start = FPlatformTime::Seconds(), Wait = 0.;
-        int32 Wood = 0;
+        int32 Wood = 0, ActiveDraw = 0;
 
         bool Fail(const TCHAR* Why)
         {
@@ -103,12 +103,26 @@ namespace GH::QuiverTests
                     Step = EStep::Drop;
                     return false;
                 case EStep::Drop:
-                    if (Arrows!=1 || !Bag->PickupOption().Available()) return false;
+                {
+                    auto* Parcel = Bag->PickupOption().Selected<AGHGroundItem>();
+                    if (Arrows!=1 || !Parcel) return false;
                     if (!Mouse(EKeys::LeftMouseButton,true) || !Ranged.DrawingBow()) return Fail(TEXT("无法开始拉弓"));
+                    const int32 LastDraw = Ranged.BowRequest();
+                    Local->Ranged().CancelBow();
+                    Mouse(EKeys::LeftMouseButton,false);
+                    if (!Mouse(EKeys::LeftMouseButton,true) || !Ranged.DrawingBow() || Ranged.BowRequest() == LastDraw)
+                        return Fail(TEXT("无法重新拉弓"));
+                    ActiveDraw = Ranged.BowRequest();
+                    Local->ServerPickUp(FGHActionEpoch(*Local), Parcel, Parcel->Contents.Count, LastDraw);
                     Step = EStep::Pickup;
                     Wait = Now+.4;
                     return false;
+                }
                 case EStep::Pickup:
+                    if (Ranged.BowRequest()!=ActiveDraw || Logs!=Wood || Arrows!=1)
+                        return Fail(TEXT("旧拾取请求打断新拉弓或改变库存"));
+                    if (!Local->GetToolFeedback().EqualTo(Interaction::Failure(Interaction::EVerb::PickUp, EGHResult::Stale)))
+                        return false;
                     if (!Tap(EKeys::R) || Ranged.BowNotice().IsEmpty() || Arrows!=1 || Logs!=Wood)
                         return Fail(TEXT("拉弓时制箭缺少提示或改变库存"));
                     if (!Ranged.DrawingBow() || Local->Actions().Allows(EGHMotion::Interact) ||
