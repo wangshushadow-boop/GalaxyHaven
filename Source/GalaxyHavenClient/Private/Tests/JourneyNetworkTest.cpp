@@ -231,6 +231,39 @@ namespace GH::JourneyTests
             Slate.ProcessKeyUpEvent(Key);
         }
 
+        static bool CheckWorkSelection(UGHJourney& Journey, AGHPlanetCharacter& Local)
+        {
+            // 使用现场的可达性和支撑，工单与编号只修改副本。
+            auto Copy = Journey.State();
+            auto& Places = Copy.Production.Places;
+            const int32 MillId = Places.Last().Id;
+            auto Busy = Places.Last();
+            Busy.Id = MAX_int32;
+            Busy.Order.Stage = EGHOrder::Running;
+            Places.Add(Busy);
+            Camp::FWorkPreview Preview;
+            const auto Current = [&]
+            {
+                const auto* Site = Preview.Place(Local, Copy);
+                return Site ? Site->Id : INDEX_NONE;
+            };
+            if (Current() != MillId) return false;
+            Preview.Cycle(Copy);
+            if (Current() != Busy.Id) return false;
+            Places.Pop();
+            ++Copy.Revision;
+            if (Current() != INDEX_NONE || !Preview.CanCycle(Copy)) return false;
+            Preview.Cycle(Copy);
+            if (Current() != 0) return false;
+
+            // 同一实体、相同日志版本，旧工位号仍不允许在点击时换成新工位。
+            Preview = {};
+            Copy.Revision = Journey.State().Revision;
+            Places.Last().Id = Busy.Id;
+            const Camp::FVisit Visit{&Journey, FGHActorIntent(Local)};
+            return Current() == Busy.Id && Preview.Confirm(Visit) == INDEX_NONE;
+        }
+
         bool Mill(UGHJourney& Journey, const FGHInventorySnapshot& Bag, AGHPlanetCharacter& Local)
         {
             using namespace GH::Building;
@@ -321,6 +354,7 @@ namespace GH::JourneyTests
                     FMath::Abs(Pieces[0].Floor.InverseTransformPosition(Workplace.Station->GetActorLocation()).Z-20.) > 1. ||
                     Bag.Quantity(Inventory::Wood) != InitialWood - 3)
                     return Fail(TEXT("锯木厂归属或成本错误"));
+                if (!CheckWorkSelection(Journey, Local)) return Fail(TEXT("工位自动选择、手动切换或失效复核异常"));
                 // 服务端可以把设施居中或横移半格。由实际安装位置反算足迹，消除 Actor 复制的位置量化。
                 auto Mount = AGHFieldStation::MillPose(Pieces[0]);
                 if (!Mount) return Fail(TEXT("中央木方缺少顶面"));

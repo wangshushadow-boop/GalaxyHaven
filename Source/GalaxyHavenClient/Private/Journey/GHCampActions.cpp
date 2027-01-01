@@ -16,22 +16,52 @@ namespace GH::Camp
 {
     using A = EGHAction;
 
-    const FGHWorkplace& FWorkPreview::Place(const FGHJournal& Journal) const
+    const FGHWorkplace* FWorkPreview::Place(const AGHPlanetCharacter& Actor, const FGHJournal& Journal)
     {
-        if (const auto* Site = Journal.Production.Find(Selected); Site && Site->Selectable()) return *Site;
-        const auto& Places = Journal.Production.Places;
-        for (int32 I = Places.Num() - 1; I > 0; --I)
-            if (Places[I].Selectable()) return Places[I];
-        return Places[0];
+        if (Frame != GFrameCounter || AccessRevision != Journal.Revision)
+        {
+            Frame = GFrameCounter;
+            AccessRevision = Journal.Revision;
+            Displayed = Selected;
+            Access = Production::WorkOption(&Actor, Journal, {}, 0, Selected, &Displayed);
+        }
+        // 碰撞加载可能改变工位表，只在查询完成后按编号取回目标。
+        const auto* Site = Journal.Production.Find(Displayed);
+        return AccessRevision == Journal.Revision && Site && Site->Selectable() ? Site : nullptr;
+    }
+
+    bool FWorkPreview::CanCycle(const FGHJournal& Journal) const
+    {
+        return Journal.Production.Places.ContainsByPredicate(
+            [this](const auto& Site){ return Site.Id != Displayed && Site.Selectable(); });
     }
 
     void FWorkPreview::Cycle(const FGHJournal& Journal)
     {
         const auto& Places = Journal.Production.Places;
-        int32 Index = int32(&Place(Journal) - Places.GetData());
-        do Index = (Index + 1) % Places.Num(); while (!Places[Index].Selectable());
-        Selected = Places[Index].Id;
-        AccessRevision = 0;
+        const int32 At = Places.IndexOfByPredicate([this](const auto& Site){ return Site.Id == Displayed; });
+        for (int32 I = 1; I <= Places.Num(); ++I)
+        {
+            const auto& Next = Places[(At + I) % Places.Num()];
+            if (!Next.Selectable()) continue;
+            Selected = Next.Id;
+            AccessRevision = 0;
+            return;
+        }
+    }
+
+    int32 FWorkPreview::Confirm(const FVisit& Visit)
+    {
+        // 即使同帧也要重新查询。原工位或实例失效时，不能改向另一台机器下单。
+        const auto* Pawn = Visit.Resolve();
+        const auto* Station = Access.Selected<AGHFieldStation>();
+        if (!Pawn || !Station || AccessRevision != Visit.Journal->State().Revision) return INDEX_NONE;
+        const int32 Id = Displayed;
+        Frame = MAX_uint64;
+        if (!Place(*Pawn, Visit.Journal->State()) || Displayed != Id || Access.Selected<AGHFieldStation>() != Station)
+            return INDEX_NONE;
+        Selected = Id;
+        return Id;
     }
 
     EGHResult FWorkPreview::Check(const FVisit& Visit, A Command, int32 RecipeId)
@@ -41,18 +71,11 @@ namespace GH::Camp
         if (!Pawn) return R::Stale;
         const auto& Journal = *Visit.Journal.Get();
         const auto& State = Journal.State();
-        const auto& Site = Place(State);
-        const auto Active = Production::IsOrderIdle(Site.Order.Stage) ? A::StartRecipe : A::Collect;
-        if (Command != Active) return Command == A::Collect ? R::NotReady : R::Busy;
-        if (!State.CanAdvance(Command)) return R::Stale;
-        if (Frame != GFrameCounter || AccessRevision != State.Revision)
-        {
-            Frame = GFrameCounter;
-            AccessRevision = State.Revision;
-            Access = Production::WorkOption(Pawn, State, Active, 0, Site.Id);
-        }
+        const auto* Site = Place(*Pawn, State);
+        if (!Site || Visit.Resolve() != Pawn || !State.CanAdvance(Command)) return R::Stale;
+        if (Production::WorkVerb(Command) != Access.Verb) return Command == A::Collect ? R::NotReady : R::Busy;
         const auto* Station = Access.Selected<AGHFieldStation>();
-        if (!Station || (Active == A::StartRecipe && !RecipeId)) return Access.Status();
+        if (!Station || (Command == A::StartRecipe && !RecipeId)) return Access.Status();
 
         const auto* Component = Journal.GetOwner()->FindComponentByClass<UGHInventoryComponent>();
         const auto* World = Journal.GetWorld();
@@ -61,7 +84,7 @@ namespace GH::Camp
         const auto& Stock = Component->GetSnapshot();
         const auto* Recipes = Command == A::StartRecipe ? &Game->Catalogs().Offers().Recipes : nullptr;
         const FInputs Current{State.Revision, Stock.Revision, Stock.Layout.Version,
-            Site.Id, Recipes ? Recipes->Version : 0, Offers::QuoteVersion(Command, World)};
+            Site->Id, Recipes ? Recipes->Version : 0, Offers::QuoteVersion(Command, World)};
         if (Inputs != Current)
         {
             Inputs = Current;
@@ -69,7 +92,7 @@ namespace GH::Camp
         }
         if (const auto* Known = Results.Find(RecipeId)) return *Known;
         auto Bag = Stock;
-        auto Candidate = Site;
+        auto Candidate = *Site;
         const auto Result = Production::PlanOrder(Command, Recipes ? Recipes->Find(RecipeId) : nullptr,
             Station->FacilityId, Bag, Candidate.Order, World);
         return Results.Add(RecipeId, Result == R::Success ?
@@ -145,6 +168,7 @@ namespace GH::Camp
     bool FEntryAction::Enabled(FWorkPreview* Preview) const
     {
         if (!Visit.CanCommand(Command, Preview, Id)) return false;
+        if (Command == A::Collect) return true;
         const auto Journal = Visit.Journal;
         if (Command == A::Accept) return CheckAcceptance() == EGHResult::Success;
         if (Command == A::BuildMill && !Journal->State().CanAdvance(Command)) return false;
@@ -162,9 +186,11 @@ namespace GH::Camp
 
     void FEntryAction::Submit(FWorkPreview* Preview) const
     {
-        if (!Enabled(Preview)) return;
-        const auto Journal = Visit.Journal;
-        if (Command == A::StartRecipe) Journal->SendWork(Preview->Place(Journal->State()).Id, Id);
-        else Journal->SendDefinition(Command, Id);
+        if (Command == A::StartRecipe || Command == A::Collect)
+        {
+            const int32 Site = Preview ? Preview->Confirm(Visit) : INDEX_NONE;
+            if (Site != INDEX_NONE && Enabled(Preview)) Visit.Journal->SendWork(Site, Id);
+        }
+        else if (Enabled()) Visit.Journal->SendDefinition(Command, Id);
     }
 }

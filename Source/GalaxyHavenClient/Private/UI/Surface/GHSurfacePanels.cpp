@@ -233,9 +233,9 @@ FReply SGHPlanetView::RoutePanelKey(const FKeyEvent& Event)
 
     if (Event.IsRepeat() || EntryDrag().Pressed() || Modes.PanelOpen()) return FReply::Unhandled();
     if (Key == EKeys::M) return LeaveHome();
-    if (Key == EKeys::E)
+    if (Key == EKeys::E && CanInteract())
     {
-        if (Walker.IsValid() && CanSwitchPanel() && GH::Planet::Role(*Walker->GetWorld()) == EGHPlanetRole::Hub)
+        if (GH::Planet::Role(*Walker->GetWorld()) == EGHPlanetRole::Hub)
         {
             // 名牌只提示。按键时重新选择，并沿用站点视线及服务端各业务提交检查。
             for (auto Site : {EGHStationSite::Service, EGHStationSite::Port})
@@ -252,8 +252,7 @@ FReply SGHPlanetView::RoutePanelKey(const FKeyEvent& Event)
             Walker->ShowToolFeedback(false, INVTEXT("请靠近服务人员交谈"), 1.5);
             return FReply::Handled();
         }
-        const auto* Bag = Player->FindComponentByClass<UGHInventoryComponent>();
-        if (Bag && Walker.IsValid())
+        if (const auto* Bag = UGHInventoryComponent::ForPlayer(*Walker.Get()))
         {
             const auto Option = Bag->ChestOption();
             if (Option.Available()) return ToggleBag(GH::Pack::EPage::Chest);

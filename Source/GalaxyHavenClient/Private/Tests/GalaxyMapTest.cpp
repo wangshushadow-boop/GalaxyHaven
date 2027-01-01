@@ -809,6 +809,15 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
                     }
                 TestEqual(TEXT("本人的箱子只有一套外观"),Visuals,6);
                 if (!TestTrue(TEXT("关闭背包后从场景开箱"),ClickButton(TEXT("CloseMaterials")))) return true;
+                const auto View = PlanetView();
+                View->UpdateInteractionHints();
+                if (!TestTrue(TEXT("箱旁出现开箱提示"), View->InteractionHints.Chest.Available())) return true;
+                View->Modes.OpenPanel(FSurfaceInteraction::EPanel::Camp);
+                View->UpdateInteractionHints();
+                TestTrue(TEXT("营地接管输入立即清空提示"), !View->CanInteract() && !View->InteractionHints.Chest.Available());
+                View->Modes.ClosePanel();
+                View->UpdateInteractionHints();
+                if (!TestTrue(TEXT("关闭营地无需等待扫描间隔"), View->InteractionHints.Chest.Available())) return true;
                 SendWalkKey(EKeys::E,true);
                 SendWalkKey(EKeys::E,false);
                 Run->bOpened = true;

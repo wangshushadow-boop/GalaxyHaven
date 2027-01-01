@@ -12,7 +12,9 @@ namespace GH::Camp
     // 仅由当前营地面板持有。每帧复核工位，背包、工单或报价变化时才重新试算。
     struct FWorkPreview
     {
-        const FGHWorkplace& Place(const FGHJournal& Journal) const;
+        const FGHWorkplace* Place(const AGHPlanetCharacter& Actor, const FGHJournal& Journal);
+        bool CanCycle(const FGHJournal& Journal) const;
+        int32 Confirm(const FVisit& Visit);
         void Cycle(const FGHJournal& Journal);
         EGHResult Check(const FVisit& Visit, EGHAction Command, int32 RecipeId = 0);
 
@@ -20,6 +22,7 @@ namespace GH::Camp
         uint64 Frame = MAX_uint64;
         int32 AccessRevision = 0;
         int32 Selected = INDEX_NONE;
+        int32 Displayed = INDEX_NONE;
         Interaction::FOption Access{Interaction::EVerb::StartWork};
         struct FInputs
         {

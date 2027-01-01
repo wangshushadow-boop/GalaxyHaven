@@ -391,9 +391,8 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home,
             .ShadowOffset(FVector2D(1,1)).ShadowColorAndOpacity(Ink).Visibility(EVisibility::HitTestInvisible)
             .Text_Lambda([this]
             {
-                if (!Preferences->On(HUDOption::Names) || !Camera.OnSurface() || !Camera.Active() || Menu->Active() ||
-                    Modes.PanelOpen() || Modes.Building() || BlueprintControlsInput()) return FText::GetEmpty();
-                const auto* Candidate = Pickup.Selected<AGHGroundItem>();
+                if (!CanInteract() || Modes.Building() || !Preferences->On(HUDOption::Names)) return FText::GetEmpty();
+                const auto* Candidate = InteractionHints.Pickup.Selected<AGHGroundItem>();
                 if (!Candidate || Candidate->Contents.Count <= 0) return FText::GetEmpty();
                 const FText Name = Candidate->Contents.Item() == GH::Pack::EEntry::Stock ?
                     GH::Pack::FBinding::Stock(Candidate->StockMaterial, Candidate->StockShape).Name() :
@@ -408,7 +407,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home,
             .ShadowOffset(FVector2D(1,1)).ShadowColorAndOpacity(Ink).Text_Lambda([this]{return Preferences->Hint(INVTEXT("E   打开私人箱子"));})
             .Visibility_Lambda([this]
             {
-                return Camera.OnSurface() && !Modes.BagOpen() && ChestHint.Available() ?
+                return CanInteract() && InteractionHints.Chest.Available() ?
                     EVisibility::HitTestInvisible : EVisibility::Collapsed;
             })
         ]

@@ -2,7 +2,7 @@
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Galaxy/GHShipComponent.h"
 #include "Engine/World.h"
-#include "Inventory/GHGroundItem.h"
+#include "Inventory/GHInventoryComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Journey/GHJourney.h"
@@ -71,9 +71,11 @@ FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
     }
     // 营地面板打开时也允许躲避反击。
     if (Modes.CampOpen() && Key != EKeys::LeftControl && Key != EKeys::RightControl) return FReply::Handled();
-    if (!Modes.BagOpen() && Key == EKeys::F && !Event.IsRepeat())
+    if (Key == EKeys::F && !Event.IsRepeat() && CanInteract())
     {
-        RefreshInteractions(); // 按键重新查询，不能提交过期的提示目标。
+        const auto* Bag = UGHInventoryComponent::ForPlayer(*Walker.Get());
+        if (!Bag) return FReply::Handled();
+        const auto Pickup = Bag->PickupOption();
         if (auto* Item = Pickup.Selected<AGHGroundItem>())
         {
             const int32 DrawRequest = Walker->Ranged().BowRequest();

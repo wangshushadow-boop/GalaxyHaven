@@ -205,6 +205,9 @@ public:
     EGHResult CommitSnapshot(FGHInventorySnapshot&& Next, int32 ExpectedRevision, int32 ExpectedLayoutVersion,
         TFunctionRef<void()> CommitRelated, GH::Inventory::EGrant Grant = GH::Inventory::EGrant::Materials,
         const FGHInventoryReservation* Proposed = nullptr, TFunctionRef<bool()> Authorized = [] { return true; });
+    // 营地与拖拽只在目标格选择上不同。穿脱共用原角色、库存版本和交付预留，不写任务日志。
+    EGHResult ChangeWearables(const FGHActorAuthority& Wearer, int32 ExpectedRevision, int32 LayoutVersion,
+        TFunctionRef<GH::Inventory::EChange(FGHInventorySnapshot&)> Plan);
     // 仅在角色与订单已共同落库后应用随身格位。存档内的空箱子不能覆盖当前星位。
     void PublishSavedLayout(FGHInventorySnapshot&& Saved);
     // 会话在同一份候选库存上处理存取前后的生产，库存组件统一校验并发布。
@@ -246,7 +249,7 @@ public:
     int32 ArrowCount() const { return Ammo.Arrows; }
     bool SpendArrow();
     // 一次扣除整批木材，按箭袋余量入袋。返回零时材料和箭数都不变。
-    int32 MakeArrows(int32 ExpectedRevision, int32 WoodCost, int32 Bundle, int32 Capacity);
+    int32 MakeArrows(int32 ExpectedRevision, int32 WoodCost, int32 Bundle, int32 Capacity, TFunctionRef<bool()> CanMake);
     int32 AmmoCount() const { return Ammo.Reserve; }
     const FGHAmmunition& Ammunition() const { return Ammo; }
     bool CommitMagazine(int32 Index, int32 Spent, int32 Loaded = 0);

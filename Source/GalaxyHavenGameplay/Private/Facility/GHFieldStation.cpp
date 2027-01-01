@@ -210,10 +210,10 @@ AGHFieldStation* GH::Production::OrderStation(const FGHJournal& Journal, int32 P
 }
 
 GH::Interaction::FOption GH::Production::WorkOption(const AGHPlanetCharacter* Actor,
-    const FGHJournal& Journal, EGHAction Action, int32 RequiredFacility, int32 PlaceId, int32* SelectedId)
+    const FGHJournal& Journal, TOptional<EGHAction> Requested, int32 RequiredFacility, int32 PlaceId, int32* SelectedId)
 {
     using R = EGHResult;
-    Interaction::FOption Option(WorkVerb(Action));
+    Interaction::FOption Option(WorkVerb(Requested.Get(EGHAction::StartRecipe)));
     if (!Actor) return Option;
     // 自动选择优先可用的私人设施，同类按距离选。服务端仅复核请求指明的工位。
     const auto& Places = Journal.Production.Places;
@@ -222,6 +222,7 @@ GH::Interaction::FOption GH::Production::WorkOption(const AGHPlanetCharacter* Ac
         const int32 Id = Places[I].Id;
         if (PlaceId != INDEX_NONE && Id != PlaceId) continue;
         if (!Id && Option.Available()) break;
+        const auto Action = Requested.Get(IsOrderIdle(Places[I].Order.Stage) ? EGHAction::StartRecipe : EGHAction::Collect);
         if (!Places[I].Selectable() || (Places[I].bLost && Action != EGHAction::Collect)) continue;
         auto* Station = WorkplaceStation(Journal, Places[I]);
         const bool bSelected = Option.Consider(*Actor, Station, StationReach, [&]
@@ -242,7 +243,11 @@ GH::Interaction::FOption GH::Production::WorkOption(const AGHPlanetCharacter* Ac
             if (!State || !State->Planet().Structures().FootingsReady()) return R::NotReady;
             return Station->HasSupport() ? R::Success : R::Stale;
         });
-        if (bSelected && SelectedId) *SelectedId = Id;
+        if (bSelected)
+        {
+            Option.Verb = WorkVerb(Action);
+            if (SelectedId) *SelectedId = Id;
+        }
         if (PlaceId != INDEX_NONE || !Places.IsValidIndex(I)) break;
     }
     return Option;

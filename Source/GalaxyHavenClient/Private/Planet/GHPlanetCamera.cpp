@@ -22,6 +22,7 @@ void SGHPlanetView::UpdateSceneCamera(const FGeometry& Geometry)
         if (bChanged && Modes.CampOpen()) DismissPanel();
         if (Change == FGHCamera::EOwnership::Suspended)
         {
+            InteractionHints = {};
             InterruptInput(GH::Planet::EInputLoss::SwitchMode);
             // 外部镜头仍会渲染世界组件。撤下轮廓和旧报价，保留蓝图编辑会话。
             if (Blueprints) Blueprints->Suspend();
@@ -89,7 +90,7 @@ void SGHPlanetView::ReleaseCamera()
     InterruptInput(GH::Planet::EInputLoss::SwitchMode);
     RangedFlash = RangedFlashDuration = 0.f;
     if (Walker.IsValid()) Walker->Hands().PreviewCarry(false);
-    Pickup = GH::Interaction::FOption(GH::Interaction::EVerb::PickUp);
+    InteractionHints = {};
     Walker.Reset();
     Camera.Close();
 }

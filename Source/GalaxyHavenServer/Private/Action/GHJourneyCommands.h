@@ -53,7 +53,7 @@ namespace GH::Resource
 
 namespace GH::Inventory
 {
-    EGHResult Equip(UGHPlayerSession& Session, const GH::Journey::Server::FContext& C);
+    EGHResult Equip(const GH::Journey::Server::FContext& C);
 }
 
 namespace GH::Production

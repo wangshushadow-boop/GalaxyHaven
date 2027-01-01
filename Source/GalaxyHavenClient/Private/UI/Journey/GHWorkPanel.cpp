@@ -36,7 +36,9 @@ namespace GH::Camp
             if (!Walker) return FText::GetEmpty();
             const auto Journal = Visit.Journal;
             const auto& State = Journal->State();
-            const auto& Site = Work->Place(State);
+            const auto* Current = Work->Place(*Walker, State);
+            if (!Current || Visit.Resolve() != Walker) return INVTEXT("工位不可用，请重新选择");
+            const auto& Site = *Current;
             const auto* Target = Production::OrderStation(State, Site.Id);
             const int32 Type = Site.bLost ? Site.Order.FacilityId : IsValid(Target) ? Target->FacilityId : 0;
             const auto* Entry = Type ? Offers::ResolveDefinition(EGHAction::BuildMill, Type, Journal->GetWorld()) : nullptr;
@@ -77,14 +79,12 @@ namespace GH::Camp
                 .IsEnabled_Lambda(Enabled).OnClicked_Lambda([Click]{ Click(); return FReply::Handled(); })
             ];
         };
-        Add("CampWorkplace", INVTEXT("切换工位"), [Visit]{
-            return Visit.Resolve() && Visit.Journal->State().Production.Places.ContainsByPredicate(
-                [](const auto& Site){ return Site.Id && Site.Selectable(); });
+        Add("CampWorkplace", INVTEXT("切换工位"), [Visit,Work]{
+            return Visit.Resolve() && Work->CanCycle(Visit.Journal->State());
         }, [Visit,Work]{ if (Visit.Resolve()) Work->Cycle(Visit.Journal->State()); });
-        const auto CanCollect = [Visit,Work]{ return Visit.CanCommand(EGHAction::Collect, &Work.Get()); };
-        Add("CampCollect", INVTEXT("领取工单"), CanCollect, [Journal = Visit.Journal,Work,CanCollect]{
-            if (CanCollect()) Journal->SendWork(Work->Place(Journal->State()).Id, 0);
-        });
+        const FEntryAction Collect{Visit, EGHAction::Collect, 0, 0};
+        Add("CampCollect", INVTEXT("领取工单"), [Collect,Work]{ return Collect.Enabled(&Work.Get()); },
+            [Collect,Work]{ Collect.Submit(&Work.Get()); });
         Rows.AddSlot().AutoHeight()[Bar];
     }
 }

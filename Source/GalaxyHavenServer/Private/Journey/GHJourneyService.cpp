@@ -98,7 +98,7 @@ EGHResult FGHJourneyService::Decide(const FGHActorAuthority& Authority, const FG
     case ERoute::Reward: Result = GH::Rewards::Collect(Session, Context); break;
     case ERoute::Resource: Result = GH::Resource::Gather(Session, Context); break;
     case ERoute::Craft: Result = GH::Production::CraftRecipe(Session, Context); break;
-    case ERoute::Equipment: Result = GH::Inventory::Equip(Session, Context); break;
+    case ERoute::Equipment: return GH::Inventory::Equip(Context);
     case ERoute::StockCraft: Result = GH::Production::CraftStock(Session, Context); break;
     case ERoute::Production:
         if (Context.Journal.Production.Farm.bHired && !Request.PlaceId && Request.Action == EGHAction::StartRecipe &&

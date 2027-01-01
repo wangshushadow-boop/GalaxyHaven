@@ -187,10 +187,14 @@ private:
     void AimEntry(FVector2D Point);
     GH::Pack::EEntry ActiveEntry() const;
     FText ActiveTool() const;
-    GH::Interaction::FOption Pickup{GH::Interaction::EVerb::PickUp};
-    GH::Interaction::FOption ChestHint{GH::Interaction::EVerb::OpenChest};
-    double NextInteractionScan = 0.;
-    void RefreshInteractions();
+    bool CanInteract() const;
+    void UpdateInteractionHints();
+    struct FInteractionHints
+    {
+        GH::Interaction::FOption Pickup{GH::Interaction::EVerb::PickUp};
+        GH::Interaction::FOption Chest{GH::Interaction::EVerb::OpenChest};
+        double NextScan = 0.;
+    } InteractionHints;
     FText SelectionNotice;
     double SelectionNoticeUntil = 0.;
     struct FBuildAdjustment

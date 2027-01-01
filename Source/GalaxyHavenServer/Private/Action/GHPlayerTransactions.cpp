@@ -38,12 +38,6 @@ namespace GH::Players
             (!Bag || (Expected.Inventory == Bag->Revision && Expected.Layout == Bag->Layout.Version));
     }
 
-    static bool CanAct(const AGHPlanetCharacter& Actor, EGHAction Action)
-    {
-        return Action == A::Wear || Action == A::Remove ?
-            Actor.Hands().CanChangeWearables() : Actor.Actions().Allows(EGHMotion::Interact);
-    }
-
     EGHResult CheckTransaction(const GH::Journey::Server::FContext& C, const FGHInventorySnapshot* Current, bool bRequireReach)
     {
         if (C.Authority.Player() != &C.Player || &C.Authority.BoundSession()->State() != &C.Journal) return R::Stale;
@@ -54,8 +48,7 @@ namespace GH::Players
         const bool bQuoted = Intent.DefinitionId || Action == A::StockCraft;
         if (!TransactionMatches({Action, Intent.Journal, Intent.Inventory, Intent.Layout}, C.Journal, Current) ||
             (bQuoted && Intent.PriceVersion != GH::Offers::QuoteVersion(Action, World, Intent.CatalogVersion))) return R::Stale;
-        if (!CanAct(C.Player, Action)) return R::Blocked;
-        if (Action == A::Wear || Action == A::Remove) return R::Success;
+        if (!C.Player.Actions().Allows(EGHMotion::Interact)) return R::Blocked;
         const auto* Camp = C.Journal.Camp.Get();
         if (!IsValid(Camp)) return R::NotReady;
         if (bRequireReach)
@@ -80,7 +73,7 @@ namespace GH::Players
         {
             const auto* Player = Owner.Player();
             return Player && UGHInventoryComponent::ForPlayer(*Player) == &Inventory &&
-                Journal.Revision == Revision && Authorized() && CanAct(Actor, Expected.Action);
+                Journal.Revision == Revision && Authorized() && Actor.Actions().Allows(EGHMotion::Interact);
         };
         if (!Current() || !TransactionMatches(Expected, Journal, &Inventory.GetSnapshot())) return R::Stale;
         auto Bag = Inventory.GetSnapshot();

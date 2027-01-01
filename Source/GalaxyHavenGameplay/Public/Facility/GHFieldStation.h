@@ -118,7 +118,8 @@ namespace GH::Production
         return Action == EGHAction::StartRecipe ? Interaction::EVerb::StartWork : Interaction::EVerb::Collect;
     }
     GALAXYHAVENGAMEPLAY_API AGHFieldStation* OrderStation(const FGHJournal& Journal, int32 PlaceId);
+    // 面板未指定操作时，每个工位按自己的工单阶段参与同一次排序。
     GALAXYHAVENGAMEPLAY_API Interaction::FOption WorkOption(const AGHPlanetCharacter* Actor,
-        const FGHJournal& Journal, EGHAction Action, int32 RequiredFacility = 0,
+        const FGHJournal& Journal, TOptional<EGHAction> Requested, int32 RequiredFacility = 0,
         int32 PlaceId = INDEX_NONE, int32* SelectedId = nullptr);
 }

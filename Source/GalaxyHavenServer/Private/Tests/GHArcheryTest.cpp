@@ -112,8 +112,33 @@ bool FGHArcheryTest::RunTest(const FString&)
         const FGHActionEpoch Previous(*Pawn);
         const uint8 Gun = uint8(Rifle->Entry);
         Ranged.ServerFirearm_Implementation(Previous, Gun, 9, true, FVector::ZeroVector);
-        if (!TestTrue(TEXT("准备换控前的拉弓和已拒绝枪械请求"), Ranged.GunRequest == 9 &&
-            Hands.SetHeldEntry(GH::Pack::EEntry::Bow) && Begin(9))) return false;
+        if (!TestTrue(TEXT("持弓且已拒绝枪械请求"), Ranged.GunRequest == 9 &&
+            Hands.SetHeldEntry(GH::Pack::EEntry::Bow))) return false;
+        const auto InterruptShot = [&](int32 Id, TFunctionRef<void()> Interrupt)
+        {
+            if (!Begin(Id)) return false;
+            Ranged.Bow.Start -= Ranged.BowDrawWait() + .01;
+            const int32 Arrows = Bag->ArrowCount();
+            TWeakObjectPtr<AActor> Pending;
+            const auto Hook = World->AddOnActorPreSpawnInitialization(FOnActorSpawned::FDelegate::CreateLambda(
+                [&](AActor* Actor)
+                {
+                    if (!Actor->IsA<AGHArrow>()) return;
+                    Pending = Actor;
+                    Interrupt();
+                }));
+            Ranged.ServerEndBow_Implementation(Previous, Id, true, Ranged.ShotOrigin() + Aim * 800.);
+            World->RemoveOnActorPreSpawnInitialization(Hook);
+            return !Pending.IsExplicitlyNull() && !Pending.IsValid() && !Ranged.PendingBowTarget &&
+                !Ranged.BowShots() && !Ranged.BowCooldown() && Bag->ArrowCount() == Arrows;
+        };
+        if (!TestTrue(TEXT("箭体生成中取消或换手，不发射、不扣箭、不进冷却"),
+            InterruptShot(1, [&]{ Ranged.CancelBow(); }) && !Ranged.DrawingBow() &&
+            InterruptShot(2, [&]{ Hands.SetHeldEntry(GH::Pack::EEntry::Sword); }) &&
+            Hands.HeldItem() == EGHHeldItem::Sword && !Ranged.DrawingBow())) return false;
+        if (!TestTrue(TEXT("生成中重新拉弓，旧松弦不影响新拉弓"),
+            Hands.SetHeldEntry(GH::Pack::EEntry::Bow) &&
+            InterruptShot(3, [&]{ Ranged.CancelBow(); Begin(9); }) && Ranged.BowRequest() == 9)) return false;
         Ranged.ServerEndBow_Implementation(Previous, 9, true, Ranged.ShotOrigin() + Aim * 800.);
         if (!TestTrue(TEXT("换控时松弦尚在等待起拉"), Ranged.PendingBowTarget.IsSet())) return false;
         const FGHActorIntent FirstLoadout(*Pawn);
@@ -231,9 +256,14 @@ bool FGHArcheryTest::RunTest(const FString&)
             Request.Layout = BagState.Layout.Version;
             return FGHJourneyService::Decide(*Session, Request);
         };
-        if (!TestTrue(TEXT("空闲时用营地指令卸下头盔"),Remove() == EGHResult::Success &&
-            BagState.Layout.Slots[Free] == Helmet)) return false;
+        const int32 BeforeJournal = Session->State().Revision, BeforeInventory = BagState.Revision;
+        if (!TestTrue(TEXT("营地卸装只推进库存和布局"), Remove() == EGHResult::Success &&
+            BagState.Layout.Slots[Free] == Helmet && Session->State().Revision == BeforeJournal &&
+            BagState.Revision == BeforeInventory + 1 && BagState.Layout.Version == BeforeWear + 1)) return false;
         Bag->ServerMove(FGHActorIntent(*Pawn), Free, Head, 1, BagState.Layout.Version);
+        if (!TestTrue(TEXT("背包穿回头盔与营地共用版本规则"),
+            BagState.Layout.Slots[Head] == Helmet && Session->State().Revision == BeforeJournal &&
+            BagState.Revision == BeforeInventory + 2 && BagState.Layout.Version == BeforeWear + 2)) return false;
         const auto BeforeDraw = BagState;
         const auto WearReservations = Bag->Reservations;
         Bag->Reservations.BindLambda([&]

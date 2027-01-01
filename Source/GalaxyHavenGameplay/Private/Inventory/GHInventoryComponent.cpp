@@ -376,7 +376,8 @@ bool UGHInventoryComponent::SpendArrow()
     return true;
 }
 
-int32 UGHInventoryComponent::MakeArrows(int32 ExpectedRevision, int32 WoodCost, int32 Bundle, int32 Capacity)
+int32 UGHInventoryComponent::MakeArrows(int32 ExpectedRevision, int32 WoodCost, int32 Bundle, int32 Capacity,
+    TFunctionRef<bool()> CanMake)
 {
     using namespace gametools::inventory;
     if (!GetOwner()->HasAuthority() || ExpectedRevision != Snapshot.Revision || WoodCost <= 0) return 0;
@@ -385,19 +386,13 @@ int32 UGHInventoryComponent::MakeArrows(int32 ExpectedRevision, int32 WoodCost, 
     if (Plan.status != TransferStatus::Success) return 0;
     GH::Inventory::FAmounts Cost{};
     Cost[GH::Inventory::Wood] = -WoodCost;
-    const auto Author = FGHActorAuthority::From(GetOwner());
     auto Next = Snapshot;
     if (Next.PlanMaterials(Cost) != GH::Inventory::EChange::Success) return 0;
     const auto Result = CommitSnapshot(MoveTemp(Next), ExpectedRevision, Snapshot.Layout.Version, [&]
     {
         Ammo.Arrows += Plan.quantity;
         if (!Before) ArrowAvailabilityChanged.ExecuteIfBound(true);
-    }, GH::Inventory::EGrant::Materials, nullptr, [&]
-    {
-        const auto* Pawn = Author.Player();
-        return Pawn && Pawn->HeldItem() == EGHHeldItem::Bow && Pawn->Actions().Allows(EGHMotion::Interact) &&
-            Ammo.Arrows == Before;
-    });
+    }, GH::Inventory::EGrant::Materials, nullptr, [&]{ return CanMake() && Ammo.Arrows == Before; });
     return Result == EGHResult::Success ? Plan.quantity : 0;
 }
 
@@ -419,16 +414,26 @@ void UGHInventoryComponent::ServerMove_Implementation(const FGHActorIntent& Inte
         return GetOwner()->ForceNetUpdate();
     }
     auto* Pawn = InteractionPawn(Intent, EGHHomeRight::Visit);
-    if (!Pawn || !Pawn->Hands().CanChangeWearables()) return ClientMoveRejected(Intent, EGHResult::Blocked);
-    const FGHActorAuthority Wearer(*Pawn);
-    auto Next = Snapshot;
-    const auto Plan = Next.MoveSlot(From, To, Amount, LayoutVersion);
-    if (Plan != EChange::Success) return ClientMoveRejected(Intent, InventoryResult(Plan));
-    const auto Result = CommitSnapshot(MoveTemp(Next), Snapshot.Revision, LayoutVersion, []{}, EGrant::Materials, nullptr, [&]
-    {
-        return GH::Home::AuthorizedPlayer(Wearer, EGHHomeRight::Visit) == Pawn && Pawn->Hands().CanChangeWearables();
-    });
+    if (!Pawn) return ClientMoveRejected(Intent, EGHResult::Blocked);
+    const auto Result = ChangeWearables(FGHActorAuthority(*Pawn), Snapshot.Revision, LayoutVersion,
+        [&](FGHInventorySnapshot& Next){ return Next.MoveSlot(From, To, Amount, LayoutVersion); });
     if (Result != EGHResult::Success) ClientMoveRejected(Intent, Result);
+}
+
+EGHResult UGHInventoryComponent::ChangeWearables(const FGHActorAuthority& Wearer, int32 ExpectedRevision, int32 LayoutVersion,
+    TFunctionRef<GH::Inventory::EChange(FGHInventorySnapshot&)> Plan)
+{
+    using namespace GH::Inventory;
+    const auto CanChange = [&]
+    {
+        const auto* Pawn = GH::Home::AuthorizedPlayer(Wearer, EGHHomeRight::Visit);
+        return Pawn && ForPlayer(*Pawn) == this && Pawn->Hands().CanChangeWearables();
+    };
+    if (Snapshot.Revision != ExpectedRevision || Snapshot.Layout.Version != LayoutVersion) return EGHResult::Stale;
+    if (!CanChange()) return EGHResult::Blocked;
+    auto Next = Snapshot;
+    if (const auto Result = Plan(Next); Result != EChange::Success) return InventoryResult(Result);
+    return CommitSnapshot(MoveTemp(Next), ExpectedRevision, LayoutVersion, []{}, EGrant::Materials, nullptr, CanChange);
 }
 
 void UGHInventoryComponent::ClientMoveRejected_Implementation(const FGHActorIntent& Intent, EGHResult Reason)

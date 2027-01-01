@@ -43,7 +43,7 @@ SUITES = {
         ("Hotbar", "FieldPack"),
         ("PackActions", "ItemVariant", "AllItems", "CraftAndWear", "TransactionReplay", "Mill", "Catalog",
          "WorkOrder", "BridgeWorkshop", "WorkTransfer", "SkillServer", "ArcheryQuiver", "ArcheryInterrupt",
-         "HomeReopen", "HomeTransfer", "CharacterStore")),
+         "HomeReopen", "HomeTransfer", "CharacterStore", "HubProtection", "FacilityVariant", "Terrain")),
 }
 
 # 仅登记启动条件相同、不读写跨场次档案、能在新世界独立开始的用例。

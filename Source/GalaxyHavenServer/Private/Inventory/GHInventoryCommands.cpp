@@ -1,10 +1,13 @@
-#include "Action/GHPlayerTransactions.h"
+#include "Action/GHJourneyCommands.h"
 #include "Inventory/GHInventoryComponent.h"
 
-EGHResult GH::Inventory::Equip(UGHPlayerSession& Session, const GH::Journey::Server::FContext& C)
+EGHResult GH::Inventory::Equip(const GH::Journey::Server::FContext& C)
 {
-    return Players::WithInventory(Session, C, false, [&](FGHInventorySnapshot& Bag)
+    auto* Bag = UGHInventoryComponent::ForPlayer(C.Player);
+    if (!Bag) return EGHResult::Invalid;
+    const auto& Intent = C.Intent;
+    return Bag->ChangeWearables(C.Authority, Intent.Inventory, Intent.Layout, [&](FGHInventorySnapshot& Next)
     {
-        return InventoryResult(Bag.PlanEquipment(C.Intent.EquipmentSlot, C.Intent.Action == EGHAction::Wear));
-    }, [&]{ Session.InventoryChanged(); });
+        return Next.PlanEquipment(Intent.EquipmentSlot, Intent.Action == EGHAction::Wear);
+    });
 }

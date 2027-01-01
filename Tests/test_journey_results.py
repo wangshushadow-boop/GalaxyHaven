@@ -124,10 +124,12 @@ class JourneyResultsTest(unittest.TestCase):
         self.assertIn("Action", select_cases("inventory", 0, None, ROOT, tools))
         cases = select_cases("inventory", 3, None, ROOT, tools)
         for case in ("ItemServer", "FieldPack", "CraftAndWear", "TransactionReplay", "SkillServer",
-                     "WorkOrder", "ArcheryQuiver", "ArcheryInterrupt", "HomeTransfer", "HomeReopen", "CharacterStore"):
+                     "HubProtection", "FacilityVariant", "Terrain", "Mill", "WorkOrder", "ArcheryQuiver",
+                     "ArcheryInterrupt", "HomeTransfer", "HomeReopen", "CharacterStore"):
             self.assertEqual(cases.count(case), 1, case)
         self.assertIn("Inventory.EquipmentSlots", SERVER_CASES["Server"])
         self.assertIn("Server.CombatGuard", SERVER_CASES["SkillServer"])
+        self.assertIn("Server.Growth", SERVER_CASES["HubProtection"])
 
     def test_reopen_schedule(self):
         full = select_cases("building", 3, None, ROOT, ROOT.parent / "GameTools")

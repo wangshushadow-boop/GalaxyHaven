@@ -167,6 +167,25 @@ bool FGHGrowthTest::RunTest(const FString&)
             Peer.Bag->GetSnapshot().Quantity(Inventory::Plank) == 1 &&
             Peer.Session->State().PendingGrants().Orders.IsEmpty())) return false;
 
+        // 纯穿脱只占用库存和布局版本，不能挤占工单或任务的日志额度。
+        FGHSessionSnapshot AtLimit;
+        Peer.Session->ReleasePlayer(AtLimit);
+        AtLimit.Journal.Revision = MAX_int32;
+        Peer.Session->RestorePlayer(MoveTemp(AtLimit));
+        const auto& Items = Peer.Bag->GetSnapshot();
+        const auto& Layout = Items.Layout;
+        const int32 Free = Layout.FreeSlot(), Revision = Items.Revision, Version = Layout.Version;
+        constexpr int32 Head = Pack::WearSlot(Pack::EWearSlot::Helmet);
+        const auto Helmet = Layout.Slots[Head];
+        if (!TestTrue(TEXT("日志耗尽仍可通过营地卸装"), !Peer.Session->State().CanAdvance() &&
+            Free != INDEX_NONE && Helmet.Count == 1 && Act(Peer, A::Remove, 0, Head) == R::Success &&
+            Layout.Slots[Free] == Helmet && !Layout.Slots[Head].Count && Items.Revision == Revision + 1 &&
+            Layout.Version == Version + 1 && Peer.Session->State().Revision == MAX_int32)) return false;
+        Peer.Bag->ServerMove(FGHActorIntent(*Peer.Pawn), Free, Head, 1, Layout.Version);
+        if (!TestTrue(TEXT("拖拽穿回原装备也只推进库存和布局版本"), Layout.Slots[Head] == Helmet &&
+            !Layout.Slots[Free].Count && Items.Revision == Revision + 2 && Layout.Version == Version + 2 &&
+            Peer.Session->State().Revision == MAX_int32)) return false;
+
         // 模拟资源星采集和击败的权威事件，真实接单、交单、学习、授予和施放均经旅程入口。
         for (int32 Id : {5010, 5012, 5001, 5013})
         {

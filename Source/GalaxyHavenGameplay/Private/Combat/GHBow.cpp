@@ -268,16 +268,23 @@ bool UGHRangedComponent::Shoot(FVector Direction)
 {
     auto* Pawn = &Character();
     auto* Bag = Inventory();
-    if (!Bag || !Bag->GetSnapshot().Layout.Has(GH::Pack::EEntry::Bow) || Shots==MAX_int32 ||
-        GetWorld()->GetTimeSeconds() < NextShot) return false;
+    if (!Bag || Shots == MAX_int32 || GetWorld()->GetTimeSeconds() < NextShot) return false;
     const FGHArrowSource Source(*Pawn);
+    const int32 Request = Bow.Request;
     const FTransform Launch(Direction.Rotation(),ShotOrigin());
-    if (!GH::Archery::EnsureShot(*GetWorld(), Launch.GetLocation(), Direction, BowRules.Range, BowRules.Radius))
-        return false;
+    // 装载碰撞与延迟生成均会触发回调。旧松弦不能借用同一角色的新拉弓。
+    const auto Current = [&]
+    {
+        return IsValid(this) && Source.Get() == Pawn && Bow.Request == Request && PendingBowTarget &&
+            Inventory() == Bag && ShotOrigin() == Launch.GetLocation();
+    };
+    if (!GH::Archery::EnsureShot(*GetWorld(), Launch.GetLocation(), Direction, BowRules.Range, BowRules.Radius) ||
+        !Current()) return false;
     auto* Arrow = GetWorld()->SpawnActorDeferred<AGHArrow>(AGHArrow::StaticClass(),Launch,Pawn,Pawn,
         ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
-    if (!Arrow) return false;
-    if (!Source.Get() || Inventory() != Bag || !Bag->SpendArrow())
+    if (!IsValid(Arrow)) return false;
+    if (!Current() || !Bag->GetSnapshot().Layout.Has(GH::Pack::EEntry::Bow) ||
+        DrawBlock(Direction) != EGHBowBlock::None || !Bag->SpendArrow())
     {
         Arrow->Destroy();
         return false;
@@ -370,19 +377,25 @@ void UGHRangedComponent::SetArrowAvailability(bool bHasArrow)
 
 void UGHRangedComponent::ServerMakeArrows_Implementation(const FGHActionEpoch& Epoch, int32 ExpectedRevision)
 {
-    const auto& Pawn = Character();
+    auto& Pawn = Character();
     if (!Pawn.HasAuthority() || !Epoch.Matches(Pawn) || Pawn.HeldItem() != EGHHeldItem::Bow) return;
     auto* Bag = Inventory();
     const auto* Profile = RangedProfile();
     if (!Bag || !Profile) return;
-    if (!Pawn.Actions().Allows(EGHMotion::Interact))
-        return ClientRefill(Epoch, INVTEXT("请在步行且未拉弓时制箭"));
+    const FGHActorAuthority Author(Pawn);
+    const auto Entry = Pawn.Hands().HeldEntry();
+    const auto CanMake = [&]
+    {
+        return IsValid(this) && Author.Player() == &Pawn && Inventory() == Bag &&
+            Pawn.Hands().HeldEntry() == Entry && Pawn.Actions().Allows(EGHMotion::Interact);
+    };
+    if (!CanMake()) return ClientRefill(Epoch, INVTEXT("请在步行且未拉弓时制箭"));
     if (ExpectedRevision != Bag->GetSnapshot().Revision) return ClientRefill(Epoch, INVTEXT("背包已变化，请重新制箭"));
     const int32 Limit = int32(Profile->Capacity.Get(GetWorld()));
     if (Bag->ArrowCount() >= Limit) return ClientRefill(Epoch, INVTEXT("箭袋已满"));
     const int32 WoodCost = int32(GH::Debug::Read(GetWorld(), Profile->Wood));
     const int32 Bundle = int32(GH::Debug::Read(GetWorld(), Profile->Bundle));
-    const int32 Added = Bag->MakeArrows(ExpectedRevision, WoodCost, Bundle, Limit);
+    const int32 Added = Bag->MakeArrows(ExpectedRevision, WoodCost, Bundle, Limit, CanMake);
     if (!Added) return ClientRefill(Epoch, INVTEXT("制箭失败，请检查木材和背包"));
     ClientRefill(Epoch, FText::Format(INVTEXT("已补充 {0} 支箭"), FText::AsNumber(Added)));
 }
