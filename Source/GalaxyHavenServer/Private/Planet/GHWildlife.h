@@ -91,8 +91,7 @@ private:
         // 只消费一次换人通知。主动撤退没有新目标，仍须保留撤退承诺。
         void SyncTarget()
         {
-            if (!Beast->bNewTarget) return;
-            Beast->bNewTarget = false;
+            if (!Beast->ConsumeNewTarget()) return;
             ResetPursuit();
         }
     };

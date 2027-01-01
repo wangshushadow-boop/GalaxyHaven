@@ -110,7 +110,7 @@ int32 UGHWildlife::BeginRouteBudget()
         const auto& Walker = Herd[I];
         const auto* Queued = Walker.Navigation.Waiting();
         const auto* Beast = Walker.Beast.Get();
-        if (!Queued || !Beast || Beast->bNewTarget) continue;
+        if (!Queued || !Beast || Beast->NewTargetPending()) continue;
         const auto& Task = *Walker.Navigation.Task;
         const bool bChasing = Task.Anchor.Type != EWildGoal::Home;
         if (Task.Stamp.Scene != Scene || Task.Stamp.Beast != Walker.Beast ||
@@ -154,7 +154,7 @@ EStep UGHWildlife::CommitMove(FStepContext& Frame, const FSurfaceStep& Step, con
         Frame.NavEvent.Reject = EPathReject::Request;
         return EStep::Stale;
     }
-    if (GH::AI::CheckPathOwner(Stamp, GetWorld()) != EPathReject::None || Beast.bNewTarget)
+    if (GH::AI::CheckPathOwner(Stamp, GetWorld()) != EPathReject::None || Beast.NewTargetPending())
     {
         Nav.Reset();
         return EStep::Stale;

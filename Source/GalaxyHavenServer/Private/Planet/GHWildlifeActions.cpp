@@ -3,6 +3,7 @@
 #include "Engine/World.h"
 #include "GameFramework/PlayerState.h"
 #include "Planet/GHPlanetCharacter.h"
+#include "Misc/ScopeExit.h"
 
 namespace
 {
@@ -17,7 +18,7 @@ bool UGHWildlife::AdvanceAttack(FStepContext& Frame)
 {
     auto& Beast = Frame.Beast;
     if (Beast.Phase() == Phase::Chase) return false;
-    if (Frame.Now - Beast.PhaseStart < Beast.PhaseDuration) return true;
+    if (Frame.Now - Beast.Started() < Beast.Duration()) return true;
     if (Beast.Phase() == Phase::Recover)
     {
         Beast.SetPhase(Phase::Chase);
@@ -25,20 +26,21 @@ bool UGHWildlife::AdvanceAttack(FStepContext& Frame)
     }
 
     // 预警锁定单一生命。先结算到期毒伤，死亡或同步回调改写的阶段不能被收招覆盖。
-    if (Beast.bResolvingBite) return true;
+    if (Beast.BiteResolving()) return true;
     auto* Target = Beast.Target();
     bool bVisible;
     {
         FWildCostTimer Sense(Cost, &FWildCostStep::Sense);
         bVisible = Beast.HasSight(*Target, Frame.LoseRange, Frame.Sight);
     }
-    if (FVector::DistSquared(Frame.Here, Target->GetActorLocation()) > FMath::Square(Beast.AttackRange))
+    if (FVector::DistSquared(Frame.Here, Target->GetActorLocation()) > FMath::Square(Beast.AttackReach()))
         TraceEvent(Beast, TEXT("Bite"), TEXT("OutOfRange"), TEXT("Miss"));
     else if (!bVisible)
         TraceEvent(Beast, TEXT("Bite"), TEXT("Occluded"), TEXT("Miss"));
     else
     {
-        TGuardValue<bool> Resolving(Beast.bResolvingBite, true);
+        if (!Beast.BeginBite()) return true;
+        ON_SCOPE_EXIT { Beast.EndBite(); };
         const int32 Encounter = Beast.Encounter();
         if (!Beast.SettleEffects()) return true;
         [[maybe_unused]] const auto Outcome = Target->ReceiveCounterattack(Beast, Beast.CounterInput());
@@ -109,18 +111,7 @@ EStep UGHWildlife::ExecuteWild(FStepContext& Frame, const GH::AI::FWildIntent& I
         break;
     case EWildOp::Walk:
         // 回巢后只计游荡期间的恢复，不补追击和回程时间。
-        if (Beast.HealAfter && Now >= *Beast.HealAfter)
-        {
-            if (!Beast.SettleEffects()) return EStep::Stale;
-            const int32 Gain = FMath::Max(1, Beast.LifeHealth / 20);
-            Beast.HitPoints = FMath::Min(Beast.HitPoints + Gain, Beast.LifeHealth);
-            if (Beast.HitPoints == Beast.LifeHealth)
-            {
-                Beast.HealAfter.Reset();
-                Beast.ClearPoison();
-            }
-            else Beast.HealAfter = Now + 1.;
-        }
+        if (!Beast.HealTick(Now)) return EStep::Stale;
         Walk(Walker);
         break;
     case EWildOp::Warn:
@@ -167,7 +158,7 @@ void UGHWildlife::ResolvePursuit(FStepContext& Frame, EWildOp Op, EStep Result)
     // 迈步可能同步触发受击，旧观察只能写回原来追踪的那一条生命。
     const auto* Target = In.Focus.Pawn.Get();
     if (!IsValid(&Beast) || Beast.Encounter() != In.Encounter || Beast.Phase() != Phase::Chase ||
-        Beast.bNewTarget || !Target || !Beast.FocusedOn(Target, In.Focus.Life) ||
+        Beast.NewTargetPending() || !Target || !Beast.FocusedOn(Target, In.Focus.Life) ||
         Target->Actions().Life() != In.Focus.Life) return;
     // 到达记忆点后原地等待，仍可响应近身威胁，失去目击的时间继续累计。
     const bool Advanced = Op == EWildOp::Approach && (Result == EStep::Applied ||
@@ -185,10 +176,10 @@ void UGHWildlife::ResolvePursuit(FStepContext& Frame, EWildOp Op, EStep Result)
         if (auto* Near = Frame.FindVisible(Frame.BiteRange))
         {
             Beast.SetPhase(Phase::Chase, Near);
-            if (Beast.bNewTarget) TraceEvent(Beast, TEXT("Acquire"), TEXT("CloseThreat"), TEXT("Applied"));
+            if (Beast.NewTargetPending()) TraceEvent(Beast, TEXT("Acquire"), TEXT("CloseThreat"), TEXT("Applied"));
             Walker.SyncTarget();
             Walker.LostSteps = 0;
-            Beast.LastKnown = Near->GetActorLocation();
+            Beast.Remember(Near->GetActorLocation());
             return;
         }
     }

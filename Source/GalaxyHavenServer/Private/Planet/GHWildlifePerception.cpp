@@ -54,7 +54,7 @@ bool UGHWildlife::PrepareStep(const FWalker& Walker, TConstArrayView<AGHPlanetCh
     for (const auto* Player : Players)
         if (Player != Beast->Target()) RequireSight(Player, Detection);
     if (const auto* Target = Beast->Target())
-        RequireSight(Target, TrackingRange(World, World->GetTimeSeconds() < Beast->ProvokedUntil));
+        RequireSight(Target, TrackingRange(World, World->GetTimeSeconds() < Beast->ProvokedUntilAt()));
     return bReady;
 }
 
@@ -95,9 +95,9 @@ bool UGHWildlife::KeepTarget(FStepContext& Frame)
     FWildCostTimer Sense(Cost, &FWildCostStep::Sense);
     auto& Beast = Frame.Beast;
     auto& In = Frame.Observation;
-    In.Focus = {Beast.Target(), Beast.FocusLife};
+    In.Focus = {Beast.Target(), Beast.TargetLife()};
     auto* Target = In.Focus.Resolve(GetWorld());
-    Frame.bProvoked = Frame.Now < Beast.ProvokedUntil;
+    Frame.bProvoked = Frame.Now < Beast.ProvokedUntilAt();
     Frame.LoseRange = TrackingRange(GetWorld(), Frame.bProvoked);
 
     In.bLocalTarget = Target && Frame.InTerritory(Target->GetActorLocation());
@@ -139,12 +139,12 @@ void UGHWildlife::Observe(FStepContext& Frame) const
     {
         In.PursuitPoint = Target->GetActorLocation();
         // 本次亲眼看到的位置独立于后续动作。旧路径作废、等待攻击许可都不会抹掉这次目击。
-        Beast.LastKnown = In.PursuitPoint;
+        Beast.Remember(*In.PursuitPoint);
         In.bCanStartBite = FVector::DistSquared(Frame.Here, *In.PursuitPoint) <= FMath::Square(Frame.BiteRange);
     }
     else
     {
-        if (Frame.bProvoked) In.PursuitPoint = Beast.LastKnown;
+        if (Frame.bProvoked) In.PursuitPoint = Beast.Known();
         if (Frame.Walker.bInPack && In.bCanPursue)
         {
             const auto* Seen = Pack.Sighting();

@@ -32,14 +32,53 @@ public:
     AGHPlanetCharacter* Target() const { return Focus.Get(); }
     int32 TargetLife() const { return FocusLife; }
     bool FocusedOn(const AGHPlanetCharacter* Player, int32 Life) const { return Target() == Player && FocusLife == Life; }
+    double Started() const { return PhaseStart; }
+    double Duration() const { return PhaseDuration; }
+    const TOptional<double>& HealClock() const { return HealAfter; }
+    bool BiteResolving() const { return bResolvingBite; }
+    bool ConsumeNewTarget() { const bool bNew = bNewTarget; bNewTarget = false; return bNew; }
+    struct FResume
+    {
+        int32 Health = 0, Limit = 0, Generation = 1;
+        EGHWildPhase Phase = EGHWildPhase::Roam;
+        double Started = 0., Length = 0.;
+        TOptional<double> Heal;
+    };
+    void Resume(const FResume& State);
+    void Respawn(int32 HealthLimit);
+    void SetPhase(EGHWildPhase Next, AGHPlanetCharacter* NewTarget = nullptr);
+    bool TacticPending() const { return bReconsiderTactic; }
+    void ClearTactic() { bReconsiderTactic = false; }
+    bool NewTargetPending() const { return bNewTarget; }
+    bool BeginBite() { if (bResolvingBite) return false; bResolvingBite = true; return true; }
+    void EndBite() { bResolvingBite = false; }
+    bool HealTick(double Now);
+    double ProvokedUntilAt() const { return ProvokedUntil; }
+    void ClearStagger() { StaggerUntil = 0.; }
+    const TOptional<FVector>& Known() const { return LastKnown; }
+    void Remember(const FVector& Point) { LastKnown = Point; }
+    double AttackReach() const { return AttackRange; }
     virtual bool CanReach(const AGHPlanetCharacter& Character) const override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+    DECLARE_DELEGATE_TwoParams(FOnDirectHit, AGHWildBeast&, const FGHCombatSource&);
+    FOnDirectHit DirectHit;
+    DECLARE_DELEGATE_ThreeParams(FOnDefeated, AGHWildBeast&, const FGHCombatSource&, double);
+    FOnDefeated Defeated;
+    DECLARE_DELEGATE_OneParam(FOnWindupEnded, AGHWildBeast&);
+    FOnWindupEnded WindupEnded;
+    struct FPush
+    {
+        FVector Direction = FVector::ZeroVector;
+        double Started = 0., GuardUntil = 0.;
+        double Distance = 0., Moved = 0., Step = 0.;
+        int32 Encounter = 0;
+    };
+    FPush Push;
 
     DECLARE_MULTICAST_DELEGATE_OneParam(FOnAppeared, AGHWildBeast&);
     static FOnAppeared Appeared;
 
 private:
-    friend class UGHWildlife;
     friend class FGHWildFightTest;
     friend class FGHCombatGuardTest;
     friend class FGHWildPopulationTest;
@@ -51,14 +90,6 @@ private:
     virtual void RecordHit(const FGHCombatSource& Source, int32 Applied, bool bRanged) override;
     virtual void NotifyDefeat(const FGHCombatSource& Killer, double DefeatTime) override;
     virtual void ApplyControl(FVector Direction, const FGHMeleeControl& Rules) override;
-    DECLARE_DELEGATE_TwoParams(FOnDirectHit, AGHWildBeast&, const FGHCombatSource&);
-    FOnDirectHit DirectHit;
-    DECLARE_DELEGATE_ThreeParams(FOnDefeated, AGHWildBeast&, const FGHCombatSource&, double);
-    FOnDefeated Defeated;
-    DECLARE_DELEGATE_OneParam(FOnWindupEnded, AGHWildBeast&);
-    FOnWindupEnded WindupEnded;
-    // 仅在索敌或换人时传入目标。攻击阶段之间沿用原来锁定的生命。
-    void SetPhase(EGHWildPhase Next, AGHPlanetCharacter* NewTarget = nullptr);
     UPROPERTY(Replicated) EGHWildPhase CurrentPhase = EGHWildPhase::Roam;
     UPROPERTY(Replicated) TObjectPtr<AGHPlanetCharacter> Focus;
     int32 FocusLife = 0;
@@ -69,14 +100,6 @@ private:
     bool bReconsiderTactic = false;
     // 只有服务端推进击退。观察端仅需要硬直截止时刻和原有移动复制。
     UPROPERTY(Replicated) double StaggerUntil = 0.;
-    struct FPush
-    {
-        FVector Direction = FVector::ZeroVector;
-        double Started = 0., GuardUntil = 0.;
-        double Distance = 0., Moved = 0., Step = 0.;
-        int32 Encounter = 0;
-    };
-    FPush Push;
     double ProvokedUntil = 0.;
     // 远程受伤后，记录下次允许恢复生命的专服时间，满血或死亡时清除。
     TOptional<double> HealAfter;

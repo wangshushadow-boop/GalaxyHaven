@@ -149,15 +149,9 @@ bool UGHWildlife::CommitBirth(int32 Index, int32 MonsterId, const FSpawnPose& Po
     {
         // 同代唤醒沿用出生时的上限，跳过会回满生命、重置时钟或再次开启奖励的 SetPhase 和 BeginLife。
         const auto& Rest = *Walker.Rest;
-        Beast->HitPoints = Rest.Health;
-        Beast->LifeHealth = Rest.LifeHealth;
-        Beast->Generation = Rest.Generation;
-        Beast->CurrentPhase = Rest.Phase;
-        Beast->PhaseStart = Rest.PhaseStart;
-        Beast->PhaseDuration = Rest.PhaseDuration;
-        Beast->HealAfter = Rest.HealAfter;
+        Beast->Resume({Rest.Health, Rest.LifeHealth, Rest.Generation, Rest.Phase,
+            Rest.PhaseStart, Rest.PhaseDuration, Rest.HealAfter});
         Walker.Rest.Reset();
-        Beast->ForceNetUpdate();
     }
     else
     {
@@ -181,9 +175,7 @@ bool UGHWildlife::CommitRespawn(AGHWildBeast& Beast, const FSpawnPose& Pose, boo
     if (!CanCommit() || !Beast.SetActorLocationAndRotation(Pose.CenterCm, SpawnRotation(Habitat->Frame(), Pose)) ||
         !CanCommit() || !Beast.GetActorLocation().Equals(Pose.CenterCm, .1)) return false;
     if (bRebind) Walker->Home = Pose.CenterCm;
-    ++Beast.Generation;
-    Beast.LifeHealth = Beast.Definition()->Health;
-    Beast.SetPhase(EGHWildPhase::Roam);
+    Beast.Respawn(Beast.Definition()->Health);
     BeginLife(*Walker);
     return true;
 }

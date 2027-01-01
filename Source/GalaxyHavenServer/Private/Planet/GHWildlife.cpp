@@ -140,8 +140,8 @@ bool UGHWildlife::AdvancePush(FWalker& Walker, double Now)
 {
     auto& Beast = *Walker.Beast.Get();
     auto& Push = Beast.Push;
-    if (!Beast.StaggerUntil || Push.Encounter != Beast.Encounter()) return false;
-    const double T = FMath::Clamp((Now - Push.Started) / (Beast.StaggerUntil - Push.Started), 0., 1.);
+    if (!Beast.StaggerEnd() || Push.Encounter != Beast.Encounter()) return false;
+    const double T = FMath::Clamp((Now - Push.Started) / (Beast.StaggerEnd() - Push.Started), 0., 1.);
     const double Goal = Push.Distance * T * (2. - T);
     const GH::AI::FTraversalContext Surface{*GetWorld(), Walker.Home,
         GH::Debug::Read(GetWorld(), EGHParam::WildLeash), WildClearance, Cost};
@@ -152,7 +152,7 @@ bool UGHWildlife::AdvancePush(FWalker& Walker, double Now)
         const double Length = FMath::Min(Push.Step, Goal - Push.Moved);
         const auto Step = ProbeMove(Surface, Beast, Direction, Length, GH::AI::ESurfaceUse::Push);
         const bool bMoved = Step && GH::AI::CommitStep(Beast, *Step);
-        if (!IsValid(&Beast) || !Beast.StaggerUntil || Push.Encounter != Beast.Encounter()) return true;
+        if (!IsValid(&Beast) || !Beast.StaggerEnd() || Push.Encounter != Beast.Encounter()) return true;
         if (!bMoved)
         {
             UE_LOG(LogTemp, Verbose, TEXT("GHControl blocked id=%d moved=%.1f"), Beast.GetNumber(), Push.Moved);
@@ -161,10 +161,10 @@ bool UGHWildlife::AdvancePush(FWalker& Walker, double Now)
         }
         Push.Moved += Length;
     }
-    if (Now < Beast.StaggerUntil) return true;
+    if (Now < Beast.StaggerEnd()) return true;
     UE_LOG(LogTemp, Verbose, TEXT("GHControl end id=%d moved=%.1f elapsed=%.3f"),
         Beast.GetNumber(), Push.Moved, Now - Push.Started);
-    Beast.StaggerUntil = 0.;
+    Beast.ClearStagger();
     Beast.ForceNetUpdate();
     return false;
 }
@@ -205,11 +205,11 @@ void UGHWildlife::Simulate(FWalker& Walker, TConstArrayView<AGHPlanetCharacter*>
     if (Beast.Phase() != Phase::Down && !PrepareStep(Walker, Players)) return;
     FStepContext Frame{Walker, Beast, Players, GetWorld()->GetTimeSeconds(), Cost ? &Cost->Sight : nullptr};
     Walker.SyncTarget();
-    if (Beast.StaggerUntil) Walker.Navigation.Reset();
-    if (Beast.bReconsiderTactic || Beast.StaggerUntil || (Walker.CommitUntil && Frame.Now >= Walker.CommitUntil))
+    if (Beast.StaggerEnd()) Walker.Navigation.Reset();
+    if (Beast.TacticPending() || Beast.StaggerEnd() || (Walker.CommitUntil && Frame.Now >= Walker.CommitUntil))
     {
         Walker.ClearChoice();
-        Beast.bReconsiderTactic = false;
+        Beast.ClearTactic();
     }
     if (AdvanceBody(Frame)) return;
 
@@ -218,7 +218,7 @@ void UGHWildlife::Simulate(FWalker& Walker, TConstArrayView<AGHPlanetCharacter*>
     if (Beast.Phase() != Phase::Roam && Beast.Phase() != Phase::Return)
     {
         if (!KeepTarget(Frame)) return;
-        if (Beast.StaggerUntil)
+        if (Beast.StaggerEnd())
         {
             if (AdvancePush(Walker, Frame.Now))
             {
@@ -291,12 +291,12 @@ bool UGHWildlife::AdvanceBody(FStepContext& Frame)
     auto& Beast = Frame.Beast;
     auto& Walker = Frame.Walker;
     const double Now = Frame.Now;
-    const double Age = Now - Beast.PhaseStart;
+    const double Age = Now - Beast.Started();
     if (Beast.Phase() == Phase::Down)
     {
         TraceEvent(Beast, TEXT("Wait"), TEXT("Down"), TEXT("Blocked"));
         Walker.ResetPursuit();
-        if (Age >= Beast.PhaseDuration && Beast.Encounter() < MAX_int32 && Now >= Walker.RetryAt)
+        if (Age >= Beast.Duration() && Beast.Encounter() < MAX_int32 && Now >= Walker.RetryAt)
         {
             TryRespawn(Walker);
         }

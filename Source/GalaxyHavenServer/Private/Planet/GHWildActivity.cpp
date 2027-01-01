@@ -22,9 +22,9 @@ void UGHWildlife::Sleep(FWalker& Walker)
         // 空服关闭时旧玩家、预警、路径和追击目标全部失效，生命与倒地时钟仍属同一槽位。
         if (Rest.Phase != EGHWildPhase::Roam && Rest.Phase != EGHWildPhase::Down)
             Rest.Phase = EGHWildPhase::Return;
-        Rest.PhaseStart = Beast->PhaseStart;
-        Rest.PhaseDuration = Beast->PhaseDuration;
-        Rest.HealAfter = Beast->HealAfter;
+        Rest.PhaseStart = Beast->Started();
+        Rest.PhaseDuration = Beast->Duration();
+        Rest.HealAfter = Beast->HealClock();
         Walker.ResetPursuit();
         if (bTrace) UE_LOG(LogTemp, Display, TEXT("Wild sleep id=%d generation=%d hp=%d"),
             Beast->GetNumber(), Rest.Generation, Rest.Health);
@@ -43,7 +43,7 @@ bool UGHWildlife::UpdateActivity(int32 Index, double Now)
     {
         // 玩家离开活跃圈后留到预取圈外再休眠。仍有交互或正在下落的个体继续保留接触区。
         if (Scene->HasObserver(Beast->GetActorLocation(), true) || Scene->HasObserver(Walker.Home, true)) return true;
-        if (Beast->Health() > 0 && (Beast->Target() || Beast->bResolvingBite || Beast->StaggerEnd() ||
+        if (Beast->Health() > 0 && (Beast->Target() || Beast->BiteResolving() || Beast->StaggerEnd() ||
             Beast->NextPoisonTime() || Walker.Permit || Walker.FallSpeed > 0. ||
             Beast->Phase() == EGHWildPhase::Windup || Beast->Phase() == EGHWildPhase::Recover)) return true;
         Sleep(Walker);

@@ -88,6 +88,40 @@ bool AGHWildBeast::CanReach(const AGHPlanetCharacter& Character) const
     return Health() > 0 && HasSight(Character, GH::Debug::Read(GetWorld(), EGHParam::WildPlayerRange));
 }
 
+void AGHWildBeast::Resume(const FResume& State)
+{
+    HitPoints = State.Health;
+    LifeHealth = State.Limit;
+    Generation = State.Generation;
+    CurrentPhase = State.Phase;
+    PhaseStart = State.Started;
+    PhaseDuration = State.Length;
+    HealAfter = State.Heal;
+    ForceNetUpdate();
+}
+
+void AGHWildBeast::Respawn(int32 HealthLimit)
+{
+    ++Generation;
+    LifeHealth = HealthLimit;
+    SetPhase(EGHWildPhase::Roam);
+}
+
+bool AGHWildBeast::HealTick(double Now)
+{
+    if (!HealAfter || Now < *HealAfter) return true;
+    if (!SettleEffects()) return false;
+    const int32 Gain = FMath::Max(1, LifeHealth / 20);
+    HitPoints = FMath::Min(HitPoints + Gain, LifeHealth);
+    if (HitPoints == LifeHealth)
+    {
+        HealAfter.Reset();
+        ClearPoison();
+    }
+    else HealAfter = Now + 1.;
+    return true;
+}
+
 void AGHWildBeast::SetPhase(EGHWildPhase Next, AGHPlanetCharacter* NewTarget)
 {
     const bool bEndWindup = CurrentPhase == EGHWildPhase::Windup && Next != EGHWildPhase::Windup;
