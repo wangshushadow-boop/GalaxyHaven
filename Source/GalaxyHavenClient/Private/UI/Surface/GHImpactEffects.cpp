@@ -166,7 +166,7 @@ void SGHPlanetView::DrawImpacts(const FGHCameraProjection& Projection, const FGe
     TRACE_CPUPROFILER_EVENT_SCOPE(GHUI_ActiveImpacts);
     const FVector Eye = Projection.Eye;
     const float Range = float(GH::Debug::Read(World, EGHParam::DrawRangeCm));
-    const float Flash = float(GH::Debug::Read(World, EGHParam::FlashScale)) * Router->ComfortScale();
+    const float Flash = float(GH::Debug::Read(World, EGHParam::FlashScale) * Preferences->ComfortScale());
     const auto Visible = [&](const FVector& Point, AActor* Target)
     {
         if (Projection.Depth(Point)<=0 || FVector::DistSquared(Eye,Point)>FMath::Square(Range)) return false;

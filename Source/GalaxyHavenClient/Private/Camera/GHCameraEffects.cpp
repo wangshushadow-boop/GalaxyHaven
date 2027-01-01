@@ -122,8 +122,7 @@ void FGHCamera::UpdateEffects(const FFollowInput& Input, bool bClose)
     Effects->Subject = Cast<ACharacter>(Subject.Get());
     Effects->bClose = bClose;
     if (!Input.bCombatView || Mode != EMode::Follow || bFramePlanet || !NearView()) return StopFeedback();
-    const auto* FX = Camera->GetWorld()->GetSubsystem<UGHImpactRouter>();
-    Effects->Scale = Preferences->Get(GH::Options::EId::Shake) * (FX ? FX->ComfortScale() : 1.);
+    Effects->Scale = Preferences->Get(GH::Options::EId::Shake) * Preferences->ComfortScale();
     if (Effects->Scale <= 0.) return StopFeedback();
     Effects->bImpact = !Input.bAiming && !Input.bBowHeld;
     if (!Effects->bImpact) Effects->Impact = {};

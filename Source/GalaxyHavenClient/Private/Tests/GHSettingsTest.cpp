@@ -152,6 +152,7 @@ bool FGHSettingsTest::RunTest(const FString&)
             for (const TCHAR* Suffix : {TEXT("靠左"), TEXT("装填中"), TEXT("靠右")})
                 TestEqual(TEXT("提示末字不能被当作鼠标按键"),Settings->Hint(FText::FromString(Suffix),true).ToString(),FString(Suffix));
             TestTrue(TEXT("独立 HUD 偏好"),Settings->On(EId::FPS)==Run->bSecond);
+            TestEqual(TEXT("关闭战斗镜震与闪光后重启仍保留"),Settings->ComfortScale(),0.);
             TestTrue(TEXT("切换和施放位移技能独立绑定"),
                 Settings->Resolve(EKeys::Z,{}) == EKeys::Z && Settings->Resolve(EKeys::L,{}) == EKeys::L);
             TestTrue(TEXT("抓取点、蹲伏与旋转独立绑定"),
@@ -346,6 +347,7 @@ bool FGHSettingsTest::RunTest(const FString&)
         case 12:
             if (!TestTrue(TEXT("HUD 颜色选择"),ClickButton("Tint2") && Settings->Get(EId::Tint)==2)) return true;
             Settings->Set(EId::FPS,Run->bSecond);
+            Settings->Set(EId::Comfort,2);
             CheckValues();
             if (!ClickButton("Done")) return false;
             break;

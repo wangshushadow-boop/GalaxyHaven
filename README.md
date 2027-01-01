@@ -699,7 +699,7 @@ Skill_3091,3091,On,Dash,轻步,7,4091,4092,200,1200,0,低消耗短距离位移
 
 [命中反馈](Source/GalaxyHavenClient/Private/Combat/GHImpactRouter.cpp)以专服的实际扣血和防御结果为准。甲命中时有短暂上身停留、碰撞声、接触闪光和伤害数字。乙看见动作和受击，镜头保持独立。弓箭沿用原有弹道与弹药，命中只提示一次。普通近战可让野怪短暂硬直、沿地表后退，轻击的最后一击、重击和满蓄在保护期外可打断野怪预警。训练兽或野怪命中玩家时，按命中瞬间攻击者相对玩家的前、后、左、右播放上身受击动作，保留腿部步态。格挡和弹反保留防御反馈，倒地优先。
 
-**调节打击感**　在地表按 **F9** 循环切换正常、减弱、关闭镜震与闪光。控制台 `gh.FeedbackVolume 0` 静音近战反馈，设为 1 恢复。F10 搜 `Melee.` 改武器触及距离、角度、接触窗、硬直和击退，按下时锁定一招的数值。调 `Feedback.` 或 `Audio.` 只改本机。监控页橙色时间条是本招接触窗。`Feedback.InspectShot` 设为 1 回看最新一次，2 到 32 查看更早记录，0 关闭。[参数表](Source/GalaxyHavenGameplay/Public/Debug/GHHitFeedbackParams.inl)列出每项范围与初始值。
+**调节打击感**　在地表按 **F9** 循环切换正常、减弱、关闭镜震与闪光，也可在游戏设置页修改。选择会保存，换星和重启后保留。控制台 `gh.FeedbackVolume 0` 静音近战反馈，设为 1 恢复。F10 搜 `Melee.` 改武器触及距离、角度、接触窗、硬直和击退，按下时锁定一招的数值。调 `Feedback.` 或 `Audio.` 只改本机。监控页橙色时间条是本招接触窗。`Feedback.InspectShot` 设为 1 回看最新一次，2 到 32 查看更早记录，0 关闭。[参数表](Source/GalaxyHavenGameplay/Public/Debug/GHHitFeedbackParams.inl)列出每项范围与初始值。
 
 **A7 复测**　在项目根目录运行 `python Tests/verify_journey.py ContactServer HitFeedback HitControl HitDebug HitRace --max-fps 60`。可加 `--lag-ms 30 --variance-ms 10`，两侧发包单独加延迟。新终端设置 `GH_POSE_FRAMES=1` 可留测试关键帧，`GH_HIT_AUDIO=1` 让 HitFeedback 等战斗用例第一端启用声音。同时启用截帧和声音时，HitFeedback 使用引擎离线混音，并将第一端游戏音轨保存为 `Client1-Hit.wav`。`GH_HIT_LOSS=1` 让这些用例三端各模拟 2% 发包丢失。单独设置 `GH_HIT_TRAFFIC=1` 运行 HitFeedback 可按路由统计命中 RPC 数量和字节。性能采样单独设置 `GH_HIT_SOAK=1` 运行 HitFeedback，关闭截帧。测试入口按帧汇总触及判定和表现函数的微秒开销，不能代替整帧或 GPU 性能分析。交互联机可运行 `python Scripts/workspace.py run multiplayer --seed 2026 --debug-window`。
 

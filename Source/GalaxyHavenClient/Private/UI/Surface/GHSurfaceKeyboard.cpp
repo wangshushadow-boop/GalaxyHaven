@@ -1,5 +1,4 @@
 #include "UI/Surface/SGHPlanetView.h"
-#include "Combat/GHImpactRouter.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Galaxy/GHShipComponent.h"
 #include "Engine/World.h"
@@ -55,7 +54,10 @@ FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
     {
         if (Key == EKeys::F9 && !Modes.CampOpen() && !Modes.Building() && Walker.IsValid())
         {
-            if (auto* FX = Walker->GetWorld()->GetSubsystem<UGHImpactRouter>()) NotifyMelee(FX->CycleComfort());
+            const FText Levels[] = {INVTEXT("战斗镜震与闪光已恢复"), INVTEXT("战斗镜震与闪光已减弱"), INVTEXT("战斗镜震与闪光已关闭")};
+            const int32 Next = (int32(Preferences->Get(GH::Options::EId::Comfort)) + 1) % 3;
+            Preferences->Set(GH::Options::EId::Comfort, Next);
+            NotifyMelee(Levels[Next]);
             return FReply::Handled();
         }
         if (Key == EKeys::O && !Modes.CampOpen() && !Modes.Building() && Walker.IsValid() && Player.IsValid())

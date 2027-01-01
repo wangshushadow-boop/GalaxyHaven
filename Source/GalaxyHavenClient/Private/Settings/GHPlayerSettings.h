@@ -16,6 +16,11 @@ public:
     int32 SelectedDash = 0; // 本地玩家本次运行的快捷选择，换星保留，技能归属仍以服务端为准。
     double Get(GH::Options::EId Id) const;
     bool On(GH::Options::EId Id) const { return Get(Id)!=0; }
+    double ComfortScale() const 
+    {
+        const double Level = Get(GH::Options::EId::Comfort);
+        return Level == 0 ? 1. : Level == 1 ? .3 : 0.;
+    }
     bool English() const { return On(GH::Options::EId::Language); }
     bool Set(GH::Options::EId Id, double Value, bool bSave=true);
     bool Modified(GH::Options::EId Id) const;
