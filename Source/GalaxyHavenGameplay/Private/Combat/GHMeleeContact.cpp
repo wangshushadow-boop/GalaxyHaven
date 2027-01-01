@@ -131,6 +131,7 @@ namespace GH::Melee
         const FVector Center = Pawn.GetActorLocation();
         const FVector Up = Planet::FrameFor(Pawn.GetWorld()).UpAt(Center);
         const FVector Aim = Facing(Pawn, Up);
+        const bool bCanTurn = Pawn.IsCombatAI();
         // HUD 与按压选同一目标。持工具时预览收起工具后的拳击方向。
         const auto* Profile = SwordProfile(Pack::EEntry(Pawn.Hands().HeldEntry()));
         if (!Profile && Pawn.HeldItem() == EGHHeldItem::Sword) return nullptr;
@@ -141,7 +142,7 @@ namespace GH::Melee
         {
             const FVector Delta = Actor.GetActorLocation() - Center;
             const FVector To = FVector::VectorPlaneProject(Delta, Up);
-            const bool bFront = To.IsNearlyZero() || (To.GetSafeNormal() | Aim) >= Cos;
+            const bool bFront = bCanTurn || To.IsNearlyZero() || (To.GetSafeNormal() | Aim) >= Cos;
             const gametools::combat::TargetRank Next{Target.TargetPriority(bFront), Delta.SizeSquared(), Target.TargetId()};
             if (gametools::combat::prefer_target(Next, Rank) && Target.CanReach(Pawn))
             {
@@ -215,7 +216,22 @@ bool UGHActions::TryStartMelee(AActor* Target, const FMeleeRelease& Shot)
     if (Frame.BeginMs <= 0 || Frame.BeginMs >= Frame.EndMs || Frame.EndMs > Frame.DurationMs ||
         !Frame.StrikeDirection.IsNormalized() || !Frame.StrikeUp.IsNormalized()) return false;
 
-    // 剑击即使起手时前方无人，也要给后续进入剑路的敌人保留整个接触窗。
+    auto Shape = Rules.Melee.Shape;
+    if (Frame.bSword)
+    {
+        const auto Cut = GH::Melee::SwordCut(bHeavy, Frame.Combo);
+        Shape.ReachCm += Cut.ExtraReachCm;
+        Shape.HalfAngleDeg = FMath::Min(85., Shape.HalfAngleDeg + Cut.ExtraAngleDeg);
+    }
+    // 守卫只在本招可触及时起手。接触窗仍按当时的位置和遮挡重新结算。
+    if (Pawn.IsCombatAI())
+    {
+        const auto* Receiver = GH::Combat::Eligible(Target, Pawn);
+        if (!Receiver || GH::Melee::Query(Pawn, *Target, *Receiver, Frame, Shape).Reason != EGHMissReason::None)
+            return false;
+    }
+
+    // 玩家剑击即使起手时前方无人，也要给后续进入剑路的敌人保留整个接触窗。
     if (Target || Frame.bSword)
     {
         Active.Instance = Frame.Instance;
@@ -223,16 +239,13 @@ bool UGHActions::TryStartMelee(AActor* Target, const FMeleeRelease& Shot)
         Active.Encounter = GH::Combat::Generation(Target);
         Active.Target = Target;
         Active.Power = bHeavy ? Rules.Power(Shot.HeldMs) : Rules.TapPower(Frame.Combo);
-        Active.Shape = Rules.Melee.Shape;
+        Active.Shape = Shape;
         if (Frame.bSword)
         {
             Active.Scope = FGHTargetScope(Pawn);
             // 真正起招时消费一次。空挥也消费，同一刀的所有目标共用威力。
             Active.Power = GH::Combat::ConsumeRiposte(Pawn, Active.Power);
             Active.DrainBp = Rules.Melee.DrainBp;
-            const auto Cut = GH::Melee::SwordCut(bHeavy,Frame.Combo);
-            Active.Shape.ReachCm += Cut.ExtraReachCm;
-            Active.Shape.HalfAngleDeg = FMath::Min(85.,Active.Shape.HalfAngleDeg+Cut.ExtraAngleDeg);
         }
         Active.Control = Rules.Melee.Control(Frame.Tier, Frame.Combo);
     }

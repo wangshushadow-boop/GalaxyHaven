@@ -19,8 +19,7 @@ public:
     AGHInventoryPlayerController();
     virtual void BeginPlay() override;
     virtual void ReceivedPlayer() override;
-    UFUNCTION(Client, Reliable)
-    void ClientSessionRebound();
+    void ResetClientRequests();
     virtual void Destroyed() override;
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
     int32 AuthenticatedSlot() const { return Handoff.SlotId; }

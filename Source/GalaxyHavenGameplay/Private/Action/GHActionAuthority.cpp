@@ -117,9 +117,6 @@ bool UGHActions::TryAIStrike(AActor& Target)
         GH::Planet::Protected(*GetWorld(), Pawn.GetActorLocation())) return false;
     auto Rules = GH::Actions::ReadPress(Pawn);
     Rules.Source = FGHActorAuthority(Pawn);
-    const auto* Receiver = GH::Combat::Eligible(&Target, Pawn);
-    if (!Receiver || !Receiver->CanReach(Pawn)) return false;
-
     // AI 直接决定轻击，不创建玩家按压、输入缓存或预测回执。
     const FMeleeRelease Shot{Authoritative, Rules, Now(), 0};
     return PlanMelee(Shot) == EMeleePlan::Start && TryStartMelee(&Target, Shot);

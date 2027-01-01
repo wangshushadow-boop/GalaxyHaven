@@ -194,6 +194,12 @@ bool FGHFlightRecoveryTest::RunTest(const FString&)
         if (!TestTrue(TEXT("重连未误判为返航"), Id == (bOutbound ? Entry : TEXT("A1")))) return true;
         const auto* Port = AGHFieldStation::StationAt(*World, EGHStationSite::Port);
         if (!Port || !Pawn->Actions().Allows(EGHMotion::Interact)) return false;
+        const auto Rebind = [Session]
+        {
+            FGHSessionSnapshot Saved;
+            Session->ReleasePlayer(Saved);
+            Session->RestorePlayer(MoveTemp(Saved));
+        };
         if (bHome && bOutbound)
         {
             // 测试家园单独放置一只箱子和一张长工单，使错误地随身搬运或清空可观测。
@@ -215,16 +221,22 @@ bool FGHFlightRecoveryTest::RunTest(const FString&)
             const auto First = Bag->PendingTransfer.Begin(Builder);
             Bag->ClientTransferResult_Implementation(Expired, First, GH::Inventory::Stone, 0, Revision, EGHResult::Stale);
             if (!TestTrue(TEXT("迟到回执不能结束新角色的存取等待"), Bag->IsPending())) return true;
-            PC->ClientSessionRebound_Implementation();
-            if (!TestFalse(TEXT("原地换绑取消存取等待"), Bag->IsPending())) return true;
-            const auto Retry = Bag->PendingTransfer.Begin(Builder);
-            Bag->ClientTransferResult_Implementation(Builder, First, GH::Inventory::Stone, 0, Revision, EGHResult::Stale);
+            Rebind();
+            Bag->ServerTransfer(Builder, First, GH::Inventory::Stone, true, 1, Revision);
+            PC->ResetClientRequests();
+            if (!TestTrue(TEXT("原地换绑取消存取等待，拒绝旧请求"), !Bag->PendingTransfer.bWaiting && !Bag->IsPending() &&
+                Stock.Revision == Revision && !Stock.Chest[GH::Inventory::Stone])) return true;
+            const FGHActorIntent Viewer(*Pawn);
+            const auto Retry = Bag->PendingTransfer.Begin(Viewer);
+            Bag->ClientTransferResult_Implementation(Builder, Retry, GH::Inventory::Stone, 0, Revision, EGHResult::Stale);
+            Bag->ClientTransferResult_Implementation(Viewer, First, GH::Inventory::Stone, 0, Revision, EGHResult::Stale);
             if (!TestTrue(TEXT("同角色旧回执不能结束新存取"), Bag->IsPending())) return true;
-            Bag->ClientTransferResult_Implementation(Builder, Retry, GH::Inventory::Stone, 1, Revision + 1, EGHResult::Success);
+            Bag->ClientTransferResult_Implementation(Viewer, Retry, GH::Inventory::Stone, 1, Revision + 1, EGHResult::Success);
             if (!TestTrue(TEXT("成功回执等待对应库存同步"), !Bag->PendingTransfer.bWaiting && Bag->IsPending())) return true;
-            PC->ClientSessionRebound_Implementation();
-            if (!TestFalse(TEXT("原会话的库存版本不阻塞新存取"), Bag->IsPending())) return true;
-            Bag->ServerTransfer(Builder, 2, GH::Inventory::Stone, true, 2, Revision);
+            Rebind();
+            PC->ResetClientRequests();
+            if (!TestTrue(TEXT("原会话的库存版本不阻塞新存取"), !Bag->ConfirmedRevision && !Bag->IsPending())) return true;
+            Bag->ServerTransfer(FGHActorIntent(*Pawn), 2, GH::Inventory::Stone, true, 2, Revision);
             if (!TestTrue(TEXT("拒绝与预览不符的数量，库存版本不变"),
                 Stock.Revision == Revision && !Stock.Chest[GH::Inventory::Stone])) return true;
             const auto InterruptTransfer = [&](bool bToChest, bool bRelease = false)
@@ -246,7 +258,8 @@ bool FGHFlightRecoveryTest::RunTest(const FString&)
                 Bag->ServerTransfer(Author.Actor, 3, GH::Inventory::Stone, bToChest, 1, Stock.Revision);
                 Bag->Reservations = Reservations;
                 if (bRelease) Session->RestorePlayer(MoveTemp(Saved));
-                return !Author.Player() && Author.Actor.Matches(*Pawn) == bRelease &&
+                return !Author.Player() && !Author.Actor.Matches(*Pawn) &&
+                    Author.Actor.Life == Pawn->Actions().Life() && FGHActorAuthority(*Pawn).Player() == Pawn &&
                     FGHInventorySnapshot::StaticStruct()->CompareScriptStruct(&Before, &Stock, 0);
             };
             if (!TestTrue(TEXT("存箱结算时换会话或重控，背包和箱子不变"),
@@ -309,26 +322,23 @@ bool FGHFlightRecoveryTest::RunTest(const FString&)
         if (bOutbound && !bHome)
         {
             const FGHAssetVersion Before(Session->State(), Stock);
-            const auto Rebind = [Session]
-            {
-                FGHSessionSnapshot Saved;
-                Session->ReleasePlayer(Saved);
-                Session->RestorePlayer(MoveTemp(Saved));
-            };
             Travel->ServerPort(Intent, EGHPortAction::BuildGate, Target, INDEX_NONE, 0, Before, 0);
             if (!TestTrue(TEXT("建门已排队"), Travel->IsBoarding())) return true;
             Rebind();
-            if (!TestFalse(TEXT("换绑立即解除旧建门等待"), Travel->IsBoarding())) return true;
+            if (!TestTrue(TEXT("换绑立即解除旧建门等待"), !Travel->IsBoarding() && !Intent.Resolve(PC))) return true;
             Travel->ServerVisit(Intent, Target, Plan);
+            if (!TestFalse(TEXT("换绑前的请求不能重新候船"), Travel->IsBoarding())) return true;
+            Travel->ServerVisit(FGHActorIntent(*Pawn), Target, Plan);
             if (!TestTrue(TEXT("同一角色可重新候船"), Travel->IsBoarding())) return true;
             Rebind();
             if (!TestFalse(TEXT("原地换绑解除旧候船等待"), Travel->IsBoarding())) return true;
             // 等排队的建门和候船都执行完，再在实际开星回调中换绑。
+            const FGHActorAuthority Next(*Pawn);
             FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateWeakLambda(Travel,
-                [this, Travel, Host, Intent, Target, Plan, Rebind, Before, Session, Bag](float)
+                [this, Travel, Host, Next, Target, Plan, Rebind, Before, Session, Bag](float)
                 {
-                    const FGHActorAuthority Next(Intent, *Session);
-                    if (!TestTrue(TEXT("失效的排队请求不能开星或续排"), Next.Player() && !Travel->IsBoarding() &&
+                    auto* Walker = Next.Player();
+                    if (!TestTrue(TEXT("失效的排队请求不能开星或续排"), Walker && !Travel->IsBoarding() &&
                         !Host->Worlds.Contains(Target))) return false;
                     auto& Loaded = FCoreUObjectDelegates::PostLoadMapWithWorld;
                     const auto Handle = Loaded.AddLambda([&](UWorld* Opened)
@@ -338,11 +348,13 @@ bool FGHFlightRecoveryTest::RunTest(const FString&)
                     Travel->Depart(Next, Target, Plan, true);
                     Loaded.Remove(Handle);
                     const auto* Live = Host->Players.Find(0);
+                    const auto Fresh = FGHActorIntent::From(Travel->GetOwner());
                     if (!TestTrue(TEXT("开星时同人同生命换绑，旧授权不能扣费或交接"),
-                        Live && !Live->Flight.Id.IsValid() && !Next.Player() && Intent.Resolve(Travel->GetOwner()) &&
+                        Live && !Live->Flight.Id.IsValid() && !Next.Player() && !Next.Actor.Resolve(Travel->GetOwner()) &&
+                        Fresh.Current() == Walker && Fresh.Life == Next.Actor.Life &&
                         Session->IsBound() && FGHAssetVersion(Session->State(), Bag->GetSnapshot()) == Before)) return false;
-                    Travel->ServerVisit(Intent, Target, Plan);
-                    Travel->ServerVisit(Intent, Target, Plan);
+                    Travel->ServerVisit(Fresh, Target, Plan);
+                    Travel->ServerVisit(Fresh, Target, Plan);
                     return false;
                 }));
             Step = EStep::AfterCommit;

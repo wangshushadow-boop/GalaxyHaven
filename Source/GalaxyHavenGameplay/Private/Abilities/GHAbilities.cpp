@@ -272,7 +272,7 @@ bool AGHPlanetCharacter::HasSkill(int32 SkillId) const
 
 bool AGHPlanetCharacter::IsCombatAI() const
 {
-    if (!AIDashSkill) return false;
+    if (!bCombatAI) return false;
     const auto* AI = SkillOwner.Get();
     return AI && GetController() == AI && AI->GetPawn() == this;
 }
@@ -282,18 +282,23 @@ bool AGHPlanetCharacter::AuthorizeCombatAI(const AController& AI, int32 DashSkil
     if (!HasAuthority() || GetNetMode() != NM_DedicatedServer ||
         !IsValid(&AI) || AI.IsPlayerController() || AI.GetPawn() != this || GetController() != &AI ||
         SkillOwner.Get() != &AI || AI.FindComponentByClass<UGHPlayerSession>()) return false;
-    if (AIDashSkill) return AIDashSkill == DashSkill && KnowsDash(DashSkill);
-    const auto* Skill = GH::Skills::Resolve(GetWorld(), DashSkill);
-    if (!Skill || !Skill->Supports(EGHAction::Dash)) return false;
+    if (bCombatAI) return AIDashSkill == DashSkill && (!DashSkill || KnowsDash(DashSkill));
+    if (DashSkill)
+    {
+        const auto* Skill = GH::Skills::Resolve(GetWorld(), DashSkill);
+        if (!Skill || !Skill->Supports(EGHAction::Dash)) return false;
+    }
+    bCombatAI = true;
     AIDashSkill = DashSkill;
-    if (SyncSkills(MakeArrayView(&DashSkill, 1))) return true;
-    AIDashSkill = 0;
+    // 纯近战也要对账，撤销同一控制器上次接管时留下的技能和冷却。
+    if (SyncSkills(MakeArrayView(&DashSkill, DashSkill ? 1 : 0))) return true;
+    bCombatAI = false;
     return false;
 }
 
 bool AGHPlanetCharacter::CanUseSkill(int32 SkillId) const
 {
-    return HasAuthority() && (IsPlayerControlled() || (SkillId == AIDashSkill && IsCombatAI()));
+    return SkillId > 0 && HasAuthority() && (IsPlayerControlled() || (SkillId == AIDashSkill && IsCombatAI()));
 }
 
 bool AGHPlanetCharacter::GrantSkill(int32 SkillId)
@@ -327,7 +332,7 @@ static void RevokeSkills(UAbilitySystemComponent& System, TFunctionRef<bool(int3
 
 bool AGHPlanetCharacter::RestoreSkills(TConstArrayView<int32> Learned)
 {
-    AIDashSkill = 0;
+    bCombatAI = false;
     // 换人时，即使两本技能簿有相同的编号，也不能继承上一个人的句柄或冷却。
     if (SkillOwner.Get() != GetController()) RevokeSkills(*Abilities, [](int32) { return true; });
     SkillOwner = GetController();

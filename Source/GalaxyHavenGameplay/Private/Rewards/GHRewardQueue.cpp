@@ -45,9 +45,13 @@ bool FGHDeferredReward::Valid(int32 QuestCount) const
         (Site == EGHMonsterSite::Camp && Encounter != Serial) || Accepted < 0 || Accepted > QuestCount ||
         TableId < 0 || (!TableId && !Accepted)) return false;
     if (!Drawn.DrawId) return !Drawn.TableId && !Drawn.TableVersion && !Drawn.Amount && Drawn.HomeId.IsEmpty();
-    return Drawn.ValidSource() && Drawn.TableId == TableId && Drawn.Amount > 0 &&
-        Drawn.Material >= 0 && Drawn.Material < GH::Inventory::MaterialCount() &&
-        Drawn.DrawId == DrawId();
+    return Matches(Drawn);
+}
+
+bool FGHDeferredReward::Matches(const FGHRewardDrop& Drop) const
+{
+    return Drop.ValidSource() && Drop.TableId == TableId && Drop.Amount > 0 &&
+        Drop.Material >= 0 && Drop.Material < GH::Inventory::MaterialCount() && Drop.DrawId == DrawId();
 }
 
 bool FGHDefeatReceipts::Accept(EGHMonsterSite Site, int32 Serial)
@@ -59,13 +63,18 @@ bool FGHDefeatReceipts::Accept(EGHMonsterSite Site, int32 Serial)
     return true;
 }
 
-bool UGHPlayerSession::DeferReward(const FGHDeferredReward& Event)
+const FGHDeferredReward* UGHPlayerSession::DeferReward(FGHDeferredReward Event,
+    TFunctionRef<TOptional<FGHRewardDrop>(const FGHDeferredReward&)> Draw)
 {
     if (!IsBound() || Journal.Revision == MAX_int32 || !Event.Valid(Journal.Quest.Entries.Num()) ||
-        !Rewards.Receipts.Accept(Event.Site, Event.Serial)) return false;
-    Rewards.Pending.Add(Event);
+        !Rewards.Receipts.Accept(Event.Site, Event.Serial)) return nullptr;
+    // 先占号再按击败时的权重抽取。失败保留凭据，后到的同源奖励也按入队顺序补交。
+    if (Event.TableId && !Event.Drawn.DrawId)
+    {
+        if (auto Drop = Draw(Event); Drop && Event.Matches(*Drop)) Event.Drawn = MoveTemp(*Drop);
+    }
     Rewards.bDirty = true;
-    return true;
+    return &Rewards.Pending.Add_GetRef(MoveTemp(Event));
 }
 
 bool UGHPlayerSession::CommitReward(const FGHDeferredReward& Event, const TOptional<FGHRewardDrop>& Redraw)
@@ -75,7 +84,7 @@ bool UGHPlayerSession::CommitReward(const FGHDeferredReward& Event, const TOptio
     // 补抽成功后即锁定结果。即便本帧日志无法提交，也不会按后续权重重抽。
     if (Event.TableId && !Event.Drawn.DrawId)
     {
-        if (!Redraw || Redraw->TableId != Event.TableId || Redraw->DrawId != Event.DrawId()) return false;
+        if (!Redraw || !Event.Matches(*Redraw)) return false;
         Rewards.Pending[Index].Drawn = *Redraw;
         Rewards.bDirty = true;
     }

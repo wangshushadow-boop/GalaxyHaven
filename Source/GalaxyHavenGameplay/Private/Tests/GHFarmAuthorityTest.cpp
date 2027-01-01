@@ -179,9 +179,12 @@ bool FGHFarmAuthorityTest::RunTest(const FString&)
                         Session->ReleasePlayer(Saved);
                         Session->RestorePlayer(MoveTemp(Saved));
                         TestFalse(TEXT("旧会话拒绝有回执"), Rent(Original).IsEmpty());
+                        TestFalse(TEXT("迟到的产权请求不能借用新会话"), Rent({Current, *Session}).IsEmpty());
+                        const FGHActorIntent Fresh(*Walker);
                         const auto* Deed = Host->Homes.Find(HomeId);
                         if (!TestTrue(TEXT("旧控制、旧生命、空角色与旧会话不能开星或扣款"),
                             !Host->Worlds.Contains(HomeId) && Deed && Deed->Revision == Run->Deed &&
+                            !Current.Resolve(PC) && Fresh.Resolve(PC) == Walker && Fresh.Life == Current.Life &&
                             Session->BindingId() != Original.Binding && Session->State().Revision == Run->Journal &&
                             Session->State().Wallet.Balance == Run->Balance)) return false;
 
@@ -194,11 +197,11 @@ bool FGHFarmAuthorityTest::RunTest(const FString&)
                                 PC->Possess(Walker);
                             }
                         });
-                        Home->BeginRequest(Current);
-                        const auto Denied = Rent({Current, *Session});
+                        Home->BeginRequest(Fresh);
+                        const auto Denied = Rent({Fresh, *Session});
                         Loaded.Remove(Handle);
                         TestTrue(TEXT("开星中换控撤销临时世界，等待和提示同步失效"),
-                            !Current.Resolve(PC) && Host->FailedHomes.Contains(HomeId) && !Denied.IsEmpty() &&
+                            !Fresh.Resolve(PC) && Host->FailedHomes.Contains(HomeId) && !Denied.IsEmpty() &&
                             !Home->IsWaiting() && Home->Status().IsEmpty());
                         Run->Lease = ELease::Retry;
                         return false;
@@ -305,7 +308,8 @@ bool FGHFarmAuthorityTest::RunTest(const FString&)
         Run->Wood = Stock.Quantity(Wood);
         Run->Balance = Log.Wallet.Balance;
         Run->BeforeWork = FGHAssetVersion(Log, Stock);
-        Journey->ServerAct(Owner.Request(EGHAction::StartRecipe, 1));
+        const auto Manual = Owner.Request(EGHAction::StartRecipe, 1);
+        Journey->ServerAct(Manual);
         Site = ReadHome();
         if (!TestTrue(TEXT("手动开工同步保存工单和扣料"), !Log.Production.Farm.bHired && Started() &&
             Site && Site->Places.Num() == 1 && Site->Places[0].Order.Stage == EGHOrder::Running &&
@@ -314,13 +318,15 @@ bool FGHFarmAuthorityTest::RunTest(const FString&)
         Session->ReleasePlayer(Discard.Session);
         Bag->ReleasePlayer(Discard.Inventory);
         Owner.Restore(MoveTemp(Baseline.Session), MoveTemp(Baseline.Inventory));
+        const FGHActorIntent Fresh(*Pawn);
         if (!TestTrue(TEXT("恢复相同状态后旧请求不能再绑定工单"), !Journey->BoundSession() &&
-            !Journey->DeferWork(Owner.Request(EGHAction::StartRecipe, 1)) && Current.Resolve(PC) == Pawn && Log.Camp == Station &&
+            !Manual.Motion.Resolve(PC) && !Journey->DeferWork(Manual) && !Journey->DeferWork(Owner.Request(EGHAction::StartRecipe, 1)) &&
+            Fresh.Resolve(PC) == Pawn && Fresh.Life == Current.Life && Log.Camp == Station &&
             !Station->IsOperating() && Stock.Quantity(Wood) == Run->Wood && Log.Wallet.Balance == Run->Balance &&
             Run->BeforeWork == FGHAssetVersion(Log, Stock))) return true;
         Order.FarmAction = EGHFarmAction::Hire;
         Order.Assets = Run->BeforeWork;
-        Market->ServerRequest(Current, 3, Order);
+        Market->ServerRequest(Fresh, 3, Order);
         Run->Balance -= Order.FarmTerms.HirePrice;
         if (!TestTrue(TEXT("真实雇佣只扣报价，不耗木材，不改变背包布局"), Log.Production.Farm.bHired &&
             Order.FarmTerms.HirePrice > 0 && Log.Wallet.Balance == Run->Balance && Stock.Quantity(Wood) == Run->Wood &&

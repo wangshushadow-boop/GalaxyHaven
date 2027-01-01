@@ -57,12 +57,11 @@ bool FGHQuestRewards::GrantDefeat(UGHPlayerSession& Session, const FGHMonsterCat
     const int32 Accepted = Eligibility.Accepted == INDEX_NONE ? Quest.Entries.Num() : Eligibility.Accepted;
     const bool bCredit = Quest.MatchingDefeat(GH::Quests::KindForSite(Event.Site), Event.MonsterId, Accepted) != 0;
     if (!bCredit && !Eligibility.bDrop) return false;
-    FGHDeferredReward Award{Event.Site, Event.MonsterId, Event.Encounter, Event.Serial, PlayerId,
-        bCredit ? Accepted : 0, Eligibility.bDrop ? Monster->TableId : 0, Seed, {}};
-    // 同来源前一笔失败时仍按本次击败的权重抽取，随后按原顺序补交，不另发序号。
-    if (Award.TableId) Award.Drawn = DrawDefeat(Award, Loot).Get(FGHRewardDrop{});
-    if (!Session.DeferReward(Award)) return false;
-    if ((!Award.TableId || Award.Drawn.DrawId) && Settle(Session, Loot, Event.Site)) return true;
+    const auto* Award = Session.DeferReward({Event.Site, Event.MonsterId, Event.Encounter, Event.Serial, PlayerId,
+        bCredit ? Accepted : 0, Eligibility.bDrop ? Monster->TableId : 0, Seed, {}},
+        [&Loot](const FGHDeferredReward& Pending){ return DrawDefeat(Pending, Loot); });
+    if (!Award) return false;
+    if ((!Award->TableId || Award->Drawn.DrawId) && Settle(Session, Loot, Event.Site)) return true;
     Session.ScheduleRewardRetry();
     return false;
 }

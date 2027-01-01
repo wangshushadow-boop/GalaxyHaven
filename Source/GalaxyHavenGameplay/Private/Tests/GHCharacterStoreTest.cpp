@@ -133,7 +133,9 @@ static bool RoundTripDeferredRewards(FGHGalaxyHost& Host, FGHCharacterRecord Rec
     const FGHDeferredReward First{Site, 6001, 11, 11, 7, 1, 7001, 42, {}};
     const FGHDeferredReward Second{Site, 6002, 12, 12, 7, 0, 7002, 42,
         {Rewards::MakeDrawId(12, 7), 7002, 23, Inventory::Wood, 3}};
-    if (!Player->DeferReward(First) || Player->DeferReward(First) || !Player->DeferReward(Second) ||
+    const auto Unavailable = [](const FGHDeferredReward&){ return TOptional<FGHRewardDrop>{}; };
+    if (!Player->DeferReward(First, Unavailable) || Player->DeferReward(First, Unavailable) ||
+        !Player->DeferReward(Second, Unavailable) ||
         !Player->RewardQueue().NeedsSave() || Player->State().Loot.Pending) return false;
     // 每次通过正式角色读写入口重新构造槽位与会话，覆盖补发前、补发后两次重启。
     for (int32 Pass = 0; Pass < 2; ++Pass)
@@ -154,7 +156,7 @@ static bool RoundTripDeferredRewards(FGHGalaxyHost& Host, FGHCharacterRecord Rec
     }
     auto Next = First;
     Next.Serial = Next.Encounter = 1;
-    return Player->DeferReward(Next) && !Player->DeferReward(Next);
+    return Player->DeferReward(Next, Unavailable) && !Player->DeferReward(Next, Unavailable);
 }
 
 // 满箱旁还有一批成熟谷物。第一次领满背包后按正式角色快照重登，只能再领余额。

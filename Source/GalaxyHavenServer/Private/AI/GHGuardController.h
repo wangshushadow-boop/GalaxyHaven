@@ -2,6 +2,7 @@
 
 #include "AIController.h"
 #include "Abilities/GHSkillCatalog.h"
+#include "Inventory/GHItemTypes.h"
 #include "GHGuardController.generated.h"
 
 struct FGHActorAuthority;
@@ -16,6 +17,8 @@ public:
     bool TryDash(const FGHActorAuthority& Source);
 
 private:
+    friend class FGHCombatGuardTest;
     virtual void OnPossess(APawn* InPawn) override;
+    UPROPERTY(Config) uint8 MeleeEntry = uint8(GH::Pack::EEntry::Sword);
     UPROPERTY(Config) int32 DashSkill = GH::Skills::DefaultDash;
 };

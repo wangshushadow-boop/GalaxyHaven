@@ -143,8 +143,10 @@ namespace GH::Building
                 FGHSessionSnapshot Saved;
                 Session->ReleasePlayer(Saved);
                 Session->RestorePlayer(MoveTemp(Saved));
-            }) && Author.Actor.Resolve(Controller) == Pawn && !Author.Player())) return false;
+            }) && !Author.Actor.Resolve(Controller) && !Author.Player() && Author.Actor.Life == Pawn->Actions().Life() &&
+            FGHActorAuthority(*Pawn).Player() == Pawn)) return false;
         Bag.ServerDrop(Original, Middle, 2, Before, true);
+        Bag.ServerDrop(Author.Actor, Middle, 2, Before, true);
         if (!Test.TestTrue(TEXT("旧丢弃请求不能扣料"), Layout.Version == Before && Stock.Quantity(Stone) == Limit)) return false;
         if (!Test.TestTrue(TEXT("延迟生成时布局改变，撤销包裹且保留移堆结果"),
             InterruptDrop([&] { Bag.ServerMove({}, Middle, Last, 1, Before); }) && Layout.Version == Before + 1 &&
@@ -234,7 +236,7 @@ namespace GH::Building
             World->RemoveOnActorPreSpawnInitialization(Hook);
             const bool bRolledBack = Result && *Result == EPlacement::Stale && !Piece && !Pending.IsExplicitlyNull() &&
                 !Pending.IsValid() && !Original.Player() && Next->GetPawn() == Pawn &&
-                Original.Actor.Matches(*Pawn) == (Mode == EInterrupt::Rebind) &&
+                !Original.Actor.Matches(*Pawn) && Original.Actor.Life == Pawn->Actions().Life() &&
                 Buildings.Revision() == Revision && Buildings.Pieces()[Index].Body == Target.Body && Target.Body.IsValid() &&
                 FGHInventorySnapshot::StaticStruct()->CompareScriptStruct(&Before, &Bag.GetSnapshot(), 0);
             const bool bReady = !bShoot || EquipGun();
@@ -922,27 +924,44 @@ bool FGHHomeSceneTest::RunTest(const FString&)
                 Tool.ClientBrushResult_Implementation(Previous, {false, INVTEXT("第一笔回执"), 1});
                 if (!TestTrue(TEXT("长按时在途的后续操作不应吞掉首笔反馈"),
                     Tool.History.Last == 2 && Tool.GetTerrainReply().Operation == 1)) return true;
-                Tool.LastCut.Id = 7;
                 const double Until = VisitWorld.GetTimeSeconds() + 5.;
                 Build.NextBlockShot = Tool.NextEditTime = Until;
+                const auto VerifyReset = [&](const FGHActionEpoch& Old)
+                {
+                    const FGHActionEpoch Current(*Walker);
+                    Submit(Old);
+                    Submit({Current.Control, Current.Life - 1});
+                    Build.ServerQueryBuild_Implementation(Old, 1);
+                    if (!TestTrue(TEXT("旧施工不能占号或恢复钻切笔画"), Old.Control != Current.Control &&
+                        Old.Life == Current.Life && Player->GetPawn() == Walker && !Build.History.Last &&
+                        Build.History.Receipts.IsEmpty() && !Tool.History.Last && Tool.History.Receipts.IsEmpty() &&
+                        !Tool.LastCut.Id && !Tool.GetTerrainReply().Operation && !Build.GetBuildReply().Operation)) return false;
+                    Submit(Current);
+                    // 本地控制器可同步收到回执，模拟新请求仍在途时旧回执先到。
+                    Build.LastBuildReply = {};
+                    Tool.LastReply = {};
+                    Walker->ShowToolFeedback(true, FText::GetEmpty(), 0.);
+                    Tool.ClientBrushResult_Implementation(Old, {false, INVTEXT("旧笔刷回执"), 1});
+                    Build.ClientBuildResult_Implementation(Old, 1, 7, 1, uint8(GH::Building::EPlacement::Ready),
+                        true, EGHBuildAction::Place, 1);
+                    return TestTrue(TEXT("新控制期复用首号，保留冷却并拒绝同号旧回执"),
+                        Build.History.Last == 1 && Build.History.Receipts.Contains(1) &&
+                        Tool.History.Last == 1 && Tool.History.Receipts.Contains(1) &&
+                        !Build.GetBuildReply().Operation && !Tool.GetTerrainReply().Operation && !Walker->WasToolRejected() &&
+                        Build.NextBlockShot == Until && Tool.NextEditTime == Until);
+                };
+                Tool.LastCut.Id = 7;
                 Player->UnPossess();
                 Player->Possess(Walker);
-                Submit(Previous);
+                if (!VerifyReset(Previous)) return true;
+                Tool.LastCut.Id = 7;
+                const FGHActionEpoch BeforeRestore(*Walker);
+                FGHSessionSnapshot Snapshot;
+                auto* Session = Player->FindComponentByClass<UGHPlayerSession>();
+                Session->ReleasePlayer(Snapshot);
+                Session->RestorePlayer(MoveTemp(Snapshot));
+                if (!VerifyReset(BeforeRestore)) return true;
                 const FGHActionEpoch Rebound(*Walker);
-                Submit({Rebound.Control, Rebound.Life - 1});
-                Walker->ShowToolFeedback(true, FText::GetEmpty(), 0.);
-                Tool.ClientBrushResult_Implementation(Previous, {false, INVTEXT("旧笔刷回执"), 1});
-                Build.ServerQueryBuild_Implementation(Previous, 1);
-                Build.ClientBuildResult_Implementation(Previous, 1, 7, 1, uint8(GH::Building::EPlacement::Ready),
-                    true, EGHBuildAction::Place, 1);
-                if (!TestTrue(TEXT("旧施工与迟到回执不能占号或恢复钻切笔画"), Previous.Control != Rebound.Control &&
-                    !Build.History.Last && Build.History.Receipts.IsEmpty() && !Build.GetBuildReply().Operation &&
-                    !Tool.History.Last && Tool.History.Receipts.IsEmpty() && !Tool.GetTerrainReply().Operation &&
-                    !Tool.LastCut.Id && !Walker->WasToolRejected())) return true;
-                Submit(Rebound);
-                if (!TestTrue(TEXT("同人重绑重置首号但保留施工冷却"), Build.History.Receipts.Contains(1) &&
-                    Build.History.Last == 1 && Tool.History.Last == 1 && Tool.History.Receipts.Contains(1) &&
-                    Build.NextBlockShot == Until && Tool.NextEditTime == Until)) return true;
                 auto* Next = VisitWorld.SpawnActor<AGHInventoryPlayerController>();
                 if (!TestNotNull(TEXT("新施工者"), Next)) return true;
                 Player->UnPossess();

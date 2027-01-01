@@ -305,18 +305,16 @@ bool AGHPlanetCharacter::MatchesControl(uint32 Control) const
 
 void AGHPlanetCharacter::PossessedBy(AController* NewController)
 {
-    if (!++ControlEpoch) ++ControlEpoch;
+    AdvanceControl();
     Super::PossessedBy(NewController);
     const bool bSameOwner = SkillOwner.Get() == NewController;
-    Ranged().ResetControl(bSameOwner);
-    ResetTools(bSameOwner);
-    Hands().ReleaseEquipment();
     if (!bSameOwner)
     {
         Traversal = {};
         Actions().NextSwordParryMs = 0;
     }
-    ResetTraversal();
+    ResetInput(bSameOwner);
+    Hands().ReleaseEquipment();
     Abilities->InitAbilityActorInfo(this, this);
     TConstArrayView<int32> Learned;
     if (auto* PC = Cast<APlayerController>(NewController))
@@ -343,12 +341,17 @@ void AGHPlanetCharacter::ResetTraversal()
     Move->Step.Cooldown = FMath::Clamp(Traversal.Cooldown - float(Now - Traversal.Started), 0.f, Traversal.Cooldown);
 }
 
+void AGHPlanetCharacter::ResetInput(bool bSameOwner)
+{
+    ResetTraversal();
+    Ranged().ResetControl(bSameOwner);
+    ResetTools(bSameOwner);
+}
+
 void AGHPlanetCharacter::ResetLife()
 {
     Traversal = {};
-    ResetTraversal();
-    ResetTools(true);
-    Ranged().ResetControl(true);
+    ResetInput(true);
     Hands().ResetLife();
 }
 
@@ -360,14 +363,28 @@ void AGHPlanetCharacter::ResetTools(bool bSameOwner)
     bRejected = false;
 }
 
-// 只通知新操作者。即使同帧换回原角色、Controller 没发生可见变化，也要丢弃旧预测。
-void AGHPlanetCharacter::OnRep_ControlEpoch()
+// 同一角色原地换绑也开启新的输入期。未收到复制的客户端只能发出旧请求。
+void AGHPlanetCharacter::RebindPlayer()
 {
-    ResetTraversal();
+    if (!HasAuthority() || !IsPlayerControlled()) return;
+    AdvanceControl();
+    if (ShipPhase == EGHShipPhase::Flying) SetShipPhase(EGHShipPhase::Landing);
+    Actions().Clear();
+    ResetInput(true);
+    ForceNetUpdate();
+}
+
+// 输入期和缓存一同切换，避免独立的控制器通知晚到，误删新请求。
+void AGHPlanetCharacter::OnRep_ControlEpoch(uint32 Previous)
+{
     Actions().ResetPrediction();
-    Ranged().ResetControl(false);
-    ResetTools(false);
+    ResetInput(false);
+    if (auto* PC = Cast<APlayerController>(GetController()); PC && PC->GetPawn() == this)
+    {
+        if (auto* Session = PC->FindComponentByClass<UGHPlayerSession>()) Session->OnRebound.ExecuteIfBound();
+    }
     Hands().ReleaseEquipment();
+    if (Previous) Hands().ResetLife();
 }
 
 void AGHPlanetCharacter::OnRep_Controller()
@@ -410,7 +427,7 @@ void AGHPlanetCharacter::ClientPickupFailed_Implementation(const FGHActionEpoch&
 void AGHPlanetCharacter::UnPossessed()
 {
     TransferUntil = 0.;
-    AIDashSkill = 0;
+    bCombatAI = false;
     if (auto* PC = Cast<APlayerController>(GetController()))
     {
         if (auto* Bag = PC->FindComponentByClass<UGHInventoryComponent>()) Bag->UnbindEquipment(*this);

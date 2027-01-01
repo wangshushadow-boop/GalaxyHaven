@@ -7,7 +7,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
-#include "Galaxy/GHInventoryGameMode.h"
+#include "Inventory/GHInventoryComponent.h"
 #include "Inventory/GHMaterials.h"
 #include "Misc/AutomationTest.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -135,17 +135,28 @@ bool FGHWorkOrderNetworkTest::RunTest(const FString&)
                 TestTrue(TEXT("迟到回执保留业务序号但不恢复提示"), Reply.Id == Failure.Id &&
                     !Session->Feedback() && GH::Camp::ReplyText(*Session).EqualTo(Idle));
             }
-            // 同控制期、同生命原地换绑。派单已被服务端取消，不会再收到业务完成回执。
+            // 同一角色原地换绑。派工和按压可能同时在途，在新输入期到达时一起作废。
             TGuardValue<int32> RestoreDiscard(Session->DiscardThrough, 0);
             const auto PreviousReply = Reply.Id;
             Sent.Action = EGHAction::StartRecipe;
             Failure.Action = Sent.Action;
             Failure.Id = ++Sent.Id;
             TestTrue(TEXT("派工等待到站"), Session->AwaitingReceipt());
-            CastChecked<AGHInventoryPlayerController>(PC)->ClientSessionRebound_Implementation();
-            TestTrue(TEXT("换绑解除等待，保留业务序号但不等待旧版本"), !Session->AwaitingReceipt() &&
+            auto& Moves = Local->Actions();
+            Moves.Predict(EGHAction::Charge, Sent.Id, 0, 0);
+            Moves.Buffered.Move = EGHMotion::Roll;
+            Moves.Buffered.ExpiresMs = MAX_int64;
+            Moves.RefreshTickEnabled();
+            if (!TestTrue(TEXT("本地等待按压确认，闪避在缓存中"), Moves.IsPredicting() &&
+                Moves.IsComponentTickEnabled())) return true;
+            const uint32 Previous = Local->ControlEpoch;
+            TGuardValue<uint32> RestoreEpoch(Local->ControlEpoch, Previous + 1);
+            Local->OnRep_ControlEpoch(Previous);
+            TestTrue(TEXT("换绑解除等待、丢弃预测和缓存，保留旧业务记录"), !Session->AwaitingReceipt() &&
                 !Session->Feedback() && !Session->LastInSession() && Reply.Id == PreviousReply &&
-                Sent.Id == Failure.Id && Sent.Motion.Resolve(PC) == Local);
+                Sent.Id == Failure.Id && !Sent.Motion.Resolve(PC) && !Moves.IsPredicting() &&
+                Moves.Buffered.Move == EGHMotion::Idle && !Moves.IsComponentTickEnabled());
+            Sent.Motion.Capture(*Local);
             ++Sent.Id;
             Session->ClientReceipt_Implementation(Failure);
             TestTrue(TEXT("旧工单回执不影响同一角色新请求"), Session->AwaitingReceipt() && Reply.Id == PreviousReply);

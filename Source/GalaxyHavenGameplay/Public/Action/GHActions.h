@@ -184,6 +184,7 @@ public:
 
 private:
     friend class FGHTrainingTest;
+    friend class FGHWorkOrderNetworkTest;
     friend class FGHMeleeContactTest;
     friend class FGHCombatGuardTest;
     friend class AGHPlanetCharacter;

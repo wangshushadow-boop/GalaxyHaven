@@ -24,23 +24,22 @@
 
 namespace
 {
-    // 用场外野兽与独立委托核对守卫补刀。两名真实在线玩家中只有直接命中者得到助攻。
-    bool GuardAssist(FGHFieldHunt Hunt, const FVector& Point, const UGHWorldCatalogs& Catalogs,
-        AGHPlanetCharacter& Player, UGHPlayerSession& Session, const FGHJournal& Observer)
+    // 只替换助攻者的委托，命中和击败都由种群登记的野兽回调结算。
+    bool GuardAssist(AGHWildBeast& Beast, const FGHFieldHunt::FEncounter& Encounter, const UGHWorldCatalogs& Catalogs,
+        AGHPlanetCharacter& Player, UGHPlayerSession& Session, const UGHPlayerSession& Observer)
     {
         auto* World = Player.GetWorld();
+        const auto Point = Beast.GetActorLocation();
         FActorSpawnParameters Params;
         Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
         auto* AI = World->SpawnActor<AGHGuardController>();
         auto* Guard = World->SpawnActor<AGHPlanetCharacter>(Point, FRotator::ZeroRotator, Params);
-        auto* Beast = World->SpawnActor<AGHWildBeast>(Point, FRotator::ZeroRotator, Params);
         ON_SCOPE_EXIT
         {
-            if (IsValid(Beast)) Beast->Destroy();
             if (IsValid(Guard)) Guard->Destroy();
             if (IsValid(AI)) AI->Destroy();
         };
-        if (!AI || !Guard || !IsValid(Beast) || Beast->MonsterId() != 6101) return false;
+        if (!AI || !Guard || Encounter.Generation != Beast.Encounter()) return false;
         AI->Possess(Guard);
         if (!Guard->IsCombatAI()) return false;
         FGHSessionSnapshot Live, Trial;
@@ -52,23 +51,19 @@ namespace
         Session.ReleasePlayer(Live);
         Session.RestorePlayer(MoveTemp(Trial));
         ON_SCOPE_EXIT { Session.ReleasePlayer(Trial); Session.RestorePlayer(MoveTemp(Live)); };
-        const int32 Before = Observer.Revision;
-        FGHFieldHunt::FEncounter Encounter;
-        Encounter.Open(Beast->Encounter());
+        const int32 Before = Observer.State().Revision;
         const auto Hit = [&](AGHPlanetCharacter& Pawn, int32 Damage)
         {
-            auto Contact = FGHImpactEvent::Contact(Pawn, *Beast, EGHImpactSource::Melee, Point, Pawn.GetActorForwardVector());
-            if (!CastChecked<IGHCombatTarget>(Beast)->Strike(Pawn, Damage, Contact, 0)) return false;
-            Hunt.Record(Encounter, *Beast, FGHActorAuthority(Pawn));
-            return Contact.Applied == Damage;
+            auto Contact = FGHImpactEvent::Contact(Pawn, Beast, EGHImpactSource::Melee, Point, Pawn.GetActorForwardVector());
+            return CastChecked<IGHCombatTarget>(&Beast)->Strike(Pawn, Damage, Contact, 0) && Contact.Applied == Damage;
         };
-        if (!Hit(Player, 1) || !Hit(*Guard, Beast->Health()) || Encounter.Contributions.Num() != 1) return false;
-        const FGHActorAuthority Killer(*Guard);
-        Hunt.Defeated(Encounter, *Beast, Killer, World->GetTimeSeconds(), Catalogs);
-        Hunt.Defeated(Encounter, *Beast, Killer, World->GetTimeSeconds(), Catalogs);
+        const auto& Hits = Encounter.Contributions;
+        if (!Hit(*Guard, 1) || !Hits.IsEmpty() || !Hit(Player, 1) || !Hit(Player, 1) ||
+            Hits.Num() != 1 || Hits[0].Source.Current() != &Player || !Hit(*Guard, Beast.Health()) || Hit(Player, 1)) return false;
         const auto& J = Session.State();
-        return !Encounter.Generation && J.Revision == 2 && J.Quest.Get(5192).Progress == 1 &&
-            !J.Loot.Pending && !Session.RewardQueue().HasDeferred() && Observer.Revision == Before && !Observer.Loot.Pending;
+        return Beast.Phase() == EGHWildPhase::Down && !Encounter.Generation && Hits.IsEmpty() &&
+            J.Revision == 2 && J.Quest.Get(5192).Progress == 1 && !J.Loot.Pending && !Session.RewardQueue().HasDeferred() &&
+            Observer.State().Revision == Before && !Observer.State().Loot.Pending && !Observer.RewardQueue().HasDeferred();
     }
 
     // 仅在同一专服帧内替换测试玩家的委托。退出时恢复原野外任务，训练兽不会留在联机场景中。
@@ -234,11 +229,14 @@ bool FGHFieldHuntTest::RunTest(const FString&)
             auto* Pawn = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
             if (!IsValid(Pawn) || Pawn->Health() <= 0) continue;
             auto* Session = PC->FindComponentByClass<UGHPlayerSession>();
-            // 以实际拒绝回执同步两端，不能靠固定等待时间猜测玩家是否完成接单和召唤。
+            // 两端都收到拒绝并重开原营地后才换绑，避免控制期复制抢先清理待收回执。
             const auto* Commands = PC->FindComponentByClass<UGHJourney>();
-            if (!Session || !Commands || Commands->Receipts.IsEmpty()) continue;
-            const auto& Last = Commands->Receipts.Last().Receipt;
-            if (Last.Action != EGHAction::Hunt || Last.Result != EGHResult::Blocked) continue;
+            if (!Session || !Commands || Commands->Receipts.Num() < 2) continue;
+            const auto& Hunt = Commands->Receipts.Last(1).Receipt;
+            const auto& Open = Commands->Receipts.Last().Receipt;
+            if (Hunt.Action != EGHAction::Hunt || Hunt.Result != EGHResult::Blocked || Open.Action != EGHAction::Open) continue;
+            if (!TestTrue(TEXT("重开原营地不改变委托或库存"), Open.Result == EGHResult::Success &&
+                Open.Revision == Hunt.Revision && Open.Inventory == Hunt.Inventory && Open.Layout == Hunt.Layout)) return true;
             const auto& J = Session->State();
             if (J.Quest.Get(5191).Id == 5191 && J.Quest.Get(5191).Stage == EGHQuest::Active && J.Quest.Get(5191).Kind == EGHQuestKind::FieldHunt)
                 Players.Add({Pawn, &J, Session});
@@ -267,9 +265,24 @@ bool FGHFieldHuntTest::RunTest(const FString&)
         }
         else
         {
-            if (!TestTrue(TEXT("守卫补刀不转赠掉落，有效助攻只计一次，旁观者无进度"),
-                GuardAssist(AI->FieldHunt, AI->Herd[0].Beast->GetActorLocation(), Catalogs,
-                    *Players[0].Pawn, *Players[0].Session, *Players[1].Journal))) return true;
+            {
+                // 临时巢位走正式出生流程，同帧移除，不改变双端验收的两只狼及其击败序号。
+                TGuardValue<int32> Serial(AI->FieldHunt.DefeatSerial, 0);
+                TGuardValue<FRandomStream> Random(AI->Random, FRandomStream(1));
+                const int32 Index = AI->Herd.AddDefaulted();
+                const auto& Slot = AI->Herd[Index];
+                ON_SCOPE_EXIT
+                {
+                    if (auto* Beast = Slot.Beast.Get()) Beast->Destroy();
+                    AI->Herd.RemoveAt(Index);
+                };
+                const auto* First = AI->Herd[0].Beast.Get();
+                if (!TestTrue(TEXT("临时野兽绑定种群回调"),
+                    AI->CommitBirth(Index, 6101, {First->GetActorLocation(), First->GetActorForwardVector()}))) return true;
+                if (!TestTrue(TEXT("守卫补刀不转赠掉落，连续命中只计一次助攻，旁观者无进度"),
+                    GuardAssist(*Slot.Beast.Get(), Slot.Encounter, Catalogs, *Players[0].Pawn,
+                        *Players[0].Session, *Players[1].Session) && AI->FieldHunt.DefeatSerial == 1)) return true;
+            }
             if (!TrainingRecovery(*this, *Players[0].Pawn, *Players[0].Session, *Players[1].Pawn, *Players[1].Session, Catalogs)) return true;
             for (const auto& Player : Players)
             {
@@ -323,14 +336,15 @@ bool FGHFieldHuntTest::RunTest(const FString&)
 
                 const FGHActorAuthority Rebound(*Assist.Pawn);
                 const FGHArrowSource InFlight(*Assist.Pawn);
-                AI->FieldHunt.Record(Walker.Encounter, Wolf, Rebound);
-                if (!TestEqual(TEXT("重控后新命中可计入"), Hits.Num(), 1)) return true;
+                Hit(*Assist.Pawn, 1);
+                if (!TestTrue(TEXT("重控后新命中可计入"), Hits.Num() == 1 && Hits[0].Source == Rebound)) return true;
                 FGHSessionSnapshot Saved;
                 Assist.Session->ReleasePlayer(Saved);
                 Assist.Session->RestorePlayer(MoveTemp(Saved));
                 AI->FieldHunt.Prune(Walker.Encounter, &Wolf, At);
                 if (!TestTrue(TEXT("换绑会话后旧贡献和在途箭失效，新箭仍有效"),
-                    Rebound.Actor.Current() == Assist.Pawn && Rebound.Binding != Assist.Session->BindingId() &&
+                    !Rebound.Actor.Current() && FGHActorIntent::From(Assist.Pawn->GetController()).Current() == Assist.Pawn &&
+                    Rebound.Binding != Assist.Session->BindingId() &&
                     !Rebound.Current() && Hits.IsEmpty() && !InFlight.Get() &&
                     FGHArrowSource(*Assist.Pawn).Get() == Assist.Pawn)) return true;
             }

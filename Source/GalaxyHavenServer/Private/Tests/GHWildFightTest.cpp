@@ -1,6 +1,7 @@
 #include "Planet/GHWildlife.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "AI/GHGuardController.h"
 #include "AI/GHWildDecision.h"
 #include "Combat/GHArrow.h"
 #include "Combat/GHImpactEvent.h"
@@ -71,6 +72,56 @@ bool FGHWildFightTest::RunTest(const FString&)
         };
         auto* Floor = Box(Origin - FVector(0,0,100), FVector(3000,3000,10));
         Floor->ComponentTags.Add(TEXT("HomeSurface"));
+        {
+            // 同帧只推进守卫动作和野兽模拟。没有候选玩家，野兽只能反击命中它的守卫。
+            const auto Lane = Origin + FVector(0,1100,0);
+            auto* Brain = World->SpawnActor<AGHGuardController>();
+            auto* Guard = World->SpawnActor<AGHPlanetCharacter>(Lane, FRotator::ZeroRotator);
+            auto* Wolf = World->SpawnActor<AGHWildBeast>(Lane + FVector(130,0,-5), FRotator(0,180,0));
+            ON_SCOPE_EXIT
+            {
+                for (AActor* Actor : TArray<AActor*>{Wolf, Guard, Brain})
+                    if (IsValid(Actor)) Actor->Destroy();
+            };
+            if (!TestTrue(TEXT("守卫反击场景就绪"), Brain && Guard && Wolf)) return false;
+            Brain->Possess(Guard);
+            Brain->Decide();
+            auto& Sword = Guard->Actions();
+            if (!TestTrue(TEXT("守卫自主起剑"), Sword.Current() == EGHMotion::Strike && Sword.AuthorityFrame().bSword))
+                return false;
+            const float Swing = (Sword.AuthorityFrame().DurationMs + 1) * .001f;
+            TGuardValue<double> Clock(World->TimeSeconds, World->TimeSeconds + Swing);
+            Sword.TickComponent(Swing, LEVELTICK_All, &Sword.PrimaryComponentTick);
+            if (!TestTrue(TEXT("命中使野兽锁定守卫"), Wolf->Health() < Wolf->HealthLimit() &&
+                Wolf->Phase() == P::Chase && Wolf->FocusedOn(*Guard))) return false;
+            UGHWildlife::FWalker Duel;
+            Duel.Beast = Wolf;
+            Duel.Home = Wolf->GetActorLocation();
+            const auto Step = [&] { AI->Simulate(Duel, {}); };
+            const auto EndPhase = [&] { World->TimeSeconds = Wolf->PhaseStart + Wolf->PhaseDuration + .001; };
+            const int32 Before = Guard->Health();
+            World->TimeSeconds = FMath::Max(World->TimeSeconds, Wolf->StaggerEnd()) + .001;
+            Step();
+            if (!TestTrue(TEXT("野兽自行预警，未提前扣血"), Wolf->Phase() == P::Windup &&
+                Wolf->FocusedOn(*Guard) && Guard->Health() == Before)) return false;
+            EndPhase();
+            Step();
+            Step();
+            const int32 After = Guard->Health();
+            if (!TestTrue(TEXT("扑咬只伤害守卫一次并收招"), Wolf->Phase() == P::Recover &&
+                After == Before - Wolf->CounterInput().Power && After < Before && Player->Health() == 100)) return false;
+            EndPhase();
+            Step();
+            Step();
+            if (!TestTrue(TEXT("收招后再次预警同一守卫"), Wolf->Phase() == P::Windup && Wolf->FocusedOn(*Guard))) return false;
+            World->TimeSeconds = Wolf->PhaseStart + Wolf->PhaseDuration - .01;
+            Brain->Decide();
+            if (!TestTrue(TEXT("预警结束前举剑"), Sword.Current() == EGHMotion::Guard && !Guard->RiposteReady())) return false;
+            EndPhase();
+            Step();
+            if (!TestTrue(TEXT("守卫响应预警，招架第二次扑咬并获得反击机会"),
+                Wolf->Phase() == P::Recover && Guard->Health() == After && Guard->RiposteReady())) return false;
+        }
         auto* Wall = Box(Origin + FVector(100,0,0), FVector(8,150,140));
         UGHWildlife::FWalker Walker;
         Walker.Beast = Beast;

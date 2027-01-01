@@ -60,6 +60,7 @@ public:
     virtual void OnRep_Controller() override;
     // 每次接管建立新控制期，复活仅改变生命代次。零表示尚未收到控制权。
     uint32 ControlId() const { return ControlEpoch; }
+    void RebindPlayer();
     bool MatchesControl(uint32 Control) const;
     bool CanSendInput() const { return GetNetMode() == NM_Client && MatchesControl(ControlEpoch); }
     int32 Health() const;
@@ -67,8 +68,8 @@ public:
     EGHDefenseOutcome ReceiveCounterattack(const AActor& Attacker, const FGHCounterInput& Rules);
     int32 Stamina() const;
     bool RiposteReady() const;
-    // 仅专服 AI 控制器完成接管后可授权。授权不随角色复制或存档。
-    bool AuthorizeCombatAI(const AController& AI, int32 DashSkill);
+    // 仅专服 AI 控制器完成接管后可授权。未指定疾步时只开放近战。
+    bool AuthorizeCombatAI(const AController& AI, int32 DashSkill = 0);
     bool IsCombatAI() const;
     bool IsCombatant() const { return IsPlayerControlled() || IsCombatAI(); }
     bool GrantSkill(int32 SkillId);
@@ -121,10 +122,13 @@ public:
 
 private:
     UPROPERTY(ReplicatedUsing=OnRep_ControlEpoch) uint32 ControlEpoch = 0;
-    UFUNCTION() void OnRep_ControlEpoch();
+    UFUNCTION() void OnRep_ControlEpoch(uint32 Previous);
+    void AdvanceControl() { if (!++ControlEpoch) ++ControlEpoch; }
+    void ResetInput(bool bSameOwner);
     void ResetTools(bool bSameOwner);
     void ResetTraversal();
     void ResetLife();
+    bool bCombatAI = false;
     int32 AIDashSkill = 0;
     bool CanUseSkill(int32 SkillId) const;
     bool InstallSkill(int32 SkillId);
@@ -138,6 +142,7 @@ private:
     void EndArrowEffects();
     friend struct FGHDebugCommands;
     friend class FGHTrainingTest;
+    friend class FGHWorkOrderNetworkTest;
     friend class FGHMeleeContactTest;
     friend class FGHArcheryTest;
     friend class FGHFlightRecoveryTest;

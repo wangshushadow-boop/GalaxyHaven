@@ -37,6 +37,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHDeferredReward
 
     // 同一场景的击败序号唯一，野外不同个体可能同时处于第一代。
     uint64 DrawId() const { return GH::Rewards::MakeDrawId(Site == EGHMonsterSite::Camp ? Serial : -Serial, PlayerId); }
+    bool Matches(const FGHRewardDrop& Drop) const;
     bool Valid(int32 QuestCount) const;
 };
 

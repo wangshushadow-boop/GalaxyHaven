@@ -35,6 +35,23 @@ bool FGHQuestRewardsTest::RunTest(const FString&)
         Player->bBound = true;
         return Player;
     };
+    {
+        auto* Player = MakeSession();
+        const FGHDeferredReward Hit{Site::Camp, 6001, 2, 2, 13, 0, 7001, 2026, {}};
+        int32 Draws = 0;
+        const auto Draw = [&](const FGHDeferredReward& Event) -> TOptional<FGHRewardDrop>
+        {
+            ++Draws;
+            return FGHRewardDrop{Event.DrawId(), Event.TableId, 23, GH::Inventory::Metal, 3};
+        };
+        auto Older = Hit;
+        Older.Serial = Older.Encounter = 1;
+        TestTrue(TEXT("待补发和已结算的重复、过期击败均不进入抽取"),
+            Player->DeferReward(Hit, Draw) && !Player->DeferReward(Hit, Draw) && !Player->DeferReward(Older, Draw) &&
+            FGHQuestRewards::Settle(*Player, Tables, Site::Camp) && !Player->DeferReward(Hit, Draw) &&
+            !Player->DeferReward(Older, Draw) && Draws == 1 && Player->State().Loot.Pending == 1 &&
+            Player->State().Loot.Version == 23 && Player->State().Loot.Amount == 3);
+    }
     auto* Session = MakeSession();
     const auto& State = Session->State();
     const auto Grant = [&](int32 Monster, int32 Encounter)

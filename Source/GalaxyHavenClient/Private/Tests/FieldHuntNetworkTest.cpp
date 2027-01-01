@@ -26,6 +26,7 @@ namespace GH::FieldHuntTests
         EStep Step = EStep::Join;
         int32 Pending = 0;
         int32 Accepted = 0;
+        uint32 BeforeRebind = 0;
         int32 Generation = 0;
         int32 Material = INDEX_NONE;
         int32 TableVersion = 0;
@@ -57,7 +58,7 @@ namespace GH::FieldHuntTests
             auto* Journal = PC ? PC->FindComponentByClass<UGHJourney>() : nullptr;
             auto* Bag = PC ? PC->FindComponentByClass<UGHInventoryComponent>() : nullptr;
             const auto* Game = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
-            if (!Local || !Local->GetPlayerState() || !Journal || !Bag || !Bag->GetSnapshot().Revision ||
+            if (!Local || !Local->CanSendInput() || !Local->GetPlayerState() || !Journal || !Bag || !Bag->GetSnapshot().Revision ||
                 !Bag->GetSnapshot().Layout.Version || Local->GetLocalRole() != ROLE_AutonomousProxy ||
                 !Game || World->GetNetMode() != NM_Client) return false;
             const auto& State = Journal->State();
@@ -106,6 +107,12 @@ namespace GH::FieldHuntTests
                     Reply.Inventory != Request.Inventory || Reply.Layout != Request.Layout))
                     return Fail(TEXT("拒绝请求却修改了玩家状态"));
                 Pending = 0;
+                if (bSpoof)
+                {
+                    // 重开同一营地只确认已收到拒绝。下一步由专服换绑，旧控制期的回执可能被丢弃。
+                    BeforeRebind = Local->ControlId();
+                    if (!Journal->Send(EGHAction::Open)) return Fail(TEXT("未能确认拒绝回执"));
+                }
             }
             if (!IsValid(State.Camp)) return false;
             if (IsValid(State.Camp->Beast)) return Fail(TEXT("野外委托不应在营地生成目标"));
@@ -140,7 +147,9 @@ namespace GH::FieldHuntTests
                     return Fail(TEXT("应保留一份荒原狼掉落"));
                 if (Step == EStep::Rewards)
                 {
-                    if (Stock.Quantity(Loot.Material) < Stock.Limit(Loot.Material)) return false;
+                    // 背包、委托和角色分开复制，等到新的控制期才能提交领取请求。
+                    if (Local->ControlId() == BeforeRebind || Stock.Quantity(Loot.Material) < Stock.Limit(Loot.Material))
+                        return false;
                     Material = Loot.Material;
                     TableVersion = Loot.Version;
                     return Wait(Journal->Send(EGHAction::Loot), EStep::Full);

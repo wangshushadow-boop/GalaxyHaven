@@ -75,7 +75,8 @@ public:
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
     const FGHJournal& State() const { return Journal; }
     const FGHRewardQueue& RewardQueue() const { return Rewards; }
-    bool DeferReward(const FGHDeferredReward& Event);
+    const FGHDeferredReward* DeferReward(FGHDeferredReward Event,
+        TFunctionRef<TOptional<FGHRewardDrop>(const FGHDeferredReward&)> Draw);
     void ScheduleRewardRetry();
     bool CommitReward(const FGHDeferredReward& Event, const TOptional<FGHRewardDrop>& Redraw);
 

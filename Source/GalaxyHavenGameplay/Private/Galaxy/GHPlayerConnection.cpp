@@ -6,7 +6,7 @@
 #include "Containers/Ticker.h"
 #include "Engine/NetConnection.h"
 #include "Engine/World.h"
-#include "GameFramework/Pawn.h"
+#include "Planet/GHPlanetCharacter.h"
 #include "HAL/PlatformMisc.h"
 #include "Inventory/GHItemCatalog.h"
 #include "TimerManager.h"
@@ -131,7 +131,12 @@ void FGHPlayerHandoff::ReturnToHub()
 
 void AGHInventoryPlayerController::BeginPlay()
 {
-    if (HasAuthority()) Session->OnRebound.BindUObject(this, &AGHInventoryPlayerController::ClientSessionRebound);
+    if (HasAuthority())
+        Session->OnRebound.BindWeakLambda(this, [this]
+        {
+            if (auto* Walker = GetPawn<AGHPlanetCharacter>()) Walker->RebindPlayer();
+        });
+    else Session->OnRebound.BindUObject(this, &AGHInventoryPlayerController::ResetClientRequests);
     if (GetNetMode() == NM_Client && IsLocalController())
     {
         // 凭据不进连接 URL、命令行和日志，也不发往远程服务器。

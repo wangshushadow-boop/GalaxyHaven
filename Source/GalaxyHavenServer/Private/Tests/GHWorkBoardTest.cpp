@@ -431,12 +431,15 @@ bool FGHWorkBoardTest::RunTest(const FString&)
         if (!TestTrue(TEXT("交接前获得授权"), Before.IsSet())) return true;
         const auto Previous = Board.TryClaim(Before->JobId, *Run->First.Get());
         if (!TestTrue(TEXT("交接前工位已占用"), Previous && Board.TryOccupy(Previous->Claim))) return true;
+        const auto BeforeHandoff = Owner.Request(A::StartRecipe);
         FGHSessionSnapshot Saved;
         FGHPlayerInventory Stock;
         Session.ReleasePlayer(Saved);
         Owner.Bag->ReleasePlayer(Stock);
         Owner.Restore(Saved, Stock);
         if (!TestTrue(TEXT("交接后旧票不能扣料，已完成回执不跨会话重放"),
+            !BeforeHandoff.Motion.Matches(*Owner.Pawn) && BeforeHandoff.Motion.Life == Owner.Pawn->Actions().Life() &&
+            FGHJourneyService::Decide(Session, BeforeHandoff) == R::Stale &&
             !Board.Authorize(Before->Employer, *Run->First.Get(), Camp, A::StartRecipe, SawPlank) &&
             Execute(*Previous) == R::Stale && Execute(*Full) == R::Stale && Bag.Revision == Run->Inventory + 4 &&
             J.Revision == Run->Journal + 3 && !Camp.IsOperating())) return true;
@@ -469,6 +472,10 @@ bool FGHWorkBoardTest::RunTest(const FString&)
         Farm.ChangedAt = 1;
         Farm.MaterialLimit = Stock.Snapshot.MaterialLimit;
         Owner.Restore(MoveTemp(Saved), MoveTemp(Stock));
+        TestTrue(TEXT("还原同一快照后手动开工请求失效，代工需要重新捕获角色"),
+            !Manual.Motion.Matches(*Owner.Pawn) && FGHJourneyService::Decide(Session, Manual) == R::Stale &&
+            Owner.Request(A::StartRecipe).Motion.Matches(*Owner.Pawn) && !Camp.IsOperating() &&
+            J.Revision == Run->Journal + 3 && Bag.Revision == Run->Inventory + 4);
         return false;
     }));
     return true;
