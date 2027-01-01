@@ -6,7 +6,7 @@
 #include "GHBusinessDefaults.generated.h"
 
 USTRUCT()
-struct FGHOfferBinding : public FTableRowBase
+struct GALAXYHAVENGAMEPLAY_API FGHOfferBinding : public FTableRowBase
 {
     GENERATED_BODY()
     UPROPERTY() FString Key;
@@ -16,7 +16,7 @@ struct FGHOfferBinding : public FTableRowBase
 };
 
 UCLASS(Config=Game)
-class UGHOfferTuning final : public UObject
+class GALAXYHAVENGAMEPLAY_API UGHOfferTuning final : public UObject
 {
     GENERATED_BODY()
 public:
@@ -31,7 +31,7 @@ public:
 };
 
 USTRUCT()
-struct FGHBusinessDefaultRow : public FTableRowBase
+struct GALAXYHAVENGAMEPLAY_API FGHBusinessDefaultRow : public FTableRowBase
 {
     GENERATED_BODY()
     UPROPERTY() FString Key;
@@ -48,9 +48,9 @@ namespace GH::Debug
 namespace GH::Data
 {
     struct FRegistry;
-    void RegisterBusiness(FRegistry& Registry);
-    FString ValidateRegionalDemand(TConstArrayView<FGHRegionalDemand> Rows);
-    FString BuildBusinessDefaults(TConstArrayView<FGHBusinessDefaultRow> Rows, TArray<double>& InOut);
-    FString ReadBusinessRows(TArray<FGHBusinessDefaultRow>& Rows);
-    FString ReadBusinessDefaults(TArray<double>& InOut);
+    GALAXYHAVENGAMEPLAY_API void RegisterBusiness(FRegistry& Registry);
+    GALAXYHAVENGAMEPLAY_API FString ValidateRegionalDemand(TConstArrayView<FGHRegionalDemand> Rows);
+    GALAXYHAVENGAMEPLAY_API FString BuildBusinessDefaults(TConstArrayView<FGHBusinessDefaultRow> Rows, TArray<double>& InOut);
+    GALAXYHAVENGAMEPLAY_API FString ReadBusinessRows(TArray<FGHBusinessDefaultRow>& Rows);
+    GALAXYHAVENGAMEPLAY_API FString ReadBusinessDefaults(TArray<double>& InOut);
 }

@@ -19,9 +19,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHSkillGrantTest, "GalaxyHaven.Server.SkillGra
 
 bool FGHSkillGrantTest::RunTest(const FString&)
 {
-    UWorld* World = nullptr;
-    for (const auto& Context : GEngine->GetWorldContexts())
-        if (Context.World() && Context.World()->GetNetMode() == NM_DedicatedServer) World = Context.World();
+    UWorld* World = GH::PlanetTests::FindServerWorld();
     if (!TestNotNull(TEXT("需要开启技能测试表的专服"), World)) return false;
 
     return GH::PlanetTests::OnStage(*this, *World, [this, World](AGHHomeScene*, FVector Origin)

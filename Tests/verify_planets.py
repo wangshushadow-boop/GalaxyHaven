@@ -216,9 +216,7 @@ def run(editor, case, port, *, restore=False, serial=False):
 
     def start(name, *flags):
         path = folder / f"{name}.log"
-        command = [editor, workspace.PROJECT, *flags, "-unattended", "-nosplash", "-nosound",
-                   "-NoLiveCoding", "-NoPause", "-Multiprocess", f"-abslog={path}",
-                   "-ini:EditorPerProjectUserSettings:[/Script/ModelContextProtocol.ModelContextProtocolSettings]:bAutoStartServer=False"]
+        command = [editor, workspace.PROJECT, *flags, *workspace.TEST_FLAGS, "-Multiprocess", f"-abslog={path}"]
         if planet == "H1":
             command.append("-GHTestHome")
         env = workspace.player_env("Client1" if name == "Reopen" else name, players)
@@ -268,14 +266,7 @@ def run(editor, case, port, *, restore=False, serial=False):
                                    [server], timeout=PLANET_TIMEOUT), "空服重开后未追平")
         collect(folder, processes, case, serial)
     finally:
-        for process in reversed(processes.values()):
-            if process.poll() is None:
-                process.terminate()
-            try:
-                process.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
+        workspace.stop_processes(processes, timeout=10)
 
 
 if __name__ == "__main__":
@@ -285,9 +276,7 @@ if __name__ == "__main__":
     parser.add_argument("--restore", action="store_true", help="双端离服后重连检查树号、地形与碰撞")
     parser.add_argument("--serial", action="store_true", help="用引擎专服默认串行策略作性能对照")
     args = parser.parse_args()
-    config = json.loads((ROOT / "dependencies.yaml").read_text(encoding="utf-8"))["unreal"]
-    host = workspace.host_platform()
-    editor = workspace.engine(workspace.resolve(config, "UE_ROOT"), config) / "Binaries" / host.name / host.editor
+    editor = workspace.find_editor()
     workspace.ensure_world_data(editor, any(case in ("home", "arid") for case in args.cases or CASES))
     for case in args.cases or CASES:
         if case not in CASES:

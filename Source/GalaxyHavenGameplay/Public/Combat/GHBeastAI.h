@@ -17,7 +17,7 @@ namespace GH::Combat
 
 // 共享已编译的树，每只兽只持有自己的执行实例。客户端不创建实例。
 UCLASS()
-class UGHBeastBrain : public UObject
+class GALAXYHAVENGAMEPLAY_API UGHBeastBrain : public UObject
 {
     GENERATED_BODY()
 public:
@@ -28,7 +28,7 @@ public:
 };
 
 UCLASS(meta = (DisplayName = "训练兽"))
-class UGHBeastSchema : public UStateTreeSchema
+class GALAXYHAVENGAMEPLAY_API UGHBeastSchema : public UStateTreeSchema
 {
     GENERATED_BODY()
 public:
@@ -39,7 +39,7 @@ public:
 };
 
 USTRUCT()
-struct FGHBeastTaskData
+struct GALAXYHAVENGAMEPLAY_API FGHBeastTaskData
 {
     GENERATED_BODY()
 
@@ -50,7 +50,7 @@ struct FGHBeastTaskData
 };
 
 USTRUCT(meta = (DisplayName = "训练兽阶段"))
-struct FGHBeastTask : public FStateTreeTaskBase
+struct GALAXYHAVENGAMEPLAY_API FGHBeastTask : public FStateTreeTaskBase
 {
     GENERATED_BODY()
 
@@ -68,7 +68,7 @@ UENUM()
 enum class EGHBeastSignal : uint8 { Downed, Sighted, LostSight, Provoked, Disengaged, Escaped };
 
 USTRUCT()
-struct FGHBeastConditionData
+struct GALAXYHAVENGAMEPLAY_API FGHBeastConditionData
 {
     GENERATED_BODY()
 
@@ -77,7 +77,7 @@ struct FGHBeastConditionData
 };
 
 USTRUCT(meta = (DisplayName = "训练兽感知"))
-struct FGHBeastCondition : public FStateTreeConditionBase
+struct GALAXYHAVENGAMEPLAY_API FGHBeastCondition : public FStateTreeConditionBase
 {
     GENERATED_BODY()
 

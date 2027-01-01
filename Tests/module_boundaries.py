@@ -16,8 +16,9 @@ def without_comments(text: str) -> str:
 
 
 # UE 的 include 常省去模块名和 Public/Private。按真实文件归属检查，覆盖仅在测试中编译的代码。
-GAME, PLAY, CLIENT, SERVER = "GalaxyHaven", "GalaxyHavenGameplay", "GalaxyHavenClient", "GalaxyHavenServer"
-PRIVATE_DEPS = {GAME: {PLAY}, PLAY: {"GameTools"}, CLIENT: {PLAY}, SERVER: {PLAY}}
+GAME, PLAY, CLIENT, SERVER, EDITOR = (
+    "GalaxyHaven", "GalaxyHavenGameplay", "GalaxyHavenClient", "GalaxyHavenServer", "GalaxyHavenEditor")
+PRIVATE_DEPS = {GAME: {PLAY}, PLAY: {"GameTools"}, CLIENT: {PLAY}, SERVER: {PLAY}, EDITOR: {PLAY}}
 MODULES = {name.lower(): name for name in (*PRIVATE_DEPS, "GameTools")}
 
 

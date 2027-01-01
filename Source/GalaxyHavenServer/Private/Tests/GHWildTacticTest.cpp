@@ -20,9 +20,7 @@ bool FGHWildTacticTest::RunTest(const FString&)
 {
     using P = EGHWildPhase;
     using C = EGHWildChoice;
-    UWorld* World = nullptr;
-    for (const auto& Context : GEngine->GetWorldContexts())
-        if (Context.World() && Context.World()->GetNetMode() == NM_DedicatedServer) World = Context.World();
+    UWorld* World = GH::PlanetTests::FindServerWorld();
     if (!TestNotNull(TEXT("专用服世界"), World)) return false;
     auto* AI = World->GetSubsystem<UGHWildlife>();
     auto* Game = World->GetGameState<AGHGalaxyGameState>();
@@ -48,14 +46,7 @@ bool FGHWildTacticTest::RunTest(const FString&)
         if (!TestTrue(TEXT("按目录生成谨慎狼"), Stage && Controller && Player && IsValid(Beast) &&
             Beast->MonsterId() == Species->Id && Beast->HealthLimit() == 80)) return false;
         Controller->Possess(Player);
-        auto* Floor = NewObject<UBoxComponent>(Stage);
-        Floor->InitBoxExtent(FVector(3000,3000,10));
-        Floor->SetWorldLocation(Origin - FVector(0,0,100));
-        Floor->SetCollisionObjectType(ECC_WorldStatic);
-        Floor->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
-        Floor->SetCollisionResponseToAllChannels(ECR_Block);
-        Floor->ComponentTags.Add(TEXT("HomeSurface"));
-        Floor->RegisterComponent();
+        GH::PlanetTests::AddFloor(*Stage, Origin, FVector(3000,3000,10), 100.);
 
         UGHWildlife::FWalker Walker;
         Walker.Beast = Beast;

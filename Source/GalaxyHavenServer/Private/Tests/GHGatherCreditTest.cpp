@@ -1,6 +1,7 @@
 #include "Resource/GHHarvest.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Tests/GHPlanetTestStage.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
@@ -19,9 +20,7 @@ bool FGHGatherCreditTest::RunTest(const FString&)
 {
     using namespace GH::Resource;
     using R = EGHResult;
-    UWorld* World = nullptr;
-    for (const auto& Context : GEngine->GetWorldContexts())
-        if (Context.World() && Context.World()->GetNetMode() == NM_DedicatedServer) World = Context.World();
+    UWorld* World = GH::PlanetTests::FindServerWorld();
     if (!TestNotNull(TEXT("需要专服"), World)) return false;
     auto* PC = World->SpawnActor<APlayerController>();
     if (!TestNotNull(TEXT("创建玩家"), PC)) return false;

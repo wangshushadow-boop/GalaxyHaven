@@ -228,31 +228,11 @@ class JourneyResultsTest(unittest.TestCase):
             self.write("Client1", miner.replace(old, wrong))
             self.assertFalse(self.check("GatherOff"))
 
-    def test_hunt_scenarios_use_independent_fixtures(self):
-        pack = server_flags("PackHunt", "Automation RunTests", None, False)
+    def test_field_hunt_uses_its_own_fixture(self):
         field = server_flags("FieldHunt", "Automation RunTests", None, False)
-        self.assertIn("-GHPackHunt", pack)
-        self.assertNotIn("-GHWildPeace", pack)
-        self.assertNotIn("-GHFieldHunt", pack)
         self.assertIn("-GHFieldHunt", field)
         self.assertIn("-GHFieldTargets", field)
-        self.assertNotIn("-GHPackHunt", field)
         self.assertNotIn("-GHQuestVariantTest", field)
-
-    def test_pack_hunt_requires_same_target_and_exclusive_windup(self):
-        server = (SCENE + "ServerPackHunt OK pin=1 flank=2 blocked=1 reopened=2\n"
-                  "PackHunt warn member=1 target=17 serial=1\n"
-                  "PackHunt release member=1 serial=1\n"
-                  "PackHunt warn member=2 target=17 serial=2\n")
-        for i in (1, 2):
-            self.write(f"Client{i}", SCENE + f"NetworkPackHunt OK victim={i % 2} target=17 warned=2\n")
-        self.write("Server", server)
-        self.assertTrue(self.check("PackHunt"))
-        self.write("Server", server.replace("PackHunt release member=1 serial=1\n", ""))
-        self.assertFalse(self.check("PackHunt"))
-        self.write("Server", server)
-        self.write("Client2", SCENE + "NetworkPackHunt OK victim=0 target=18 warned=2\n")
-        self.assertFalse(self.check("PackHunt"))
 
     def test_field_hunt_requires_one_drop_per_kill_and_distinct_serials(self):
         server = SCENE

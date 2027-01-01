@@ -22,17 +22,16 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHArcheryTest, "GalaxyHaven.Server.Archery",
 
 bool FGHArcheryTest::RunTest(const FString&)
 {
-    UWorld* World = nullptr;
-    for (const auto& Context : GEngine->GetWorldContexts())
-        if (Context.World() && Context.World()->GetNetMode() == NM_DedicatedServer) World = Context.World();
+    UWorld* World = GH::PlanetTests::FindServerWorld();
     if (!TestNotNull(TEXT("射箭专用服"),World)) return false;
 
     return GH::PlanetTests::OnStage(*this, *World, [this, World](AGHHomeScene*, FVector Origin)
     {
         // 仅让临时角色消耗箭、销毁座位。测试平台远离正常玩家和星球碰撞。
-        auto* PC = World->SpawnActor<APlayerController>();
+        const auto Player = GH::PlanetTests::SpawnPlayer(*World, Origin);
+        auto* PC = Player.PC;
+        auto* Pawn = Player.Pawn;
         auto* Stage = World->SpawnActor<AActor>();
-        auto* Pawn = World->SpawnActor<AGHPlanetCharacter>(Origin,FRotator::ZeroRotator);
         auto* Target = World->SpawnActor<AGHWildBeast>(Origin+FVector(800,0,40),FRotator::ZeroRotator);
         struct FRun
         {
@@ -50,29 +49,13 @@ bool FGHArcheryTest::RunTest(const FString&)
         };
         const auto Run = MakeShared<FRun>();
         Run->Temporary = {Pawn,PC,Target,Stage};
-        if (!TestTrue(TEXT("创建试射平台"),PC && Stage && Pawn && Target)) return false;
-        const auto Box = [Stage](FVector Center,FVector Extent)
-        {
-            auto* Shape = NewObject<UBoxComponent>(Stage);
-            Shape->InitBoxExtent(Extent);
-            Shape->SetWorldLocation(Center);
-            Shape->SetCollisionObjectType(ECC_WorldStatic);
-            Shape->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
-            Shape->SetCollisionResponseToAllChannels(ECR_Block);
-            Shape->RegisterComponent();
-            return Shape;
-        };
-        Box(Origin-FVector(0,0,102),FVector(1200,1200,10))->ComponentTags.Add(TEXT("HomeSurface"));
-        auto* Wall = Box(Origin+FVector(400,0,0),FVector(5,160,160));
+        if (!TestTrue(TEXT("创建试射平台"),PC && Stage && Pawn && Target && Player.Bag && Player.Session)) return false;
+        GH::PlanetTests::AddFloor(*Stage, Origin, FVector(1200,1200,10), 102.);
+        auto* Wall = GH::PlanetTests::AddBox(*Stage, Origin+FVector(400,0,0), FVector(5,160,160));
         Target->SetReplicates(false);
         Pawn->SetReplicates(false);
-        auto* Bag = NewObject<UGHInventoryComponent>(PC);
-        Bag->RegisterComponent();
-        Bag->RestorePlayer({});
-        auto* Session = NewObject<UGHPlayerSession>(PC);
-        Session->RegisterComponent();
-        Session->RestorePlayer({});
-        PC->Possess(Pawn);
+        auto* Bag = Player.Bag;
+        auto* Session = Player.Session;
         Pawn->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
         auto& Ranged = Pawn->Ranged();
         auto& Seat = Pawn->Mount();

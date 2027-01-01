@@ -1,27 +1,17 @@
-#include "Combat/GHBuildTrainingTreeCommandlet.h"
+#include "GHBuildTrainingTreeCommandlet.h"
 
-#if WITH_EDITOR
 #include "Combat/GHBeastAI.h"
-#include "Misc/PackageName.h"
+#include "GHStateTreeAsset.h"
 #include "StateTree.h"
-#include "StateTreeCompilerManager.h"
 #include "StateTreeEditorData.h"
-#include "StateTreeEditorSchema.h"
 #include "StateTreeState.h"
-#include "UObject/Package.h"
-#include "UObject/SavePackage.h"
-#endif
 
 int32 UGHBuildTrainingTreeCommandlet::Main(const FString&)
 {
-#if WITH_EDITOR
     const FString PackageName(GH::Combat::TrainingTree);
-    UPackage* Package = CreatePackage(*PackageName);
-    auto* Tree = NewObject<UStateTree>(Package, *FPackageName::GetShortName(PackageName), RF_Public | RF_Standalone);
-    auto* Data = NewObject<UStateTreeEditorData>(Tree, NAME_None, RF_Transactional);
-    Tree->EditorData = Data;
+    UStateTree* Tree = GH::Editor::CreateTree(PackageName);
+    auto* Data = GH::Editor::ResetTree(*Tree);
     Data->Schema = NewObject<UGHBeastSchema>(Data, NAME_None, RF_Transactional);
-    Data->EditorSchema = NewObject<UStateTreeEditorSchema>(Data, NAME_None, RF_Transactional);
 
     auto& Root = Data->AddSubTree(TEXT("TrainingBeast"));
     auto& Alive = Root.AddChildState(TEXT("Alive"));
@@ -62,20 +52,6 @@ int32 UGHBuildTrainingTreeCommandlet::Main(const FString&)
     After(Recover, Windup);
     After(Down, Idle);
 
-    if (!UE::StateTree::Compiler::FCompilerManager::CompileSynchronously(Tree) || !Tree->IsReadyToRun())
-    {
-        UE_LOG(LogTemp, Error, TEXT("编译训练兽状态树失败 %s"), *PackageName);
-        return 1;
-    }
-
-    const FString File = FPackageName::LongPackageNameToFilename(PackageName, FPackageName::GetAssetPackageExtension());
-    IFileManager::Get().MakeDirectory(*FPaths::GetPath(File), true);
-    FSavePackageArgs Args;
-    Args.TopLevelFlags = RF_Public | RF_Standalone;
-    if (!UPackage::SavePackage(Package, Tree, *File, Args)) return 1;
-    UE_LOG(LogTemp, Display, TEXT("已保存训练兽状态树 %s"), *File);
-    return 0;
-#else
-    return 1;
-#endif
+    return GH::Editor::CompileTree(*Tree, TEXT("训练兽状态树")) &&
+        GH::Editor::SaveTree(*Tree, TEXT("训练兽状态树")) ? 0 : 1;
 }

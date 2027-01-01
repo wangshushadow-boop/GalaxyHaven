@@ -1,6 +1,7 @@
 #include "Planet/GHWildlife.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Tests/GHPlanetTestStage.h"
 #include "Combat/GHImpactEvent.h"
 #include "Combat/GHTrainingBeast.h"
 #include "Facility/GHFieldStation.h"
@@ -149,9 +150,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHFieldHuntTest, "GalaxyHaven.Server.FieldHunt
 
 bool FGHFieldHuntTest::RunTest(const FString&)
 {
-    UWorld* World = nullptr;
-    for (const auto& Context : GEngine->GetWorldContexts())
-        if (Context.World() && Context.World()->GetNetMode() == NM_DedicatedServer) World = Context.World();
+    UWorld* World = GH::PlanetTests::FindServerWorld();
     if (!TestTrue(TEXT("野外委托专服夹具"), World && FParse::Param(FCommandLine::Get(), TEXT("GHFieldHunt")) &&
         FParse::Param(FCommandLine::Get(), TEXT("GHFieldTargets")))) return false;
 

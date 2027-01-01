@@ -1,6 +1,7 @@
 #include "Planet/GHHomeScene.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Tests/GHPlanetTestStage.h"
 #include "Algo/Count.h"
 #include "Building/GHBlockMaterial.h"
 #include "Building/GHBlockTypes.h"
@@ -730,15 +731,7 @@ bool FGHHomeSceneTest::RunTest(const FString&)
 {
     using namespace GH::Planet;
     if (!IsRunningDedicatedServer()) return true;
-    UWorld* World = nullptr;
-    for (const auto& Context : GEngine->GetWorldContexts())
-    {
-        if (Context.World() && Context.World()->GetNetMode() == NM_DedicatedServer)
-        {
-            World = Context.World();
-            break;
-        }
-    }
+    UWorld* World = GH::PlanetTests::FindServerWorld();
     if (!TestNotNull(TEXT("需要独立服务端世界"), World)) return false;
     auto* State = World->GetGameState<AGHGalaxyGameState>();
     if (!TestNotNull(TEXT("存在权威游戏状态"), State) ||

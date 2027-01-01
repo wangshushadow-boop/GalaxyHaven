@@ -24,7 +24,7 @@ from journey_session import run_batch, wait_for_marker, wait_for_tests
 
 QUICK_CASES = ("Server", "JourneyIsolation", "Catalog", "TransactionReplay")
 JOURNEY = ("AirCombo", "HitFeedback", "HitControl", "HitRace", "MeleeInput", "MeleeCancel", "ArcheryInput", "Firearms", "ArcheryParty", "WildArchery", "ArcheryQuiver", "Archery", "ArcheryInterrupt", "WeaponArt", "PoseMix", "ProductionPose", "CraftAndWear", "HarvestRace", "FightAndLoot", "QuestTradeSkill", "TransactionReplay", "Mill", "BridgeWorkshop",
-           "Actions", "Mount", "BeastAI", "PackHunt", "FieldHunt", "GatherQuest", "GatherOff", "WorkOrder", "Guard", "MultiHit", "JourneyIsolation", "Catalog", "CatalogReject")
+           "Actions", "Mount", "BeastAI", "FieldHunt", "GatherQuest", "GatherOff", "WorkOrder", "Guard", "MultiHit", "JourneyIsolation", "Catalog", "CatalogReject")
 RECOVERY = ("FlightRecovery", "HomeTransfer")
 PUBLIC_CASES = ("AntiGravity", *PLAYER_SAVE_CASES, "Freight", "CharacterStore", "PlanetTravel", "FlightRecovery", "HubProtection", "FieldProtection", "Plaza", "A2Restore")
 NETWORK_CASES = ("AntiGravity", "Freight", "PlanetTravel", *RECOVERY, "PlayerSettings", "PoseFallback", "WorkPose", "ToolPose", "Arrival", "Traversal", "Gait", "Climb", "PackActions", "Terrain", "HomeReopen", "FieldPack", "Hotbar", "Wildlife")
@@ -50,14 +50,14 @@ SERVER_CASES = {
     "TrainingServer": ("Server.TrainingFight",),
     "ContactServer": ("Server.MeleeContact",),
     "ItemServer": (*ITEM_RULES, "Server.MeleeContact"),
-    "SkillServer": ("Skills.Catalog", "Server.SkillGrant", "Server.CombatGuard", "Server.JourneyRoutes", "Server.TrainingFight"),
+    "SkillServer": ("Skills.Catalog", "Server.SkillGrant", "Server.JourneyRoutes", "Server.TrainingFight"),
     "FacilityServer": ("Data.Tables",
                        "GameTools.Blast", "GameTools.BlockMaterial", "GameTools.BlueprintRules", "Journey.CatalogRules",
                        "Server.OrderLoss", "Server.JourneyRoutes", "Debug.JourneyRules", "Server.ProductionPose"),
     "QuestServer": ("Quests.Catalog", "Progress.Settlement", "Progress.RewardDelivery", "Server.QuestRewards", "Debug.JourneyRules",
                     "Server.GatherCredit", "Server.TrainingFight", "Server.Philox", "Server.JourneyRoutes", "Journey.CatalogRules"),
     "WildServer": ("Server.WildFight", "Server.WildTacticTree", "Server.WildTacticSimulation", "Server.SurfacePath",
-                   "Server.PackCoordinator", "Planet.SurfaceSites", "Server.WildDistribution", "Server.WildPopulation"),
+                   "Planet.SurfaceSites", "Server.WildDistribution", "Server.WildPopulation"),
     "FieldHuntServer": ("Quests.Catalog", "Server.QuestRewards"),
     "BuildingServer": BUILDING_SERVER,
 }
@@ -210,9 +210,7 @@ def server_flags(case, automation, server_tests, build_traffic):
         flags.append(f"-ExecCmds={automation} ^GalaxyHaven.Server.ArcheryQuiver$")
     if case == "WorkOrder":
         flags.extend(["-GHWorkOrder", f"-ExecCmds={automation} ^GalaxyHaven.Server.WorkBoard$"])
-    if case == "PackHunt":
-        flags.extend(["-GHPackHunt", "-GHPlatformStock", f"-ExecCmds={automation} ^GalaxyHaven.Server.PackHunt$"])
-    elif case in ("FieldHunt", "FieldHuntServer"):
+    if case in ("FieldHunt", "FieldHuntServer"):
         flags.append("-GHFieldHunt")
         if case == "FieldHunt":
             flags.extend(["-GHFieldTargets", f"-ExecCmds={automation} ^GalaxyHaven.Server.FieldHunt$"])
@@ -292,9 +290,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
 
     def start(name, *flags):
         path = session / f"{name}.log"
-        args = [editor, workspace.PROJECT, *flags, "-unattended", "-nosplash", "-nosound", "-NoLiveCoding",
-                "-NoPause", f"-abslog={path}",
-                "-ini:EditorPerProjectUserSettings:[/Script/ModelContextProtocol.ModelContextProtocolSettings]:bAutoStartServer=False"]
+        args = [editor, workspace.PROJECT, *flags, *workspace.TEST_FLAGS, f"-abslog={path}"]
         # 在同时编译其他目标的开发机上，独立客户端不必争用 UBT 的平台探测锁。
         if os.environ.get("GH_TEST_MULTIPROCESS") == "1":
             args.append("-Multiprocess")
@@ -420,7 +416,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
         else:
             test = "GalaxyHaven.Network." + case
             server_case = {"PlanetTravel": "FirstFlight", "Freight": "Freight", "ArcheryInterrupt": "Archery", "ArcheryQuiver": "ArcheryQuiver",
-                           "FieldHunt": "FieldHunt", "PackHunt": "PackHunt", "WorkOrder": "WorkBoard",
+                           "FieldHunt": "FieldHunt", "WorkOrder": "WorkBoard",
                            "HomeReopen": "HomeScene", "BridgeWorkshop": "BridgeWorkshop"}.get(case)
             tests = [(log, "GalaxyHaven.Server." + server_case)] if server_case else []
             limit = f"t.MaxFPS {max_fps}," if max_fps else ""
@@ -525,15 +521,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
                 return False
         return True
     finally:
-        for process in reversed(processes):
-            if process.poll() is None:
-                process.terminate()
-        for process in processes:
-            try:
-                process.wait(timeout=30)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
+        workspace.stop_processes(processes)
 
 
 if __name__ == "__main__":
@@ -580,6 +568,7 @@ if __name__ == "__main__":
     local = ROOT.parent / "ThirdPart/UnrealEngine"
     if not os.environ.get("UE_ROOT") and not (root / "Engine").is_dir() and (local / "Engine").is_dir():
         root = local
+    host = workspace.host_platform()
     scenarios = ("Server", *PLAYER_SAVE_CASES, "HubProtection", "FieldProtection", "ContactServer", "TrainingServer", "WildServer", "FieldHuntServer", "WildCombat", *JOURNEY, *EFFECT_CASES, *NETWORK_CASES)
     if args.suite:
         try:
@@ -637,8 +626,7 @@ if __name__ == "__main__":
         for group in groups:
             print("共用进程" if len(group) > 1 else "独立会话", *group)
         sys.exit(0)
-    host = workspace.host_platform()
-    binary = root / "Engine/Binaries" / host.name / host.editor
+    binary = workspace.find_editor()
     workspace.ensure_world_data(binary, test_home=any(case not in PUBLIC_CASES for case in cases))
     baseline = None
     if args.build_baseline:

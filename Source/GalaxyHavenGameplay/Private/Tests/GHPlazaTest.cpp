@@ -1,6 +1,7 @@
 #include "Planet/GHHomeScene.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Tests/GHPlanetTestStage.h"
 #include "Engine/Engine.h"
 #include "EngineUtils.h"
 #include "Facility/GHFieldStation.h"
@@ -16,9 +17,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHPlazaTest, "GalaxyHaven.Server.Plaza",
 
 bool FGHPlazaTest::RunTest(const FString&)
 {
-    UWorld* World = nullptr;
-    for (const auto& Context : GEngine->GetWorldContexts())
-        if (Context.World() && Context.World()->GetNetMode() == NM_DedicatedServer) World = Context.World();
+    UWorld* World = GH::PlanetTests::FindServerWorld();
     auto* Game = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
     if (!TestTrue(TEXT("空服主星和正式目录"), Game && !World->GetNumPlayerControllers() &&
         Game->Planet().Terrain() && !Game->Planet().Scene() && Game->Planet().Role() == EGHPlanetRole::Hub &&

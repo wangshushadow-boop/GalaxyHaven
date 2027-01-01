@@ -10,6 +10,7 @@
 #include "UObject/ObjectKey.h"
 
 #if WITH_DEV_AUTOMATION_TESTS && !UE_BUILD_SHIPPING
+#include "Tests/GHPlanetTestStage.h"
 #include "Abilities/GHSkillCatalog.h"
 #include "Engine/Engine.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -288,13 +289,7 @@ namespace GH::Debug
         if (!Enabled()) return true;
 
         // 在真实专服世界创建临时操作端和不同的目标，不触碰登录玩家。
-        UWorld* Match = nullptr;
-        for (const auto& Context : GEngine->GetWorldContexts())
-            if (Context.World() && Context.World()->GetNetMode() == NM_DedicatedServer)
-            {
-                Match = Context.World();
-                break;
-            }
+        UWorld* Match = GH::PlanetTests::FindServerWorld();
         if (!TestNotNull(TEXT("需要专服世界"),Match)) return false;
         auto* Operator = Match->SpawnActor<APlayerController>();
         auto* Target = Match->SpawnActor<APlayerController>();

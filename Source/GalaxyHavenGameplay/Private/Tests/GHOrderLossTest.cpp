@@ -3,6 +3,7 @@
 #include "Inventory/GHInventoryComponent.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Tests/GHPlanetTestStage.h"
 #include "Debug/GHBusinessValidation.h"
 #include "Production/GHOrderRules.h"
 #include "Engine/Engine.h"
@@ -16,13 +17,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHOrderLossTest, "GalaxyHaven.Server.OrderLoss
 bool FGHOrderLossTest::RunTest(const FString&)
 {
     using namespace GH::Inventory;
-    UWorld* World = nullptr;
-    for (const auto& Context : GEngine->GetWorldContexts())
-        if (Context.World() && Context.World()->GetNetMode() == NM_DedicatedServer)
-        {
-            World = Context.World();
-            break;
-        }
+    UWorld* World = GH::PlanetTests::FindServerWorld();
     if (!TestNotNull(TEXT("需要专用服世界"), World)) return false;
     auto* Owner = World->SpawnActor<AActor>();
     auto* Mill = World->SpawnActor<AGHFieldStation>();

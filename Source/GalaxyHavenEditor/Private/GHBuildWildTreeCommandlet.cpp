@@ -1,28 +1,23 @@
-#include "AI/GHBuildWildTreeCommandlet.h"
+#include "GHBuildWildTreeCommandlet.h"
 
-#if WITH_EDITOR
 #include "AI/GHWildBrain.h"
+#include "GHStateTreeAsset.h"
 #include "HAL/FileManager.h"
 #include "Misc/PackageName.h"
 #include "StateTree.h"
-#include "StateTreeCompilerManager.h"
-#include "StateTreeEditingSubsystem.h"
 #include "StateTreeEditorData.h"
-#include "StateTreeEditorSchema.h"
+#include "StateTreeEditingSubsystem.h"
 #include "StateTreeState.h"
-#include "UObject/Package.h"
-#include "UObject/SavePackage.h"
 
 bool GH::AI::PrepareWildTree(EWildTreeUpdate Update)
 {
     const FString PackageName(WildTree);
-    const FString AssetName = FPackageName::GetShortName(PackageName);
     const FString File = FPackageName::LongPackageNameToFilename(PackageName, FPackageName::GetAssetPackageExtension());
     UStateTree* Tree = nullptr;
     if (IFileManager::Get().FileExists(*File))
     {
-        Tree = LoadObject<UStateTree>(nullptr, *(PackageName + TEXT(".") + AssetName));
-        if (!Tree || Tree->GetOutermost()->GetName() != PackageName)
+        Tree = GH::Editor::FindTree(PackageName);
+        if (!Tree)
         {
             UE_LOG(LogTemp, Error, TEXT("无法读取原路径上的野兽战术树，未覆盖 %s"), *File);
             return false;
@@ -43,14 +38,11 @@ bool GH::AI::PrepareWildTree(EWildTreeUpdate Update)
             UE_LOG(LogTemp, Error, TEXT("缺少野兽战术树 %s，请执行 workspace.py data 生成"), *File);
             return false;
         }
-        Tree = NewObject<UStateTree>(CreatePackage(*PackageName), *AssetName, RF_Public | RF_Standalone);
+        Tree = GH::Editor::CreateTree(PackageName);
     }
 
-    auto* Data = NewObject<UStateTreeEditorData>(Tree, NAME_None, RF_Transactional);
-    Tree->EditorData = Data;
+    auto* Data = GH::Editor::ResetTree(*Tree);
     Data->Schema = NewObject<UGHWildSchema>(Data, NAME_None, RF_Transactional);
-    Data->EditorSchema = NewObject<UStateTreeEditorSchema>(Data, NAME_None, RF_Transactional);
-
     auto& Root = Data->AddSubTree(TEXT("WildTactic"));
     Root.SelectionBehavior = EStateTreeStateSelectionBehavior::TrySelectChildrenWithHighestUtility;
     const auto AddBranch = [&Root](FName Name, EGHWildChoice Choice)
@@ -64,33 +56,14 @@ bool GH::AI::PrepareWildTree(EWildTreeUpdate Update)
     AddBranch(TEXT("Pursue"), EGHWildChoice::Pursue);
     AddBranch(TEXT("Withdraw"), EGHWildChoice::Withdraw);
 
-    if (!UE::StateTree::Compiler::FCompilerManager::CompileSynchronously(Tree) || !UGHWildBrain::Supports(Tree))
-    {
-        UE_LOG(LogTemp, Error, TEXT("编译野兽战术树失败 %s"), *PackageName);
-        return false;
-    }
-
-    IFileManager::Get().MakeDirectory(*FPaths::GetPath(File), true);
-    FSavePackageArgs Args;
-    Args.TopLevelFlags = RF_Public | RF_Standalone;
-    if (!UPackage::SavePackage(Tree->GetOutermost(), Tree, *File, Args))
-    {
-        UE_LOG(LogTemp, Error, TEXT("保存野兽战术树失败 %s"), *File);
-        return false;
-    }
-    UE_LOG(LogTemp, Display, TEXT("已保存野兽战术树 %s"), *File);
-    return true;
+    return GH::Editor::CompileTree(*Tree, TEXT("野兽战术树")) && UGHWildBrain::Supports(Tree) &&
+        GH::Editor::SaveTree(*Tree, TEXT("野兽战术树"));
 }
-#endif
 
 int32 UGHBuildWildTreeCommandlet::Main(const FString& Params)
 {
-#if WITH_EDITOR
     using namespace GH::AI;
     const auto Update = FParse::Param(*Params, TEXT("CheckOnly")) ? EWildTreeUpdate::CheckOnly :
         FParse::Param(*Params, TEXT("Rebuild")) ? EWildTreeUpdate::Rebuild : EWildTreeUpdate::CreateMissing;
     return PrepareWildTree(Update) ? 0 : 1;
-#else
-    return 1;
-#endif
 }

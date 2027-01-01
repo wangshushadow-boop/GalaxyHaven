@@ -47,7 +47,6 @@ ROLES = {
     "PoisonArchery": (r"NetworkPoisonArchery OK driver=(\d) shots=1 ticks=2 hp=0 loot=(\d)", [("0", "0"), ("1", "1")]),
     "FireArchery": (r"NetworkFireArchery OK player=\d+ builder=(\d) revision=4 shots=1 spent=(\d) ticks=3 group=2 members=2\b",
                     [("0", "0"), ("1", "1")]),
-    "PackHunt": (r"NetworkPackHunt OK victim=(\d) target=\d+ warned=2\b", ["0", "1"]),
     "FieldHunt": (r"NetworkFieldHunt OK first=(\d) quest=5191 ready=2 loot=1 table=7101 down=2 generation=\d+ retry=1\b", ["0", "1"]),
     "WorkOrder": (r"NetworkWorkOrder OK first=(\d) owner=\d+ order=(\d+) wood=(\d+) plank=(\d+) cycle=1\b",
                   [("0", "0", "0", "0"), ("1", "1", "2", "1")]),
@@ -274,27 +273,6 @@ def verify_combat_input(session, case):
     return True
 
 
-def pack_hunt_target(data):
-    """两只狼分工不同。跨 Actor 复制允许延迟，重叠预警以专服令牌顺序判定。"""
-    orders = re.search(r"ServerPackHunt OK pin=(\d+) flank=(\d+) blocked=(\d+) reopened=(\d+)", data)
-    if not orders or {orders[1], orders[2]} != {"1", "2"} or int(orders[3]) >= int(orders[4]):
-        return None
-    held, target, warned, serials = None, None, set(), set()
-    for op, member, player, serial in re.findall(
-            r"PackHunt (warn|release) member=(\d+)(?: target=(\d+))? serial=(\d+)", data):
-        if op == "release":
-            if held != (member, serial):
-                return None
-            held = None
-        else:
-            if held or serial in serials or (target and target != player):
-                return None
-            target, held = player, (member, serial)
-            warned.add(member)
-            serials.add(serial)
-    return target if warned == {orders[1], orders[2]} else None
-
-
 def field_hunt_generation(data):
     """两只同代狼使用不同世界序号。逐个事件核对两人进度和唯一掉落。"""
     rows = re.findall(r"Quest defeat player=(\d+) encounter=(\d+) monster=6101 table=(\d+) version=\d+ "
@@ -445,17 +423,15 @@ def verify_peers(session, case):
             elif not re.search(rf"NetworkWorkOrder OK first=\d owner={serial} ", data):
                 print(actor, "工单物主与专服记录不符")
                 return False
-        if case in ("PackHunt", "FieldHunt"):
+        if case == "FieldHunt":
             if actor == "Server":
-                serial = pack_hunt_target(data) if case == "PackHunt" else field_hunt_generation(data)
+                serial = field_hunt_generation(data)
                 if not serial:
-                    print(case, "专服分工、预警顺序或击败结算异常")
+                    print(case, "专服击败结算异常")
                     return False
-            else:
-                key = "target" if case == "PackHunt" else "generation"
-                if not re.search(rf"Network{case} OK .* {key}={serial}\b", data):
-                    print(actor, case, "客户端与专服的预警对象或野兽代次不符")
-                    return False
+            elif not re.search(rf"Network{case} OK .* generation={serial}\b", data):
+                print(actor, case, "客户端与专服的野兽代次不符")
+                return False
         if actor == "Server" and case in ("PoisonArchery", "FireArchery"):
             if re.findall(r"LogGHArchery: Verbose: shoot id=(\d+) power=(\d+)", data) != [("1", "40")]:
                 print(case, "专服未确认唯一满蓄射击")

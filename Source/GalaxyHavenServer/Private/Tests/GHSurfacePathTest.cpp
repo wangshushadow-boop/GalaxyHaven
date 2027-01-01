@@ -29,9 +29,7 @@ bool FGHSurfacePathTest::RunTest(const FString&)
         !Shifted.TangentDelta(Top, Shifted.ToWorld(FVector(1., 0., 0.))) &&
         !Shifted.TangentDelta(Top, Shifted.ToWorld(FVector(0., 0., -1.))))) return false;
 
-    UWorld* World = nullptr;
-    for (const auto& Context : GEngine->GetWorldContexts())
-        if (Context.World() && Context.World()->GetNetMode() == NM_DedicatedServer) World = Context.World();
+    UWorld* World = GH::PlanetTests::FindServerWorld();
     if (!TestNotNull(TEXT("专用服世界"), World)) return false;
     auto* Wildlife = World->GetSubsystem<UGHWildlife>();
     auto* Game = World->GetGameState<AGHGalaxyGameState>();

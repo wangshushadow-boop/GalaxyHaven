@@ -1,15 +1,73 @@
 #pragma once
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Components/BoxComponent.h"
+#include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
+#include "GameFramework/PlayerController.h"
+#include "Inventory/GHInventoryComponent.h"
 #include "Misc/AutomationTest.h"
+#include "Planet/GHPlanetCharacter.h"
+#include "Players/GHPlayerSession.h"
 #include "Tests/AutomationCommon.h"
 #include "Planet/GHHomeScene.h"
 
 namespace GH::PlanetTests
 {
     enum class EStage { EmptyServer, NetworkArchery };
+
+    inline UWorld* FindServerWorld()
+    {
+        if (!GEngine) return nullptr;
+        for (const FWorldContext& Context : GEngine->GetWorldContexts())
+            if (UWorld* World = Context.World(); World && World->GetNetMode() == NM_DedicatedServer)
+                return World;
+        return nullptr;
+    }
+
+    struct FTestPlayer
+    {
+        APlayerController* PC = nullptr;
+        AGHPlanetCharacter* Pawn = nullptr;
+        UGHInventoryComponent* Bag = nullptr;
+        UGHPlayerSession* Session = nullptr;
+    };
+
+    inline FTestPlayer SpawnPlayer(UWorld& World, const FVector& Origin)
+    {
+        FTestPlayer Out;
+        Out.PC = World.SpawnActor<APlayerController>();
+        Out.Pawn = World.SpawnActor<AGHPlanetCharacter>(Origin, FRotator::ZeroRotator);
+        if (!Out.PC || !Out.Pawn) return Out;
+        Out.Bag = NewObject<UGHInventoryComponent>(Out.PC);
+        Out.Bag->RegisterComponent();
+        Out.Bag->RestorePlayer({});
+        Out.Session = NewObject<UGHPlayerSession>(Out.PC);
+        Out.Session->RegisterComponent();
+        Out.Session->RestorePlayer({});
+        Out.PC->Possess(Out.Pawn);
+        return Out;
+    }
+
+    inline UBoxComponent* AddBox(AActor& Stage, const FVector& Center, const FVector& Extent)
+    {
+        auto* Shape = NewObject<UBoxComponent>(&Stage);
+        Shape->InitBoxExtent(Extent);
+        Shape->SetWorldLocation(Center);
+        Shape->SetCollisionObjectType(ECC_WorldStatic);
+        Shape->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+        Shape->SetCollisionResponseToAllChannels(ECR_Block);
+        Shape->RegisterComponent();
+        return Shape;
+    }
+
+    inline UBoxComponent* AddFloor(AActor& Stage, const FVector& Origin, const FVector& Extent, double DropCm)
+    {
+        auto* Floor = AddBox(Stage, Origin - FVector(0., 0., DropCm), Extent);
+        Floor->ComponentTags.Add(TEXT("HomeSurface"));
+        return Floor;
+    }
 
     inline FVector StageOrigin(const UGHPlanetInstance& Planet, double MinHeightM)
     {
