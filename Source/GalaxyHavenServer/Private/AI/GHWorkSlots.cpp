@@ -9,11 +9,19 @@
 #include "SmartObjectRequestTypes.h"
 #include "SmartObjectSubsystem.h"
 
-static const FVector3f WorkOffset(0, -150, 0);
+static FVector WorkOffset(const AGHFieldStation& Station)
+{
+    // 交互距离从站心量到胶囊中心。先为离地间隙留足整厘米，再按半高和到站容差收紧站位。
+    const auto* Capsule = GetDefault<AGHPlanetCharacter>()->GetCapsuleComponent();
+    const double Reach = Station.ReachCm() - FMath::CeilToDouble(UCharacterMovementComponent::MAX_FLOOR_DIST);
+    const double Height = Capsule->GetScaledCapsuleHalfHeight();
+    const double Range = FMath::Sqrt(FMath::Max(0., FMath::Square(Reach) - FMath::Square(Height)));
+    return FVector(0., -FMath::Clamp(Range - Capsule->GetScaledCapsuleRadius(), 0., 150.), 0.);
+}
 
 FVector FGHWorkSlots::WorkPoint(const AGHFieldStation& Station)
 {
-    return Station.GetActorTransform().TransformPosition(FVector(WorkOffset));
+    return Station.GetActorTransform().TransformPosition(WorkOffset(Station));
 }
 
 TOptional<FVector> FGHWorkSlots::ApproachDelta(const AGHPlanetCharacter& Worker, FVector Goal)
@@ -31,7 +39,7 @@ bool FGHWorkSlots::Arrived(const AGHFieldStation& Station, const AGHPlanetCharac
     // 上下层的切向距离也可能为零，提交时复核脚底高度。
     const auto Height = (Goal - Worker.GetActorLocation()).Dot(Move->GetGravityDirection());
     const auto Delta = ApproachDelta(Worker, Goal);
-    return Move->IsMovingOnGround() && Delta && Delta->IsZero() &&
+    return Move->IsMovingOnGround() && Delta && Delta->IsZero() && Station.InRange(Worker) &&
         FMath::Abs(Height - Worker.GetCapsuleComponent()->GetScaledCapsuleHalfHeight()) <= Move->MaxStepHeight;
 }
 
@@ -59,15 +67,21 @@ USmartObjectComponent* FGHWorkSlots::FindOrRegister(AGHFieldStation& Station)
     if (!System || (Subsystem.IsValid() && Subsystem.Get() != System)) return {};
     Subsystem = System;
     const FObjectKey Key(&Station);
+    const FVector Offset = WorkOffset(Station);
     if (const auto* Existing = Stations.Find(Key); Existing && Existing->Component.IsValid())
-        return Existing->Component.Get();
+    {
+        if (Existing->Component->GetRelativeLocation().Equals(Offset)) return Existing->Component.Get();
+        // 热调距离后只重建空闲的交互位，不挪动其他工人正在使用的槽位。
+        if (Existing->Claim.IsValid()) return {};
+        Unregister(Station);
+    }
 
     // 只有工人实际到达的设施才需要交互位，各组件共享一份瞬态定义。
     if (!Definition.IsValid())
     {
         auto* Asset = NewObject<USmartObjectDefinition>(System, NAME_None, RF_Transient);
         auto& Position = Asset->DebugAddSlot();
-        Position.Offset = WorkOffset;
+        Position.Offset = FVector3f::ZeroVector;
         Position.Rotation = FRotator3f(0, 90, 0);
         Position.BehaviorDefinitions.Add(NewObject<UGHWorkSlotBehavior>(Asset));
         if (!Asset->Validate()) return {};
@@ -75,6 +89,7 @@ USmartObjectComponent* FGHWorkSlots::FindOrRegister(AGHFieldStation& Station)
     }
     auto* Component = NewObject<USmartObjectComponent>(&Station, NAME_None, RF_Transient);
     Component->SetupAttachment(Station.GetRootComponent());
+    Component->SetRelativeLocation(Offset);
     Component->SetDefinition(Definition.Get());
     Stations.Add(Key, FSlot{Component, {}});
     Component->RegisterComponent();
@@ -103,7 +118,7 @@ TOptional<FSmartObjectClaimHandle> FGHWorkSlots::TryOccupy(AGHFieldStation& Stat
     // 同一范围内可能存在别人的锯木厂，必须按组件实例筛选，不能只匹配设施定义。
     FSmartObjectRequest Request;
     // 空间索引按槽位包围盒查询，子系统还会要求组件原点严格位于查询盒内。
-    Request.QueryBox = (Component->GetSmartObjectBounds() + Station.GetActorLocation()).ExpandBy(1.);
+    Request.QueryBox = (Component->GetSmartObjectBounds() + Component->GetComponentLocation()).ExpandBy(1.);
     Request.Filter.Predicate = [Handle](FSmartObjectHandle Candidate) { return Candidate == Handle; };
     Request.Filter.BehaviorDefinitionClasses.Add(UGHWorkSlotBehavior::StaticClass());
     const FSmartObjectActorUserData User(&Worker);
@@ -136,7 +151,8 @@ bool FGHWorkSlots::IsOccupied(const FSmartObjectClaimHandle& Claim, const AGHFie
     const auto* System = Subsystem.Get();
     if (!Claim.IsValid() || !System || !System->IsSmartObjectSlotValid(Claim.SlotHandle) ||
         !Slot || Slot->Claim != Claim || !Slot->Component.IsValid() ||
-        Slot->Component->GetRegisteredHandle() != Claim.SmartObjectHandle || !IsValid(&Station) || !IsValid(&Worker))
+        Slot->Component->GetRegisteredHandle() != Claim.SmartObjectHandle || !IsValid(&Station) || !IsValid(&Worker) ||
+        !Slot->Component->GetRelativeLocation().Equals(WorkOffset(Station)))
         return false;
     bool bHeld = false;
     System->ReadSlotData(Claim.SlotHandle, [&](FConstSmartObjectSlotView View)

@@ -13,6 +13,9 @@ namespace GH::AI
     // 直行优先，受阻才探两侧。每条候选均按角色胶囊和地面连续性检查整段。
     TOptional<FVector> FWorkRoute::Probe(const UWorld& World, FVector From, const AGHPlanetCharacter* Walker)
     {
+#if WITH_DEV_AUTOMATION_TESTS
+        if (Walker) ++Replans;
+#endif
         const auto Frame = Planet::FrameFor(&World);
         const auto Delta = Frame.TangentDelta(From, Goal);
         if (!Delta) return {};
@@ -39,7 +42,9 @@ namespace GH::AI
     AGHPlanetCharacter* FWorkRoute::Spawn(AGHFieldStation& Station)
     {
         auto* World = Station.GetWorld();
-        if (!World || World->GetNetMode() != NM_DedicatedServer || !Station.IsAreaActive()) return nullptr;
+        if (!World || World->GetNetMode() != NM_DedicatedServer || !Station.IsAreaActive() ||
+            Station.ReachCm() < GetDefault<AGHPlanetCharacter>()->GetCapsuleComponent()->GetScaledCapsuleHalfHeight())
+            return nullptr;
         const auto Frame = Planet::FrameFor(World);
         Goal = FGHWorkSlots::WorkPoint(Station);
         for (const auto Side : {-Station.GetActorRightVector(), Station.GetActorForwardVector(), -Station.GetActorForwardVector()})

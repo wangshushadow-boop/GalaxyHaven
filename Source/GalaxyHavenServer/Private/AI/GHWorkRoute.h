@@ -16,7 +16,7 @@ namespace GH::AI
         void ReturnHome();
         FVector Goal = FVector::ZeroVector;
 #if WITH_DEV_AUTOMATION_TESTS
-        int32 Probes = 0;
+        int32 Probes = 0, Replans = 0;
 #endif
 
     private:

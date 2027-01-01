@@ -4,6 +4,7 @@
 #include "AI/GHWorkRoute.h"
 #include "AI/GHWorkSlots.h"
 #include "Components/BoxComponent.h"
+#include "Debug/GHDebug.h"
 #include "Facility/GHFieldStation.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Engine/Engine.h"
@@ -15,6 +16,7 @@
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHWildlife.h"
+#include "SmartObjectComponent.h"
 #include "Tests/GHPlanetTestStage.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHSurfacePathTest, "GalaxyHaven.Server.SurfacePath",
@@ -74,12 +76,14 @@ bool FGHSurfacePathTest::RunTest(const FString&)
             auto* Station = World->SpawnActor<AGHFieldStation>(Origin + Site, FRotator::ZeroRotator);
             if (!TestNotNull(TEXT("绕障工位"), Station)) return false;
             auto* Block = Box(FGHWorkSlots::WorkPoint(*Station) - Origin + FVector(0, -140, 80), {12,12,80});
+            FGHWorkSlots Slots;
             FWorkRoute Approach;
             auto* Walker = Approach.Spawn(*Station);
             ON_SCOPE_EXIT
             {
+                Slots.Reset();
                 if (IsValid(Walker)) Walker->Destroy();
-                Block->DestroyComponent();
+                if (IsValid(Block)) Block->DestroyComponent();
                 Station->Destroy();
             };
             if (!TestTrue(TEXT("直达受阻，改走侧面"), Walker && Approach.Probes == 2)) return false;
@@ -95,11 +99,42 @@ bool FGHSurfacePathTest::RunTest(const FString&)
                 }
                 return false;
             };
-            if (!TestTrue(TEXT("绕障进场后沿原路离开，正常走动不逐帧重查"),
-                Follow() && FGHWorkSlots::Arrived(*Station, *Walker))) return false;
+            const auto Occupy = [&]
+            {
+                if (!Follow() || !FGHWorkSlots::Arrived(*Station, *Walker)) return false;
+                const auto Claim = Slots.TryOccupy(*Station, *Walker);
+                if (!Claim) return false;
+                const auto* Slot = Station->FindComponentByClass<USmartObjectComponent>();
+                const bool bHeld = Slots.IsOccupied(*Claim, *Station, *Walker) && Slot &&
+                    Slot->GetComponentLocation().Equals(Approach.Goal, .01);
+                Slots.Release(*Claim);
+                return bHeld;
+            };
+            if (!TestTrue(TEXT("默认操作位距站心 150 厘米，绕障到站后可实际占用"),
+                Approach.Goal.Equals(Origin + Site - FVector(0, 150, 0)) && Occupy())) return false;
             Approach.ReturnHome();
             if (!TestTrue(TEXT("绕障返回出发处"), Follow() && Walker->GetActorLocation().Equals(Start, 40.) &&
                 Approach.Probes == 2)) return false;
+
+            // 不清空工位表，验证调参后原有的空闲槽位会随新站位更新。
+            auto* Tuning = World->GetSubsystem<UGHDebugTuning>();
+            if (!TestNotNull(TEXT("工位调参"), Tuning)) return false;
+            const auto Reach = Tuning->Baseline(EGHParam::CampReach);
+            ON_SCOPE_EXIT { Tuning->SetBaseline(EGHParam::CampReach, Reach); };
+            Walker->Destroy();
+            Block->DestroyComponent();
+            Approach = {};
+            Tuning->SetBaseline(EGHParam::CampReach, 50.);
+            Walker = Approach.Spawn(*Station);
+            if (!TestTrue(TEXT("交互距离低于胶囊半高，不派工也不探路"), !Walker && !Approach.Probes)) return false;
+            Tuning->SetBaseline(EGHParam::CampReach, 110.);
+            Walker = Approach.Spawn(*Station);
+            if (!TestNotNull(TEXT("短交互距离仍有可行路线"), Walker)) return false;
+            // 同步夹具没有物理帧，模拟胶囊落地，保留两厘米离地间隙。
+            Walker->AddActorWorldOffset(FVector(0, 0, 2. - GH::Planet::GroundClearanceCm), true);
+            Walker->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+            if (!TestTrue(TEXT("短距离派工采用新站位并通过实际交互检查"),
+                Station->ReachCm() == 110. && Occupy() && Station->InReach(*Walker))) return false;
         }
         // 两段墙在领地内只留 Y=150～490 的缺口，不能从墙尾绕行。
         Box({0,-600,0}, {10,750,150});

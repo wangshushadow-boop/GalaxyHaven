@@ -140,7 +140,8 @@ EGHResult FGHJourneyService::DispatchWork(UGHPlayerSession& Session, const GH::J
     {
         const FWorkSnapshot Expected{Intent.Journal, Intent.Inventory, Intent.Layout, Intent.OrderId,
             Intent.OrderStage, Intent.CatalogVersion, Intent.PriceVersion};
-        const auto Ticket = Board->Authorize(C.Authority, *Worker, *Station, Intent.Action, Intent.DefinitionId, 30., 0, &Expected);
+        const auto Ticket = Board->Authorize(C.Authority, *Worker, *Station, Intent.Action, Intent.DefinitionId,
+            FWorkTicket::LifetimeSeconds, 0, &Expected);
         auto* Walk = Ticket ? UGHWorkApproach::Start(*Ticket, Route) : nullptr;
         if (Walk && IsValid(Journey) && Journey->BoundSession() == &Session && Journey->DeferWork(Intent))
         {

@@ -51,6 +51,7 @@ ROLES = {
     "FieldHunt": (r"NetworkFieldHunt OK first=(\d) quest=5191 ready=2 loot=1 table=7101 down=2 generation=\d+ retry=1\b", ["0", "1"]),
     "WorkOrder": (r"NetworkWorkOrder OK first=(\d) owner=\d+ order=(\d+) wood=(\d+) plank=(\d+) cycle=1\b",
                   [("0", "0", "0", "0"), ("1", "1", "2", "1")]),
+    "WorkTravel": (r"NetworkWorkTravel OK owner=(\d+) order=1 wood=2\b", None),
     "ArcheryQuiver": (r"NetworkArcheryQuiver OK driver=(\d) shots=1", ["0", "1"]),
     "Archery": (r"NetworkArchery OK driver=(\d) shots=2 hp=40", ["0", "1"]),
     "ArcheryInterrupt": (r"NetworkArcheryInterrupt OK driver=(\d) shots=0", ["0", "1"]),
@@ -435,12 +436,11 @@ def verify_peers(session, case):
             if len(events) != 2 or events[0][1] != "0" or events[1] != (events[0][0], "1", events[0][2]):
                 print("工单与松键交错顺序不符", events)
                 return False
+        if case == "WorkTravel" and actor == "Server" and not verify_work_travel(data):
+            print("双工人行程、探路计数、耗时或完工次数异常")
+            return False
         if case == "WorkOrder":
             if actor == "Server":
-                travel = re.findall(r"ServerWorkTravel workers=2 probes=(\d+) dispatch_us=(\d+\.\d+)\b", data)
-                if len(travel) != 1 or not 2 <= int(travel[0][0]) <= 18 or float(travel[0][1]) <= 0:
-                    print("缺少有效的双工人寻路次数和专服耗时", travel)
-                    return False
                 completed = re.findall(r"ServerWorkBoard OK owner=(\d+) order=1 wood=2 plank=1 retry=1 replay=1 race=1\b", data)
                 if len(completed) != 1 or len(re.findall(r"Journey ready owner=\S+ order=1 revision=\d+ definition=2001\b", data)) != 1:
                     print("锯木工单未按原生产时钟完成一次", completed)
@@ -509,12 +509,28 @@ def verify_peers(session, case):
                 return False
         if actor != "Server":
             matches = re.findall(pattern, data)
-            if not matches:
-                print(actor, "缺少联机角色记录")
+            if not matches or (expected is None and len(matches) != 1):
+                print(actor, "联机角色记录缺失或重复")
                 return False
             actual.append(matches[-1])
     print(case, actual, scenes[0] if len(set(scenes)) == 1 else scenes, flush=True)
-    return sorted(actual) == expected and len(set(scenes)) == 1
+    # 未指定固定角色时，只要求两端是不同的工单物主。
+    roles_match = len(set(actual)) == 2 if expected is None else sorted(actual) == expected
+    return roles_match and len(set(scenes)) == 1
+
+
+def verify_work_travel(log):
+    ready = re.findall(r"Journey ready owner=(\S+) order=1 revision=\d+ definition=2001\b", log)
+    if len(set(ready)) != 2 or log.count("Journey ready owner=") != 2:
+        return False
+    result = re.search(r"ServerWorkTravel OK workers=2 trips=5 cancelled=3 returned=2 probes=(\d+) replans=(\d+) "
+                       r"dispatch_us=(\d+\.\d{3}) travel_us=(\d+\.\d{3})(?=\s|$)", log)
+    if not result or log.count("ServerWorkTravel OK") != 1:
+        return False
+    probes, replans = map(int, result.group(1, 2))
+    # 五次出发各探 1～9 条路线，五次去程和两次返程均至多重查一次。封路时必须探完三个方向。
+    return (1 <= replans <= 7 and 5 + replans + 2 <= probes <= 5 * 9 + 3 * replans and
+            all(math.isfinite(us) and us > 0 for us in map(float, result.group(3, 4))))
 
 
 def verify_gather(log, enabled):

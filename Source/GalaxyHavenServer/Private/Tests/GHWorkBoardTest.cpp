@@ -25,7 +25,6 @@
 #include "SmartObjectSubsystem.h"
 #include "Tests/AutomationCommon.h"
 #include "Tests/GHPlayerSave.h"
-#include "Tests/GHWorkRequest.h"
 #include "Tests/GHWorkTravel.h"
 
 namespace GH::WorkTests
@@ -112,19 +111,8 @@ bool FGHWorkBoardTest::RunTest(const FString&)
             AddError(TEXT("等待两名在线玩家和真实工单计时超时"));
             return true;
         }
-        TArray<FParticipant, TInlineAllocator<2>> Players;
-        for (auto It = World->GetPlayerControllerIterator(); It; ++It)
-        {
-            auto* PC = It->Get();
-            auto* Pawn = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
-            if (!Pawn || !Pawn->GetPlayerState() || Pawn->Health() <= 0) continue;
-            auto* Session = PC->FindComponentByClass<UGHPlayerSession>();
-            auto* Bag = PC->FindComponentByClass<UGHInventoryComponent>();
-            if (Session && Bag && IsValid(Session->State().Camp))
-                Players.Add({Pawn->GetPlayerState()->GetPlayerId(), Pawn, Session, Bag});
-        }
+        const auto Players = AtCamp(*World);
         if (Players.Num() != 2) return false;
-        if (Players[0].Id > Players[1].Id) Players.Swap(0, 1);
         const auto& Owner = Players[0];
         const auto& Observer = Players[1];
         const FGHActorAuthority ObserverAuthority(*Observer.Pawn);
@@ -202,7 +190,6 @@ bool FGHWorkBoardTest::RunTest(const FString&)
             Run->Inventory = Bag.Revision;
             Run->Layout = Bag.Layout.Version;
             Run->InitialWood = Bag.Quantity(Wood);
-            if (!CheckTravel(*this, Camp, *Owner.Pawn)) return true;
             Run->First = AtSlot(Camp, 60.);
             Run->Second = AtSlot(Camp, -60.);
             if (!TestTrue(TEXT("两个工人均可接近工位"), Run->First.IsValid() && Run->Second.IsValid() &&
@@ -502,10 +489,7 @@ bool FGHWorkBoardTest::RunTest(const FString&)
         FGHPlayerInventory Inventory;
         Session.ReleasePlayer(Discard);
         Owner.Bag->ReleasePlayer(Inventory);
-        auto& Farm = Saved.Journal.Production.Farm;
-        Farm.Field.bBuilt = Farm.bHired = true;
-        Farm.ChangedAt = 1;
-        Farm.MaterialLimit = Stock.Snapshot.MaterialLimit;
+        Hire(Saved, Stock);
         Owner.Restore(MoveTemp(Saved), MoveTemp(Stock));
         TestTrue(TEXT("还原同一快照后手动开工请求失效，代工需要重新捕获角色"),
             !Manual.Motion.Matches(*Owner.Pawn) && FGHJourneyService::Decide(Session, Manual) == R::Stale &&

@@ -16,6 +16,7 @@ class UGHPlayerSession;
 // 只在专服流转。授权人和工作位置都按实例识别，一张票只对应一笔操作。
 struct FWorkTicket
 {
+    static constexpr double LifetimeSeconds = 30.;
     uint64 JobId = 0;
     FGHActorAuthority Employer;
     TWeakObjectPtr<AGHPlanetCharacter> Worker;
@@ -66,9 +67,10 @@ class FGHWorkBoard
 public:
     static FGHWorkBoard* Find(UWorld* World);
     TOptional<FWorkTicket> Authorize(const FGHActorAuthority& Employer, AGHPlanetCharacter& Worker,
-        AGHFieldStation& Station, EGHAction Action, int32 DefinitionId, double LifetimeSeconds = 30.,
+        AGHFieldStation& Station, EGHAction Action, int32 DefinitionId, double LifetimeSeconds = FWorkTicket::LifetimeSeconds,
         int32 PlaceId = INDEX_NONE, const FWorkSnapshot* Dispatch = nullptr);
     bool IsApproaching(const FWorkTicket& Ticket) const;
+    bool ShouldYield(const FWorkTicket& Ticket) const;
     bool Revoke(UGHPlayerSession& Session, uint64 JobId);
     TOptional<FWorkTicket> Reassign(UGHPlayerSession& Session, uint64 JobId, AGHPlanetCharacter& Worker);
     TOptional<FWorkAssignment> TryClaim(uint64 JobId, AGHPlanetCharacter& Worker);

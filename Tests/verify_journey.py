@@ -19,12 +19,12 @@ import workspace
 from journey_building import BUILDING, BUILDING_SERVER, GROUPS, SINGLE_BUILDER
 from journey_logs import read_log
 from journey_peers import verify_results
-from journey_plan import EFFECT_CASES, PLAYER_SAVE_CASES, SUITES, select_cases, sessions
+from journey_plan import EFFECT_CASES, PLAYER_SAVE_CASES, SUITES, WORK_CASES, select_cases, sessions
 from journey_session import run_batch, wait_for_marker, wait_for_tests
 
 QUICK_CASES = ("Server", "JourneyIsolation", "Catalog", "TransactionReplay")
 JOURNEY = ("AirCombo", "HitFeedback", "HitControl", "HitRace", "MeleeInput", "MeleeCancel", "ArcheryInput", "Firearms", "ArcheryParty", "WildArchery", "ArcheryQuiver", "Archery", "ArcheryInterrupt", "WeaponArt", "PoseMix", "ProductionPose", "CraftAndWear", "HarvestRace", "FightAndLoot", "QuestTradeSkill", "TransactionReplay", "Mill", "BridgeWorkshop",
-           "Actions", "Mount", "BeastAI", "PackHunt", "FieldHunt", "GatherQuest", "GatherOff", "WorkOrder", "Guard", "MultiHit", "JourneyIsolation", "Catalog", "CatalogReject")
+           "Actions", "Mount", "BeastAI", "PackHunt", "FieldHunt", "GatherQuest", "GatherOff", *WORK_CASES, "Guard", "MultiHit", "JourneyIsolation", "Catalog", "CatalogReject")
 RECOVERY = ("FlightRecovery", "HomeTransfer")
 PUBLIC_CASES = ("AntiGravity", *PLAYER_SAVE_CASES, "Freight", "CharacterStore", "PlanetTravel", "FlightRecovery", "HubProtection", "FieldProtection", "Plaza", "A2Restore")
 NETWORK_CASES = ("AntiGravity", "Freight", "PlanetTravel", *RECOVERY, "PlayerSettings", "PoseFallback", "WorkPose", "ToolPose", "Arrival", "Traversal", "Gait", "Climb", "PackActions", "Terrain", "HomeReopen", "FieldPack", "Hotbar", "Wildlife")
@@ -208,8 +208,8 @@ def server_flags(case, automation, server_tests, build_traffic):
                       "-ini:Game:[/Script/GalaxyHavenGameplay.GHTrainingRules]:Guard=(DurationMs=4000,ParryMs=4000)"])
     if case == "ArcheryQuiver":
         flags.append(f"-ExecCmds={automation} ^GalaxyHaven.Server.ArcheryQuiver$")
-    if case == "WorkOrder":
-        flags.extend(["-GHWorkOrder", f"-ExecCmds={automation} ^GalaxyHaven.Server.WorkBoard$"])
+    if case in WORK_CASES:
+        flags.extend([f"-GH{case}", f"-ExecCmds={automation} ^GalaxyHaven.Server.{WORK_CASES[case]}$"])
     if case == "PackHunt":
         flags.extend(["-GHPackHunt", "-GHPlatformStock", f"-ExecCmds={automation} ^GalaxyHaven.Server.PackHunt$"])
     elif case in ("FieldHunt", "FieldHuntServer"):
@@ -421,7 +421,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
         else:
             test = "GalaxyHaven.Network." + case
             server_case = {"PlanetTravel": "FirstFlight", "Freight": "Freight", "ArcheryInterrupt": "Archery", "ArcheryQuiver": "ArcheryQuiver",
-                           "FieldHunt": "FieldHunt", "PackHunt": "PackHunt", "WorkOrder": "WorkBoard",
+                           "FieldHunt": "FieldHunt", "PackHunt": "PackHunt", **WORK_CASES,
                            "HomeReopen": "HomeScene", "BridgeWorkshop": "BridgeWorkshop"}.get(case)
             tests = [(log, "GalaxyHaven.Server." + server_case)] if server_case else []
             limit = f"t.MaxFPS {max_fps}," if max_fps else ""

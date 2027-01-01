@@ -8,6 +8,7 @@ from typing import NamedTuple
 from journey_building import BUILDING, GROUPS
 
 EFFECT_CASES = ("RiposteKill", "PoisonArchery", "FireArchery")
+WORK_CASES = {"WorkOrder": "WorkBoard", "WorkTravel": "WorkTravel"}
 # 使用隔离存档，一个角色在同一专服完成，可用原槽重登。
 PLAYER_SAVE_CASES = ("ShipPilot", "FarmAuthority", "WorkTransfer", "RewardReconnect")
 
@@ -40,7 +41,7 @@ SUITES = {
     "work": _Suite(
         ("Action", "Planet", "Inventory", "Crafting"),
         ("FacilityServer", "WildServer"),
-        ("WorkOrder", "HomeTransfer"),
+        (*WORK_CASES, "HomeTransfer"),
         ("WorkTransfer", "FarmAuthority", "Mill", "FacilityVariant", "CraftAndWear", "HubProtection")),
     "inventory": _Suite(
         ("Inventory", "Equipment", "Crafting", "Economy", "Action"),

@@ -18,6 +18,9 @@ public:
     UGHWorkApproach();
     static UGHWorkApproach* Start(const FWorkTicket& Ticket, const GH::AI::FWorkRoute& Path);
     FGHApproachFinished OnFinished;
+#if WITH_DEV_AUTOMATION_TESTS
+    TFunction<void(const GH::AI::FWorkRoute&, FVector, double)> ObserveStep;
+#endif
     virtual void TickComponent(float Delta, ELevelTick Type, FActorComponentTickFunction* Tick) override;
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 

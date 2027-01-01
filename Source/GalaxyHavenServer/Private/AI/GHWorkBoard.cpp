@@ -1,4 +1,5 @@
 #include "AI/GHWorkBoard.h"
+#include "Components/CapsuleComponent.h"
 #include "Data/GHOfferCatalog.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
@@ -112,6 +113,24 @@ bool FGHWorkBoard::IsApproaching(const FWorkTicket& Ticket) const
 {
     const auto* Job = Jobs.Find(Ticket.JobId);
     return Job && Job->Work.Ticket == Ticket && !Job->Work.Claim.Serial && !Job->Receipt && IsAuthorized(Ticket);
+}
+
+// 同台工人接近时按派工顺序让路，避免两个胶囊在到站半径外互相顶住。让路不占工位。
+bool FGHWorkBoard::ShouldYield(const FWorkTicket& Ticket) const
+{
+    const auto* Worker = Ticket.Worker.Get();
+    if (!Worker || Jobs.Num() < 2) return false;
+    const double Clearance = 5. * Worker->GetCapsuleComponent()->GetScaledCapsuleRadius();
+    for (const auto& Pair : Jobs)
+    {
+        const auto& Prior = Pair.Value.Work.Ticket;
+        if (Pair.Value.Receipt || !Prior.bDispatched || Prior.JobId >= Ticket.JobId || Prior.Station != Ticket.Station)
+            continue;
+        const auto* Other = Prior.Worker.Get();
+        if (Other && FVector::DistSquared(Other->GetActorLocation(), Worker->GetActorLocation()) <= FMath::Square(Clearance) &&
+            IsAuthorized(Prior)) return true;
+    }
+    return false;
 }
 
 bool FGHWorkBoard::Revoke(UGHPlayerSession& Session, uint64 JobId)

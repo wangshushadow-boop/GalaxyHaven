@@ -57,7 +57,8 @@ bool FGHWorkOrderNetworkTest::RunTest(const FString&)
         const auto& Workplace = J.Production.Places.Last();
         if (!Run->Request)
         {
-            if (!Bag.Revision || !Bag.Layout.Version || !Local->GetCharacterMovement()->IsMovingOnGround()) return false;
+            if (!Bag.Revision || !Bag.Layout.Version || !Local->CanSendInput() ||
+                !Local->GetCharacterMovement()->IsMovingOnGround()) return false;
             const int32 Id = Local->GetPlayerState()->GetPlayerId();
             for (auto* Other : TActorRange<AGHPlanetCharacter>(World))
             {
@@ -269,6 +270,52 @@ bool FGHWorkOrderNetworkTest::RunTest(const FString&)
         if (!TestTrue(TEXT("从家园公共工位派工"), Run->Request > 0)) return true;
         Session->ServerAct(Session->LastRequest()); // 到站前重发同一请求不能再创建一名工人。
         return false;
+    }));
+    return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHWorkTravelNetworkTest, "GalaxyHaven.Network.WorkTravel",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
+
+bool FGHWorkTravelNetworkTest::RunTest(const FString&)
+{
+    struct FRun
+    {
+        double Start = FPlatformTime::Seconds();
+        int32 Wood = 0, Revision = 0;
+    };
+    const auto Run = MakeShared<FRun>();
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Run]
+    {
+        if (FPlatformTime::Seconds() - Run->Start > 120.)
+        {
+            AddError(TEXT("等待个人代工回执和成品超时"));
+            return true;
+        }
+        auto* World = GEngine->GameViewport ? GEngine->GameViewport->GetWorld() : nullptr;
+        auto* PC = World ? World->GetFirstPlayerController() : nullptr;
+        auto* Local = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
+        auto* Journey = PC ? PC->FindComponentByClass<UGHJourney>() : nullptr;
+        auto* Inventory = PC ? PC->FindComponentByClass<UGHInventoryComponent>() : nullptr;
+        if (!Journey || !Inventory || !Local || !Local->GetPlayerState() || World->GetNetMode() != NM_Client)
+            return false;
+        const auto& Bag = Inventory->GetSnapshot();
+        if (!Run->Revision)
+        {
+            if (!Bag.Revision || !Bag.Layout.Version || !Local->CanSendInput() ||
+                !Local->GetCharacterMovement()->IsMovingOnGround()) return false;
+            Run->Revision = Bag.Revision;
+            Run->Wood = Bag.Quantity(GH::Inventory::Wood);
+            return !TestTrue(TEXT("连接共享工位"), Journey->Send(EGHAction::Open) > 0);
+        }
+        const auto& Order = Journey->State().Production.Places[0].Order;
+        const auto& Receipt = Journey->Last();
+        if (Order.Stage != EGHOrder::Ready || Receipt.Action != EGHAction::StartRecipe ||
+            Receipt.Result != EGHResult::Success || Bag.Revision < Receipt.Inventory) return false;
+        if (!TestTrue(TEXT("每个雇主仅有一份代工消耗和待领成品"), Order.Id == 1 && Order.DefinitionId == 2001 &&
+            Order.Produced(GH::Inventory::Plank) == 1 && Bag.Revision == Run->Revision + 1 &&
+            Bag.Quantity(GH::Inventory::Wood) == Run->Wood - 2)) return true;
+        UE_LOG(LogTemp, Display, TEXT("NetworkWorkTravel OK owner=%d order=1 wood=2"), Local->GetPlayerState()->GetPlayerId());
+        return true;
     }));
     return true;
 }
