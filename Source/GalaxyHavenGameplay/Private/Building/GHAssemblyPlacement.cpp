@@ -1,6 +1,7 @@
 #include "Building/GHBlueprintInternal.h"
 #include "Building/GHBlueprintLayout.h"
 #include "Building/GHRigidPlacement.h"
+#include "Building/GHConstruction.h"
 #include "Building/GHPartShape.h"
 
 namespace GH::Building::Blueprint
@@ -9,7 +10,7 @@ namespace GH::Building::Blueprint
         const FPlacement& Source,FGHBuildRequest& R,FPiece& Anchor,TArray<FPiece>& Fitted,
         Module::FPlacementSeats& Seats, const FBuildingGrid* Grid, const FQuat* Heading)
     {
-        if ((!Source.Layout && !Source.Design.CanPlace()) || R.Turns>=24 || !R.Twist.IsNormalized()) return EPlacement::Invalid;
+        if ((!Source.Layout && !Source.Design.CanPlace()) || R.Turns>=Construction::TurnCount || !R.Twist.IsNormalized()) return EPlacement::Invalid;
         Module::FPlacementSurface Surface;
         const auto Result = Surface.Resolve(Scene,Grid,Hit,R,Heading);
         if (Result != EPlacement::Ready) return Result;

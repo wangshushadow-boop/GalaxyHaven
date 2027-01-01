@@ -253,7 +253,7 @@ namespace GH::Building::Module
         FGHGrip Grip, FQuat Twist, FGripFrame* Match,
         TConstArrayView<FPiece> Scene, const FBuildingGrid* Grid)
     {
-        if (!Host.Fixed() || Host.Kind != EPart::Module || !ValidSpec(Part.Spec) || Turns < 0 || Turns >= 24 ||
+        if (!Host.Fixed() || Host.Kind != EPart::Module || !ValidSpec(Part.Spec) || Turns < 0 || Turns >= Construction::TurnCount ||
             !Twist.IsNormalized() || !Grip.Valid()) return EPlacement::Invalid;
         Twist.Normalize();
         const auto Rotation = PlacementRotation(Turns,Twist);

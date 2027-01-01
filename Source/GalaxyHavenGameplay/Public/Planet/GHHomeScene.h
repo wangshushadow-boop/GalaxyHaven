@@ -104,7 +104,6 @@ private:
     friend struct FGHBuildingFireTest;
     friend class FGHSurfacePathTest;
     friend class FGHWildPopulationTest;
-    friend class FGHHouseSceneTest;
     int32 FailBlueprintPart = INDEX_NONE;
     double NextPerfSample = 0.;
 #endif

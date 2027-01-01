@@ -1,5 +1,6 @@
 #include "Building/GHWinch.h"
 #include "Algo/BinarySearch.h"
+#include "Building/GHConstruction.h"
 #include "Building/GHPartShape.h"
 #include <gametools/math/spring.hpp>
 
@@ -23,7 +24,7 @@ namespace GH::Building
     {
         return Part.Id > 0 && Part.GroupId >= 0 && Part.GroupId <= Part.Id &&
             !Part.bRemoved && (Part.Fixed() || Part.GroupId > 0) && Part.Kind == EPart::Module &&
-            Part.Rotation < 24 && Module::ValidSpec(Part.Spec);
+            Part.Rotation < Construction::TurnCount && Module::ValidSpec(Part.Spec);
     }
 
     double WinchTension(double Stretch, double Rate, double InvMass, double MaxForce)

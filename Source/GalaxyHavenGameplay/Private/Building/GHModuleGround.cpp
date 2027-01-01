@@ -1,4 +1,5 @@
 #include "Building/GHModuleGround.h"
+#include "Building/GHConstruction.h"
 #include "Building/GHBuildingGrid.h"
 #include "Building/GHBuildValidation.h"
 #include "Building/GHModulePlacement.h"
@@ -77,7 +78,7 @@ namespace GH::Building::Module
 
     EPlacement Ground(const FHitResult& Hit, int32 Turns, FPiece& Part, FQuat Frame, FQuat Twist)
     {
-        if (Part.Id <= 0 || !Part.BoxCount() || !ValidSpec(Part.Spec) || Turns < 0 || Turns >= 24 ||
+        if (Part.Id <= 0 || !Part.BoxCount() || !ValidSpec(Part.Spec) || Turns < 0 || Turns >= Construction::TurnCount ||
             Hit.ImpactPoint.ContainsNaN() || !Hit.ImpactNormal.IsNormalized() ||
             !Frame.IsNormalized() || !Twist.IsNormalized()) return EPlacement::Invalid;
         if (!Hit.bBlockingHit || Hit.bStartPenetrating || !Hit.GetComponent() ||

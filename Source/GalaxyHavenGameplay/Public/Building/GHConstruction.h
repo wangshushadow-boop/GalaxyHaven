@@ -9,6 +9,7 @@ namespace GH::Building
     namespace Construction
     {
         inline constexpr int32 MaxSide = 64;
+        inline constexpr int32 TurnCount = 24;
         inline constexpr int32 MaxPieces = 2048;
 
         inline EPlacement PaymentStatus(Inventory::EChange Result)

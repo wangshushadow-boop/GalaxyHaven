@@ -46,7 +46,7 @@ namespace GH::Building
     inline bool ValidPlacementPose(int32 Turns, const FQuat& Twist, EGHBuildPattern Pattern, int32 Layers,
         EGHBuildPattern MaxPattern)
     {
-        return Turns >= 0 && Turns < 24 && !Twist.ContainsNaN() && Twist.IsNormalized() &&
+        return Turns >= 0 && Turns < Construction::TurnCount && !Twist.ContainsNaN() && Twist.IsNormalized() &&
             Pattern <= MaxPattern && Layers >= 1 && Layers <= Construction::MaxSide &&
             (Layers == 1 || Pattern == EGHBuildPattern::Volume);
     }
