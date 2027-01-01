@@ -145,11 +145,5 @@ void UGHWildlife::Observe(FStepContext& Frame) const
     else
     {
         if (Frame.bProvoked) In.PursuitPoint = Beast.Known();
-        if (Frame.Walker.bInPack && In.bCanPursue)
-        {
-            const auto* Seen = Pack.Sighting();
-            if (Seen && Seen->Target == In.Focus && Frame.InTerritory(Seen->LastSeenCm))
-                In.PursuitPoint = Seen->LastSeenCm;
-        }
     }
 }

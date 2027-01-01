@@ -17,8 +17,7 @@ bool UGHWildlife::PlaceFixture(int32 Index, const AGHPlanetCharacter* Near)
     const auto& Coordinates = Habitat->Frame();
     const auto& Species = World.GetGameState<AGHGalaxyGameState>()->Catalogs().Monsters().WildMonsterIds;
     if (Herd[Index].Beast.IsValid() || Species.IsEmpty()) return false;
-    const bool bInPack = Herd[Index].bInPack;
-    const bool bPair = bInPack || bFieldTargets;
+    const bool bPair = bFieldTargets;
     const bool bTarget = bPair || bArcheryTest || (bFightTest && Index == 0);
     if (bTarget && (!IsValid(Near) || Near->GetWorld() != &World || !Near->IsPlayerControlled() || Near->Health() <= 0))
         return false;
@@ -48,12 +47,6 @@ bool UGHWildlife::PlaceFixture(int32 Index, const AGHPlanetCharacter* Near)
         if (!Result.IsType<FSpawnPose>()) continue;
         const auto& Point = Result.Get<FSpawnPose>().CenterCm;
         FVector Heading = Random.VRand();
-        if (bInPack)
-        {
-            if (!GH::Combat::HasSightLine(World, GH::Combat::PlayerEye(Origin, Near->GetActorUpVector()), Point,
-                FCollisionQueryParams(SCENE_QUERY_STAT(PackHuntSpawn), true, Near))) continue;
-            Heading = Origin - Point;
-        }
         if (bArcheryTest)
         {
             const FVector Start = Origin + Near->GetActorUpVector() * 40.;

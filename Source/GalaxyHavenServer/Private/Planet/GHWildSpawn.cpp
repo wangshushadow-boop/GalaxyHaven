@@ -100,11 +100,6 @@ FSpawnResult UGHWildlife::ProbeSpawn(FVector Up, FVector Heading, const AGHWildB
 
 void UGHWildlife::BeginLife(FWalker& Walker)
 {
-    if (Walker.Permit)
-    {
-        Pack.Release(*Walker.Permit);
-        Walker.Permit.Reset();
-    }
     Walker.Encounter.Open(Walker.Beast->Encounter());
     Walker.ResetPursuit();
     Walker.RetryAt = Walker.FallSpeed = Walker.Turn = 0.;
@@ -127,11 +122,9 @@ bool UGHWildlife::CommitBirth(int32 Index, int32 MonsterId, const FSpawnPose& Po
     }
     Beast->Number = uint8(Index + 1);
     Beast->DefinitionId = MonsterId;
-    bool bWatchWindup = Herd[Index].bInPack;
 #if !UE_BUILD_SHIPPING
-    bWatchWindup |= TraceNumber == Beast->GetNumber();
+    if (TraceNumber == Beast->GetNumber()) Beast->WindupEnded.BindUObject(this, &ThisClass::OnWindupEnded);
 #endif
-    if (bWatchWindup) Beast->WindupEnded.BindUObject(this, &ThisClass::OnWindupEnded);
     if (FieldHunt.TracksAssists()) Beast->DirectHit.BindUObject(this, &ThisClass::OnDirectHit);
     Beast->Defeated.BindUObject(this, &ThisClass::OnDefeated);
     Beast->FinishSpawning(Transform);

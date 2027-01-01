@@ -6,11 +6,6 @@ void UGHWildlife::Sleep(FWalker& Walker)
 {
     auto* Beast = Walker.Beast.Get();
     if (!Beast) return;
-    if (Walker.Permit)
-    {
-        Pack.Release(*Walker.Permit);
-        Walker.Permit.Reset();
-    }
     if (Walker.MonsterId)
     {
         auto& Rest = Walker.Rest.Emplace();

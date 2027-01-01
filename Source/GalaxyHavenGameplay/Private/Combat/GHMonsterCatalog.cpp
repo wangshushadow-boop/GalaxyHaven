@@ -57,7 +57,7 @@ namespace GH::Monsters::Catalog
             else return TEXT("Brain (Field)");
         }
         else return TEXT("Site");
-        if (Row.Label.TrimStartAndEnd().IsEmpty() || Row.Label.Len() > 32) return TEXT("Label");
+        if (!Data::ValidLabel(Row.Label)) return TEXT("Label");
         const auto ValidWeight = [Site = Monster.Site](int32 Weight)
         {
             return Site == EGHMonsterSite::Field ? Weight >= 1 && Weight <= 100 : Weight == 0;
@@ -105,7 +105,7 @@ bool FGHMonsterCatalog::CaptureValues(const UWorld* World)
     }
     Hash = FCrc::MemCrc32(WildMonsterIds.GetData(), WildMonsterIds.Num() * sizeof(int32), Hash);
     const int32 Previous = Version;
-    Version = FMath::Max(1, int32(Hash & MAX_int32));
+    Version = Data::CatalogVersion(Hash);
     return Version != Previous;
 }
 

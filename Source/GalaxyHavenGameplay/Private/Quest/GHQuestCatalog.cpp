@@ -20,14 +20,14 @@ namespace GH::Quests::Catalog
 
     static const TCHAR* ParseQuest(const FGHQuestRow& Row, FGHQuestDefinition& Quest, const FGHMonsterCatalog& Monsters)
     {
-        if (Row.Enabled != TEXT("On") && Row.Enabled != TEXT("Off")) return TEXT("Enabled");
+        if (!Data::EnabledFlag(Row.Enabled)) return TEXT("Enabled");
         if (Row.Behavior.Equals(TEXT("Defeat"), ESearchCase::CaseSensitive)) Quest.Kind = EGHQuestKind::Defeat;
         else if (Row.Behavior.Equals(TEXT("FieldHunt"), ESearchCase::CaseSensitive)) Quest.Kind = EGHQuestKind::FieldHunt;
         else if (Row.Behavior.Equals(TEXT("Gather"), ESearchCase::CaseSensitive)) Quest.Kind = EGHQuestKind::Gather;
         else if (Row.Behavior.Equals(TEXT("Freight"), ESearchCase::CaseSensitive)) Quest.Kind = EGHQuestKind::Freight;
         else if (Row.Behavior.Equals(TEXT("Craft"), ESearchCase::CaseSensitive)) Quest.Kind = EGHQuestKind::Craft;
         else return TEXT("Behavior");
-        if (Row.Label.TrimStartAndEnd().IsEmpty() || Row.Label.Len() > 32) return TEXT("Label");
+        if (!Data::ValidLabel(Row.Label)) return TEXT("Label");
         Quest.Label = Row.Label;
         Quest.MonsterId = Row.MonsterId;
         if (Row.Prerequisite < 0 || Row.Prerequisite == Row.Id) return TEXT("Prerequisite");
@@ -92,7 +92,7 @@ bool FGHQuestCatalog::CaptureValues(const UWorld* World)
         Hash = FCrc::StrCrc32(*Quest.Destination, Hash);
     }
     const int32 Previous = Version;
-    Version = FMath::Max(1, int32(Hash & MAX_int32));
+    Version = Data::CatalogVersion(Hash);
     return Version != Previous;
 }
 

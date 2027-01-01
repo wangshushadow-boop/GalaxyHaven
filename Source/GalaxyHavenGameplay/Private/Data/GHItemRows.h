@@ -5,6 +5,7 @@
 #include "Engine/DataTable.h"
 #include "Inventory/GHItemCatalog.h"
 #include "Inventory/GHItemProfiles.h"
+#include "Data/GHCatalogLimits.h"
 #include "Misc/Crc.h"
 #include <initializer_list>
 #include "GHItemRows.generated.h"
@@ -113,7 +114,7 @@ namespace GH::Data
     {
         Hashes.Sort();
         for (uint32 Hash : Hashes) Seed = HashCombine(Seed, Hash);
-        return FMath::Max(1, int32(Seed & MAX_int32));
+        return CatalogVersion(Seed);
     }
 }
 

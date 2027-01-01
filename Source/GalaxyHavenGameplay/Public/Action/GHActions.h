@@ -185,7 +185,6 @@ public:
 private:
     friend class FGHTrainingTest;
     friend class FGHMeleeContactTest;
-    friend class FGHCombatGuardTest;
     friend class AGHPlanetCharacter;
     int64 ImpactSequence = 0;
     UFUNCTION(Client, Reliable) void ClientImpact(const FGHImpactEvent& Event);

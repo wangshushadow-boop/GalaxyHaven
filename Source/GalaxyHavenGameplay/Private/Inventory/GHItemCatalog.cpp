@@ -1,6 +1,7 @@
 #include "Inventory/GHItemCatalog.h"
 #include "Data/GHCatalogInteger.h"
 #include "Data/GHDataTables.h"
+#include "Data/GHCatalogLimits.h"
 #include "Data/GHItemRows.h"
 
 namespace GH::Inventory
@@ -87,7 +88,7 @@ namespace GH::Pack
             const int32 Id = Row.Id;
             if (Id < 0 || Id > LastVariantId) return TEXT("Id");
             Item.Entry = EEntry(Id);
-            if (Row.Label.IsEmpty() || Row.Label.Len() > 32) return TEXT("Label");
+            if (!GH::Data::ValidLabel(Row.Label)) return TEXT("Label");
             Item.Label = Row.Label;
             Item.bStarter = Row.bStarter;
 

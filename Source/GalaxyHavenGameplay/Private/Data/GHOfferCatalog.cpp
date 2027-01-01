@@ -212,7 +212,7 @@ namespace GH::Offers
                     AddNumber(Input.Quantity);
                 }
             }
-            return FMath::Max(1, int32(Hash & MAX_int32));
+            return Data::CatalogVersion(Hash);
         }
     }
 
@@ -233,10 +233,10 @@ namespace GH::Offers
             const TCHAR* Error = nullptr;
             if (Entry.Id <= 0 || Source.Contains(Entry.Id)) Error = TEXT("Id 非正或重复");
             else if (Entry.SortOrder < 0) Error = TEXT("SortOrder");
-            else if (Row.Enabled != TEXT("On") && Row.Enabled != TEXT("Off")) Error = TEXT("Enabled");
-            else if (Entry.Label.TrimStartAndEnd().IsEmpty() || Entry.Label.Len() > 32) Error = TEXT("Label");
+            else if (!Data::EnabledFlag(Row.Enabled)) Error = TEXT("Enabled");
+            else if (!Data::ValidLabel(Entry.Label)) Error = TEXT("Label");
             else Error = Catalog::Parse(Row, Entry);
-            if (Error) return FString::Printf(TEXT("%s Id=%d 字段 %s 无效"), Table, Entry.Id, Error);
+            if (Error) return Data::RowError(Table, Entry.Id, Error);
             Source.Add(Entry.Id, Candidate.Entries.Num() - 1);
             if (Row.Enabled == TEXT("Off")) Disabled.Add(Entry.Id);
         }

@@ -65,12 +65,6 @@ void UGHWildlife::OnWindupEnded(AGHWildBeast& Beast)
         TraceEvent(Beast, TEXT("Bite"), TEXT("Control"), TEXT("Interrupted"));
     else if (Beast.Phase() == EGHWildPhase::Down)
         TraceEvent(Beast, TEXT("Bite"), TEXT("Down"), TEXT("Interrupted"));
-    auto* Walker = FindWalker(Beast);
-    if (!Walker || !Walker->Permit) return;
-    if (Pack.Release(*Walker->Permit))
-        UE_LOG(LogTemp, Display, TEXT("PackHunt release member=%d serial=%llu"),
-            Beast.GetNumber(), Walker->Permit->Serial);
-    Walker->Permit.Reset();
 }
 
 EStep UGHWildlife::ExecuteWild(FStepContext& Frame, const GH::AI::FWildIntent& Intent)
@@ -119,27 +113,7 @@ EStep UGHWildlife::ExecuteWild(FStepContext& Frame, const GH::AI::FWildIntent& I
         Walker.LostSteps = 0;
         Beast.SetActorRotation(FRotationMatrix::MakeFromZX(Beast.GetActorUpVector(),
             *Intent.Point - Frame.Here).ToQuat());
-        if (Walker.bInPack)
-        {
-            if (!Beast.HasSight(*Target, Frame.BiteRange, Frame.Sight))
-                return EStep::Blocked;
-            const auto* Order = Pack.OrderFor(Beast);
-            auto Permit = Pack.TryReserveAttack(Beast, Intent.Target, Order ? Order->OrderId : 0, Now);
-            if (!Permit) return EStep::Blocked;
-            Walker.Permit = Permit;
-        }
         Beast.SetPhase(Phase::Windup);
-        if (Walker.Permit)
-        {
-            if (Beast.Phase() != Phase::Windup || !Beast.FocusedOn(Target, Intent.Target.Life))
-            {
-                OnWindupEnded(Beast);
-                return EStep::Stale;
-            }
-            const auto* Identity = Target->GetPlayerState();
-            UE_LOG(LogTemp, Display, TEXT("PackHunt warn member=%d target=%d serial=%llu"),
-                Beast.GetNumber(), Identity ? Identity->GetPlayerId() : INDEX_NONE, Walker.Permit->Serial);
-        }
         break;
     case EWildOp::Approach:
         if (!Target || (Intent.Goal == GH::AI::EWildGoal::Bite && !Frame.Observation.bVisible)) return EStep::Stale;

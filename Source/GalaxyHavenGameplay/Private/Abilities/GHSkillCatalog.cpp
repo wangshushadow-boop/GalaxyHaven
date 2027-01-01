@@ -58,8 +58,8 @@ namespace GH::Skills::Catalog
 
     static const TCHAR* ParseSkill(const FGHSkillRow& Row, const TMap<int32, FEffect>& Effects, FGHSkillDefinition& Skill)
     {
-        if (Row.Enabled != TEXT("On") && Row.Enabled != TEXT("Off")) return TEXT("Enabled");
-        if (Row.Label.TrimStartAndEnd().IsEmpty() || Row.Label.Len() > 32) return TEXT("Label");
+        if (!Data::EnabledFlag(Row.Enabled)) return TEXT("Enabled");
+        if (!Data::ValidLabel(Row.Label)) return TEXT("Label");
         Skill.Label = Row.Label;
         if (Row.RequiredQuest < 0 || (Row.Id == DefaultDash && Row.RequiredQuest)) return TEXT("RequiredQuest");
         Skill.RequiredQuest = Row.RequiredQuest;
@@ -126,7 +126,7 @@ bool FGHSkillCatalog::CaptureValues(const UWorld* World)
         Hash = FCrc::StrCrc32(*Entry.Label, Hash);
     }
     const int32 Previous = Version;
-    Version = FMath::Max(1, int32(Hash & MAX_int32));
+    Version = Data::CatalogVersion(Hash);
     return Version != Previous;
 }
 

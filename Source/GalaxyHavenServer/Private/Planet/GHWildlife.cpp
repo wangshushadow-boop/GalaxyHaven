@@ -72,14 +72,9 @@ void UGHWildlife::Start()
     bPeaceful = FParse::Param(FCommandLine::Get(), TEXT("GHWildPeace"));
     bFightTest = FParse::Param(FCommandLine::Get(), TEXT("GHWildCombatTest"));
     bArcheryTest = FParse::Param(FCommandLine::Get(), TEXT("GHWildArchery"));
-    if (FParse::Param(FCommandLine::Get(), TEXT("GHPackHunt")))
-    {
-        Pack.Start(*Home, 1);
-        NextAssignment = 0.;
-    }
     bFieldTargets = QuestRules.IsSet() && FParse::Param(FCommandLine::Get(), TEXT("GHFieldTargets"));
     Warmup = 0;
-    if (bFightTest || bArcheryTest || Pack.IsActive() || bFieldTargets)
+    if (bFightTest || bArcheryTest || bFieldTargets)
     {
         Random.Initialize(426);
     }
@@ -87,7 +82,7 @@ void UGHWildlife::Start()
 #if !UE_BUILD_SHIPPING
     bTracing |= TraceNumber > 0;
 #endif
-    if (!CostRun.Configure(bPeaceful || bFightTest || bArcheryTest || Pack.IsActive() ||
+    if (!CostRun.Configure(bPeaceful || bFightTest || bArcheryTest ||
         QuestRules.IsSet() || bTracing)) return;
     if (CostRun.Count) AdvanceStep = &ThisClass::AdvanceCost;
 #endif
@@ -103,15 +98,14 @@ void UGHWildlife::Stop(AActor* DestroyedScene)
         Sleep(Walker);
         Walker.Encounter.Contributions.Reset();
     }
-    Pack.Reset();
     FieldHunt.Stop();
 #if WITH_DEV_AUTOMATION_TESTS
-    if (bFightTest || bArcheryTest || bFieldTargets || !PackTarget.IsExplicitlyNull() || CostRun.Count)
+    if (bFightTest || bArcheryTest || bFieldTargets || !FieldTarget.IsExplicitlyNull() || CostRun.Count)
     {
         Herd.Reset();
         PlacementRound = 0;
     }
-    PackTarget.Reset();
+    FieldTarget.Reset();
     if (CostRun.Count) CostRun.Reset(*GetWorld());
 #endif
     Scene.Reset();
@@ -250,17 +244,6 @@ void UGHWildlife::Simulate(FWalker& Walker, TConstArrayView<AGHPlanetCharacter*>
             }
         }
         Intent = GH::AI::DecideWild(In, Choice);
-        if (Walker.bInPack && Intent.Op == EWildOp::Approach)
-        {
-            // 战术和起招资格仍由个体决定。分工只替换这一步的移动目的地，不污染最后目击位置。
-            const auto* Order = Pack.OrderFor(Beast);
-            if (Order && Frame.InTerritory(Order->GoalCm) &&
-                FVector::DistSquared(Frame.Here, Order->GoalCm) > FMath::Square(GH::AI::WildLookAhead))
-            {
-                Intent.Point = Order->GoalCm;
-                Intent.Goal = GH::AI::EWildGoal::Point;
-            }
-        }
     }
     const EStep Result = ExecuteWild(Frame, Intent);
     if (Cost && Result == EStep::Blocked)
@@ -460,26 +443,20 @@ void UGHWildlife::Advance()
     auto Players = LivingPlayers();
 #if WITH_DEV_AUTOMATION_TESTS
     // 两个独立场景均显式放出两只同种狼。委托场景由专服用例驱动真实命中，保持靶位固定。
-    if (Pack.IsActive() || bFieldTargets)
+    if (bFieldTargets)
     {
         if (Herd.IsEmpty())
         {
             if (Players.Num() != 2 || !Players[0]->GetPlayerState() || !Players[1]->GetPlayerState()) return;
-            if (Pack.IsActive() && ++Warmup < 120) return;
-            PackTarget = Players[Players[0]->GetPlayerState()->GetPlayerId() <
+            FieldTarget = Players[Players[0]->GetPlayerState()->GetPlayerId() <
                 Players[1]->GetPlayerState()->GetPlayerId() ? 0 : 1];
             Herd.SetNum(2);
-            if (Pack.IsActive()) Herd[0].bInPack = Herd[1].bInPack = true;
         }
         for (int32 I = 0; I < Herd.Num(); ++I)
-            if (!Herd[I].Beast.IsValid() && !PlaceFixture(I, PackTarget.Get())) return;
-        if (bFieldTargets)
-        {
-            for (auto& Walker : Herd)
-                FieldHunt.Prune(Walker.Encounter, Walker.Beast.Get(), Now);
-            return;
-        }
-        Players.RemoveAll([&](const AGHPlanetCharacter* Player) { return Player != PackTarget.Get(); });
+            if (!Herd[I].Beast.IsValid() && !PlaceFixture(I, FieldTarget.Get())) return;
+        for (auto& Walker : Herd)
+            FieldHunt.Prune(Walker.Encounter, Walker.Beast.Get(), Now);
+        return;
     }
 #endif
     if (Herd.IsEmpty())
@@ -526,7 +503,6 @@ void UGHWildlife::Advance()
         }
     }
     const int32 FirstWaiting = BeginRouteBudget();
-    if (Pack.IsActive()) CoordinatePack(Now);
     TConstArrayView<AGHPlanetCharacter*> Candidates = Players;
     for (int32 I = 0; I < Herd.Num(); ++I)
     {

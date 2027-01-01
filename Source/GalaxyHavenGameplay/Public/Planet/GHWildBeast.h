@@ -80,11 +80,9 @@ public:
 
 private:
     friend class FGHWildFightTest;
-    friend class FGHCombatGuardTest;
     friend class FGHWildPopulationTest;
     friend class FGHWildTacticTest;
     friend class FGHSurfacePathTest;
-    friend class FGHPackCoordinatorTest;
     friend class FGHArcheryTest;
     virtual void BeginPlay() override;
     virtual void RecordHit(const FGHCombatSource& Source, int32 Applied, bool bRanged) override;

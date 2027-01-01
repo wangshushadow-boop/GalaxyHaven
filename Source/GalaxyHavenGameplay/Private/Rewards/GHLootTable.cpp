@@ -34,7 +34,7 @@ void FGHLootTable::CaptureValues(const UWorld* World)
         const int32 Fields[] = {ItemId, Entry.Amount, int32(Weights[I])};
         TableHash = FCrc::MemCrc32(Fields, sizeof(Fields), TableHash);
     }
-    Version = FMath::Max(1, int32(TableHash & MAX_int32));
+    Version = GH::Data::CatalogVersion(TableHash);
 }
 
 namespace GH::Rewards
@@ -174,6 +174,6 @@ bool FGHLootCatalog::CaptureValues(const UWorld* World)
         Hash = FCrc::MemCrc32(&Table.Version, sizeof(Table.Version), Hash);
     }
     const int32 Previous = Version;
-    Version = FMath::Max(1, int32(Hash & MAX_int32));
+    Version = GH::Data::CatalogVersion(Hash);
     return Version != Previous;
 }

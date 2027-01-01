@@ -1,7 +1,6 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "AI/GHPackCoordinator.h"
 #include "AI/GHSurfaceMovement.h"
 #include "AI/GHWildDistribution.h"
 #include "AI/GHWildNavigation.h"
@@ -40,7 +39,6 @@ private:
     friend class FGHWildTacticTest;
     friend class FGHSurfacePathTest;
     friend class FGHFieldHuntTest;
-    friend class FGHPackHuntTest;
     friend class FGHDebugWorldTest;
     static constexpr int32 MaxRouteNodes = GH::AI::FPathQuery::MaxNodes;
     static constexpr double StepSeconds = .1;
@@ -60,8 +58,6 @@ private:
         TOptional<FRest> Rest;
         TWeakObjectPtr<AGHWildBeast> Beast;
         FGHFieldHunt::FEncounter Encounter;
-        bool bInPack = false;
-        TOptional<GH::AI::FAttackPermit> Permit;
         FVector Home = FVector::ZeroVector;
         double RetryAt = 0.;
         double FallSpeed = 0.;
@@ -104,7 +100,6 @@ private:
     FWalker* FindWalker(const AGHWildBeast& Beast);
     void OnDirectHit(AGHWildBeast& Beast, const FGHCombatSource& Player);
     void OnDefeated(AGHWildBeast& Beast, const FGHCombatSource& Killer, double DefeatTime);
-    void CoordinatePack(double Now);
     void OnWindupEnded(AGHWildBeast& Beast);
     enum class ESpawnSite : uint8 { Natural, Fixture, Target };
     enum class EHomeStatus : uint8 { Valid, Rebind, Occupied, Exhausted, Invalid, Pending };
@@ -195,10 +190,6 @@ private:
     uint32 PlacementRound = 0;
     TArray<FWalker> Herd;
     FGHFieldHunt FieldHunt;
-    GH::AI::FPackCoordinator Pack;
-    double NextAssignment = 0.;
-    int32 PackTerrainRevision = 0;
-    int32 PackBuildingRevision = 0;
     uint64 SlotQueryId = 0;
     int32 RemainingRouteNodes = MaxRouteNodes;
     double Radius = 0.;
@@ -223,7 +214,7 @@ private:
     bool bFightTest = false;
     bool bArcheryTest = false;
     bool bFieldTargets = false;
-    TWeakObjectPtr<AGHPlanetCharacter> PackTarget;
+    TWeakObjectPtr<AGHPlanetCharacter> FieldTarget;
     int32 Warmup = 0;
 #else
     static constexpr GH::AI::FWildCostStep* Cost = nullptr;

@@ -16,4 +16,24 @@ namespace GH::Data
         return Count <= Limit ? FString() :
             FString::Printf(TEXT("%s 有 %d 条，超过上限 %d"), Name, Count, Limit);
     }
+
+    inline int32 CatalogVersion(uint32 Hash)
+    {
+        return FMath::Max(1, int32(Hash & MAX_int32));
+    }
+
+    inline bool EnabledFlag(const FString& Text)
+    {
+        return Text == TEXT("On") || Text == TEXT("Off");
+    }
+
+    inline bool ValidLabel(const FString& Label)
+    {
+        return !Label.TrimStartAndEnd().IsEmpty() && Label.Len() <= 32;
+    }
+
+    inline FString RowError(const TCHAR* Table, int32 Id, const TCHAR* Field)
+    {
+        return FString::Printf(TEXT("%s Id=%d 字段 %s 无效"), Table, Id, Field);
+    }
 }
