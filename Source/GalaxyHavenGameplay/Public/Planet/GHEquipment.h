@@ -76,7 +76,7 @@ public:
     bool EquipMelee(GH::Pack::EEntry Entry);
     void ReleaseEquipment();
     void LoseControl();
-    void ResetLife();
+    void ResetUse();
     bool CanEquip(EGHHeldItem Item) const;
     bool CanChangeWearables() const;
 
@@ -99,7 +99,7 @@ public:
     FEquipped Equipped;
     FSimpleDelegate UseStopped;
 
-    // 仅同步外观。搬运表示建造预览，不占用物品，不参与服务端判定。
+    // 建造预览占用双手，专服据此限制射击和起飞，不占用物品。
     void PreviewCarry(bool bEnable);
     bool IsCarrying() const { return Pose().bCarrying; }
     void ShowGesture(EGHWorkGesture Gesture, FVector Target = FVector::ZeroVector);

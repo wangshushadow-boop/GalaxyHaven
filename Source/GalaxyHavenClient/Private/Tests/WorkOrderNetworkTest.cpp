@@ -10,6 +10,7 @@
 #include "Inventory/GHInventoryComponent.h"
 #include "Inventory/GHMaterials.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/ScopeExit.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Tests/AutomationCommon.h"
 #include "UI/Journey/GHCampWidgets.h"
@@ -135,11 +136,43 @@ bool FGHWorkOrderNetworkTest::RunTest(const FString&)
                 TestTrue(TEXT("迟到回执保留业务序号但不恢复提示"), Reply.Id == Failure.Id &&
                     !Session->Feedback() && GH::Camp::ReplyText(*Session).EqualTo(Idle));
             }
-            // 同一角色原地换绑。派工和按压可能同时在途，在新输入期到达时一起作废。
+            // 控制和业务回执走不同通道。先到的回执与晚到的同号重放都属于原会话。
             TGuardValue<int32> RestoreDiscard(Session->DiscardThrough, 0);
-            const auto PreviousReply = Reply.Id;
+            const auto Initial = Local->ControlEpoch;
+            if (!TestTrue(TEXT("控制快照关联原会话"), Initial.Id && Initial.Binding)) return true;
+            ON_SCOPE_EXIT
+            {
+                Local->ControlEpoch = Initial;
+                Local->SyncClientBinding();
+            };
+            Local->AdvanceControl();
+            Local->OnRep_ControlEpoch(Initial);
+            TestTrue(TEXT("换控保留业务版本，隐藏旧提示"), Session->LastInSession() == &Reply &&
+                Reply.Id == Failure.Id && !Session->Feedback());
+            Failure.bReplay = true;
+            Session->ClientReceipt_Implementation(Failure);
+            TestTrue(TEXT("同号重放仍有效"), Reply.bReplay && !Session->Feedback());
+
             Sent.Action = EGHAction::StartRecipe;
+            Sent.Motion.Capture(*Local);
+            FGHReceipt Completed;
+            Completed.Action = Sent.Action;
+            Completed.Result = EGHResult::Success;
+            Completed.Id = ++Sent.Id;
+            Completed.Revision = J.Revision;
+            const auto Repossessed = Local->ControlEpoch;
+            Local->AdvanceControl();
+            Local->OnRep_ControlEpoch(Repossessed);
+            Session->ClientReceipt_Implementation(Completed);
+            TestTrue(TEXT("重控后才送达的成功工单只更新原会话记录"), !Session->AwaitingReceipt() &&
+                !Session->Feedback() && Session->LastInSession() == &Reply && Reply.Id == Completed.Id &&
+                Reply.Result == EGHResult::Success && Reply.Revision == J.Revision);
+
+            // 同一角色原地换绑。派工和按压可能同时在途，在新会话到达时一起作废。
+            const auto PreviousReply = Reply.Id;
+            Sent.Motion.Capture(*Local);
             Failure.Action = Sent.Action;
+            Failure.bReplay = false;
             Failure.Id = ++Sent.Id;
             TestTrue(TEXT("派工等待到站"), Session->AwaitingReceipt());
             auto& Moves = Local->Actions();
@@ -149,8 +182,9 @@ bool FGHWorkOrderNetworkTest::RunTest(const FString&)
             Moves.RefreshTickEnabled();
             if (!TestTrue(TEXT("本地等待按压确认，闪避在缓存中"), Moves.IsPredicting() &&
                 Moves.IsComponentTickEnabled())) return true;
-            const uint32 Previous = Local->ControlEpoch;
-            TGuardValue<uint32> RestoreEpoch(Local->ControlEpoch, Previous + 1);
+            const auto Previous = Local->ControlEpoch;
+            Local->AdvanceControl();
+            ++Local->ControlEpoch.Binding;
             Local->OnRep_ControlEpoch(Previous);
             TestTrue(TEXT("换绑解除等待、丢弃预测和缓存，保留旧业务记录"), !Session->AwaitingReceipt() &&
                 !Session->Feedback() && !Session->LastInSession() && Reply.Id == PreviousReply &&
@@ -158,6 +192,10 @@ bool FGHWorkOrderNetworkTest::RunTest(const FString&)
                 Moves.Buffered.Move == EGHMotion::Idle && !Moves.IsComponentTickEnabled());
             Sent.Motion.Capture(*Local);
             ++Sent.Id;
+            Local->SyncClientBinding();
+            Completed.bReplay = true;
+            Session->ClientReceipt_Implementation(Completed);
+            TestTrue(TEXT("原会话同号重放不复活"), !Reply.bReplay && !Session->LastInSession());
             Session->ClientReceipt_Implementation(Failure);
             TestTrue(TEXT("旧工单回执不影响同一角色新请求"), Session->AwaitingReceipt() && Reply.Id == PreviousReply);
             Failure.Id = Sent.Id;

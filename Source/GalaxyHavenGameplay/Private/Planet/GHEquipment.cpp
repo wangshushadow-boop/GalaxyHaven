@@ -79,7 +79,7 @@ void UGHEquipmentComponent::EquipEntry(GH::Pack::EEntry Entry)
     const FGHActionEpoch Epoch(Pawn);
     if (!CanEquip(HandItem(Entry)) || !SetHeldEntry(Entry) || !Epoch.Matches(Pawn)) return;
     Pawn.ShowToolFeedback(true, FText::GetEmpty(), 0.);
-    // 零号只用于复活纠正，换装序号回绕也不能占用。
+    // 零号保留给手持同步，换装序号回绕也不能占用。
     if (!++EquipRequest) ++EquipRequest;
     ServerEquip(Epoch, uint8(Entry), Version, EquipRequest);
 }
@@ -149,13 +149,13 @@ void UGHEquipmentComponent::LoseControl()
     OnRep_State(Previous);
 }
 
-void UGHEquipmentComponent::ResetLife()
+void UGHEquipmentComponent::ResetUse()
 {
     auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
     Pose().bCarrying = false;
-    if (Pawn.HasAuthority()) return;
     StopUse();
-    // 倒地时换装可能还在途中。新生命到达后对齐专服手持物，后续预测优先于这次纠正。
+    if (Pawn.HasAuthority()) return;
+    // 换绑或复活时，按新代次对齐专服手持物。后续预测优先于这次纠正。
     EquipRequest = 0;
     if (Pawn.CanSendInput()) ServerSyncHands(FGHActionEpoch(Pawn));
 }

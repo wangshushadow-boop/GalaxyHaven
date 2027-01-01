@@ -7,12 +7,14 @@
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "Galaxy/GHInventoryGameMode.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Inventory/GHItemCatalog.h"
 #include "Journey/GHJourneyService.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/ScopeExit.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHWildBeast.h"
 #include "Tests/GHPlanetTestStage.h"
@@ -83,12 +85,18 @@ bool FGHArcheryTest::RunTest(const FString&)
             return Ranged.BowRequest() == Id;
         };
         // 旧控制期有未发射的箭和已用过的枪械编号。新操作者从 1 起号，旧松弦、回执和换弹定时器均须失效。
-        auto* Other = World->SpawnActor<APlayerController>();
-        Run->Temporary.Add(Other);
+        auto* Other = World->SpawnActor<AGHInventoryPlayerController>();
+        if (!TestNotNull(TEXT("临时控制器"), Other)) return false;
+        auto* OtherSession = Other->FindComponentByClass<UGHPlayerSession>();
+        auto* OtherBag = Other->FindComponentByClass<UGHInventoryComponent>();
+        FGHSessionSnapshot Role;
+        ON_SCOPE_EXIT
+        {
+            if (OtherSession) OtherSession->ReleasePlayer(Role);
+            Other->Destroy();
+        };
         const auto* Rifle = GH::Pack::FindItem(TEXT("Rifle"));
-        if (!TestTrue(TEXT("准备换控角色与步枪"), Other && Rifle)) return false;
-        auto* OtherBag = NewObject<UGHInventoryComponent>(Other);
-        OtherBag->RegisterComponent();
+        if (!TestTrue(TEXT("准备换控角色与步枪"), OtherSession && OtherBag && Rifle)) return false;
         FGHPlayerInventory Saved{Bag->GetSnapshot(), Bag->Ammunition(), {}};
         auto& OtherLayout = Saved.Snapshot.Layout;
         if (!OtherLayout.Has(Rifle->Entry))
@@ -99,6 +107,7 @@ bool FGHArcheryTest::RunTest(const FString&)
         }
         for (auto& Spent : Saved.Ammo.Spent) Spent = 1;
         OtherBag->RestorePlayer(MoveTemp(Saved));
+        OtherSession->RestorePlayer({});
         auto& Hands = Pawn->Hands();
         const FGHActionEpoch Previous(*Pawn);
         const uint8 Gun = uint8(Rifle->Entry);
@@ -122,13 +131,39 @@ bool FGHArcheryTest::RunTest(const FString&)
             Hands.SetHeldEntry(GH::Pack::EEntry::Bow) && Ranged.DrawBlock(Aim) == EGHBowBlock::Cooldown)) return false;
         Other->Possess(Pawn);
         Pawn->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
-        const FGHActionEpoch Current(*Pawn);
+        const FGHActionEpoch Taken(*Pawn);
         Hands.ServerCarry_Implementation(Previous, true);
         Ranged.ServerBeginBow_Implementation(Previous, 10, Seat.SeatRevision(), Aim);
-        if (!TestTrue(TEXT("接管清空旧姿态，首个弓箭编号可用"), Current != Previous &&
-            Recovery.Epoch == Current && !Recovery.BowUntil && !Recovery.GunUntil && !Ranged.NextShot && !Ranged.NextFire &&
+        if (!TestTrue(TEXT("接管清空旧姿态，首个弓箭编号可用"), Taken != Previous &&
+            Recovery.Epoch == Taken && !Recovery.BowUntil && !Recovery.GunUntil && !Ranged.NextShot && !Ranged.NextFire &&
             !Hands.IsCarrying() && Hands.HeldItem() == EGHHeldItem::Empty && !Ranged.PendingBowTarget &&
-            Hands.SetHeldEntry(GH::Pack::EEntry::Bow) && Begin(1))) return false;
+            Hands.HasArmor() && Ranged.Bow.bHasArrow && Hands.SetHeldEntry(GH::Pack::EEntry::Bow) && Begin(1) &&
+            Hands.SetHeldEntry(GH::Pack::EEntry::Sword))) return false;
+
+        // 同一控制器与角色直接恢复快照，不重新 Possess，也不手工补绑装备。
+        OtherSession->ReleasePlayer(Role);
+        OtherBag->ReleasePlayer(Saved);
+        for (auto& Slot : Saved.Snapshot.Layout.Slots)
+            if (Slot.Item() == GH::Pack::EEntry::Sword || Slot.Item() == GH::Pack::EEntry::Armor) Slot = {};
+        Saved.Ammo.Arrows = 0;
+        OtherBag->RestorePlayer(MoveTemp(Saved));
+        OtherSession->RestorePlayer(MoveTemp(Role));
+        if (!TestTrue(TEXT("失去长剑后空手，穿戴和箭量匹配新快照"),
+            !Taken.Matches(*Pawn) && Hands.HeldItem() == EGHHeldItem::Empty && !Hands.HasArmor() &&
+            !Ranged.Bow.bHasArrow && Hands.SetHeldEntry(GH::Pack::EEntry::Bow))) return false;
+        const FGHActionEpoch Carry(*Pawn);
+        Hands.ServerCarry_Implementation(Carry, true);
+        if (!TestTrue(TEXT("建造搬运时不能拉弓"), Hands.IsCarrying() && Ranged.DrawBlock(Aim) == EGHBowBlock::Busy)) return false;
+        OtherSession->ReleasePlayer(Role);
+        OtherBag->ReleasePlayer(Saved);
+        Saved.Ammo.Arrows = 1;
+        OtherBag->RestorePlayer(MoveTemp(Saved));
+        OtherSession->RestorePlayer(MoveTemp(Role));
+        const FGHActionEpoch Current(*Pawn);
+        Hands.ServerCarry_Implementation(Carry, true);
+        if (!TestTrue(TEXT("换绑保留弓并自动更新箭量，迟到的搬运请求不阻塞拉弓"),
+            Current.Control != Carry.Control && Current.Life == Carry.Life && Recovery.Epoch == Current &&
+            Hands.HeldItem() == EGHHeldItem::Bow && !Hands.IsCarrying() && Ranged.Bow.bHasArrow && Begin(1))) return false;
         Ranged.ServerEndBow_Implementation(Previous, 1, false, FVector::ZeroVector);
         Ranged.ClientRejectBow_Implementation(Previous, 1, EGHBowBlock::Busy);
         Hands.ServerEquip_Implementation(Previous, uint8(GH::Pack::EEntry::Empty), 0, 1);
@@ -147,7 +182,6 @@ bool FGHArcheryTest::RunTest(const FString&)
             Ranged.GunSight().IsNearlyZero() && Ranged.Reloading() && Ammo == OtherBag->Ammunition())) return false;
         PC->Possess(Pawn);
         Pawn->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
-        Other->Destroy();
         if (!TestTrue(TEXT("换回原角色不保留待换弹动作"), !Ranged.Reloading() && !Ranged.GunRequest)) return false;
 
         const int32 Stock = Bag->ArrowCount();

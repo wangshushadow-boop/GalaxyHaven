@@ -22,13 +22,6 @@ namespace
     }
 }
 
-AGHPlanetCharacter* FGHQuestRewards::FindRecipient(const FGHActorAuthority& Source, const UWorld* World)
-{
-    auto* Player = Source.Player();
-    return Player && Player->Health() > 0 && GH::Players::FindOnlineSession(Player, World) == Source.Session.Get() ?
-        Player : nullptr;
-}
-
 void FGHQuestRewards::Defeated(AGHTrainingBeast& Beast, const TArray<FGHActorAuthority>& Players)
 {
     const auto* Game = Beast.GetWorld()->GetGameState<AGHGalaxyGameState>();
@@ -37,7 +30,7 @@ void FGHQuestRewards::Defeated(AGHTrainingBeast& Beast, const TArray<FGHActorAut
     // 状态树或前一监听器可能换控。只给仍持有命中资格的原角色结算。
     for (const auto& Participant : Players)
     {
-        const auto* Player = FindRecipient(Participant, Beast.GetWorld());
+        const auto* Player = GH::Players::FindDefeatRecipient(Participant, Beast.GetWorld());
         if (!Player) continue;
         auto* Session = Participant.Session.Get();
         const auto* Camp = Session->State().Camp.Get();

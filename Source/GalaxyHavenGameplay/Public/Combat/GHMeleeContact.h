@@ -64,6 +64,7 @@ namespace GH::Melee
     FSwordCut SwordCut(bool Heavy, uint8 Combo);
     // 空手按下时选定目标，剑击只在完全挥空时用它定位未命中原因。
     GALAXYHAVENGAMEPLAY_API AActor* SelectTarget(const AGHPlanetCharacter& Pawn, const FGHTargetScope* Scope = nullptr);
+    GALAXYHAVENGAMEPLAY_API void FaceTarget(AGHPlanetCharacter& Pawn, const AActor& Target);
     FVector Facing(const AGHPlanetCharacter& Pawn, const FVector& Up);
     FGHMeleeContact Probe(const FGHMeleeShape& Shape, const FVector& Center, const FVector& Up,
         const FVector& Forward, const FVector& Target, double Radius);

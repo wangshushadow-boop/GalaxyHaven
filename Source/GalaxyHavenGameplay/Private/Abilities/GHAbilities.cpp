@@ -395,7 +395,8 @@ int64 AGHPlanetCharacter::DashCooldownMs(int32 SkillId) const
     return 0;
 }
 
-bool AGHPlanetCharacter::TryDash(const FGHActorAuthority& Source, FGHSkillDefinition Skill, bool* bInsufficientStamina)
+bool AGHPlanetCharacter::TryDash(const FGHActorAuthority& Source, FGHSkillDefinition Skill, bool* bInsufficientStamina,
+    TOptional<FVector> Direction)
 {
     if (bInsufficientStamina) *bInsufficientStamina = false;
     const int32 SkillId = Skill.Id;
@@ -411,14 +412,18 @@ bool AGHPlanetCharacter::TryDash(const FGHActorAuthority& Source, FGHSkillDefini
     if (bInsufficientStamina) *bInsufficientStamina = Eligibility.status == CastStatus::InsufficientResource;
     if (Eligibility.status != CastStatus::Success) return false;
 
+    auto* Move = GetCharacterMovement();
+    const FVector Up = -Move->GetGravityDirection();
+    const FVector Forward = FVector::VectorPlaneProject(Direction.Get(GetActorForwardVector()), Up).GetSafeNormal();
+    if (!Forward.IsNormalized()) return false;
+
     // 补算攻击可能同步换控。先复核，再由 GAS 一次性提交消耗和冷却。
     TGuardValue<FGHDashCast*> Guard(PendingDash, &Attempt);
     if (!Actions().SettleAttack() || !Attempt.Current(*this) ||
         !Abilities->TryActivateAbility(Attempt.Handle, false) || !Attempt.bCommitted || !Attempt.Current(*this)) return false;
 
-    auto* Move = GetCharacterMovement();
-    const FVector Forward = FVector::VectorPlaneProject(GetActorForwardVector(),
-        Move->GetGravityDirection()).GetSafeNormal();
+    // 结清原招后再按选定的方向转身，拒绝施放时不改变朝向。
+    if (Direction) SetActorRotation(FRotationMatrix::MakeFromZX(Up, Forward).ToQuat());
     // 使用角色移动组件的根运动与碰撞校正，不能穿墙或沿世界 Z 轴冲离球面。
     auto Dash = MakeShared<FRootMotionSource_ConstantForce>();
     Dash->InstanceName = GH::Skills::DashRootMotion;

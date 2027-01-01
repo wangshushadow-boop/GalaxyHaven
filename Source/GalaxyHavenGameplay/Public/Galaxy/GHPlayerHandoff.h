@@ -20,6 +20,6 @@ struct GALAXYHAVENGAMEPLAY_API FGHPlayerHandoff
     FText Join(const FString& Ticket);
     bool CanCommit() const;
     bool Leave();
-    void Transfer(const FString& Planet, int32 Port, TOptional<FGHFlightPlan> Plan = {});
+    void Transfer(FString Planet, int32 Port, TOptional<FGHFlightPlan> Plan = {});
     void ReturnToHub();
 };

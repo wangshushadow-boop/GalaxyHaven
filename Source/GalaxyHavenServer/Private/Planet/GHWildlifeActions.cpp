@@ -29,21 +29,21 @@ bool UGHWildlife::AdvanceAttack(FStepContext& Frame)
     const auto& Focus = Frame.Observation.Focus;
     auto* Target = Focus.Current();
     if (!Target || Beast.TargetIntent() != Focus) return true;
-    const int32 Encounter = Beast.Encounter();
+    const uint32 Windup = Beast.WindupId();
     const auto StillAttacking = [&]
     {
-        return IsValid(&Beast) && Beast.Encounter() == Encounter && Beast.Phase() == Phase::Windup &&
+        return IsValid(&Beast) && Beast.WindupId() == Windup && Beast.Phase() == Phase::Windup &&
             Beast.TargetIntent() == Focus && Focus.Current() == Target;
     };
-    bool bVisible;
+    EGHMissReason Miss;
     {
         FWildCostTimer Sense(Cost, &FWildCostStep::Sense);
-        bVisible = Beast.HasSight(*Target, Frame.LoseRange, Frame.Sight);
+        Miss = Beast.CheckBite(*Target, Frame.Sight);
     }
     if (!StillAttacking()) return true;
-    if (FVector::DistSquared(Frame.Here, Target->GetActorLocation()) > FMath::Square(Beast.AttackRange))
+    if (Miss == EGHMissReason::Range)
         TraceEvent(Beast, TEXT("Bite"), TEXT("OutOfRange"), TEXT("Miss"));
-    else if (!bVisible)
+    else if (Miss != EGHMissReason::None)
         TraceEvent(Beast, TEXT("Bite"), TEXT("Occluded"), TEXT("Miss"));
     else
     {

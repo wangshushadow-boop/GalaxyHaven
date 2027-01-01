@@ -161,7 +161,7 @@ public:
     const FGHCounterReport& LastCounter() const { return Counter; }
     bool StartTraining(EGHMotion Move, AActor& Actor);
     bool TryAIStrike(AActor& Target);
-    void SetSwordGuard(bool bRaised, int32 ExpectedLife, AActor* Threat = nullptr);
+    void SetSwordGuard(bool bRaised, int32 ExpectedLife, AGHWildBeast* Threat = nullptr);
     bool InterruptForEvade();
     int64 HeldMs() const;
     bool Press(int32 Id, AActor* Target);
@@ -201,8 +201,8 @@ private:
     struct FGuardRequest
     {
         FGHActorAuthority Source;
-        TWeakObjectPtr<AActor> Threat;
-        int32 Encounter = 0;
+        TWeakObjectPtr<AGHWildBeast> Threat;
+        uint32 Windup = 0;
     };
     FGuardRequest QueuedGuard;
     void RaiseSwordGuard(const FGuardRequest& Request);

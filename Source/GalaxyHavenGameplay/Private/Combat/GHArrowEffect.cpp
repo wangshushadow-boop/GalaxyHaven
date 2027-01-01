@@ -33,7 +33,7 @@ AGHPlanetCharacter* FGHArrowSource::Get() const
 
 void AGHPlanetCharacter::EndArrowEffects()
 {
-    // 仅在倒地或失控前查找一次。状态仍由受击目标持有，不在射手侧维护第二份列表。
+    // 倒地、失控或会话交接前统一结清。状态仍由受击目标持有，不在射手侧维护第二份列表。
     auto* World = GetWorld();
     if (!HasAuthority() || !Health() || !IsPlayerControlled() || !World || World->bIsTearingDown) return;
     const FGHArrowSource Ending(*this);

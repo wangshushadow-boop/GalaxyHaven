@@ -20,6 +20,7 @@ public:
     virtual void BeginPlay() override;
     virtual void ReceivedPlayer() override;
     void ResetClientRequests();
+    virtual void OnNetCleanup(UNetConnection* Connection) override;
     virtual void Destroyed() override;
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
     int32 AuthenticatedSlot() const { return Handoff.SlotId; }

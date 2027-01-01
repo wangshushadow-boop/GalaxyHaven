@@ -298,7 +298,7 @@ void AGHPlanetCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
 bool AGHPlanetCharacter::MatchesControl(uint32 Control) const
 {
     const auto* OwnerController = GetController();
-    return Control && Control == ControlEpoch && !IsActorBeingDestroyed() && IsValid(OwnerController) &&
+    return Control && Control == ControlId() && !IsActorBeingDestroyed() && IsValid(OwnerController) &&
         !OwnerController->IsActorBeingDestroyed() && OwnerController->GetPawn() == this &&
         (HasAuthority() || IsLocallyControlled());
 }
@@ -316,16 +316,29 @@ void AGHPlanetCharacter::PossessedBy(AController* NewController)
     ResetInput(bSameOwner);
     Hands().ReleaseEquipment();
     Abilities->InitAbilityActorInfo(this, this);
+    RestoreLoadout(*NewController);
+}
+
+void AGHPlanetCharacter::RestoreLoadout(AController& ControllerOwner)
+{
+    ControlEpoch.Binding = 0;
     TConstArrayView<int32> Learned;
-    if (auto* PC = Cast<APlayerController>(NewController))
+    if (auto* PC = Cast<APlayerController>(&ControllerOwner))
     {
-        if (auto* Bag = PC->FindComponentByClass<UGHInventoryComponent>()) Bag->BindEquipment(*this);
-        const auto* Session = PC->FindComponentByClass<UGHPlayerSession>();
-        if (Session && Session->IsBound()) Learned = Session->State().Skills.Learned;
+        auto* Bag = PC->FindComponentByClass<UGHInventoryComponent>();
+        const auto Entry = GH::Pack::EEntry(Hands().HeldEntry());
+        if (Entry != GH::Pack::EEntry::Empty && (!Bag || !Bag->GetSnapshot().Layout.Has(Entry)))
+            Hands().ReleaseEquipment();
+        if (Bag) Bag->BindEquipment(*this);
+        if (const auto* Session = PC->FindComponentByClass<UGHPlayerSession>(); Session && Session->IsBound())
+        {
+            ControlEpoch.Binding = Session->BindingId();
+            Learned = Session->State().Skills.Learned;
+        }
     }
     if (!RestoreSkills(Learned))
         UE_LOG(LogTemp, Error, TEXT("技能簿恢复失败，已撤销本角色的学习能力 owner=%s pawn=%s"),
-            *NewController->GetName(), *GetName());
+            *ControllerOwner.GetName(), *GetName());
 }
 
 void AGHPlanetCharacter::ResetTraversal()
@@ -352,7 +365,7 @@ void AGHPlanetCharacter::ResetLife()
 {
     Traversal = {};
     ResetInput(true);
-    Hands().ResetLife();
+    Hands().ResetUse();
 }
 
 void AGHPlanetCharacter::ResetTools(bool bSameOwner)
@@ -370,21 +383,34 @@ void AGHPlanetCharacter::RebindPlayer()
     AdvanceControl();
     if (ShipPhase == EGHShipPhase::Flying) SetShipPhase(EGHShipPhase::Landing);
     Actions().Clear();
+    WinchTool().Release(TEXT("rebound"));
     ResetInput(true);
+    Hands().ResetUse();
+    RestoreLoadout(*GetController());
     ForceNetUpdate();
 }
 
-// 输入期和缓存一同切换，避免独立的控制器通知晚到，误删新请求。
-void AGHPlanetCharacter::OnRep_ControlEpoch(uint32 Previous)
+void AGHPlanetCharacter::SyncClientBinding()
+{
+    const auto* PC = Cast<APlayerController>(GetController());
+    if (!PC || PC->GetPawn() != this || !ControlEpoch.Binding) return;
+    if (auto* Session = PC->FindComponentByClass<UGHPlayerSession>())
+        Session->ObserveBinding(ControlEpoch.Binding);
+}
+
+void AGHPlanetCharacter::PawnClientRestart()
+{
+    Super::PawnClientRestart();
+    SyncClientBinding();
+}
+
+void AGHPlanetCharacter::OnRep_ControlEpoch(const FGHControlState& Previous)
 {
     Actions().ResetPrediction();
     ResetInput(false);
-    if (auto* PC = Cast<APlayerController>(GetController()); PC && PC->GetPawn() == this)
-    {
-        if (auto* Session = PC->FindComponentByClass<UGHPlayerSession>()) Session->OnRebound.ExecuteIfBound();
-    }
+    SyncClientBinding();
     Hands().ReleaseEquipment();
-    if (Previous) Hands().ResetLife();
+    if (Previous.Id) Hands().ResetUse();
 }
 
 void AGHPlanetCharacter::OnRep_Controller()
@@ -392,9 +418,9 @@ void AGHPlanetCharacter::OnRep_Controller()
     Super::OnRep_Controller();
     if (!IsLocallyControlled())
     {
-        if (ControlEpoch && GetLocalRole() == ROLE_SimulatedProxy)
+        if (ControlId() && GetLocalRole() == ROLE_SimulatedProxy)
         {
-            ControlEpoch = 0;
+            ControlEpoch = {};
             Ranged().LoseControl();
             Hands().LoseControl();
             ResetTools(false);

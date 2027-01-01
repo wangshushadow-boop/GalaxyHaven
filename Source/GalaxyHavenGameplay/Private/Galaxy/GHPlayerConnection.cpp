@@ -95,20 +95,24 @@ FText FGHPlayerHandoff::Join(const FString& Ticket)
 }
 
 // 返航和重登同样占用航班，避免客户端更换连接时原星被提前回收。
-void FGHPlayerHandoff::Transfer(const FString& Planet, int32 Port, TOptional<FGHFlightPlan> Plan)
+void FGHPlayerHandoff::Transfer(FString Planet, int32 Port, TOptional<FGHFlightPlan> Plan)
 {
+    const int32 Id = SlotId;
     auto* Host = FGHGalaxyHost::For(*PC.GetWorld());
-    auto* Slot = Host ? Host->Players.Find(SlotId) : nullptr;
+    const auto* Slot = Host ? Host->Players.Find(Id) : nullptr;
     if (!PC.GetWorld()->GetAuthGameMode<AGHInventoryGameMode>() || !Port ||
-        (SlotId != INDEX_NONE && (!Slot || Slot->Online.Get() != &PC)) || !Leave())
+        (Id != INDEX_NONE && (!Slot || Slot->Online.Get() != &PC)) || !Leave())
         return PC.RejectLanding(INVTEXT("角色交接失败，请重新登录。"));
 
     FString URL = FString::Printf(TEXT("127.0.0.1:%d"), Port);
     // 未通过家园准入的连接只发回公开入口，不发票也不改动其他在线角色。
-    if (Slot)
+    if (Id != INDEX_NONE)
     {
-        Slot->Flight = {FGuid::NewGuid(), Planet, FPlatformTime::Seconds() + GH::Transit::TransferSeconds, MoveTemp(Plan)};
-        URL += TEXT("?GHFlight=") + Slot->Flight.Id.ToString(EGuidFormats::Digits);
+        // 离场结算可能触发其他玩家登录，不能沿用回调前的槽指针。
+        auto* Saved = Host->Players.Find(Id);
+        if (!Saved || !Saved->Online.IsExplicitlyNull()) return PC.RejectLanding(INVTEXT("角色交接失败，请重新登录。"));
+        Saved->Flight = {FGuid::NewGuid(), MoveTemp(Planet), FPlatformTime::Seconds() + GH::Transit::TransferSeconds, MoveTemp(Plan)};
+        URL += TEXT("?GHFlight=") + Saved->Flight.Id.ToString(EGuidFormats::Digits);
     }
     auto* OldPawn = PC.GetPawn();
     PC.UnPossess();
@@ -173,6 +177,13 @@ void AGHInventoryPlayerController::Disconnect()
     GetWorldTimerManager().ClearTimer(LoginTimer);
     Handoff.Leave();
     if (auto* Connection = GetNetConnection()) Connection->Close();
+}
+
+void AGHInventoryPlayerController::OnNetCleanup(UNetConnection* Connection)
+{
+    // 连接可能已关闭。先结清原角色，再让引擎销毁控制器和角色。
+    if (HasAuthority() && GetNetConnection() == Connection) Handoff.Leave();
+    Super::OnNetCleanup(Connection);
 }
 
 void AGHInventoryPlayerController::Destroyed()

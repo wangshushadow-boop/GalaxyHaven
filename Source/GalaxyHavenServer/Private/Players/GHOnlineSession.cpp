@@ -4,6 +4,7 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "Galaxy/GHPlayerIdentity.h"
+#include "Galaxy/GHGalaxyHost.h"
 #include "HAL/PlatformMisc.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
@@ -35,7 +36,8 @@ namespace GH::Players
 #endif
     }
 
-    UGHPlayerSession* FindOnlineSession(const AGHPlanetCharacter* Player, const UWorld* World)
+    static UGHPlayerSession* FindSession(const AGHPlanetCharacter* Player, const UWorld* World,
+        const UGHPlayerSession* Ending)
     {
         if (!World || World->GetNetMode() != NM_DedicatedServer || !IsValid(Player) ||
             Player->IsActorBeingDestroyed() || Player->GetWorld() != World) return nullptr;
@@ -44,15 +46,32 @@ namespace GH::Players
             Owner->GetWorld() != World || Owner->GetPawn() != Player) return nullptr;
 
         // 断线和切换控制器期间，旧 Pawn 和组件可能尚未销毁。
-        const auto* Connection = Owner->GetNetConnection();
         const auto* Identity = Player->GetPlayerState();
-        if (!IsValid(Connection) || Connection->GetConnectionState() != USOCK_Open ||
-            Connection->PlayerController.Get() != Owner || !IsValid(Identity) || Identity->IsInactive() ||
-            Owner->GetPlayerState<APlayerState>() != Identity) return nullptr;
-
+        if (!IsValid(Identity) || Identity->IsInactive() || Owner->GetPlayerState<APlayerState>() != Identity) return nullptr;
         auto* Session = Owner->FindComponentByClass<UGHPlayerSession>();
-        return IsValid(Session) && Session->IsBound() && Session->IsRegistered() && Session->GetOwner() == Owner &&
-            Session->GetWorld() == World ? Session : nullptr;
+        if (!IsValid(Session) || !Session->IsBound() || !Session->IsRegistered() || Session->GetOwner() != Owner ||
+            Session->GetWorld() != World) return nullptr;
+
+        const auto* Connection = Owner->GetNetConnection();
+        if (IsValid(Connection) && Connection->GetConnectionState() == USOCK_Open)
+            return Connection->PlayerController.Get() == Owner ? Session : nullptr;
+        if (Session != Ending || !Session->IsReleasing()) return nullptr;
+        const auto* PC = Cast<AGHInventoryPlayerController>(Owner);
+        const auto* Host = PC ? FGHGalaxyHost::For(*World) : nullptr;
+        const auto* Slot = Host ? Host->Players.Find(PC->AuthenticatedSlot()) : nullptr;
+        return Slot && Slot->Online.Get() == PC ? Session : nullptr;
+    }
+
+    UGHPlayerSession* FindOnlineSession(const AGHPlanetCharacter* Player, const UWorld* World)
+    {
+        return FindSession(Player, World, nullptr);
+    }
+
+    AGHPlanetCharacter* FindDefeatRecipient(const FGHActorAuthority& Source, const UWorld* World)
+    {
+        auto* Player = Source.Player();
+        const auto* Session = Source.Session.Get();
+        return Player && Player->Health() > 0 && FindSession(Player, World, Session) == Session ? Player : nullptr;
     }
 
     bool IsOnlineSession(const UGHPlayerSession* Session, const UWorld* World)

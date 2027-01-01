@@ -6,6 +6,7 @@
 #include "GHWildBeast.generated.h"
 
 class UGHWildBrain;
+enum class EGHMissReason : uint8;
 
 UENUM()
 enum class EGHWildPhase : uint8 { Roam, Chase, Windup, Recover, Return, Down };
@@ -31,6 +32,9 @@ public:
     EGHWildPhase Phase() const { return CurrentPhase; }
     AGHPlanetCharacter* Target() const { return Focus.Get(); }
     FGHActorIntent TargetIntent() const;
+    uint32 WindupId() const { return BiteSerial; }
+    double BiteTime() const { return PhaseStart + PhaseDuration; }
+    EGHMissReason CheckBite(const AGHPlanetCharacter& Fighter, GH::Combat::FSightStats* Stats = nullptr) const;
     bool FocusedOn(const AGHPlanetCharacter& Fighter) const { return Target() == &Fighter && FocusEpoch.Matches(Fighter); }
     virtual bool CanReach(const AGHPlanetCharacter& Character) const override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
@@ -83,6 +87,7 @@ private:
     TOptional<FVector> LastKnown;
     double PhaseStart = 0.;
     double PhaseDuration = 0.;
+    uint32 BiteSerial = 0;
     double AttackRange = 0.;
     int32 AttackPower = 0;
     bool bResolvingBite = false;

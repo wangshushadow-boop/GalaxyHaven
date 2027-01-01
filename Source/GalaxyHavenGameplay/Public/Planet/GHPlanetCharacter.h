@@ -42,6 +42,15 @@ struct FGHTraversalState
     }
 };
 
+// 同步到拥有者的控制快照。换控更新操作者，原地换绑还会更新会话。
+USTRUCT()
+struct FGHControlState
+{
+    GENERATED_BODY()
+    UPROPERTY() uint32 Id = 0;
+    UPROPERTY() uint32 Binding = 0;
+};
+
 class AGHGroundItem;
 class UGHVitals;
 class UGHPlanetInstance;
@@ -58,11 +67,12 @@ public:
     virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
     virtual void PossessedBy(AController* NewController) override;
     virtual void OnRep_Controller() override;
+    virtual void PawnClientRestart() override;
     // 每次接管建立新控制期，复活仅改变生命代次。零表示尚未收到控制权。
-    uint32 ControlId() const { return ControlEpoch; }
+    uint32 ControlId() const { return ControlEpoch.Id; }
     void RebindPlayer();
     bool MatchesControl(uint32 Control) const;
-    bool CanSendInput() const { return GetNetMode() == NM_Client && MatchesControl(ControlEpoch); }
+    bool CanSendInput() const { return GetNetMode() == NM_Client && MatchesControl(ControlId()); }
     int32 Health() const;
     void DrainHealth(int32 Applied, int32 RateBp);
     EGHDefenseOutcome ReceiveCounterattack(const AActor& Attacker, const FGHCounterInput& Rules);
@@ -76,7 +86,8 @@ public:
     bool HasSkill(int32 SkillId) const;
     bool KnowsDash(int32 SkillId) const;
     int64 DashCooldownMs(int32 SkillId) const;
-    bool TryDash(const FGHActorAuthority& Source, FGHSkillDefinition Skill, bool* bInsufficientStamina = nullptr);
+    bool TryDash(const FGHActorAuthority& Source, FGHSkillDefinition Skill, bool* bInsufficientStamina = nullptr,
+        TOptional<FVector> Direction = {});
     bool PrepareTransfer(const FBox& Area);
     bool HasGroundSupport(float Clearance) const;
     bool CanTakeOff() const;
@@ -121,9 +132,11 @@ public:
     virtual void UnPossessed() override;
 
 private:
-    UPROPERTY(ReplicatedUsing=OnRep_ControlEpoch) uint32 ControlEpoch = 0;
-    UFUNCTION() void OnRep_ControlEpoch(uint32 Previous);
-    void AdvanceControl() { if (!++ControlEpoch) ++ControlEpoch; }
+    UPROPERTY(ReplicatedUsing=OnRep_ControlEpoch) FGHControlState ControlEpoch;
+    UFUNCTION() void OnRep_ControlEpoch(const FGHControlState& Previous);
+    void AdvanceControl() { if (!++ControlEpoch.Id) ++ControlEpoch.Id; }
+    void RestoreLoadout(AController& ControllerOwner);
+    void SyncClientBinding();
     void ResetInput(bool bSameOwner);
     void ResetTools(bool bSameOwner);
     void ResetTraversal();
@@ -138,6 +151,7 @@ private:
     friend class UGHDashAbility;
     FGHDashCast* PendingDash = nullptr;
     friend struct FGHArrowSource;
+    friend class UGHPlayerSession;
     uint32 ArrowSession = 0;
     void EndArrowEffects();
     friend struct FGHDebugCommands;

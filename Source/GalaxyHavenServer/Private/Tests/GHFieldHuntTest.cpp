@@ -90,6 +90,33 @@ namespace
             Session.ReleasePlayer(Consumed);
             Session.RestorePlayer(MoveTemp(Saved));
         };
+        {
+            // 在定时器唤醒前交接。保存回调和离线快照都必须包含最后一跳带来的委托与掉落。
+            if (Camp->SummonBeast(Pawn, 6001) != R::Success) return false;
+            auto& Beast = *Camp->Beast;
+            const auto Point = Beast.GetActorLocation();
+            const FGHArrowSource Source(Pawn);
+            Beast.RangedHit(Pawn, Point, Beast.Health() - 1, Beast.Encounter(), EGHImpactSource::Arrow,
+                (Point - Pawn.GetActorLocation()).GetSafeNormal(), false, {FGHArrowEffect::EKind::Poison, 3, 3000, 1000, 2});
+            const auto Tick = Beast.NextPoisonTime();
+            if (!Test.TestTrue(TEXT("直击留一血，毒跳尚未结算"), Beast.Health() == 1 && Tick.IsSet())) return false;
+            TGuardValue<double> Clock(Pawn.GetWorld()->TimeSeconds, *Tick + .01);
+            FGHSessionSnapshot Offline, Nested;
+            const bool bSaved = Session.ReleasePlayer(Offline, [&]
+            {
+                const auto& Live = Session.State();
+                return !Beast.Health() && Source.Get() == &Pawn && !Session.ReleasePlayer(Nested) &&
+                    Live.Revision == 2 && Live.Quest.Get(5001).Stage == EGHQuest::Ready && Live.Loot.Pending == 1 &&
+                    Session.RewardQueue().CanCollect(Live.Loot);
+            });
+            Offline.Rewards.Refresh(Offline.Journal.Loot);
+            if (!Test.TestTrue(TEXT("离场先结清致命毒跳，只保存一次，旧来源随即失效"),
+                bSaved && !Session.IsBound() && !Source.Get() && !Session.ReleasePlayer(Nested) &&
+                Offline.Journal.Revision == 2 && Offline.Journal.Quest.Get(5001).Stage == EGHQuest::Ready &&
+                Offline.Journal.Loot.Pending == 1 && Offline.Journal.Loot.TableId == 7001)) return false;
+            Beast.Destroy();
+            Session.RestorePlayer(FGHSessionSnapshot(PeerTraining));
+        }
         const auto Kill = [&]
         {
             if (Camp->SummonBeast(Pawn, 6001) != R::Success) return false;

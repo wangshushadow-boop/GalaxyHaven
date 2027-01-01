@@ -14,9 +14,9 @@ class AGHGuardController final : public AAIController
     GENERATED_BODY()
 public:
     void Decide();
-    bool TryDash(const FGHActorAuthority& Source);
 
 private:
+    bool TryDash(const FGHActorAuthority& Source, const AActor& Threat);
     friend class FGHCombatGuardTest;
     virtual void OnPossess(APawn* InPawn) override;
     UPROPERTY(Config) uint8 MeleeEntry = uint8(GH::Pack::EEntry::Sword);

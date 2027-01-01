@@ -5,6 +5,7 @@
 #include "Galaxy/GHWorldCatalogs.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHWildBeast.h"
+#include "Players/GHOnlineSession.h"
 #include "Rewards/GHQuestRewards.h"
 
 void FGHFieldHunt::Start(const TOptional<FGHFieldHuntRules>& SceneRules)
@@ -19,7 +20,7 @@ void FGHFieldHunt::Start(const TOptional<FGHFieldHuntRules>& SceneRules)
 void FGHFieldHunt::Record(FEncounter& Encounter, const AGHWildBeast& Beast, const FGHActorAuthority& Player) const
 {
     if (!Rules || !Encounter.Generation || Encounter.Generation != Beast.Encounter()) return;
-    if (!FGHQuestRewards::FindRecipient(Player, Beast.GetWorld())) return;
+    if (!GH::Players::FindDefeatRecipient(Player, Beast.GetWorld())) return;
     const auto& Quests = Player.Session->State().Quest;
     const int32 Count = Quests.Entries.Num();
     const int32 Accepted = Quests.MatchingDefeat(EGHQuestKind::FieldHunt, Beast.MonsterId(), Count) ? Count : 0;
@@ -48,7 +49,7 @@ void FGHFieldHunt::Prune(FEncounter& Encounter, const AGHWildBeast* Beast, doubl
     const double CreditTime = DefeatPoint ? Now : FMath::Min(Now, Beast->NextPoisonTime().Get(Now));
     Encounter.Contributions.RemoveAllSwap([&](const FContribution& Hit)
     {
-        const auto* Pawn = FGHQuestRewards::FindRecipient(Hit.Source, Beast->GetWorld());
+        const auto* Pawn = GH::Players::FindDefeatRecipient(Hit.Source, Beast->GetWorld());
         if (!Pawn || (!Hit.Rescue && !Hit.Source.Session->State().Quest.MatchingDefeat(
             EGHQuestKind::FieldHunt, Beast->MonsterId(), Hit.Accepted))) return true;
         // 只在击败时检查距离。有效期内短暂离开后返回仍算贡献。
@@ -77,7 +78,7 @@ void FGHFieldHunt::Defeated(FEncounter& Encounter, const AGHWildBeast& Beast, co
     // 掉落与助攻共用命中时的归属。先合并击杀者自己的任务进度，救援写入后逐人复核。
     const auto Grant = [&](const FGHActorAuthority& Source, FDefeatEligibility Eligibility)
     {
-        const auto* Player = FGHQuestRewards::FindRecipient(Source, Beast.GetWorld());
+        const auto* Player = GH::Players::FindDefeatRecipient(Source, Beast.GetWorld());
         if (!Player) return;
         FGHQuestRewards::GrantDefeat(*Source.Session.Get(), Catalogs.Monsters(), Catalogs.Loot(),
             Event, Player->GetPlayerState()->GetPlayerId(), Eligibility, LootSeed);

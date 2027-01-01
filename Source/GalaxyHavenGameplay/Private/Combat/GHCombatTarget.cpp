@@ -7,6 +7,7 @@
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHWildBeast.h"
+#include <gametools/combat/target.hpp>
 
 void UGHCombatTargets::Initialize(FSubsystemCollectionBase& Collection)
 {
@@ -81,10 +82,24 @@ int32 GH::Combat::Generation(const AActor* Actor)
     return Target ? Target->Encounter() : 0;
 }
 
-bool GH::Combat::IsWindingUpOn(const AActor* Actor, const AGHPlanetCharacter& Pawn)
+AGHWildBeast* GH::Combat::IncomingBite(const AGHPlanetCharacter& Pawn)
 {
-    const auto* Beast = Cast<AGHWildBeast>(Actor);
-    return IsValid(Beast) && Beast->Phase() == EGHWildPhase::Windup && Beast->FocusedOn(Pawn);
+    // 先防最早落下的一击。同刻沿用近战的距离、稳定编号排序。
+    using namespace gametools::combat;
+    AGHWildBeast* Best = nullptr;
+    std::optional<TargetRank> Rank;
+    VisitEligible(Pawn, nullptr, [&](AActor& Actor, IGHCombatTarget& Target)
+    {
+        auto* Beast = Cast<AGHWildBeast>(&Actor);
+        if (!Beast || Beast->Phase() != EGHWildPhase::Windup || !Beast->FocusedOn(Pawn)) return;
+        const TargetRank Next{0, FVector::DistSquared(Pawn.GetActorLocation(), Actor.GetActorLocation()), Target.TargetId()};
+        if (Best && (Beast->BiteTime() > Best->BiteTime() ||
+            (Beast->BiteTime() == Best->BiteTime() && !prefer_target(Next, Rank)))) return;
+        if (Beast->CheckBite(Pawn) != EGHMissReason::None) return;
+        Best = Beast;
+        Rank = Next;
+    });
+    return Best;
 }
 
 IGHCombatTarget* GH::Combat::Eligible(AActor* Actor, const AGHPlanetCharacter& Pawn, const FGHTargetScope* Scope)

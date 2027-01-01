@@ -1,5 +1,6 @@
 #include "Players/GHPlayerSession.h"
 #include "Inventory/GHInventoryComponent.h"
+#include "Planet/GHPlanetCharacter.h"
 #include "Data/GHBusinessDefaults.h"
 #include "Engine/World.h"
 #include "Net/UnrealNetwork.h"
@@ -15,6 +16,15 @@ void UGHPlayerSession::BeginPlay()
 {
     Super::BeginPlay();
     if (!GetOwner()->HasAuthority()) BindInventory();
+}
+
+// 角色和控制器可能先后到达。同一会话的重控不能抹掉已提交的业务回执。
+void UGHPlayerSession::ObserveBinding(uint32 Current)
+{
+    if (GetOwner()->HasAuthority() || !Current || Current == Binding) return;
+    const bool bRebinding = Binding != 0;
+    Binding = Current;
+    if (bRebinding) OnRebound.ExecuteIfBound();
 }
 
 void UGHPlayerSession::RestorePlayer(FGHSessionSnapshot&& Saved)
@@ -74,9 +84,15 @@ void UGHPlayerSession::CollectReward(int32 Taken)
     Journal.LootChanged = ++Journal.Revision;
 }
 
-void UGHPlayerSession::ReleasePlayer(FGHSessionSnapshot& Out)
+bool UGHPlayerSession::ReleasePlayer(FGHSessionSnapshot& Out, TFunctionRef<bool()> Save)
 {
-    if (!bBound) return;
+    if (!bBound || bReleasing) return false;
+    TGuardValue<bool> Releasing(bReleasing, true);
+    // 致命毒跳会同步结算任务和掉落，必须在原会话仍有效时完成。复用换控与倒地的结清顺序。
+    const auto Source = FGHActorAuthority::From(GetOwner());
+    if (auto* Pawn = Source.Player(); Pawn && Source.Session.Get() == this) Pawn->EndArrowEffects();
+    const bool bSaved = Save();
+
     Journal.Wallet.PlayedMs = PlayedMs();
     bBound = false;
     PendingFarmEvents.Reset();
@@ -90,6 +106,7 @@ void UGHPlayerSession::ReleasePlayer(FGHSessionSnapshot& Out)
     Out.Rewards = MoveTemp(Rewards);
     Journal = {};
     Rewards = {};
+    return bSaved;
 }
 
 void UGHPlayerSession::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const

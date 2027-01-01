@@ -5,6 +5,7 @@
 #include "Combat/GHCombatTarget.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Planet/GHPlanetCharacter.h"
+#include "Planet/GHWildBeast.h"
 
 void UGHActions::Publish(const FGHActionFrame& Frame)
 {
@@ -20,7 +21,7 @@ void UGHActions::Publish(const FGHActionFrame& Frame)
     Pawn.ForceNetUpdate();
 }
 
-void UGHActions::SetSwordGuard(bool bRaised, int32 ExpectedLife, AActor* Threat)
+void UGHActions::SetSwordGuard(bool bRaised, int32 ExpectedLife, AGHWildBeast* Threat)
 {
     if (!GetOwner()->HasAuthority() || ExpectedLife != LifeId) return;
     if (!bRaised)
@@ -30,11 +31,18 @@ void UGHActions::SetSwordGuard(bool bRaised, int32 ExpectedLife, AActor* Threat)
         return;
     }
     auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
-    if (Authoritative.bGuardQueued || Pawn.Health() <= 0 || Pawn.HeldItem() != EGHHeldItem::Sword ||
+    if (Pawn.Health() <= 0 || Pawn.HeldItem() != EGHHeldItem::Sword ||
         Pawn.Mount().IsMounted() || Pawn.GetTraversal() != EGHTraversal::None ||
         GH::Planet::Protected(*GetWorld(), Pawn.GetActorLocation())) return;
-    const FGuardRequest Request{FGHActorAuthority(Pawn), Threat, GH::Combat::Generation(Threat)};
-    if (Threat ? !Pawn.IsCombatAI() || !Request.Encounter : !Request.Source.Player()) return;
+    const FGuardRequest Request{FGHActorAuthority(Pawn), Threat, Threat ? Threat->WindupId() : 0};
+    if (Threat ? !Pawn.IsCombatAI() || !Request.Windup : !Request.Source.Player()) return;
+    if (Threat && GH::Actions::SwordGuard(Authoritative)) return GH::Melee::FaceTarget(Pawn, *Threat);
+    if (Authoritative.bGuardQueued)
+    {
+        // 挥剑期间允许改防新威胁，不提前改变剑路，也不重复发布动作。
+        if (Threat) QueuedGuard = Request;
+        return;
+    }
 
     // 挥剑判定结束后仍要等本刀完整收招才能格挡。
     if (Authoritative.bSword && (Authoritative.Motion == EGHMotion::Strike || Authoritative.Motion == EGHMotion::Heavy) &&
@@ -67,12 +75,12 @@ void UGHActions::RaiseSwordGuard(const FGuardRequest& Request)
         GH::Planet::Protected(*GetWorld(), Pawn.GetActorLocation()) ||
         GH::Actions::PendingPress(Authoritative) || !Allows(EGHMotion::Guard)) return;
     // 守卫只响应原野兽的本轮预警。收招前已中止、换目标或离开范围时，不消耗招架窗口。
-    if (Request.Encounter)
+    if (Request.Windup)
     {
         auto* Threat = Request.Threat.Get();
-        const auto* Target = GH::Combat::Eligible(Threat, Pawn);
-        if (!Pawn.IsCombatAI() || !Target || Target->Encounter() != Request.Encounter ||
-            !GH::Combat::IsWindingUpOn(Threat, Pawn) || !Target->CanReach(Pawn)) return;
+        if (!Pawn.IsCombatAI() || !Threat || Threat->WindupId() != Request.Windup ||
+            Threat->CheckBite(Pawn) != EGHMissReason::None) return;
+        GH::Melee::FaceTarget(Pawn, *Threat);
     }
 
     const auto Rules = FGHGuardRules::Read(GetWorld());

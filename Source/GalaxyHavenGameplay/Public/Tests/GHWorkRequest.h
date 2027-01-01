@@ -47,7 +47,6 @@ namespace GH::WorkTests
         {
             Bag->RestorePlayer(MoveTemp(Stock));
             Session->RestorePlayer(MoveTemp(Saved));
-            Bag->BindEquipment(*Pawn);
         }
     };
 }

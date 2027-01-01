@@ -3,6 +3,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Engine/Engine.h"
 #include "Facility/GHFieldStation.h"
+#include "Galaxy/GHInventoryGameMode.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Data/GHOfferCatalog.h"
@@ -33,7 +34,7 @@ bool FGHSkillGrantTest::RunTest(const FString&)
         if (!TestTrue(TEXT("测试表同时提供位移和被动技能"), Catalog.Find(Prospecting) &&
             !Catalog.Find(Prospecting)->Supports(EGHAction::Dash) && Catalog.Find(LightStep))) return false;
 
-        auto* PC = World->SpawnActor<APlayerController>();
+        auto* PC = World->SpawnActor<AGHInventoryPlayerController>();
         auto* Other = World->SpawnActor<APlayerController>();
         auto* Pawn = World->SpawnActor<AGHPlanetCharacter>(Origin, FRotator::ZeroRotator);
         auto* Camp = World->SpawnActor<AGHFieldStation>(Origin + FVector(135, 0, -95), FRotator::ZeroRotator);
@@ -44,8 +45,9 @@ bool FGHSkillGrantTest::RunTest(const FString&)
                 if (IsValid(Actor)) Actor->Destroy();
         };
         if (!TestTrue(TEXT("创建营地和玩家"), PC && Other && Pawn && Camp)) return false;
-        auto* Bag = NewObject<UGHInventoryComponent>(PC);
-        Bag->RegisterComponent();
+        auto* Bag = PC->FindComponentByClass<UGHInventoryComponent>();
+        auto* Session = PC->FindComponentByClass<UGHPlayerSession>();
+        if (!TestTrue(TEXT("控制器包含背包和角色会话"), Bag && Session)) return false;
         Bag->RestorePlayer({});
         const auto BoundTo = [Bag](AGHPlanetCharacter& Actor)
         {
@@ -54,9 +56,8 @@ bool FGHSkillGrantTest::RunTest(const FString&)
                 Bag->ArrowAvailabilityChanged.IsBoundToObject(&Actor.Ranged()) &&
                 Actor.Hands().Worn() == Bag->GetSnapshot().Layout.Worn();
         };
-        auto* Session = NewObject<UGHPlayerSession>(PC);
-        Session->RegisterComponent();
         FGHSessionSnapshot Saved;
+        ON_SCOPE_EXIT { Session->ReleasePlayer(Saved); };
         Saved.Camp = Camp;
         Saved.Journal.Wallet.Balance = 50;
         Session->RestorePlayer(MoveTemp(Saved));
@@ -145,15 +146,33 @@ bool FGHSkillGrantTest::RunTest(const FString&)
         }
         Moves.CancelPress(Prior.Motion.ChargeId);
 
+        // 原地换绑不走 Possess。只替换一项技能，未变的技能不得重新计费或刷新冷却。
+        const FGHActionEpoch PriorBinding(*Pawn);
+        FGHPlayerInventory Stock;
+        Session->ReleasePlayer(Saved);
+        Bag->ReleasePlayer(Stock);
+        Saved.Journal.Skills.Learned.Remove(3003);
+        Saved.Journal.Skills.RecordLearning(LightStep);
+        Bag->RestorePlayer(MoveTemp(Stock));
+        Session->RestorePlayer(MoveTemp(Saved));
+        if (!TestTrue(TEXT("同角色同生命换绑自动恢复装备与技能，旧技能失效，共有技能保留冷却"),
+            !PriorBinding.Matches(*Pawn) && PriorBinding.Life == Moves.Life() && BoundTo(*Pawn) &&
+            !Pawn->HasSkill(3003) && Request(A::Dash, 3003) == R::NotReady &&
+            Pawn->HasSkill(Prospecting) && Pawn->DashCooldownMs(Dash) == Cooldown &&
+            Request(A::Dash, Dash) == R::Cooldown && Pawn->Stamina() == Stamina &&
+            Pawn->KnowsDash(LightStep) && Request(A::Dash, LightStep) == R::Success &&
+            Pawn->DashCooldownMs(LightStep) > 0 && Pawn->Stamina() == Stamina - Catalog.Find(LightStep)->StaminaCost(Journal.Quest) &&
+            Journal.Wallet.Balance == Balance)) return false;
+
         Replacement = World->SpawnActor<AGHPlanetCharacter>(Origin + FVector(0, 150, 0), FRotator::ZeroRotator);
         if (!TestNotNull(TEXT("创建新角色"), Replacement)) return false;
         PC->Possess(Replacement);
         if (!TestTrue(TEXT("换角只恢复技能簿内的能力，不重复扣费"), PC->GetPawn() == Replacement &&
             Replacement->HasSkill(Prospecting) && !Replacement->KnowsDash(Prospecting) &&
             !Replacement->TryDash(FGHActorAuthority(*Replacement), *Catalog.Find(Prospecting)) &&
-            !Replacement->HasSkill(LightStep) &&
+            Replacement->KnowsDash(LightStep) && !Replacement->HasSkill(3003) &&
             Replacement->KnowsDash(GH::Skills::DefaultDash) && Replacement->KnowsDash(3002) &&
-            Replacement->KnowsDash(3003) && Journal.Skills.Learned.Num() == 4 &&
+            Journal.Skills.Learned.Num() == 4 &&
             Journal.Wallet.Balance == Balance && Journal.Revision == Before + 4)) return false;
 
         Bag->UnbindEquipment(*Pawn);
@@ -184,7 +203,7 @@ bool FGHSkillGrantTest::RunTest(const FString&)
         OtherSession->RestorePlayer(MoveTemp(Second));
         Other->Possess(Pawn);
         if (!TestTrue(TEXT("换人后只授予新技能簿，共有技能不继承旧冷却"), Other->GetPawn() == Pawn &&
-            Pawn->KnowsDash(Dash) && !Pawn->DashCooldownMs(Dash) && Pawn->KnowsDash(LightStep) &&
+            Pawn->KnowsDash(Dash) && !Pawn->DashCooldownMs(Dash) && Pawn->KnowsDash(LightStep) && !Pawn->DashCooldownMs(LightStep) &&
             !Pawn->HasSkill(Prospecting) && !Pawn->HasSkill(3002) && !Pawn->HasSkill(3003) &&
             Replacement->HasSkill(Prospecting) && BoundTo(*Replacement) &&
             !UGHInventoryComponent::ForPlayer(*Pawn) && Journal.Wallet.Balance == Balance)) return false;

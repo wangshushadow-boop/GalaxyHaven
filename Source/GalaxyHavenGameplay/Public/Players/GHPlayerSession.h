@@ -64,8 +64,11 @@ public:
     UGHPlayerSession();
     virtual void BeginPlay() override;
     FSimpleDelegate OnRebound;
+    void ObserveBinding(uint32 Current);
     void RestorePlayer(FGHSessionSnapshot&& Saved);
-    void ReleasePlayer(FGHSessionSnapshot& Out);
+    // 结清射手的到期效果后保存，再拆出会话。保存失败仍释放，调用者丢弃未写入的快照。
+    bool ReleasePlayer(FGHSessionSnapshot& Out, TFunctionRef<bool()> Save = [] { return true; });
+    bool IsReleasing() const { return bReleasing; }
     void EnterCamp(AGHFieldStation& Camp);
     bool IsBound() const { return bBound; }
     // 同一组件重新承接角色时，离开前的异步作业和回执不再有效。
@@ -119,4 +122,5 @@ private:
     double JoinedAt = 0.;
     uint32 Binding = 0;
     bool bBound = false;
+    bool bReleasing = false;
 };

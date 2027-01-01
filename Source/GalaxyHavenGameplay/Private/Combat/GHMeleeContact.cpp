@@ -126,6 +126,15 @@ namespace GH::Melee
         return FVector::VectorPlaneProject(Pawn.GetActorForwardVector(), Up).GetSafeNormal();
     }
 
+    void FaceTarget(AGHPlanetCharacter& Pawn, const AActor& Target)
+    {
+        const FVector Here = Pawn.GetActorLocation();
+        const FVector Up = Planet::FrameFor(Pawn.GetWorld()).UpAt(Here);
+        const FVector To = FVector::VectorPlaneProject(Target.GetActorLocation() - Here, Up);
+        if (Up.IsNormalized() && !To.IsNearlyZero())
+            Pawn.SetActorRotation(FRotationMatrix::MakeFromZX(Up, To).ToQuat());
+    }
+
     AActor* SelectTarget(const AGHPlanetCharacter& Pawn, const FGHTargetScope* Scope)
     {
         const FVector Center = Pawn.GetActorLocation();

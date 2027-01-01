@@ -88,6 +88,15 @@ bool AGHWildBeast::CanReach(const AGHPlanetCharacter& Character) const
     return Health() > 0 && HasSight(Character, GH::Debug::Read(GetWorld(), EGHParam::WildPlayerRange));
 }
 
+// 守卫判断威胁、收招举剑和实际扑咬共用本轮预警锁定的距离及当前视线。
+EGHMissReason AGHWildBeast::CheckBite(const AGHPlanetCharacter& Fighter, GH::Combat::FSightStats* Stats) const
+{
+    if (CurrentPhase != EGHWildPhase::Windup || !FocusedOn(Fighter) || Health() <= 0) return EGHMissReason::Invalid;
+    if (FVector::DistSquared(GetActorLocation(), Fighter.GetActorLocation()) > FMath::Square(AttackRange))
+        return EGHMissReason::Range;
+    return HasSight(Fighter, AttackRange, Stats) ? EGHMissReason::None : EGHMissReason::Blocked;
+}
+
 FGHActorIntent AGHWildBeast::TargetIntent() const
 {
     FGHActorIntent Intent;
@@ -128,6 +137,7 @@ void AGHWildBeast::SetPhase(EGHWildPhase Next, AGHPlanetCharacter* NewTarget)
     switch (Next)
     {
     case EGHWildPhase::Windup:
+        if (!++BiteSerial) ++BiteSerial;
         PhaseDuration = GH::Debug::Read(GetWorld(), EGHParam::WildWindup) / 1000.;
         AttackRange = GH::Debug::Read(GetWorld(), EGHParam::WildBite);
         if (const auto* Species = Definition()) AttackPower = Species->Power;

@@ -637,8 +637,15 @@ struct FGHBuildingFireTest
 
         auto* Peer = World.SpawnActor<AGHInventoryPlayerController>();
         if (!Test.TestNotNull(TEXT("第二名射手的控制器"), Peer)) return false;
-        ON_SCOPE_EXIT { Peer->Destroy(); };
+        auto& Session = *Peer->FindComponentByClass<UGHPlayerSession>();
+        ON_SCOPE_EXIT
+        {
+            FGHSessionSnapshot Discard;
+            Session.ReleasePlayer(Discard);
+            Peer->Destroy();
+        };
         Peer->FindComponentByClass<UGHInventoryComponent>()->RestorePlayer({});
+        Session.RestorePlayer({});
         auto* Archer = Scene.Land(*Peer);
         if (!Test.TestNotNull(TEXT("第二名射手降落"), Archer)) return false;
         // 同帧平移整条时间轴，保留真实专服世界和碰撞。每次推进均经过生产的周期结算。
@@ -694,6 +701,20 @@ struct FGHBuildingFireTest
         State.WakeBurns();
         if (!Test.TestTrue(TEXT("到期同刻只补前三跳并解除计时器"),
             State.Revision() == Expiry + 3 && Parts[0].ModuleDamage == 3 && Idle() && Repair())) return false;
+        for (const int64 Elapsed : {1000, 1001})
+        {
+            const FGHArrowSource Previous(*Archer);
+            State.Ignite(Hit, Previous, Fire);
+            if (!Test.TestTrue(TEXT("换绑前点燃木墙"), State.Burns.Num() == 1)) return false;
+            Elapse(Elapsed);
+            FGHSessionSnapshot Saved;
+            Session.ReleasePlayer(Saved);
+            Session.RestorePlayer(MoveTemp(Saved));
+            State.WakeBurns();
+            if (!Test.TestTrue(TEXT("换绑只结算更早的火伤，同刻和后续跳点失效"),
+                !Previous.Get() && Idle() && Parts[0].ModuleDamage == (Elapsed == 1000 ? 0 : 7) &&
+                (Elapsed == 1000 || Repair()))) return false;
+        }
         const FGHArrowSource PeerSource(*Archer);
         State.Ignite(Hit, PeerSource, Fire);
         if (!Test.TestTrue(TEXT("第二名射手单独点燃"), State.Burns.Num() == 1)) return false;

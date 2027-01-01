@@ -17,6 +17,7 @@
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHWildBeast.h"
 #include "Players/GHPlayerSession.h"
+#include "Players/GHOnlineSession.h"
 #include "Action/GHActorIntent.h"
 #include "TimerManager.h"
 
@@ -72,6 +73,7 @@ bool FGHWildFightTest::RunTest(const FString&)
         };
         auto* Floor = Box(Origin - FVector(0,0,100), FVector(3000,3000,10));
         Floor->ComponentTags.Add(TEXT("HomeSurface"));
+        int32 GuardDamage = 0;
         {
             // 同帧只推进守卫动作和野兽模拟。没有候选玩家，野兽只能反击命中它的守卫。
             const auto Lane = Origin + FVector(0,1100,0);
@@ -108,8 +110,10 @@ bool FGHWildFightTest::RunTest(const FString&)
             Step();
             Step();
             const int32 After = Guard->Health();
-            if (!TestTrue(TEXT("扑咬只伤害守卫一次并收招"), Wolf->Phase() == P::Recover &&
-                After == Before - Wolf->CounterInput().Power && After < Before && Player->Health() == 100)) return false;
+            GuardDamage = Before - After;
+            if (!TestTrue(TEXT("扑咬只伤害守卫一次并受护甲减伤"), Wolf->Phase() == P::Recover &&
+                Guard->Hands().HasArmor() && GuardDamage > 0 && GuardDamage < Wolf->CounterInput().Power &&
+                Player->Health() == 100)) return false;
             EndPhase();
             Step();
             Step();
@@ -207,7 +211,9 @@ bool FGHWildFightTest::RunTest(const FString&)
         TestTrue(TEXT("视野内主动索敌"), Beast->Phase() == P::Chase && Beast->Target() == Player);
         for (int32 I = 0; I < 24 && Beast->Phase() == P::Chase; ++I) Tick();
         if (!TestTrue(TEXT("追近后先预警"), Beast->Phase() == P::Windup && Player->Health() == 100)) return false;
+        TestTrue(TEXT("无遮挡时本轮预警可命中"), Beast->CheckBite(*Player) == EGHMissReason::None);
         Wall->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+        TestTrue(TEXT("途中出现遮挡立即取消威胁"), Beast->CheckBite(*Player) == EGHMissReason::Blocked);
         Beast->PhaseStart -= 1.;
         Tick();
         TestTrue(TEXT("预警后挡墙阻止双向伤害并进入收招"), Beast->Phase() == P::Recover && Player->Health() == 100 && Blocked(102) &&
@@ -229,7 +235,8 @@ bool FGHWildFightTest::RunTest(const FString&)
         Tick();
         const auto Hp = Player->Health();
         Tick();
-        TestTrue(TEXT("一次扑咬只扣一次血"), Hp < 100 && Player->Health() == Hp && Beast->Phase() == P::Recover);
+        TestTrue(TEXT("同护甲玩家与守卫受到同等扑咬伤害，不重复扣血"), Player->Hands().HasArmor() &&
+            100 - Hp == GuardDamage && Player->Health() == Hp && Beast->Phase() == P::Recover);
         TestTrue(TEXT("同代次不能换目标松键"), Moves.Press(1, Beast) && !Moves.Release(1, 1, Other) &&
             !Moves.AuthorityFrame().PressId && Other->Health() == Other->HealthLimit());
         TestTrue(TEXT("松键时目标已离开范围"), Moves.Press(2,Beast));
@@ -463,7 +470,8 @@ bool FGHWildFightTest::RunTest(const FString&)
             {
                 ++Defeats;
                 Winner = Killer.Actor;
-                TestTrue(TEXT("无玩家会话的测试角色可击败野兽但不能获得收益"), !Killer.Player());
+                TestTrue(TEXT("本地测试角色可击败野兽但没有在线收益资格"),
+                    !GH::Players::FindDefeatRecipient(Killer, World));
             });
             const FGHArrowEffect Poison{FGHArrowEffect::EKind::Poison, 3, 3000, 1000, 2};
             int32 Shot = 0;
