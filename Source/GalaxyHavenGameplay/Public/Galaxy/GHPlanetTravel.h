@@ -4,6 +4,7 @@
 #include "Action/GHActorIntent.h"
 #include "Galaxy/GHPlayerIdentity.h"
 #include "Galaxy/GHTransit.h"
+#include "Shared/GHResult.h"
 #include "GHPlanetTravel.generated.h"
 
 UCLASS()
@@ -27,7 +28,7 @@ private:
     void ServerPort(const FGHActorIntent& Intent, EGHPortAction Action, const FString& Target, int32 Material, int32 Quantity,
         const FGHAssetVersion& Assets, int64 Deed);
     UFUNCTION(Client, Reliable)
-    void ClientResult(const FGHActorIntent& Intent, const FText& Message);
+    void ClientResult(const FGHActorIntent& Intent, const FText& Message, EGHResult Result = EGHResult::Success);
     UFUNCTION(Client, Reliable)
     void ClientBoarding(const FGHActorIntent& Intent, int32 Seconds);
     bool AtPort(const FGHActorIntent& Intent, bool bRequireGround) const;
@@ -36,6 +37,7 @@ private:
     void ResolvePort(const FGHActorIntent& Intent, EGHPortAction Action, const FString& Target, int32 Material, int32 Quantity,
         FGHAssetVersion Assets, int64 Deed);
     FText Feedback;
+    EGHResult Result = EGHResult::Success;
     double ReadyAt = 0.;
     // 旧控制期的候船不阻塞新请求，延迟回调也只能结束自己的等待。
     FGHActorIntent Pending;

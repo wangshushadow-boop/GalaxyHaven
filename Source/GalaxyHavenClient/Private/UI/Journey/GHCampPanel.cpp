@@ -1,3 +1,4 @@
+#include "UI/GHResultText.h"
 #include "UI/Surface/SGHPlanetView.h"
 #include "UI/Journey/GHCampWidgets.h"
 #include "Journey/GHCampView.h"
@@ -331,7 +332,8 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
                                 SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular",12))
                                 .ColorAndOpacity(Gold).AutoWrapText(true).Text_Lambda([this,Journal,Trade,Coop]{
                                     if (CampPage == ECampPage::Coop && Coop.IsValid())
-                                        return Coop->IsWaiting() ? INVTEXT("正在同步协作进度…") : Coop->Feedback;
+                                        return Coop->IsWaiting() ? INVTEXT("正在同步协作进度…") :
+                                        Coop->Result == EGHResult::Success ? Coop->Feedback : UI::ResultText(Coop->Result);
                                     if (CampPage == ECampPage::Commerce && Trade.IsValid())
                                         return Trade->IsWaiting() ? INVTEXT("正在与服务站同步…") : Trade->Feedback;
                                     return Journal.IsValid() ? ReplyText(*Journal.Get()) : INVTEXT("正在同步营地信息");

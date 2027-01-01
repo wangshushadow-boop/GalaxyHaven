@@ -38,5 +38,4 @@ namespace GH::Interaction
     };
 
     GALAXYHAVENGAMEPLAY_API EGHResult CheckReach(const APawn& Actor, const AActor& Target, FReach Reach);
-    GALAXYHAVENGAMEPLAY_API FText Failure(EVerb Verb, EGHResult Result);
 }

@@ -1,3 +1,4 @@
+#include "UI/GHResultText.h"
 #include "UI/Journey/GHCampWidgets.h"
 #include "Data/GHOfferCatalog.h"
 #include "Production/GHProductionPlans.h"
@@ -136,7 +137,7 @@ namespace GH::Camp
             if (!Preview || !Choice.Journal.IsValid()) return Text;
             const auto Status = Preview->Check(*Choice.Journal.Get(), Choice.Command, Choice.Id);
             if (Status == EGHResult::Success || Status == EGHResult::Invalid) return Text;
-            return FText::Format(INVTEXT("{0}\n{1}"), Text, Interaction::Failure(Interaction::EVerb::StartWork, Status));
+            return FText::Format(INVTEXT("{0}\n{1}"), Text, UI::ResultText(GH::Interaction::EVerb::StartWork, Status));
         });
         return EntryButton(Choice, Text, Tip, [Choice, Preview]{ return Choice.Enabled(Preview.Get()); },
             [Choice, Preview]{ Choice.Submit(Preview.Get()); });

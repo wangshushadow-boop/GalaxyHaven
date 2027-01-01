@@ -1,3 +1,4 @@
+#include "UI/GHResultText.h"
 #include "UI/Journey/GHCampWidgets.h"
 #include "UI/GHUIStyle.h"
 #include "Widgets/Input/SButton.h"
@@ -109,7 +110,7 @@ namespace GH::Camp
             .ToolTipText_Lambda([Journal,Quote]{
                 const auto Result = Journal.IsValid() && !Journal->State().CanAdvance(A::StockCraft)
                     ? EGHResult::JournalLimit : Inventory::InventoryResult(Quote().Status);
-                return Result == EGHResult::Success ? FText::GetEmpty() : FText::FromString(ResultName(Result, A::StockCraft));
+                return Result == EGHResult::Success ? FText::GetEmpty() : UI::ResultText(Result, A::StockCraft);
             })
             .OnClicked_Lambda([Journal,Pick,CanCraft]{
                 if (CanCraft())

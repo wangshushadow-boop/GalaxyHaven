@@ -54,28 +54,4 @@ namespace GH::Interaction
         if (Result == R::NoTarget) return Result;
         return Target.IsValid() && !Target->IsActorBeingDestroyed() ? Result : R::Stale;
     }
-
-    FText Failure(EVerb Verb, EGHResult Result)
-    {
-        switch (Result)
-        {
-        case R::Success: return FText::GetEmpty();
-        case R::NoTarget:
-            if (Verb == EVerb::PickUp) return INVTEXT("附近没有可拾取的物品");
-            if (Verb == EVerb::OpenChest) return INVTEXT("请先建造私人箱子");
-            return INVTEXT("请先连接营地");
-        case R::TooFar: return INVTEXT("请靠近目标并避开遮挡");
-        case R::NotReady: return INVTEXT("目标暂不可用，请稍后再试");
-        case R::Stale: return INVTEXT("状态已更新，请重新确认");
-        case R::Blocked: return INVTEXT("当前无法执行该操作");
-        case R::Already: return Verb == EVerb::OpenChest ? INVTEXT("已有私人箱子") : INVTEXT("已拥有这件物品");
-        case R::Busy: return INVTEXT("请先完成并领取现有工单");
-        case R::NoRoom: return INVTEXT("请先整理背包或腾出空间");
-        case R::DeliveryBlocked: return INVTEXT("请先移出材料，为工单成品或退料留出空间");
-        case R::JournalLimit: return INVTEXT("本局日志剩余次数不足，无法保证委托结算");
-        case R::InventoryLimit: return INVTEXT("本局可用库存操作次数不足");
-        case R::Missing: return INVTEXT("缺少所需物品或材料");
-        default: return INVTEXT("操作无效");
-        }
-    }
 }

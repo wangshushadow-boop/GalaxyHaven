@@ -30,6 +30,7 @@ void UGHPlanetTravel::Port(EGHPortAction Action, const FString& Target, int32 Ma
     if (!IsBoarding()) return;
     ReadyAt = 0.;
     Feedback = {};
+    Result = EGHResult::Success;
     ServerPort(Pending, Action, Target, Material, Quantity, PC->AssetVersion(), Site ? Site->Revision : 0);
 }
 
@@ -119,8 +120,7 @@ void UGHPlanetTravel::ResolvePort(const FGHActorIntent& Intent, EGHPortAction Ac
     auto Candidate = PC->Inventory->GetSnapshot();
     int64 Balance;
     const auto Result = Live.PlanSettlement(Candidate, -Price, Delta, Balance);
-    if (Result == EGHResult::Funds) return ClientResult(Intent, INVTEXT("余额不足。"));
-    if (Result != EGHResult::Success) return ClientResult(Intent, INVTEXT("请检查材料、背包容量和工单预留。"));
+    if (Result != EGHResult::Success) return ClientResult(Intent, {}, Result);
     if (Action == A::BuildGate && !Host->PrepareGateTarget(PC->AuthenticatedSlot(), Target))
         return ClientResult(Intent, INVTEXT("目标公共星港未就绪，未扣费。"));
     Next.SettleBalance(Balance, PC->Session->PlayedMs());

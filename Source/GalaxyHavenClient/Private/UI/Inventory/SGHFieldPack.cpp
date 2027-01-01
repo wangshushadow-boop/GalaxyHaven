@@ -1,3 +1,4 @@
+#include "UI/GHResultText.h"
 #include "UI/Inventory/SGHFieldPack.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "UI/Inventory/GHItemControls.h"
@@ -343,7 +344,7 @@ namespace GH::Pack
                     })
                     .ToolTipText_Lambda([this,I,bStore]
                     {
-                        return Interaction::Failure(Interaction::EVerb::OpenChest, Chest.Blocked[bStore][I]);
+                        return UI::ResultText(GH::Interaction::EVerb::OpenChest, Chest.Blocked[bStore][I]);
                     })
                     .ButtonColorAndOpacity(bStore ? Cyan : Gold).ForegroundColor(Ink)
                     .TextStyle(Action()).Text_Lambda([this,I,bStore]{

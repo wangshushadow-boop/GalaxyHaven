@@ -121,7 +121,7 @@ void UGHCoopComponent::ClientChanged_Implementation(EGHCoopTopic Topic, int64 Re
 }
 
 void UGHCoopComponent::ClientResult_Implementation(const FGHActorIntent& Actor, EGHCoopTopic Topic, const FGHCoopState& Snapshot,
-    const FString& Name, const FString& Partner, int64 ServerTime, const FText& Message)
+    const FString& Name, const FString& Partner, int64 ServerTime, const FText& Message, EGHResult InResult)
 {
     if (Actor != Viewer || !IsWaiting()) return;
     Current = Topic;
@@ -129,6 +129,7 @@ void UGHCoopComponent::ClientResult_Implementation(const FGHActorIntent& Actor, 
     Me = Name;
     Peer = Partner;
     Feedback = Message;
+    Result = InResult;
     ClockOffset = double(ServerTime) - FPlatformTime::Seconds();
     bWaiting = bStale = false;
     ++Serial;
@@ -151,7 +152,7 @@ void UGHCoopComponent::ServerRequest_Implementation(const FGHActorIntent& Actor,
     auto* Live = Synchronize(*Host, Topic, C);
     const int32 Id = PC->AuthenticatedSlot();
     if (!Live) return ClientResult(Actor, Topic, {}, {}, {}, 0, INVTEXT("协作进度暂时无法读取或保存，请稍后刷新。"));
-    auto Reply = [&](const FText& Message)
+    auto Reply = [&](const FText& Message, EGHResult Result = EGHResult::Success)
     {
         auto Snapshot = SnapshotFor(Topic, *Live, C);
         if (Topic == EGHCoopTopic::Guild && Snapshot.Guild.Find(C.Me))
@@ -159,9 +160,9 @@ void UGHCoopComponent::ServerRequest_Implementation(const FGHActorIntent& Actor,
             const int32 Page = !Intent.Action && Intent.Revision == Live->Revision ? Intent.Quantity : 0;
             if (!ReadGuildLedger.IsBound() || !ReadGuildLedger.Execute(Host->Seed, Id, Page, Snapshot.Guild))
                 return ClientResult(Actor, Topic, Snapshot, C.Me, C.Peer, C.Now,
-                    FText::Format(INVTEXT("{0} 公会账目读取失败，请刷新。"), Message));
+                    FText::Format(INVTEXT("{0} 公会账目读取失败，请刷新。"), Message), Result);
         }
-        ClientResult(Actor, Topic, Snapshot, C.Me, C.Peer, C.Now, Message);
+        ClientResult(Actor, Topic, Snapshot, C.Me, C.Peer, C.Now, Message, Result);
     };
 
     if (!Intent.Action) return Reply(FText::GetEmpty());
@@ -184,8 +185,7 @@ void UGHCoopComponent::ServerRequest_Implementation(const FGHActorIntent& Actor,
         int64 Balance = 0;
         const auto Result = Log.CanAdvance() ?
             Log.PlanSettlement(Record.Bag, Effect.Coins, Effect.Materials, Balance) : EGHResult::JournalLimit;
-        if (Result == EGHResult::JournalLimit || Result == EGHResult::Funds) return Reply(INVTEXT("余额不足或超过上限。"));
-        if (Result != EGHResult::Success) return Reply(INVTEXT("请检查材料、背包容量和交付预留。"));
+        if (Result != EGHResult::Success) return Reply({}, Result);
         Record.Journal.SettleBalance(Balance, Record.Journal.Wallet.PlayedMs);
     }
     if (!Commit(*Host, Topic, *Live, Next, Id, C, Effect, Assets ? &Assets.GetValue() : nullptr))

@@ -1,3 +1,4 @@
+#include "UI/GHResultText.h"
 #include "UI/Surface/SGHPlanetView.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Galaxy/GHShipComponent.h"
@@ -83,7 +84,7 @@ FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
             CancelBowInput();
             Walker->ServerPickUp(FGHActionEpoch(*Walker.Get()), Item, DrawRequest);
         }
-        else if (Walker.IsValid()) Walker->ShowToolFeedback(false, GH::Interaction::Failure(Pickup.Verb, Pickup.Status()), 2.);
+        else if (Walker.IsValid()) Walker->ShowToolFeedback(false, GH::UI::ResultText(Pickup.Verb, Pickup.Status()), 2.);
         return FReply::Handled();
     }
     if (!Modes.BagOpen() && Key == EKeys::Q && !Event.IsRepeat() && CycleCombatTarget())

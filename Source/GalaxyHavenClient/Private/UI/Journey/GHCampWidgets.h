@@ -14,7 +14,6 @@ struct FGHQuestDefinition;
 
 namespace GH::Camp
 {
-    const TCHAR* ResultName(EGHResult Result, EGHAction Command);
     FText Label(EGHAction Command, const UGHJourney& Journal, int32 Id = 0);
     FText ReplyText(const UGHJourney& Journal);
     bool ShowActionFailure(EGHAction Command);

@@ -1,3 +1,4 @@
+#include "UI/GHResultText.h"
 #include "UI/Galaxy/SGHGalaxyMap.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Galaxy/GHPlanetTravel.h"
@@ -156,7 +157,7 @@ void SGHGalaxyMap::Tick(const FGeometry&, double, float)
                         SNew(STextBlock).AutoWrapText(true).Text_Lambda([Weak = Player]
                         {
                             const auto* Travel = Weak.IsValid() ? Weak->FindComponentByClass<UGHPlanetTravel>() : nullptr;
-                            return Travel ? Travel->Status() : FText();
+                            return !Travel ? FText() : Travel->Result == EGHResult::Success ? Travel->Status() : GH::UI::ResultText(Travel->Result);
                         })
                     ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0, 8, 0, 0)

@@ -1,3 +1,4 @@
+#include "UI/GHResultText.h"
 #include "UI/Journey/GHCampWidgets.h"
 #include "Combat/GHTrainingBeast.h"
 #include "Debug/GHDebug.h"
@@ -122,7 +123,7 @@ namespace GH::Camp
         // 列表追踪目录、任务和背包版本。每行只在刷新和真正点击时试算接单，避免逐帧复制任务日志。
         const auto Result = bAccept && bLocal ? Entry.CheckAcceptance() : EGHResult::Success;
         const auto Tip = Result == EGHResult::Success ? Caption :
-            FText::Format(INVTEXT("{0}\n{1}"), Caption, FText::FromString(ResultName(Result, A::Accept)));
+            FText::Format(INVTEXT("{0}\n{1}"), Caption, UI::ResultText(Result, A::Accept));
         const auto Enabled = [Entry, Stage, Result]
         {
             if (Result != EGHResult::Success || !CanCommand(Entry.Journal, Entry.Command, nullptr, Entry.Id)) return false;

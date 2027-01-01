@@ -1,3 +1,4 @@
+#include "UI/GHResultText.h"
 #include "Debug/GHDebug.h"
 #include "Economy/GHTradePlans.h"
 
@@ -527,7 +528,7 @@ namespace GH::DebugTests
                         }
                         if (Phase==5 || Phase==7)
                         {
-                            const auto Stale = Interaction::Failure(Interaction::EVerb::OpenChest, EGHResult::Stale);
+                            const auto Stale = UI::ResultText(GH::Interaction::EVerb::OpenChest, EGHResult::Stale);
                             if (!SlateTests::BagNotice().EqualTo(Stale)) return false;
                             if (Bag->HasChest() || Wood!=1) return Fail(TEXT("过期报价不应建箱或扣料"));
                             ++Phase;
@@ -557,7 +558,7 @@ namespace GH::DebugTests
                         }
                         if (Phase==10)
                         {
-                            const auto Already = Interaction::Failure(Interaction::EVerb::OpenChest, EGHResult::Already);
+                            const auto Already = UI::ResultText(GH::Interaction::EVerb::OpenChest, EGHResult::Already);
                             if (!SlateTests::BagNotice().EqualTo(Already)) return false;
                             if (!Bag->HasChest() || Wood) return Fail(TEXT("重复建箱改变了库存或箱子归属"));
                             Request = Service->Submit({{P::ChestCost,3}});

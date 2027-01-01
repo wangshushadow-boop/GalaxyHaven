@@ -8,6 +8,7 @@
 #include "Coop/GHGuild.h"
 #include "Coop/GHFrontier.h"
 #include "Galaxy/GHPlayerIdentity.h"
+#include "Shared/GHResult.h"
 #include "GHCoopComponent.generated.h"
 
 struct FGHCharacterRecord;
@@ -83,6 +84,7 @@ public:
     FGHCoopState View;
     FString Me, Peer;
     FText Feedback;
+    EGHResult Result = EGHResult::Success;
     bool IsWaiting() const { return bWaiting && Viewer.Resolve(GetOwner()); }
     bool bStale = false;
     uint32 Serial = 0;
@@ -99,5 +101,5 @@ private:
     void ServerRequest(const FGHActorIntent& Actor, const FGHCoopIntent& Intent);
     UFUNCTION(Client, Reliable)
     void ClientResult(const FGHActorIntent& Actor, EGHCoopTopic Topic, const FGHCoopState& Snapshot, const FString& Name,
-        const FString& Partner, int64 ServerTime, const FText& Message);
+        const FString& Partner, int64 ServerTime, const FText& Message, EGHResult Result = EGHResult::Success);
 };

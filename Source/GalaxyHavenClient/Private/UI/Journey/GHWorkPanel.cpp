@@ -1,3 +1,4 @@
+#include "UI/GHResultText.h"
 #include "UI/Journey/GHCampWidgets.h"
 #include "Data/GHOfferCatalog.h"
 #include "Production/GHProductionPlans.h"
@@ -53,7 +54,7 @@ namespace GH::Camp
                 const auto Command = Production::CanCollectOrder(Site.Order.Stage) ? EGHAction::Collect : EGHAction::StartRecipe;
                 const auto Status = Work->Check(*Journal.Get(), Command);
                 if (Status != EGHResult::Success)
-                    Title += TEXT("    ·    ") + Interaction::Failure(Production::WorkVerb(Command), Status).ToString();
+                    Title += TEXT("    ·    ") + UI::ResultText(Production::WorkVerb(Command), Status).ToString();
             }
             return FText::FromString(Title);
         };

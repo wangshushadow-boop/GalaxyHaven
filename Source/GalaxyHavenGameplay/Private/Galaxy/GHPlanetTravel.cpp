@@ -28,6 +28,7 @@ void UGHPlanetTravel::Visit(const FString& Planet, EGHRoute Route)
     if (Route == EGHRoute::Shuttle && !GetDefault<UGHPlanetCatalog>()->CanFly(Chart.Generation.PlanetId, Planet, Chart.HasTestHome()))
     {
         Feedback = INVTEXT("没有直达航班，请经中央主星中转。");
+        Result = EGHResult::Success;
         return;
     }
     if (!AGHFieldStation::AtPort(*Pawn))
@@ -37,6 +38,7 @@ void UGHPlanetTravel::Visit(const FString& Planet, EGHRoute Route)
         const double Meters = Terrain ? FVector::Distance(Pawn->GetActorLocation(),
             Local.Frame().ToWorld(Terrain->Landmarks().Port)) * .01 : 0.;
         Feedback = FText::FromString(FString::Printf(TEXT("请靠近星港登船区，距星港 %.1f 米。"), Meters));
+        Result = EGHResult::Success;
         return;
     }
     const auto* Homes = PC->FindComponentByClass<UGHHomeComponent>();
@@ -49,6 +51,7 @@ void UGHPlanetTravel::Visit(const FString& Planet, EGHRoute Route)
     if (const auto* Site = Homes->Find(Planet)) Plan.ToRevision = Site->Revision;
     Pending = FGHActorIntent(*Pawn);
     Feedback = INVTEXT("正在准备目标星球…");
+    Result = EGHResult::Success;
     ServerVisit(Pending, Planet, Plan);
 }
 
@@ -66,12 +69,13 @@ void UGHPlanetTravel::ClientBoarding_Implementation(const FGHActorIntent& Intent
     ReadyAt = FPlatformTime::Seconds() + Seconds;
 }
 
-void UGHPlanetTravel::ClientResult_Implementation(const FGHActorIntent& Intent, const FText& Message)
+void UGHPlanetTravel::ClientResult_Implementation(const FGHActorIntent& Intent, const FText& Message, EGHResult InResult)
 {
     if (Intent != Pending || !IsBoarding()) return;
     Pending = {};
     ReadyAt = 0.;
     Feedback = Message;
+    Result = InResult;
 }
 
 void UGHPlanetTravel::ServerVisit_Implementation(const FGHActorIntent& Intent, const FString& Planet, const FGHFlightPlan& Plan)

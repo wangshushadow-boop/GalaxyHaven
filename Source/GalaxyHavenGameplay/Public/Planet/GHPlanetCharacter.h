@@ -114,6 +114,9 @@ public:
     bool GetBackRoll(float Phase, float& Yaw, float& Progress) const;
     void ShowToolFeedback(bool bSuccess, const FText& Message, double Duration);
     FText GetToolFeedback() const;
+    // 拾取失败只记录结果码，显示文字由客户端模块提供。
+    DECLARE_DELEGATE_RetVal_OneParam(FText, FPickupFailureText, EGHResult);
+    static FPickupFailureText PickupFailureText;
     bool WasToolRejected() const { return bRejected; }
     virtual void BeginPlay() override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
@@ -195,6 +198,8 @@ private:
     double FeedbackUntil = 0;
     bool bRejected = false;
     FText ToolFeedback;
+    EGHResult PickupFailure = EGHResult::Success;
+    double PickupFailedAt = 0.;
     friend class AGHHomeScene;
     static AGHPlanetCharacter* Land(APlayerController& Player, const UGHPlanetInstance& Instance, FVector FocusCm);
 };

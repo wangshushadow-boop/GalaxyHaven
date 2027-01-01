@@ -1,3 +1,4 @@
+#include "UI/GHResultText.h"
 #include "UI/Surface/SGHPlanetView.h"
 #include "Planet/GHPlanetCatalog.h"
 #include "GameFramework/PlayerController.h"
@@ -249,7 +250,7 @@ FReply SGHPlanetView::RoutePanelKey(const FKeyEvent& Event)
         {
             const auto Option = Bag->ChestOption();
             if (Option.Available()) return ToggleBag(GH::Pack::EPage::Chest);
-            Walker->ShowToolFeedback(false, GH::Interaction::Failure(Option.Verb, Option.Status()), 2.);
+            Walker->ShowToolFeedback(false, GH::UI::ResultText(Option.Verb, Option.Status()), 2.);
             return FReply::Handled();
         }
     }

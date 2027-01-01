@@ -404,7 +404,10 @@ void AGHPlanetCharacter::ServerPickUp_Implementation(const FGHActionEpoch& Epoch
 void AGHPlanetCharacter::ClientPickupFailed_Implementation(const FGHActionEpoch& Epoch, EGHResult Result)
 {
     if (!Epoch.Matches(*this)) return;
-    ShowToolFeedback(false, GH::Interaction::Failure(GH::Interaction::EVerb::PickUp, Result), 2.);
+    bRejected = true;
+    FeedbackUntil = 0.;
+    PickupFailure = Result;
+    PickupFailedAt = GetWorld()->GetTimeSeconds();
 }
 
 void AGHPlanetCharacter::UnPossessed()
@@ -437,8 +440,11 @@ void AGHPlanetCharacter::UnPossessed()
     Super::UnPossessed();
 }
 
+AGHPlanetCharacter::FPickupFailureText AGHPlanetCharacter::PickupFailureText;
+
 void AGHPlanetCharacter::ShowToolFeedback(bool bSuccess, const FText& Message, double Duration)
 {
+    PickupFailure = EGHResult::Success;
     bRejected = !bSuccess;
     ToolFeedback = Message;
     FeedbackUntil = GetWorld()->GetTimeSeconds() + Duration;
@@ -446,5 +452,7 @@ void AGHPlanetCharacter::ShowToolFeedback(bool bSuccess, const FText& Message, d
 
 FText AGHPlanetCharacter::GetToolFeedback() const
 {
-    return GetWorld()->GetTimeSeconds() < FeedbackUntil ? ToolFeedback : FText::GetEmpty();
+    if (GetWorld()->GetTimeSeconds() < FeedbackUntil) return ToolFeedback;
+    if (PickupFailure == EGHResult::Success || GetWorld()->GetTimeSeconds() >= PickupFailedAt + 2.) return FText::GetEmpty();
+    return PickupFailureText.IsBound() ? PickupFailureText.Execute(PickupFailure) : FText::GetEmpty();
 }
