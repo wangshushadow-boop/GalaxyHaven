@@ -9,7 +9,6 @@
 namespace
 {
     const int64 MaxCoopTime = FDateTime::MaxValue().ToUnixTimestamp();
-    constexpr int32 MaxCoopBytes = 1024 * 1024;
 
     bool OpenRecovery(FSQLiteDatabase& Db)
     {
@@ -110,7 +109,7 @@ bool FGHCharacterStore::ReadCoop(uint32 Seed, EGHCoopTopic Topic, FGHCoopState& 
     int32 CRC = 0;
     TArray<uint8> Data;
     if (Step != ESQLitePreparedStatementStepResult::Row || !GH::Sql::Read(ReadState, Revision, CRC, Data) ||
-        Data.IsEmpty() || Data.Num() > MaxCoopBytes || uint32(CRC) != FCrc::MemCrc32(Data.GetData(), Data.Num())) return false;
+        !GH::Sql::CheckedBlob(Data, CRC, GH::Sql::MaxCoopBytes)) return false;
     FGHCoopState Loaded;
     FMemoryReader Stream(Data, true);
     if (!SerializeCoop(Stream, Topic, Loaded) || !Stream.AtEnd() || Loaded.Revision != Revision ||
@@ -129,7 +128,8 @@ bool FGHCharacterStore::WriteCoop(uint32 Seed, EGHCoopTopic Topic, FGHCoopState&
         (Record && Context.Planet != Record->Planet)) return false;
     TArray<uint8> Data;
     FMemoryWriter Stream(Data, true);
-    if (!SerializeCoop(Stream, Topic, Next) || Data.Num() > MaxCoopBytes) return false;
+    if (!SerializeCoop(Stream, Topic, Next) ||
+        !GH::Sql::AcceptBlob(Data, GH::Sql::MaxCoopBytes, TEXT("协作"), true)) return false;
 
     // 先在独立到期库记下时间和贡献。主库失败后按同一版本重算，角色操作仍只在主库提交。
     // 计时中断由旧档的启动标识决定。主库失败仍按旧档中止，不能把新 UTC 写成旧局的超时证据。

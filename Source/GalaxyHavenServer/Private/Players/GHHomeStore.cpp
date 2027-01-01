@@ -83,7 +83,7 @@ namespace
         {
             const auto& Bytes = *Change.World;
             const int32 Index = Change.bAcquire ? 8 : 3;
-            if (Bytes.IsEmpty() || Site.Owner.IsEmpty() ||
+            if (!GH::Sql::AcceptBlob(Bytes, GH::Sql::MaxHomeBytes, TEXT("家园")) || Site.Owner.IsEmpty() ||
                 !Save.SetBindingValueByIndex(Index, TConstArrayView<uint8>(Bytes), false) ||
                 !Save.SetBindingValueByIndex(Index + 1, int32(FCrc::MemCrc32(Bytes.GetData(), Bytes.Num())))) return false;
         }
@@ -147,8 +147,7 @@ bool FGHCharacterStore::ReadWorld(uint32 Seed, const GH::Home::FDeed& Site, TArr
         !NotExpired(Expiries, Site.Id, Site.Revision) ||
         !GH::Sql::Prepare(Query, Database, TEXT("SELECT crc,world FROM Homes WHERE id=?1 AND revision=?2 AND owner=?3 AND sealed=0 AND frozen=0"),
             Site.Id, Site.Revision, Site.Owner) || Query.Step(nullptr) != Step::Row) return false;
-    return GH::Sql::Read(Query, CRC, Out) &&
-        !Out.IsEmpty() && uint32(CRC) == FCrc::MemCrc32(Out.GetData(), Out.Num());
+    return GH::Sql::Read(Query, CRC, Out) && GH::Sql::CheckedBlob(Out, CRC, GH::Sql::MaxHomeBytes);
 }
 
 bool FGHCharacterStore::CommitHome(uint32 Seed, int32 Slot, FGHCharacterRecord& Record, const GH::Home::FCommit& Change)

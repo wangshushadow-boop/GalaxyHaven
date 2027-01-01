@@ -14,7 +14,6 @@
 namespace
 {
     constexpr int32 SaveVersion = 9;
-    constexpr int32 MaxRecordBytes = 16 * 1024 * 1024;
 
     // 正式角色只接受名单和主星入口。即使绕过启动器，开发预设、物资注入和自动化也不能打开正式库。
     bool AllowLiveSave(const TCHAR* Command)
@@ -161,7 +160,7 @@ bool FGHCharacterStore::Read(uint32 Seed, int32 Slot, FGHCharacterRecord& Out)
     if (Result != ESQLitePreparedStatementStepResult::Row ||
         !Query.GetColumnValueByIndex(0, Version) || Version != SaveVersion ||
         !Query.GetColumnValueByIndex(1, CRC) || !Query.GetColumnValueByIndex(2, Data) ||
-        Data.IsEmpty() || Data.Num() > MaxRecordBytes || uint32(CRC) != FCrc::MemCrc32(Data.GetData(), Data.Num())) return false;
+        !GH::Sql::CheckedBlob(Data, CRC, GH::Sql::MaxRecordBytes)) return false;
     FMemoryReader Stream(Data, true);
     return SerializeRecord(Stream, FGHCharacterRecord::StaticStruct(), &Out) && Stream.AtEnd() &&
         Out.Bag.Layout.RestoreCapacity() && Out.Valid();
@@ -200,7 +199,7 @@ bool FGHCharacterStore::WriteRow(int32 Slot, FGHCharacterRecord& Record)
     TArray<uint8> Data;
     FMemoryWriter Stream(Data, true);
     if (!SerializeRecord(Stream, FGHCharacterRecord::StaticStruct(), &Record) ||
-        Data.IsEmpty() || Data.Num() > MaxRecordBytes) return false;
+        !GH::Sql::AcceptBlob(Data, GH::Sql::MaxRecordBytes, TEXT("角色"))) return false;
     // 单行单语句即事务。背包、运单、工单和钱包不能分开覆盖。
     FSQLitePreparedStatement Save;
     return GH::Sql::Prepare(Save, Database,
