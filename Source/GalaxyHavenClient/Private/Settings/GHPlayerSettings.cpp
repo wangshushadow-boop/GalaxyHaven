@@ -1,4 +1,5 @@
 #include "Settings/GHPlayerSettings.h"
+#include "UI/GHParse.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
 #include "HAL/FileManager.h"
@@ -158,11 +159,11 @@ void UGHPlayerSettings::Initialize(FSubsystemCollectionBase& Collection)
     FConfigFile File;
     File.Read(Path);
     FString Text;
-    const auto ReadNumber=[](const FString& Field,auto& Out){return Field.IsNumeric() && LexTryParseString(Out,*Field);};
+    using GH::UI::ParseNumber;
     for (const auto& D : GH::Options::Registry())
     {
         double N;
-        if (File.GetString(TEXT("Preferences"),D.Key,Text) && ReadNumber(Text,N) &&
+        if (File.GetString(TEXT("Preferences"),D.Key,Text) && ParseNumber(Text,N) &&
             GH::Options::Valid(D,N)) Overrides[int32(D.Id)]=N;
     }
     if (const auto* Windows=File.FindSection(TEXT("Windows")))
@@ -172,8 +173,8 @@ void UGHPlayerSettings::Initialize(FSubsystemCollectionBase& Collection)
             GH::Options::FWindowLayout Layout;
             TArray<FString> Fields;
             if (!Pair.Key.IsNone() && Pair.Value.GetSavedValue().ParseIntoArray(Fields,TEXT(","),false)==3 &&
-                ReadNumber(Fields[0],Layout.Position.X) && ReadNumber(Fields[1],Layout.Position.Y) &&
-                ReadNumber(Fields[2],Layout.Scale) && Layout.Valid())
+                ParseNumber(Fields[0],Layout.Position.X) && ParseNumber(Fields[1],Layout.Position.Y) &&
+                ParseNumber(Fields[2],Layout.Scale) && Layout.Valid())
                 WindowLayouts.Add(Pair.Key,Layout);
         }
     }
@@ -181,13 +182,9 @@ void UGHPlayerSettings::Initialize(FSubsystemCollectionBase& Collection)
     for (int32 I=0; I<Candidate.Num(); ++I)
     {
         if (!File.GetString(TEXT("Bindings"),*GH::Options::SlotName(I),Text)) continue;
-        FString Key, Mask;
+        FInputChord C;
         if (Text == TEXT("-")) { Candidate[I]=FInputChord(); continue; }
-        if (!Text.Split(TEXT("|"),&Key,&Mask) || !Mask.IsNumeric()) continue;
-        const int32 M = FCString::Atoi(*Mask);
-        if (M<0 || M>15) continue;
-        const FInputChord C(FKey(FName(*Key)),M&1,M&2,M&4,M&8);
-        if (GH::Options::Allowed(C)) Candidate[I]=C;
+        if (GH::UI::ParseChord(Text,C) && GH::Options::Allowed(C)) Candidate[I]=C;
     }
     // 玩家自定义键优先于新动作的默认键。局部冲突只清空被占用的槽。
     for (int32 I=0; I<Candidate.Num(); ++I)
@@ -285,8 +282,7 @@ bool UGHPlayerSettings::Flush()
         const auto& C=Bindings[I];
         const auto& Action=GH::Options::Actions()[I/2];
         if (C==FInputChord(I%2 ? Action.Alternate : Action.Key)) continue;
-        const int32 Mask=C.bShift+2*C.bCtrl+4*C.bAlt+8*C.bCmd;
-        const FString Value = C.Key.IsValid() ? C.Key.ToString()+TEXT("|")+FString::FromInt(Mask) : TEXT("-");
+        const FString Value = C.Key.IsValid() ? GH::UI::FormatChord(C) : TEXT("-");
         File.SetString(TEXT("Bindings"),*GH::Options::SlotName(I),*Value);
     }
     FString Text;

@@ -1,4 +1,5 @@
 #include "UI/Debug/SGHDebugPanel.h"
+#include "UI/GHParse.h"
 #include "UI/GHUIStyle.h"
 #include "UI/Debug/GHDebugKeys.h"
 #include "UI/Debug/GHDebugRelated.h"
@@ -416,7 +417,7 @@ TSharedRef<SWidget> SGHDebugPanel::NumberField(EGHParam Id, bool bRelated)
             if (Commit == ETextCommit::OnCleared) return;
             double N = 0;
             const FString Input = Text.ToString().TrimStartAndEnd();
-            if (Input.IsNumeric() && LexTryParseString(N, *Input) && FMath::IsFinite(N)) EditRelated(Id, N);
+            if (GH::UI::ParseNumber(Input, N) && FMath::IsFinite(N)) EditRelated(Id, N);
             else if (bRelated) EditRelated(Id, std::numeric_limits<double>::quiet_NaN());
             else
             {

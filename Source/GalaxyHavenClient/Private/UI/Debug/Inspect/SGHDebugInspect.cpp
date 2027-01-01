@@ -1,4 +1,5 @@
 #include "UI/Debug/Inspect/SGHDebugInspect.h"
+#include "UI/GHParse.h"
 #include "Debug/Inspect/GHDebugPlacement.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
@@ -193,7 +194,7 @@ TSharedRef<SWidget> SGHDebugInspect::Commands()
                         Pending={};
                         double N=bSwitch && *Enabled ? 1. : 0.;
                         const bool bNeedsNumber=Cmd.Min!=Cmd.Max && !bSwitch && (!bSprint || *Enabled);
-                        if (bNeedsNumber && (!Argument.IsNumeric() || !LexTryParseString(N,*Argument) ||
+                        if (bNeedsNumber && (!GH::UI::ParseNumber(Argument, N) ||
                             !FMath::IsFinite(N) || N<Cmd.Min || N>Cmd.Max ||
                             (bSprint ? N<1 :
                                 FCString::Strcmp(Cmd.Id,TEXT("TimeScale")) && FMath::FloorToDouble(N)!=N) ||

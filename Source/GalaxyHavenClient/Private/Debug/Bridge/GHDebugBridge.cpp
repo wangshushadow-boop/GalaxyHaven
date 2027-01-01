@@ -1,4 +1,5 @@
 #include "Debug/Bridge/GHDebugBridge.h"
+#include "UI/GHParse.h"
 #include "Debug/GHDebug.h"
 #include "Containers/Ticker.h"
 #include "Dom/JsonObject.h"
@@ -38,7 +39,7 @@ namespace GH::Debug
                 const auto* D = Find(Key);
                 const bool Reset = Text==TEXT("reset");
                 double N = 0;
-                if (!D || (!Reset && (!Text.IsNumeric() || !LexTryParseString(N,*Text)))) return;
+                if (!D || (!Reset && !GH::UI::ParseNumber(Text,N))) return;
                 Changes.Emplace(D->Id,N,Reset);
             }
             const int32 Id = Component->Submit(Changes);

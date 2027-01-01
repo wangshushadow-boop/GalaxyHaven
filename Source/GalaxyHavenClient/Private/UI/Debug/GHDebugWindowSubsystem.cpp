@@ -1,5 +1,6 @@
 #include "UI/Debug/GHDebugWindowSubsystem.h"
 #include "UI/Debug/GHDebugKeys.h"
+#include "UI/GHParse.h"
 #include "UI/Debug/SGHDebugPanel.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/LocalPlayer.h"
@@ -32,10 +33,8 @@ void FGHDebugKeys::Load(const FConfigFile& Layout)
         if (FParse::Value(FCommandLine::Get(),Flags[I],Value)) Proposed.Values[I]=FInputChord(FKey(FName(*Value)));
         else if (Layout.GetString(TEXT("Keys"),*FString::FromInt(I),Value))
         {
-            FString Key, Mods;
-            if (!Value.Split(TEXT("|"),&Key,&Mods)) continue;
-            const int32 Mask=FCString::Atoi(*Mods);
-            Proposed.Values[I]=FInputChord(FKey(FName(*Key)),Mask&1,Mask&2,Mask&4,Mask&8);
+            FInputChord Chord;
+            if (GH::UI::ParseChord(Value,Chord)) Proposed.Values[I]=Chord;
         }
     }
     for (int32 I=0; I<UE_ARRAY_COUNT(Values); ++I) if (!Proposed.Bind(I,Proposed.Values[I])) return;
@@ -47,8 +46,7 @@ void FGHDebugKeys::Save(FConfigFile& Layout) const
     for (int32 I=0; I<UE_ARRAY_COUNT(Values); ++I)
     {
         const auto& C=Values[I];
-        const int32 Mods=C.bShift+2*C.bCtrl+4*C.bAlt+8*C.bCmd;
-        Layout.SetString(TEXT("Keys"),*FString::FromInt(I),*(C.Key.ToString()+TEXT("|")+FString::FromInt(Mods)));
+        Layout.SetString(TEXT("Keys"),*FString::FromInt(I),*GH::UI::FormatChord(C));
     }
 }
 
