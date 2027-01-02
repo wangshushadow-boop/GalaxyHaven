@@ -617,7 +617,9 @@ void UGHInventoryComponent::ServerTransfer_Implementation(const FGHActorIntent& 
         if (!Author.Player()) return EGHResult::Stale;
         return InventoryResult(ApplyTransfer(Next, *Totals, Item, bToChest, Amount, ExpectedRevision));
     }, [&]{ return ChestOption().Selected<AGHStorageChest>() == Target; });
-    if (Result == EGHResult::Success && !GH::Players::CommitCharacter(Author)) return;
+    // 存取已写入内存后若落盘失败，仍回失败结果，避免客户端停在等待中。
+    if (Result == EGHResult::Success && !GH::Players::CommitCharacter(Author))
+        return Reply(EGHResult::Invalid);
     if (Author.Player()) Reply(Result);
 }
 
