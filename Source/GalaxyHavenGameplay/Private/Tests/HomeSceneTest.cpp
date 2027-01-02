@@ -147,9 +147,10 @@ namespace GH::Building
         const int32 First = Layout.FreeSlot();
         if (!Test.TestTrue(TEXT("准备一堆满额原石"), First != INDEX_NONE && !Stock.Quantity(Stone) && AddStone(Limit))) return false;
         const int32 Middle = Layout.FreeSlot();
-        Bag.ServerMove({}, First,Middle,2,Layout.Version);
+        const auto MoveIntent = FGHActorIntent::From(Bag.GetOwner());
+        Bag.ServerMove(MoveIntent, First,Middle,2,Layout.Version);
         const int32 Last = Layout.FreeSlot();
-        Bag.ServerMove({}, First,Last,1,Layout.Version);
+        Bag.ServerMove(MoveIntent, First,Last,1,Layout.Version);
         if (!Test.TestTrue(TEXT("拆成三堆"), Middle > First && Last > Middle &&
             Layout.Slots[Middle].Count == 2 && Layout.Slots[Last].Count == 1)) return false;
         auto* World = Bag.GetWorld();
@@ -188,9 +189,9 @@ namespace GH::Building
         Bag.ServerDrop(Author.Actor, Middle, 2, Before, true);
         if (!Test.TestTrue(TEXT("旧丢弃请求不能扣料"), Layout.Version == Before && Stock.Quantity(Stone) == Limit)) return false;
         if (!Test.TestTrue(TEXT("延迟生成时布局改变，撤销包裹且保留移堆结果"),
-            InterruptDrop([&] { Bag.ServerMove({}, Middle, Last, 1, Before); }) && Layout.Version == Before + 1 &&
+            InterruptDrop([&] { Bag.ServerMove(FGHActorIntent::From(Bag.GetOwner()), Middle, Last, 1, Before); }) && Layout.Version == Before + 1 &&
             Layout.Slots[Middle].Count == 1 && Layout.Slots[Last].Count == 2)) return false;
-        Bag.ServerMove({}, Last, Middle, 1, Layout.Version);
+        Bag.ServerMove(FGHActorIntent::From(Bag.GetOwner()), Last, Middle, 1, Layout.Version);
         auto Expected = Layout.Slots;
         Expected[Middle] = {};
         const int32 Revision = Stock.Revision, Version = Layout.Version;
@@ -381,7 +382,7 @@ namespace GH::Building
             !Remove([&]{ ++Attempts; return false; }) &&
             !Attempts && State.Planet().Structures().Revision() == Revision+1 && First.GetSnapshot().Revision == A.Revision+1 &&
             FGHInventorySnapshot::StaticStruct()->CompareScriptStruct(&Second->GetSnapshot(),&B,0))) return false;
-        Second->ServerMove({}, GH::Pack::FirstBuildSlot,GH::Pack::FirstBuildSlot+1,1,B.Layout.Version);
+        Second->ServerMove(Guest, GH::Pack::FirstBuildSlot,GH::Pack::FirstBuildSlot+1,1,B.Layout.Version);
         const auto Original = B.Layout.Materials();
         if (!Test.TestTrue(TEXT("仅改格位也使旧返料候选失效"),
             Second->GetSnapshot().Layout.Version == B.Layout.Version+1 &&

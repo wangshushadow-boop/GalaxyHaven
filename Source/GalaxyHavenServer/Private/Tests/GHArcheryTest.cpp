@@ -157,7 +157,7 @@ bool FGHArcheryTest::RunTest(const FString&)
         Other->Possess(Pawn);
         Pawn->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
         const FGHActionEpoch Taken(*Pawn);
-        Hands.ServerCarry_Implementation(Previous, true);
+        Hands.ServerCarry_Implementation(Previous);
         Ranged.ServerBeginBow_Implementation(Previous, 10, Seat.SeatRevision(), Aim);
         if (!TestTrue(TEXT("接管清空旧姿态，首个弓箭编号可用"), Taken != Previous &&
             Recovery.Epoch == Taken && !Recovery.BowUntil && !Recovery.GunUntil && !Ranged.NextShot && !Ranged.NextFire &&
@@ -177,7 +177,9 @@ bool FGHArcheryTest::RunTest(const FString&)
             !Taken.Matches(*Pawn) && Hands.HeldItem() == EGHHeldItem::Empty && !Hands.HasArmor() &&
             !Ranged.Bow.bHasArrow && Hands.SetHeldEntry(GH::Pack::EEntry::Bow))) return false;
         const FGHActionEpoch Carry(*Pawn);
-        Hands.ServerCarry_Implementation(Carry, true);
+        Pawn->Construction()->BuildCenter = Pawn->GetActorLocation();
+        Hands.SyncCarry();
+        Hands.ServerCarry_Implementation(Carry);
         if (!TestTrue(TEXT("建造搬运时不能拉弓"), Hands.IsCarrying() && Ranged.DrawBlock(Aim) == EGHBowBlock::Busy)) return false;
         OtherSession->ReleasePlayer(Role);
         OtherBag->ReleasePlayer(Saved);
@@ -185,7 +187,7 @@ bool FGHArcheryTest::RunTest(const FString&)
         OtherBag->RestorePlayer(MoveTemp(Saved));
         OtherSession->RestorePlayer(MoveTemp(Role));
         const FGHActionEpoch Current(*Pawn);
-        Hands.ServerCarry_Implementation(Carry, true);
+        Hands.ServerCarry_Implementation(Carry);
         if (!TestTrue(TEXT("换绑保留弓并自动更新箭量，迟到的搬运请求不阻塞拉弓"),
             Current.Control != Carry.Control && Current.Life == Carry.Life && Recovery.Epoch == Current &&
             Hands.HeldItem() == EGHHeldItem::Bow && !Hands.IsCarrying() && Ranged.Bow.bHasArrow && Begin(1))) return false;
@@ -389,7 +391,7 @@ bool FGHArcheryTest::RunTest(const FString&)
                 if (!TestTrue(TEXT("复活纠正的零号不能作为换装请求"), Held.HeldItem() == EGHHeldItem::Bow)) return true;
                 Gear.ServerMakeArrows_Implementation(Downed, Revision);
                 Gear.ClientRefill_Implementation(Downed, INVTEXT("过期制箭回执"));
-                Held.ServerCarry_Implementation(Downed, true);
+                Held.ServerCarry_Implementation(Downed);
                 Held.ServerEquip_Implementation(Downed, uint8(GH::Pack::EEntry::Empty), 0, 1);
                 Held.ClientRestoreHands_Implementation(Downed, uint8(GH::Pack::EEntry::Empty), Held.EquipRequest);
                 if (!TestTrue(TEXT("旧生命的制箭、换装、搬运和回执均失效"), !Bag->ArrowCount() &&
@@ -449,7 +451,9 @@ bool FGHArcheryTest::RunTest(const FString&)
             }
             if (Run->Step == 4)
                 for (auto* Rider : Riders)
-                    Rider->Hands().ServerCarry_Implementation(FGHActionEpoch(*Rider), true);
+                    Rider->Construction()->BuildCenter = Rider->GetActorLocation();
+                    Rider->Hands().SyncCarry();
+                    Rider->Hands().ServerCarry_Implementation(FGHActionEpoch(*Rider));
             if (!Run->Ready) Run->Ready = Now + .75;
             if (Now < Run->Ready) return false;
             if (Run->Step == 4)

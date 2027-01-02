@@ -345,7 +345,7 @@ bool FGHOrderLossTest::RunTest(const FString&)
         !GH::Debug::ValidateLimits(Current, J, Current.WoodLimit + 1, Current.MaterialLimit).IsEmpty() &&
         GH::Debug::ValidateLimits(Current, J, Current.WoodLimit, Current.MaterialLimit + 1).IsEmpty());
     const auto Blocked = Current;
-    Inventory->ServerSort(Current.Layout.Version);
+    Inventory->ChangeInventory([&] { return Inventory->Snapshot.Layout.Sort(Current.Layout.Version); });
     auto Extra = Current;
     bool bCommitted = false;
     Delta = {};

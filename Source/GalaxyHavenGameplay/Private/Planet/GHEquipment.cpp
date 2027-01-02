@@ -146,8 +146,9 @@ void UGHEquipmentComponent::ReleaseEquipment()
         InterruptGesture();
         return OnRep_State(Previous);
     }
-    State.bCarrying = false;
     ApplyHeldEntry(GH::Pack::EEntry::Empty, nullptr);
+    State.bCarrying = false;
+    SyncCarry();
     // AI 接管从空装开始。玩家和无控制器的场景角色保留基础装束。
     const auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
     const bool bAI = Pawn.GetController() && !Pawn.IsPlayerControlled();
@@ -167,6 +168,7 @@ void UGHEquipmentComponent::ResetUse()
     auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
     Pose().bCarrying = false;
     StopUse();
+    SyncCarry();
     if (Pawn.HasAuthority()) return;
     // 换绑或复活时，按新代次对齐专服手持物。后续预测优先于这次纠正。
     EquipRequest = 0;
@@ -217,18 +219,40 @@ void UGHEquipmentComponent::StartUse(FVector Target)
     if (GetOwner()->HasAuthority()) GetOwner()->ForceNetUpdate();
 }
 
+bool UGHEquipmentComponent::IsCarrying() const
+{
+    if (Prediction) return Prediction->bCarrying;
+    if (const auto* Owner = GetOwner(); Owner && Owner->HasAuthority())
+    {
+        const auto* Pawn = Cast<AGHPlanetCharacter>(Owner);
+        return Pawn && Pawn->Construction() && Pawn->Construction()->InBuildSession() &&
+            Pawn->Actions().Allows(EGHMotion::Tool);
+    }
+    return State.bCarrying;
+}
+
+void UGHEquipmentComponent::SyncCarry()
+{
+    if (!GetOwner()->HasAuthority()) return;
+    const bool bNext = IsCarrying();
+    if (State.bCarrying == bNext) return;
+    State.bCarrying = bNext;
+    GetOwner()->ForceNetUpdate();
+}
+
 void UGHEquipmentComponent::PreviewCarry(bool bEnable)
 {
     const auto* Pawn = CastChecked<AGHPlanetCharacter>(GetOwner());
     if (!Pawn->CanSendInput() || IsCarrying() == bEnable) return;
     Pose().bCarrying = bEnable;
-    ServerCarry(FGHActionEpoch(*Pawn), bEnable);
+    ServerCarry(FGHActionEpoch(*Pawn));
 }
 
-void UGHEquipmentComponent::ServerCarry_Implementation(const FGHActionEpoch& Epoch, bool bEnable)
+void UGHEquipmentComponent::ServerCarry_Implementation(const FGHActionEpoch& Epoch)
 {
     const auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
-    if (Epoch.Matches(Pawn)) State.bCarrying = bEnable && Pawn.Actions().Allows(EGHMotion::Tool);
+    if (GetNetMode() != NM_DedicatedServer || !Epoch.Matches(Pawn)) return;
+    SyncCarry();
 }
 
 void UGHEquipmentComponent::ShowGesture(EGHWorkGesture Gesture, FVector Target)

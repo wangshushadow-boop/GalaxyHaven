@@ -417,7 +417,7 @@ namespace GH::Pack
             .OnClicked_Lambda([this]{
                 ResetDrag();
                 if (!Bag.IsValid() || !DragValid()) return FReply::Handled();
-                if (Tab == EPage::All) Bag->ServerSort(Version);
+                if (Tab == EPage::All) Bag->ServerSort(Viewer, Version);
                 else
                 {
                     Memory->Pages[int32(Tab)].Sort();

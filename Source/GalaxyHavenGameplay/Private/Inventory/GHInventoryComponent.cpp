@@ -370,6 +370,16 @@ bool UGHInventoryComponent::CommitMagazine(int32 Index, int32 Spent, int32 Loade
     return true;
 }
 
+bool UGHInventoryComponent::RestoreMagazine(int32 Index, int32 Spent, int32 Reserve)
+{
+    if (!GetOwner()->HasAuthority() || !Snapshot.Revision || !Ammo.Spent.IsValidIndex(Index) ||
+        Spent < 0 || Spent > MAX_uint8 || Reserve < 0) return false;
+    Ammo.Spent[Index] = uint8(Spent);
+    Ammo.Reserve = Reserve;
+    GetOwner()->ForceNetUpdate();
+    return true;
+}
+
 bool UGHInventoryComponent::SpendArrow()
 {
     if (!GetOwner()->HasAuthority() || Ammo.Arrows <= 0) return false;
@@ -408,15 +418,15 @@ void UGHInventoryComponent::EndPlay(const EEndPlayReason::Type Reason)
 void UGHInventoryComponent::ServerMove_Implementation(const FGHActorIntent& Intent, int32 From, int32 To, int32 Amount, int32 LayoutVersion)
 {
     using namespace GH::Inventory;
+    auto* Pawn = InteractionPawn(Intent, EGHHomeRight::Visit);
+    if (!Pawn) return ClientMoveRejected(Intent, EGHResult::Blocked);
     // 普通移堆只更新布局，穿脱与营地换装一样，候选库存通过预留和角色复核后才发布。
     if (!GH::Pack::IsWearSlot(From) && !GH::Pack::IsWearSlot(To))
     {
         const auto Result = ChangeInventory([&]{ return Snapshot.MoveSlot(From, To, Amount, LayoutVersion); });
-        if (Result != EChange::Success) return ClientMoveRejected({}, InventoryResult(Result));
+        if (Result != EChange::Success) return ClientMoveRejected(Intent, InventoryResult(Result));
         return GetOwner()->ForceNetUpdate();
     }
-    auto* Pawn = InteractionPawn(Intent, EGHHomeRight::Visit);
-    if (!Pawn) return ClientMoveRejected(Intent, EGHResult::Blocked);
     const auto Result = ChangeWearables(FGHActorAuthority(*Pawn), LayoutVersion,
         [&](FGHInventorySnapshot& Next){ return Next.MoveSlot(From, To, Amount, LayoutVersion); });
     if (Result != EGHResult::Success) ClientMoveRejected(Intent, Result);
@@ -445,13 +455,14 @@ void UGHInventoryComponent::ClientMoveRejected_Implementation(const FGHActorInte
     if (Failure.AppliesTo(GetOwner())) MoveFailure = Failure;
 }
 
-void UGHInventoryComponent::ServerSort_Implementation(int32 LayoutVersion)
+void UGHInventoryComponent::ServerSort_Implementation(const FGHActorIntent& Intent, int32 LayoutVersion)
 {
     using namespace GH::Inventory;
-    if (!Snapshot.Revision) return;
+    if (!InteractionPawn(Intent, EGHHomeRight::Visit)) return ClientMoveRejected(Intent, EGHResult::Blocked);
+    if (!Snapshot.Revision) return ClientMoveRejected(Intent, EGHResult::NotReady);
     const auto Result = InventoryResult(ChangeInventory([&] { return Snapshot.Layout.Sort(LayoutVersion); }));
     if (Result == EGHResult::Success) GetOwner()->ForceNetUpdate();
-    else ClientMoveRejected({}, Result);
+    else ClientMoveRejected(Intent, Result);
 }
 
 // 同一份移堆结果用于临界版本的预览和专服实际提交。调用前已核对箱子归属和材料下标。

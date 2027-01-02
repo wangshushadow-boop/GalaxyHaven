@@ -22,6 +22,7 @@ public:
 
     void SetBuildMode(bool bActive);
     void ResetSession(bool bSameOwner);
+    bool InBuildSession() const { return BuildCenter.IsSet(); }
     GH::Interaction::FSiteArea GetBuildArea() const;
     GH::Building::EPlacement TracePlacement(FVector Eye, FVector Aim, FHitResult& Hit, int32* SnapTarget = nullptr) const;
     GH::Building::EPlacement PreviewSpanPoint(FVector Eye, FVector Aim, FGHBuildRequest& Anchor,
@@ -70,6 +71,7 @@ private:
 
     friend class FGHHomeSceneTest;
     friend class FGHBuildAuthority;
+    friend class FGHArcheryTest;
     GH::Building::EPlacement PreviewTarget(FVector Eye, FVector Aim, GH::Building::FPiece& Plan,
         FGHBuildRequest& Request, EGHBuildAction Action) const;
     double NextBlockShot = 0;

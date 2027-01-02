@@ -191,16 +191,33 @@ void UGHHomeComponent::ServerRequest_Implementation(const FGHActorIntent& Actor,
     EGHHomeAction Action, const FString& TemplateId, int64 Revision, int32 Journal)
 {
     const auto* PC = Cast<AGHInventoryPlayerController>(GetOwner());
-    if (GetNetMode() != NM_DedicatedServer || !PC || Serial <= LastRequest) return;
+    if (!PC || Serial <= 0) return;
+    if (GetNetMode() != NM_DedicatedServer)
+        return ClientResult(Actor, Serial, INVTEXT("当前无法办理家园申请。"));
+    if (Serial < LastRequest) return ClientResult(Actor, Serial, INVTEXT("请在主星查看最新产权与余额后重试。"));
+    if (Serial == LastRequest)
+    {
+        // 同一序号只执行一次。回执丢失后的重放沿用已完成结果，在途请求等原结算回执。
+        if (!bHomePending) ClientResult(Actor, Serial, LastHomeReceipt);
+        return;
+    }
     LastRequest = Serial; // 同一连接的可靠请求只排队一次。
+    bHomePending = true;
+    LastHomeReceipt = {};
     const FGHActorAuthority Authority(Actor, *PC->Session);
-    if (!PC->ResolveOperator(Authority)) return ClientResult(Actor, Serial, INVTEXT("当前无法办理家园申请。"));
+    const auto Finish = [this, Actor, Serial](const FText& Result)
+    {
+        LastHomeReceipt = Result;
+        bHomePending = false;
+        if (IsRegistered()) ClientResult(Actor, Serial, Result);
+    };
+    if (!PC->ResolveOperator(Authority)) return Finish(INVTEXT("当前无法办理家园申请。"));
     // 离开网络分发再开星。会话绑定只取自收件时的专服，不能由客户端指定。
     FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateWeakLambda(this,
-        [this, Authority, Serial, Id, Action, TemplateId, Revision, Journal](float)
+        [this, Authority, Serial, Id, Action, TemplateId, Revision, Journal, Finish](float)
         {
             const auto Result = Resolve(Authority, Id, Action, TemplateId, Revision, Journal);
-            if (IsValid(this) && IsRegistered()) ClientResult(Authority.Actor, Serial, Result);
+            if (IsValid(this)) Finish(Result);
             return false;
         }));
 }

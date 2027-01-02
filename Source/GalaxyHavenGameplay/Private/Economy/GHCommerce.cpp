@@ -57,15 +57,17 @@ void UGHCommerceComponent::ServerRequest_Implementation(const FGHActorIntent& Ac
 {
     using A = EGHCommerceAction;
     auto* PC = Cast<AGHInventoryPlayerController>(GetOwner());
-    if (!PC || GetNetMode() != NM_DedicatedServer) return;
+    if (!PC) return;
     const FGHActorAuthority Authority(Actor, *PC->Session);
     TArray<FGHMarketEntry> Rows;
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     const auto Terms = State && State->Planet().Role() == EGHPlanetRole::Home ? FGHFarmTerms::Current() : FGHFarmTerms{};
     const auto Reply = [&](const FText& Message)
     {
-        if (Authority.BoundSession()) ClientResult(Actor, RequestId, Rows, Terms, Message, GH::Time::Now());
+        ClientResult(Actor, RequestId, Rows, Terms, Message, GH::Time::Now());
     };
+    if (GetNetMode() != NM_DedicatedServer)
+        return Reply(INVTEXT("当前无法办理经营请求。"));
     auto* Host = FGHGalaxyHost::For(*GetWorld());
     const auto* Slot = Host ? Host->ActiveSlot(*PC, State) : nullptr;
     if (!Slot || !PC->AtService(Authority))
@@ -87,8 +89,9 @@ void UGHCommerceComponent::ServerRequest_Implementation(const FGHActorIntent& Ac
         if (Intent.FarmTerms != Terms) return Reply(INVTEXT("经营条件已更新，请核对后重试。"));
         const FString Error = Session.TendFarm(Inventory, Intent.FarmAction);
         if (!Error.IsEmpty()) return Reply(FText::FromString(Error));
-        if (GH::Players::CommitCharacter(Authority)) Reply(INVTEXT("家园经营已更新。"));
-        return;
+        if (!GH::Players::CommitCharacter(Authority))
+            return Reply(INVTEXT("家园经营未保存，请重新登录。"));
+        return Reply(INVTEXT("家园经营已更新。"));
     }
 
     if ((Role != EGHPlanetRole::Hub && Role != EGHPlanetRole::Resource) || Intent.Action == A::Farm ||

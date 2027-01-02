@@ -9,6 +9,8 @@
 #include "Abilities/GHSkillCatalog.h"
 #include "Planet/GHPlanetCatalog.h"
 #include "Engine/World.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 
 AGHInventoryPlayerController::FSave AGHInventoryPlayerController::Persist;
 FGHCharacterRecord::FRead FGHCharacterRecord::Read;
@@ -217,7 +219,15 @@ bool FGHCharacterRecord::RecoverRetired(uint32 Seed, int32 Slot, const FString& 
 
 FText FGHPlayerSlot::Load(uint32 Seed, int32 Id, const FString& Entry)
 {
-    if (!Current.IsEmpty() || !Online.IsExplicitlyNull() || !FGHCharacterRecord::Read.IsBound()) return {};
+    if (!Current.IsEmpty() || !Online.IsExplicitlyNull()) return {};
+    if (!FGHCharacterRecord::Read.IsBound())
+    {
+        // 正式专服以 -GHCharacters= 绑定角色库。调试、训练和自动化故意不写正式档，仍按新角色进入。
+        FString Characters;
+        if (IsRunningDedicatedServer() && FParse::Value(FCommandLine::Get(), TEXT("GHCharacters="), Characters))
+            return INVTEXT("无法读取角色存档，请检查存档版本或其他专服是否占用。");
+        return {};
+    }
     FGHCharacterRecord Saved;
     if (!FGHCharacterRecord::Read.Execute(Seed, Id, Saved))
         return INVTEXT("无法读取角色存档，请检查存档版本或其他专服是否占用。");

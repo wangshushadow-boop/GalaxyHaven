@@ -253,6 +253,7 @@ public:
     int32 AmmoCount() const { return Ammo.Reserve; }
     const FGHAmmunition& Ammunition() const { return Ammo; }
     bool CommitMagazine(int32 Index, int32 Spent, int32 Loaded = 0);
+    bool RestoreMagazine(int32 Index, int32 Spent, int32 Reserve);
     bool HasChest() const { return IsValid(Storage); }
     GH::Interaction::FOption ChestOption(FGHChestPreview* Out = nullptr) const;
     int32 ChestCost() const;
@@ -261,7 +262,7 @@ public:
     UFUNCTION(Server, Reliable)
     void ServerMove(const FGHActorIntent& Intent, int32 From, int32 To, int32 Amount, int32 LayoutVersion);
     UFUNCTION(Server, Reliable)
-    void ServerSort(int32 LayoutVersion);
+    void ServerSort(const FGHActorIntent& Intent, int32 LayoutVersion);
     void RequestTransfer(uint8 Item, bool bToChest, const FGHChestPreview& View);
     void ResetClientRequests();
     bool IsPending() const
@@ -292,6 +293,7 @@ private:
     void PublishLayout();
     friend struct FGHInventoryPlacement;
     friend class FGHFlightRecoveryTest;
+    friend class FGHOrderLossTest;
     friend class FGHWorkOrderNetworkTest;
     EGHResult BuildChest(const FGHActorIntent& Intent, int32 ExpectedRevision, int32 ExpectedWoodCost);
 

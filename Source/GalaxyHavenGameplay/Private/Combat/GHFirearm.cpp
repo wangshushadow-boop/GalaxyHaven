@@ -218,10 +218,28 @@ void UGHRangedComponent::FinishReload(FGHActionEpoch Epoch, uint8 Entry)
     const auto* Gun = RangedProfile();
     if (auto* Bag = ValidateFirearm(Entry); Bag && Gun)
     {
-        auto Magazine = ReadMagazine(Gun,Bag->Ammunition());
+        const auto Before = Bag->Ammunition();
+        const int32 PreviousSpent = Before.Spent.IsValidIndex(Gun->MagazineIndex) ? Before.Spent[Gun->MagazineIndex] : 0;
+        const int32 PreviousReserve = Before.Reserve;
+        auto Magazine = ReadMagazine(Gun,Before);
         const int32 Loaded = Magazine.finish_reload();
-        Bag->CommitMagazine(Gun->MagazineIndex,Magazine.spent,Loaded);
-        if (!Epoch.Matches(Character())) return;
+        if (!Bag->CommitMagazine(Gun->MagazineIndex,Magazine.spent,Loaded))
+        {
+            Firearm.bReload = false;
+            Firearm.Started = -1.f;
+            LocalStart = -1.;
+            GetOwner()->ForceNetUpdate();
+            return ClientRejectFirearm(Epoch, GunRequest);
+        }
+        if (!Epoch.Matches(Character()))
+        {
+            Bag->RestoreMagazine(Gun->MagazineIndex, PreviousSpent, PreviousReserve);
+            Firearm.bReload = false;
+            Firearm.Started = -1.f;
+            LocalStart = -1.;
+            GetOwner()->ForceNetUpdate();
+            return ClientRejectFirearm(Epoch, GunRequest);
+        }
     }
     Firearm.bReload = false;
     Firearm.Started = -1.f;

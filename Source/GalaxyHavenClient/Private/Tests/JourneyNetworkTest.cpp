@@ -159,7 +159,7 @@ namespace GH::JourneyTests
         bool Sort(UGHInventoryComponent& PackComponent, int32 Next)
         {
             PendingLayout = PackComponent.GetSnapshot().Layout.Version + 1;
-            PackComponent.ServerSort(PendingLayout - 1);
+            PackComponent.ServerSort(FGHActorIntent::From(PackComponent.GetOwner()), PendingLayout - 1);
             Step = Next;
             return false;
         }

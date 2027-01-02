@@ -99,9 +99,10 @@ public:
     FEquipped Equipped;
     FSimpleDelegate UseStopped;
 
-    // 建造预览占用双手，专服据此限制射击和起飞，不占用物品。
+    // 建造预览占用双手。专服按自身施工会话限制射击和起飞，不采用客户端上报的搬运标志。
     void PreviewCarry(bool bEnable);
-    bool IsCarrying() const { return Pose().bCarrying; }
+    bool IsCarrying() const;
+    void SyncCarry();
     void ShowGesture(EGHWorkGesture Gesture, FVector Target = FVector::ZeroVector);
     EGHWorkGesture GetGesture(float& Age) const;
     int32 GestureId() const { return ActiveCue.Id; }
@@ -127,7 +128,7 @@ private:
     UFUNCTION(Server, Reliable)
     void ServerSyncHands(const FGHActionEpoch& Epoch);
     UFUNCTION(Server, Reliable)
-    void ServerCarry(const FGHActionEpoch& Epoch, bool bEnable);
+    void ServerCarry(const FGHActionEpoch& Epoch);
     UFUNCTION(NetMulticast, Unreliable)
     void ReceiveGesture(FGHWorkCue Cue);
     int32 GestureSerial = 0;

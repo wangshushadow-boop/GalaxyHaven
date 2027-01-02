@@ -40,6 +40,7 @@ void UGHConstructionComponent::ResetSession(bool bSameOwner)
     BuildSession = 0;
     History.Reset();
     LastBuildReply = {};
+    Character().Hands().SyncCarry();
 #if WITH_DEV_AUTOMATION_TESTS
     BuildSent.Reset();
 #endif
@@ -61,10 +62,12 @@ void UGHConstructionComponent::ServerSetBuildMode_Implementation(const FGHAction
     if (!bActive || GH::Building::CheckBuildAccess(*GetOwner(), EGHBuildAction::Place) != GH::Building::EPlacement::Ready)
     {
         BuildCenter.Reset();
+        Character().Hands().SyncCarry();
         return;
     }
     // 客户端只请求进入，专服从自身角色取位置。重复进入不移动球心。
     if (!BuildCenter) BuildCenter = GetOwner()->GetActorLocation();
+    Character().Hands().SyncCarry();
     ClientBuildCenter(Epoch, Session, *BuildCenter);
 }
 

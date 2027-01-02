@@ -52,8 +52,10 @@ private:
     friend class FGHFarmAuthorityTest;
     FGHActorIntent Requester;
     FText Feedback;
+    FText LastHomeReceipt;
     int32 LastRequest = 0;
     double Deadline = 0.;
+    bool bHomePending = false;
     int32 BeginRequest(const FGHActorIntent& Actor);
     UFUNCTION()
     void OnRep_Homes() { OnHomesChanged.Broadcast(); }
