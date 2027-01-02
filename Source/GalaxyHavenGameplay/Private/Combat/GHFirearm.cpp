@@ -111,10 +111,18 @@ void UGHRangedComponent::ServerFirearm_Implementation(const FGHActionEpoch& Epoc
     const double Range = Gun->RangeCm.Get(GetWorld());
     const double Radius = Gun->RadiusCm.Get(GetWorld());
     const FGHArrowSource Source(Pawn);
+    // EnsureShot 装载碰撞会触发回调。先复核代次，再扣弹；扣弹后若本次射击已失效，退回这一发。
+    const int32 PreviousSpent = Magazine.spent - 1;
     if (!GH::Archery::EnsureShot(*GetWorld(), Origin, Ray, Range, Radius) || !Source.Get() ||
-        Inventory() != Bag || !Bag->CommitMagazine(Gun->MagazineIndex,Magazine.spent))
+        Inventory() != Bag || !Epoch.Matches(Pawn))
         return ClientRejectFirearm(Epoch, Request);
-    if (!Epoch.Matches(Pawn)) return;
+    if (!Bag->CommitMagazine(Gun->MagazineIndex,Magazine.spent))
+        return ClientRejectFirearm(Epoch, Request);
+    if (!Epoch.Matches(Pawn) || !Source.Get())
+    {
+        Bag->CommitMagazine(Gun->MagazineIndex, PreviousSpent);
+        return ClientRejectFirearm(Epoch, Request);
+    }
     StartFirearm(*Gun,TargetPoint,false);
     const int32 ShotId = ++GunShots;
     QueueAutoReload(Magazine);
