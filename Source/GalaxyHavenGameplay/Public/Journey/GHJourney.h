@@ -60,7 +60,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHReceipt
 };
 
 class UGHJourney;
-// 等待工人、会话换绑或落盘失败时没有可发布的结果。
+// 等待工人到站时没有可发布的结果。落盘失败由调用方回失败回执。
 DECLARE_DELEGATE_RetVal_TwoParams(TOptional<EGHResult>, FGHJourneyAuthority, UGHJourney&, const FGHJourneyRequest&);
 
 // 只处理请求、预测编号、去重和回执，既不持有玩家权益，也不负责业务提交。

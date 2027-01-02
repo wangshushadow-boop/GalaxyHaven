@@ -36,7 +36,9 @@ TOptional<EGHResult> FGHJourneyService::Submit(UGHJourney& Journey, const FGHJou
     if (!Session) return {};
     const FGHActorAuthority Authority(Request.Motion, *Session);
     const auto Result = Decide(Authority, Request);
-    if (Journey.HasPendingWork(Request.Id) || !CommitJourney(Journey, Authority)) return {};
+    if (Journey.HasPendingWork(Request.Id)) return {};
+    // 落盘失败会断开角色。仍返回失败结果，避免客户端一直等回执。
+    if (!CommitJourney(Journey, Authority)) return EGHResult::Invalid;
     return Result;
 }
 
@@ -149,7 +151,7 @@ EGHResult FGHJourneyService::DispatchWork(UGHPlayerSession& Session, const GH::J
             {
                 if (!Journey->HasPendingWork(Id) || Work.Employer.BoundSession() != Journey->BoundSession()) return false;
                 const auto Result = Arrived ? FGHProductionService::PerformWork(Work.JobId, *Arrived) : R::Stale;
-                if (CommitJourney(*Journey, Work.Employer)) Journey->PublishWorkReceipt(Id, Result);
+                Journey->PublishWorkReceipt(Id, CommitJourney(*Journey, Work.Employer) ? Result : R::Invalid);
                 return Result == R::Success;
             });
             return R::Busy;

@@ -138,7 +138,9 @@ void UGHJourney::ServerAct_Implementation(FGHJourneyRequest Request)
         return Respond(Request, {});
     }
     Highest = Request.Id;
-    if (const auto Result = Authority.Execute(*this, Request)) Respond(Request, Result);
+    const auto Result = Authority.Execute(*this, Request);
+    if (Result) Respond(Request, Result);
+    else if (!HasPendingWork(Request.Id)) Respond(Request, EGHResult::Invalid);
 }
 
 bool UGHJourney::DeferWork(const FGHJourneyRequest& Request)
