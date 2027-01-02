@@ -12,6 +12,23 @@
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 
+namespace
+{
+    bool IntentionalNoSaveSession()
+    {
+        const TCHAR* Cmd = FCommandLine::Get();
+        const auto Flag = [Cmd](const TCHAR* Name) { return FParse::Param(Cmd, Name); };
+        FString Value;
+        // 调试、训练、全物品、建造测试场和自动化故意不写正式档。
+        return Flag(TEXT("GHDebugTools")) || Flag(TEXT("GHDebugWindow")) || Flag(TEXT("GHDebugRecord")) ||
+            Flag(TEXT("GHDebugRace")) || FParse::Value(Cmd, TEXT("GHDebugInstance="), Value) ||
+            FParse::Value(Cmd, TEXT("GHDebugBridge="), Value) || Flag(TEXT("GHCombatTraining")) ||
+            Flag(TEXT("GHAllItems")) || Flag(TEXT("GHTestHome")) || Flag(TEXT("GHFullBag")) ||
+            (FParse::Value(Cmd, TEXT("ExecCmds="), Value) && Value.Contains(TEXT("Automation"))) ||
+            FString(Cmd).Contains(TEXT("Automation RunTests")) || FString(Cmd).Contains(TEXT("Automation Now"));
+    }
+}
+
 AGHInventoryPlayerController::FSave AGHInventoryPlayerController::Persist;
 FGHCharacterRecord::FRead FGHCharacterRecord::Read;
 FGHCharacterRecord::FWrite FGHCharacterRecord::Write;
@@ -222,9 +239,8 @@ FText FGHPlayerSlot::Load(uint32 Seed, int32 Id, const FString& Entry)
     if (!Current.IsEmpty() || !Online.IsExplicitlyNull()) return {};
     if (!FGHCharacterRecord::Read.IsBound())
     {
-        // 正式专服以 -GHCharacters= 绑定角色库。调试、训练和自动化故意不写正式档，仍按新角色进入。
-        FString Characters;
-        if (IsRunningDedicatedServer() && FParse::Value(FCommandLine::Get(), TEXT("GHCharacters="), Characters))
+        // 正式专服必须读到角色库。漏掉 -GHCharacters= 也不能当成新角色。故意不写正式档的会话仍可空档进入。
+        if (IsRunningDedicatedServer() && !IntentionalNoSaveSession())
             return INVTEXT("无法读取角色存档，请检查存档版本或其他专服是否占用。");
         return {};
     }
