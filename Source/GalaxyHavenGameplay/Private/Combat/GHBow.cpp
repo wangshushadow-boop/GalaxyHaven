@@ -334,7 +334,7 @@ void UGHRangedComponent::ServerEndBow_Implementation(const FGHActionEpoch& Epoch
     if (GetNetMode() != NM_DedicatedServer)
     {
         if (Epoch.Matches(Character()) && DrawingBow() && Request==Bow.Request)
-            ClientRejectBow(Epoch, Request, EGHBowBlock::Busy);
+            CancelBow(EGHBowBlock::Busy);
         return;
     }
     if (!Epoch.Matches(Character()) || !DrawingBow() || Request!=Bow.Request || PendingBowTarget) return;
@@ -399,12 +399,16 @@ void UGHRangedComponent::ServerMakeArrows_Implementation(const FGHActionEpoch& E
 {
     auto& Pawn = Character();
     if (GetNetMode() != NM_DedicatedServer)
-        return ClientRefill(Epoch, INVTEXT("制箭失败，请检查木材和背包"));
-    if (!Pawn.HasAuthority() || !Epoch.Matches(Pawn) || Pawn.HeldItem() != EGHHeldItem::Bow)
-        return ClientRefill(Epoch, INVTEXT("制箭失败，请检查木材和背包"));
+        return ClientRefill(Epoch, INVTEXT("当前无法制箭"));
+    if (!Pawn.HasAuthority())
+        return ClientRefill(Epoch, INVTEXT("当前无法制箭"));
+    if (!Epoch.Matches(Pawn))
+        return ClientRefill(Epoch, INVTEXT("状态已变化，请重新制箭"));
+    if (Pawn.HeldItem() != EGHHeldItem::Bow)
+        return ClientRefill(Epoch, INVTEXT("请先装备弓"));
     auto* Bag = Inventory();
     const auto* Profile = RangedProfile();
-    if (!Bag || !Profile) return ClientRefill(Epoch, INVTEXT("制箭失败，请检查木材和背包"));
+    if (!Bag || !Profile) return ClientRefill(Epoch, INVTEXT("当前无法制箭"));
     const FGHActorAuthority Author(Pawn);
     const auto Entry = Pawn.Hands().HeldEntry();
     const auto CanMake = [&]
