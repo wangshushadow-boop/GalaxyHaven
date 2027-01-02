@@ -123,7 +123,28 @@ int32 UGHJourney::Submit(FGHJourneyRequest Request, int32 PressId, AActor* Targe
 
 void UGHJourney::ServerAct_Implementation(FGHJourneyRequest Request)
 {
-    if (!Session || !Session->IsBound() || GetNetMode() != NM_DedicatedServer || !Authority.IsBound()) return;
+    if (!Session || !Session->IsBound() || GetNetMode() != NM_DedicatedServer || !Authority.IsBound())
+    {
+        // 已绑定客户端在等回执。这些路径无法裁决，仍回失败，避免界面一直停在等待确认。
+        if (Request.Id > 0)
+        {
+            if (Session) Respond(Request, EGHResult::Invalid);
+            else
+            {
+                FGHReceipt Response;
+                Response.Id = Request.Id;
+                Response.Action = Request.Action;
+                Response.DefinitionId = Request.DefinitionId;
+                Response.CatalogVersion = Request.CatalogVersion;
+                Response.Result = EGHResult::Invalid;
+                if (auto* PC = Cast<APlayerController>(GetOwner()))
+                    if (auto* Pawn = PC->GetPawn<AGHPlanetCharacter>())
+                        Response.Motion = Pawn->Actions().AuthorityFrame();
+                ClientReceipt(Response);
+            }
+        }
+        return;
+    }
     // 请求号随控制器单调递增。重新绑定会话后，旧号仍过期，旧回执不再可读。
     if (Binding != Session->BindingId())
     {
