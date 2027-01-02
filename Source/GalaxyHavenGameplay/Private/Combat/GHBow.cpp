@@ -400,10 +400,11 @@ void UGHRangedComponent::ServerMakeArrows_Implementation(const FGHActionEpoch& E
     auto& Pawn = Character();
     if (GetNetMode() != NM_DedicatedServer)
         return ClientRefill(Epoch, INVTEXT("制箭失败，请检查木材和背包"));
-    if (!Pawn.HasAuthority() || !Epoch.Matches(Pawn) || Pawn.HeldItem() != EGHHeldItem::Bow) return;
+    if (!Pawn.HasAuthority() || !Epoch.Matches(Pawn) || Pawn.HeldItem() != EGHHeldItem::Bow)
+        return ClientRefill(Epoch, INVTEXT("制箭失败，请检查木材和背包"));
     auto* Bag = Inventory();
     const auto* Profile = RangedProfile();
-    if (!Bag || !Profile) return;
+    if (!Bag || !Profile) return ClientRefill(Epoch, INVTEXT("制箭失败，请检查木材和背包"));
     const FGHActorAuthority Author(Pawn);
     const auto Entry = Pawn.Hands().HeldEntry();
     const auto CanMake = [&]
