@@ -86,6 +86,15 @@ void UGHRangedComponent::ServerFirearm_Implementation(const FGHActionEpoch& Epoc
 {
     // 开火与装填共用可靠通道。拒绝过的请求也不能等冷却结束后再次执行。
     auto& Pawn = Character();
+    if (GetNetMode() != NM_DedicatedServer)
+    {
+        if (Epoch.Matches(Pawn) && Request>GunRequest && Request<=uint32(MAX_int32))
+        {
+            GunRequest = Request;
+            ClientRejectFirearm(Epoch, Request);
+        }
+        return;
+    }
     if (!Epoch.Matches(Pawn) || Request<=GunRequest || Request>uint32(MAX_int32)) return;
     GunRequest = Request;
     // 自动换弹回执到达前的重复按键不能打断已开始的换弹动作。
@@ -248,7 +257,7 @@ void UGHRangedComponent::AimFirearm(FVector Direction)
 void UGHRangedComponent::ServerGunSight_Implementation(const FGHActionEpoch& Epoch, uint8 Entry, FVector_NetQuantizeNormal Direction)
 {
     const auto& Pawn = Character();
-    if (!Epoch.Matches(Pawn) || Pawn.HeldItem() != EGHHeldItem::Firearm || Pawn.Hands().HeldEntry() != Entry) return;
+    if (GetNetMode() != NM_DedicatedServer || !Epoch.Matches(Pawn) || Pawn.HeldItem() != EGHHeldItem::Firearm || Pawn.Hands().HeldEntry() != Entry) return;
     if (!Direction.IsNearlyZero() && !AllowsShot(Direction, RangedProfile())) return;
     Firearm.Entry = Entry;
     Firearm.Sight = Direction;

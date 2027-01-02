@@ -181,6 +181,15 @@ bool UGHRangedComponent::BeginBow(FVector Direction)
 void UGHRangedComponent::ServerBeginBow_Implementation(const FGHActionEpoch& Epoch, int32 Request, int32 Seat, FVector_NetQuantizeNormal Direction)
 {
     auto& Pawn = Character();
+    if (GetNetMode() != NM_DedicatedServer)
+    {
+        if (Epoch.Matches(Pawn) && Request > LastRequest)
+        {
+            LastRequest = Request;
+            ClientRejectBow(Epoch, Request, EGHBowBlock::Busy);
+        }
+        return;
+    }
     if (!Epoch.Matches(Pawn) || Request <= LastRequest) return;
     LastRequest = Request;
     const auto Block = DrawingBow() ? EGHBowBlock::Busy :
@@ -211,6 +220,11 @@ void UGHRangedComponent::AimBow(FVector Direction)
 void UGHRangedComponent::ServerAimBow_Implementation(const FGHActionEpoch& Epoch, int32 Request, uint16 Sample, FVector_NetQuantizeNormal Direction)
 {
     const double Now = GetWorld()->GetTimeSeconds();
+    if (GetNetMode() != NM_DedicatedServer)
+    {
+        if (Epoch.Matches(Character()) && DrawingBow() && Request == Bow.Request) CancelBow(EGHBowBlock::Busy);
+        return;
+    }
     if (!Epoch.Matches(Character()) || !DrawingBow() || Request != Bow.Request ||
         PendingBowTarget || Sample <= AimSample || Now < NextAim) return;
     NextAim = Now+BowRules.AimPeriod*.75;
@@ -317,6 +331,12 @@ bool UGHRangedComponent::Shoot(FVector Direction)
 void UGHRangedComponent::ServerEndBow_Implementation(const FGHActionEpoch& Epoch, int32 Request, bool bShoot, FVector_NetQuantize10 TargetPoint)
 {
     // 首次松弦已锁定落点。等待起拉期间不再接受同号释放或取消，专服仍能主动中断。
+    if (GetNetMode() != NM_DedicatedServer)
+    {
+        if (Epoch.Matches(Character()) && DrawingBow() && Request==Bow.Request)
+            ClientRejectBow(Epoch, Request, EGHBowBlock::Busy);
+        return;
+    }
     if (!Epoch.Matches(Character()) || !DrawingBow() || Request!=Bow.Request || PendingBowTarget) return;
     if (!bShoot) return CancelBow();
     GetWorld()->GetTimerManager().ClearTimer(DrawWatch);
@@ -378,6 +398,8 @@ void UGHRangedComponent::SetArrowAvailability(bool bHasArrow)
 void UGHRangedComponent::ServerMakeArrows_Implementation(const FGHActionEpoch& Epoch, int32 ExpectedRevision)
 {
     auto& Pawn = Character();
+    if (GetNetMode() != NM_DedicatedServer)
+        return ClientRefill(Epoch, INVTEXT("制箭失败，请检查木材和背包"));
     if (!Pawn.HasAuthority() || !Epoch.Matches(Pawn) || Pawn.HeldItem() != EGHHeldItem::Bow) return;
     auto* Bag = Inventory();
     const auto* Profile = RangedProfile();
