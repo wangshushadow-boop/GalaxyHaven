@@ -25,7 +25,8 @@ TOptional<EPlacement> FGHBuildAuthority::Submit(const FGHActorAuthority& Builder
         return EPlacement::Invalid;
     const FGHBuildAuthority Operation(*Player, *State, Request, Builder);
     const auto Result = Operation.Decide(PieceId);
-    if (Result == EPlacement::Ready && !Operation.Edit.Save(*State)) return {};
+    // 落盘失败会断开角色。返回失败结果，让施工请求仍能发出回执。
+    if (Result == EPlacement::Ready && !Operation.Edit.Save(*State)) return EPlacement::Invalid;
     return Result;
 }
 

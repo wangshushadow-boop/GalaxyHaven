@@ -132,8 +132,9 @@ void UGHConstructionComponent::ServerBuild_Implementation(const FGHActionEpoch& 
         else if (BuildAuthority.IsBound())
         {
             const auto Result = BuildAuthority.Execute(Builder, Request, Reply.PieceId);
-            if (!Result || !Builder.Player()) return;
-            Reply.Result = *Result;
+            if (!Result) Reply.Result = GH::Building::EPlacement::Invalid;
+            else if (!Builder.Player()) return;
+            else Reply.Result = *Result;
         }
 #if WITH_DEV_AUTOMATION_TESTS
         const double Duration = FPlatformTime::Seconds()-Start;
